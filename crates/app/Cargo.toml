@@ -5,109 +5,18 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Surco: a native music player drawn with limn."
+description = "Surco: a native desktop music player built with GPUI."
 
 [lib]
 name = "surco_app"
-crate-type = ["rlib", "staticlib"]
+crate-type = ["rlib"]
 
 [dependencies]
 surco-core = { path = "../core" }
-limn = { path = "../../../lienzo/crates/limn", default-features = false }
-limn-egui = { path = "../../../lienzo/crates/limn-egui", default-features = false }
-eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland", "persistence", "links"] }
-# Saves the frame for `--screenshot`, and reads a cover's colors for the tint of its card.
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
-fastrand = "2"
 surco-audio = { path = "../audio" }
 surco-youtube = { path = "../youtube" }
 surco-video = { path = "../video" }
-tokio = { version = "1", features = ["rt-multi-thread", "sync", "macros", "time", "net", "io-util"] }
-# A cover reaches limn as base64 with its digest.
-sha2 = "0.10"
-# Already in the tree: the code Spotify's web player proves itself with, for a long playlist.
-sha1 = "0.10"
-# MIT/Apache-2.0, RustCrypto's as sha1 and sha2 are, over the same digest: Last.fm signs every
-# write with the MD5 of its parameters.
-md-5 = "0.10"
-# Listening together, over public Nostr relays as Opentune's rooms are. MIT: a WebSocket client
-# over the rustls already in the tree, its certificates checked by the system as reqwest's are,
-# an iPhone's too. Apache-2.0/MIT: the BIP-340 signature
-# every Nostr event carries, over secp256k1. ISC-style, already in the tree through rustls: the
-# room's AES-256-GCM and the PBKDF2 that makes its key from its code.
-tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "__rustls-tls"] }
-rustls = { version = "0.23", default-features = false }
-rustls-platform-verifier = "0.7"
-k256 = { version = "0.13", default-features = false, features = ["schnorr", "std"] }
-ring = "0.17"
-# The index of what is kept for offline listening.
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-# Already in the tree through limn's SVG icons: Apple Music's TTML lyrics, as BetterLyrics hands them.
-roxmltree = "0.21.1"
-# The hour of the day, for the greeting. Already in the tree through the catalog.
-chrono = { version = "0.4", default-features = false, features = ["clock"] }
-base64 = "0.22"
-# Both already in the tree through the HTTP client: a playlist's name inside its link, and
-# its tracks fetched side by side when one is opened.
-percent-encoding = "2"
-futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
-# MIT/Apache-2.0. The words of the interface, in Spanish and English: Mozilla's Fluent,
-# with its plurals; the language the system speaks picks the first one.
-fluent-bundle = "0.16"
-sys-locale = "0.3"
-# MIT/Apache-2.0. The code a phone's camera reads the address of an account handed over from.
-qrcode = { version = "0.14.1", default-features = false }
+surco-engine = { path = "../engine" }
 
-# MIT/Apache-2.0. A later version is announced by the system's own notifications; on Linux
-# over the zbus already in the tree.
-[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
-# The system's clipboard, which egui reaches only with it: without it a link copied in a
-# browser never pasted, and what the app copied stayed inside it. A phone's is its own.
-eframe = { version = "0.37.0", default-features = false, features = ["clipboard"] }
-notify-rust = "4"
-# MIT. The system's own dialog for a picture of the user's: the desktop portal on Linux, over
-# the zbus already in the tree.
-rfd = "0.17.2"
-
-# MIT/Apache-2.0, already in the tree through winit and wgpu. Registers the app's
-# notifications under its own name, as Windows otherwise files them under PowerShell, and
-# writes its Start menu entry, which search and the taskbar's pins go by.
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Security", "Win32_System_Registry"] }
-windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell"] }
-
-# MIT. The program's mark and name, written into it for Explorer, the taskbar and search.
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
-
-# MIT. The desktop's media keys and "now playing" widget; over zbus, so nothing to link.
-[target.'cfg(target_os = "linux")'.dependencies]
-souvlaki = { version = "0.8.3", default-features = false, features = ["use_zbus"] }
-
-# MIT/Apache-2.0/Zlib, all already in the tree through winit and wgpu. Lowers macOS's
-# window buttons onto the line of the top bar's own.
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSResponder", "NSView", "NSWindow", "NSControl", "NSButton"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry"] }
-raw-window-handle = "0.6.2"
-
-[target.'cfg(target_os = "ios")'.dependencies]
-# eframe's iOS event loop logs startup errors before exiting instead of returning them.
-log = "0.4"
-raw-window-handle = "0.6.2"
-
-# Apache-2.0/MIT. The activity the app runs in, GameActivity for its input methods' text, and
-# JNI to the Kotlin shell, the same version the TLS verifier reqwest already uses talks through.
-[target.'cfg(target_os = "android")'.dependencies]
-eframe = { version = "0.37.0", default-features = false, features = ["android-game-activity"] }
-android-activity = { version = "0.6.1", features = ["game-activity"] }
-jni = "0.22.4"
-rustls-platform-verifier = "0.7.1"
-log = "0.4"
-libc = "0.2"
-
-# Only for the examples that check what the app does against the real services: decoding a
-# song's own audio, as the engine already does through it.
-[dev-dependencies]
-rodio = { version = "0.23.0", default-features = false, features = ["symphonia-all"] }
