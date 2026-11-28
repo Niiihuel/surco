@@ -1,0 +1,270 @@
+use std::{collections::VecDeque, io, path::PathBuf, sync::{mpsc::Receiver, Arc}, time::{Duration, Instant}};
+
+use futures::future::{select, Either};
+use gpui_kit::{component::{input::InputState, slider::SliderState}, Context, Entity, Image, ImageFormat, IntoElement, Render, Subscription, Task, Window};
+use surco_engine::{
+    backend::{self, Command, Event},
+    i18n::{self, Language},
+    player::PlayerView,
+    scrobble::Accounts,
+    state::{Collection, Profile, Session, Settings, State},
+    storage::{restore_state, save_state, FileStorage},
+    RasterImage, RasterImageFormat, UiAction,
+};
+use tokio::sync::{mpsc::UnboundedSender, watch};
+
+const SAVE_DELAY: Duration = Duration::from_millis(750);
+const PLAYBACK_TICK: Duration = Duration::from_millis(200);
+
+/// The engine-facing part of the desktop host, independent of a window and worker thread.
+pub struct HostBridge {
+    pub state: State,
+    storage: FileStorage,
+    session: Option<Session>,
+    saved: Saved,
+    save_due: Option<Instant>,
+}
+
+// Compare the persisted values, not the transient UI state. Writing stays with engine storage.
+struct Saved {
+    volume: f32,
+    collection: Collection,
+    settings: Settings,
+    sides: (bool, bool, f32, f32),
+    equalizer: String,
+    output: Option<String>,
+    profile: Profile,
+    session: Option<Session>,
+    scrobbling: Accounts,
+}
+
+impl Saved {
+    fn sides(state: &State) -> (bool, bool, f32, f32) {
+        (state.library_open, state.panel_open, state.left_width, state.right_width)
+    }
+
+    fn capture(state: &State) -> Self {
+        Self {
+            volume: state.volume,
+            collection: state.collection.clone(),
+            settings: state.settings,
+            sides: Self::sides(state),
+            equalizer: surco_engine::state::equalizer_text(state.equalizer),
+            output: state.output.clone(),
+            profile: state.profile.clone(),
+            session: state.session(),
+            scrobbling: state.scrobbling.clone(),
+        }
+    }
+
+    fn differs(&self, state: &State) -> bool {
+        self.volume != state.volume || self.settings != state.settings
+            || self.sides != Self::sides(state) || self.output != state.output
+            || self.profile != state.profile || self.scrobbling != state.scrobbling
+            || self.equalizer != surco_engine::state::equalizer_text(state.equalizer)
+            || self.session != state.session() || self.collection != state.collection
+    }
+}
+
+impl HostBridge {
+    pub fn restore(storage: FileStorage) -> Self {
+        let (state, session) = restore_state(&storage);
+        let saved = Saved::capture(&state);
+        Self { state, storage, session, saved, save_due: None }
+    }
+
+    pub fn startup_commands(&mut self) -> Vec<Command> {
+        let state = &mut self.state;
+        let settings = &state.settings;
+        let mut commands = vec![
+            Command::Volume(state.volume), Command::Equalizer(state.equalizer),
+            Command::Autoplay(settings.autoplay), Command::Crossfade(f64::from(settings.crossfade)),
+            Command::Quality(settings.quality.bps()), Command::Mono(settings.mono),
+            Command::Normalize(settings.normalize), Command::SponsorBlock(settings.sponsorblock),
+            Command::SkipSilence(settings.skip_silence),
+        ];
+        if let Some(output) = &state.output {
+            commands.push(Command::Output(Some(output.clone())));
+        }
+        if state.scrobbling.any() {
+            commands.push(Command::Scrobble(state.scrobbling.clone()));
+        }
+        if let Some(Session { tracks, position }) = self.session.take() {
+            commands.push(Command::Session { tracks, position });
+        }
+        commands.extend(state.collection_covers());
+        commands.extend(state.ask_picks());
+        commands.extend(state.ask_news());
+        commands
+    }
+
+    pub fn dispatch(&mut self, action: &UiAction) -> Vec<Command> {
+        let commands = self.state.update(action);
+        self.mark_dirty(Instant::now());
+        commands
+    }
+
+    fn mark_dirty(&mut self, now: Instant) {
+        if self.save_due.is_none() && self.saved.differs(&self.state) {
+            self.save_due = Some(now + SAVE_DELAY);
+        }
+    }
+
+    pub fn flush(&mut self, now: Instant, force: bool) -> io::Result<()> {
+        let Some(due) = self.save_due else { return Ok(()) };
+        if !force && now < due {
+            return Ok(());
+        }
+        // Keep the retry off the fast path if the disk is unavailable.
+        self.save_due = Some(now + SAVE_DELAY);
+        if self.saved.differs(&self.state) {
+            save_state(&mut self.storage, &self.state)?;
+            self.saved = Saved::capture(&self.state);
+        }
+        self.save_due = None;
+        Ok(())
+    }
+}
+
+/// Bounded MRU cache of encoded GPUI images. GPUI decodes and paints them at display scale.
+#[derive(Default)]
+pub struct ArtworkCache(VecDeque<(String, Arc<Image>)>);
+
+impl ArtworkCache {
+    pub fn get(&mut self, raster: &RasterImage) -> Arc<Image> {
+        let entry = if let Some(index) = self.0.iter().position(|(digest, _)| digest == &raster.digest) {
+            self.0.remove(index).expect("cache index exists")
+        } else {
+            let format = match raster.format {
+                RasterImageFormat::Png => ImageFormat::Png,
+                RasterImageFormat::Jpeg => ImageFormat::Jpeg,
+                RasterImageFormat::Webp => ImageFormat::Webp,
+                RasterImageFormat::Gif => ImageFormat::Gif,
+            };
+            (raster.digest.clone(), Arc::new(Image::from_bytes(format, raster.bytes().to_vec())))
+        };
+        let image = entry.1.clone();
+        self.0.push_front(entry);
+        self.0.truncate(128);
+        image
+    }
+}
+
+pub(crate) struct SurcoApp {
+    pub(crate) bridge: HostBridge,
+    pub(crate) search: Entity<InputState>,
+    pub(crate) seek: Entity<SliderState>,
+    pub(crate) volume: Entity<SliderState>,
+    artwork: ArtworkCache,
+    commands: UnboundedSender<Command>,
+    events: Receiver<Event>,
+    player: watch::Receiver<PlayerView>,
+    wake: async_channel::Sender<()>,
+    _subscriptions: Vec<Subscription>,
+    _pump: Task<()>,
+}
+
+impl SurcoApp {
+    pub(crate) fn new(mut bridge: HostBridge, offline_dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        i18n::set(bridge.state.settings.language.unwrap_or_else(Language::system));
+        let (wake, wakes) = async_channel::bounded(1);
+        let signal = wake.clone();
+        let (commands, events, player) = backend::spawn(Arc::new(move || { let _ = signal.try_send(()); }), offline_dir);
+        for command in bridge.startup_commands() {
+            let _ = commands.send(command);
+        }
+        let pump = cx.spawn(async move |entity, cx| {
+            let mut delay = None;
+            loop {
+                // One coalescing wake channel for the backend and local action scheduling.
+                // When idle there is no timer or polling.
+                let recv = Box::pin(wakes.recv());
+                if let Some(delay) = delay {
+                    let timer = cx.background_executor().timer(delay);
+                    if matches!(select(recv, timer).await, Either::Left((Err(_), _))) {
+                        break;
+                    }
+                } else if recv.await.is_err() {
+                    break;
+                }
+                let Ok(next) = entity.update(cx, |app, cx| app.pump(cx)) else { break };
+                delay = next;
+            }
+        });
+        let search = crate::ui::search_input(window, cx);
+        let seek = crate::ui::slider(0.0, cx);
+        let volume = crate::ui::slider(bridge.state.volume, cx);
+        let subscriptions = vec![
+            crate::ui::subscribe_search(&search, cx),
+            crate::ui::subscribe_slider(&seek, "seek", cx),
+            crate::ui::subscribe_slider(&volume, "volume", cx),
+        ];
+        Self { bridge, search, seek, volume, artwork: ArtworkCache::default(), commands, events, player, wake, _subscriptions: subscriptions, _pump: pump }
+    }
+
+    pub(crate) fn dispatch(&mut self, action: UiAction, cx: &mut Context<Self>) {
+        let commands = self.bridge.dispatch(&action);
+        self.send(commands);
+        let _ = self.wake.try_send(());
+        cx.notify();
+    }
+
+    fn send(&self, commands: Vec<Command>) {
+        for command in commands {
+            let _ = self.commands.send(command);
+        }
+    }
+
+    fn pump(&mut self, cx: &mut Context<Self>) -> Option<Duration> {
+        let now = Instant::now();
+        let mut changed = false;
+        while let Ok(event) = self.events.try_recv() {
+            let commands = self.bridge.state.apply(event);
+            self.send(commands);
+            changed = true;
+        }
+        if self.player.has_changed().unwrap_or(false) {
+            let player = self.player.borrow_and_update().clone();
+            let commands = self.bridge.state.show(player);
+            self.send(commands);
+            changed = true;
+        }
+        if self.bridge.state.search_due.as_ref().is_some_and(|(_, due)| *due <= now) {
+            let commands = self.bridge.state.search_tick(now);
+            self.send(commands);
+            changed = true;
+        }
+        if changed {
+            self.bridge.mark_dirty(now);
+        }
+        self.flush(false);
+        if changed || self.bridge.state.player.playing {
+            cx.notify();
+        }
+        let state = &self.bridge.state;
+        [self.bridge.save_due, state.search_due.as_ref().map(|(_, due)| *due), state.player.playing.then_some(now + PLAYBACK_TICK)]
+            .into_iter().flatten().min().map(|due| due.saturating_duration_since(Instant::now()))
+    }
+
+    pub(crate) fn cover(&mut self, url: Option<&str>) -> Option<Arc<Image>> {
+        url.and_then(|url| self.bridge.state.artwork.get(url)).map(|image| self.artwork.get(image))
+    }
+
+    fn flush(&mut self, force: bool) {
+        if let Err(error) = self.bridge.flush(Instant::now(), force) {
+            eprintln!("Could not save Surco state: {error}");
+        }
+    }
+}
+
+impl Drop for SurcoApp {
+    fn drop(&mut self) {
+        self.flush(true);
+    }
+}
+
+impl Render for SurcoApp {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::render(self, window, cx)
+    }
+}
