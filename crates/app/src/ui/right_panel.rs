@@ -504,6 +504,8 @@ fn render_now_playing_body(
             .font_weight(FontWeight::BOLD)
             .text_color(rgb(TEXT_PRIMARY))
             .on_click(cx.listener(|app, _, _, cx| {
+                // The pill overlays the album link in cover mode; it only switches media.
+                cx.stop_propagation();
                 app.dispatch(UiAction::Clicked { id: "cover-clips".into() }, cx);
             }))
             .child(glyph(icon_name, 14., TEXT_PRIMARY))
