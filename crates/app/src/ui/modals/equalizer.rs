@@ -2,7 +2,7 @@ use super::*;
 use surco_engine::state::{equalizer_preset, EQUALIZER_DB, EQUALIZER_PRESETS};
 
 // The engine's ten ISO octave centres, in the order accepted by equalizer:<index>.
-const BAND_HZ: [u32; 10] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+pub(super) const BAND_HZ: [u32; 10] = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
 pub(super) fn gain_fraction(db: f32) -> f32 {
     (db.clamp(-EQUALIZER_DB, EQUALIZER_DB) / EQUALIZER_DB + 1.0) / 2.0

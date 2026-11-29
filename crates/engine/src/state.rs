@@ -484,6 +484,14 @@ pub struct Settings {
     pub sponsorblock: u8,
     /// Pass by the silence a song opens and closes with.
     pub skip_silence: bool,
+    /// How loud normalized tracks play, against the reference.
+    pub loudness: Loudness,
+    /// Say each new song in a desktop notification.
+    pub track_notifications: bool,
+    /// The window's close button hides the window instead of quitting.
+    pub close_minimizes: bool,
+    /// Whether, and how, the app opens after logging in to the computer.
+    pub autostart: Autostart,
 }
 
 /// The order the library lists what is not pinned in.
@@ -538,6 +546,75 @@ impl Quality {
     }
 }
 
+/// How loud normalized tracks play: Spotify's references, −11, −14 and −19 LUFS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Loudness {
+    Quiet,
+    #[default]
+    Normal,
+    Loud,
+}
+
+impl Loudness {
+    pub const ALL: [Loudness; 3] = [Loudness::Quiet, Loudness::Normal, Loudness::Loud];
+
+    /// The dB a track is turned up or down by, against the reference.
+    pub fn offset_db(self) -> f32 {
+        match self {
+            Loudness::Quiet => -5.0,
+            Loudness::Normal => 0.0,
+            Loudness::Loud => 3.0,
+        }
+    }
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Loudness::Quiet => "quiet",
+            Loudness::Normal => "normal",
+            Loudness::Loud => "loud",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Loudness::Quiet => Label("desktop-loudness-quiet"),
+            Loudness::Normal => Label("desktop-loudness-normal"),
+            Loudness::Loud => Label("desktop-loudness-loud"),
+        }
+        .text()
+    }
+}
+
+/// Whether the app opens by itself after logging in, and whether it shows its window then.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Autostart {
+    #[default]
+    Off,
+    Minimized,
+    Normal,
+}
+
+impl Autostart {
+    pub const ALL: [Autostart; 3] = [Autostart::Off, Autostart::Minimized, Autostart::Normal];
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Autostart::Off => "off",
+            Autostart::Minimized => "minimized",
+            Autostart::Normal => "normal",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Autostart::Off => Label("desktop-autostart-off"),
+            Autostart::Minimized => Label("desktop-autostart-minimized"),
+            Autostart::Normal => Label("desktop-autostart-normal"),
+        }
+        .text()
+    }
+}
+
 /// What is known of a track's lyrics.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Lyrics {
@@ -569,7 +646,7 @@ pub const CROSSFADE_MAX: f32 = 12.0;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { autoplay: true, reduce_motion: false, crossfade: 0.0, quality: Quality::High, clips: true, npv_on_play: true, library_sort: Sort::Added, library_view: LibraryView::List, mono: false, normalize: true, import_dismissed: false, language: None, translate_lyrics: false, welcomed: false, onboarded: false, sponsorblock: crate::sponsorblock::DEFAULT, skip_silence: false }
+        Self { autoplay: true, reduce_motion: false, crossfade: 0.0, quality: Quality::High, clips: true, npv_on_play: true, library_sort: Sort::Added, library_view: LibraryView::List, mono: false, normalize: true, import_dismissed: false, language: None, translate_lyrics: false, welcomed: false, onboarded: false, sponsorblock: crate::sponsorblock::DEFAULT, skip_silence: false, loudness: Loudness::Normal, track_notifications: false, close_minimizes: false, autostart: Autostart::Off }
     }
 }
 
@@ -1855,7 +1932,7 @@ impl State {
         if let Some(settings) = bundle.settings.filter(|_| parts.settings) {
             self.settings = settings;
             if let Some(language) = settings.language { crate::i18n::set(language); }
-            commands.extend([Command::Autoplay(settings.autoplay), Command::Crossfade(f64::from(settings.crossfade)), Command::Quality(settings.quality.bps()), Command::Mono(settings.mono), Command::Normalize(settings.normalize), Command::SponsorBlock(settings.sponsorblock), Command::SkipSilence(settings.skip_silence)]);
+            commands.extend([Command::Autoplay(settings.autoplay), Command::Crossfade(f64::from(settings.crossfade)), Command::Quality(settings.quality.bps()), Command::Mono(settings.mono), Command::Normalize(settings.normalize), Command::Loudness(settings.loudness.offset_db()), Command::SponsorBlock(settings.sponsorblock), Command::SkipSilence(settings.skip_silence)]);
         }
         if let Some(equalizer) = bundle.equalizer.as_deref().filter(|_| parts.equalizer).and_then(equalizer_from) {
             self.equalizer = equalizer;
@@ -3554,6 +3631,26 @@ impl State {
                 self.settings.sponsorblock ^= 1 << bit;
                 vec![Command::SponsorBlock(self.settings.sponsorblock)]
             }
+            "setting:track-notifications" => {
+                self.settings.track_notifications = !self.settings.track_notifications;
+                Vec::new()
+            }
+            "setting:close-minimizes" => {
+                self.settings.close_minimizes = !self.settings.close_minimizes;
+                Vec::new()
+            }
+            _ if id.starts_with("setting:loudness:") => {
+                let name = &id["setting:loudness:".len()..];
+                let Some(loudness) = Loudness::ALL.into_iter().find(|loudness| loudness.slug() == name) else { return Vec::new() };
+                self.settings.loudness = loudness;
+                vec![Command::Loudness(loudness.offset_db())]
+            }
+            _ if id.starts_with("setting:autostart:") => {
+                let name = &id["setting:autostart:".len()..];
+                let Some(autostart) = Autostart::ALL.into_iter().find(|autostart| autostart.slug() == name) else { return Vec::new() };
+                self.settings.autostart = autostart;
+                vec![Command::Autostart(autostart)]
+            }
             "setting:npv-on-play" => {
                 self.settings.npv_on_play = !self.settings.npv_on_play;
                 Vec::new()
@@ -4196,8 +4293,13 @@ impl State {
         if self.swapped.as_ref().is_some_and(|song| if now == Some(song.id.as_str()) { !self.cinema } else { now != video.as_deref() }) {
             self.swapped = None;
         }
+        // Only a song that starts is said, not one that is merely loaded behind a pause.
+        let mut announce = None;
         if let Some(track) = player.current.as_ref().filter(|track| before != Some(track.id.as_str()) && self.swapped.is_none()) {
             self.collection.heard(track);
+            if self.settings.track_notifications && player.playing {
+                announce = Some(Command::NotifyTrack { title: track.title.clone(), artist: track.artist.clone() });
+            }
         }
         if player.position != self.player.position || player.playing != self.player.playing {
             self.heard = (player.position, Instant::now());
@@ -4220,6 +4322,7 @@ impl State {
         commands.extend(self.ask_clip());
         commands.extend(self.ask_about());
         commands.extend(scrobbles);
+        commands.extend(announce);
         commands
     }
 
@@ -5033,6 +5136,27 @@ mod tests {
 
     fn click(state: &mut State, id: &str) -> Vec<Command> {
         state.update(&UiAction::Clicked { id: id.into() })
+    }
+
+    #[test]
+    fn new_settings_are_clicked_and_a_new_track_is_announced_only_when_asked() {
+        let mut state = State::default();
+        assert_eq!(click(&mut state, "setting:loudness:loud"), vec![Command::Loudness(3.0)]);
+        assert_eq!(state.settings.loudness, Loudness::Loud);
+        assert_eq!(click(&mut state, "setting:loudness:quiet"), vec![Command::Loudness(-5.0)]);
+        assert_eq!(click(&mut state, "setting:autostart:minimized"), vec![Command::Autostart(Autostart::Minimized)]);
+        assert_eq!(state.settings.autostart, Autostart::Minimized);
+        assert!(click(&mut state, "setting:autostart:nope").is_empty());
+        assert!(click(&mut state, "setting:close-minimizes").is_empty() && state.settings.close_minimizes);
+        assert!(click(&mut state, "setting:track-notifications").is_empty() && state.settings.track_notifications);
+
+        let mut quiet = State::default();
+        quiet.show(playing("a"));
+        assert!(!quiet.show(playing("b")).iter().any(|command| matches!(command, Command::NotifyTrack { .. })), "off, nothing is said");
+        let mut loud = State { settings: Settings { track_notifications: true, clips: false, ..Settings::default() }, ..State::default() };
+        loud.show(playing("a"));
+        assert!(loud.show(playing("b")).contains(&Command::NotifyTrack { title: "b".into(), artist: "artist".into() }));
+        assert!(!loud.show(playing("b")).iter().any(|command| matches!(command, Command::NotifyTrack { .. })), "the same song is not new again");
     }
 
     #[test]

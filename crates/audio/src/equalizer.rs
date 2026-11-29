@@ -16,7 +16,7 @@
  */
 
 use crate::meter::Meter;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -238,6 +238,8 @@ impl Biquad {
 /// Whether both speakers play the same, and whether each track plays at its own gain.
 static MONO: AtomicBool = AtomicBool::new(false);
 static NORMALIZE: AtomicBool = AtomicBool::new(true);
+/// Linear gain on top of the normalized one, as f32 bits: 1.0 is the reference itself.
+static LOUDNESS: AtomicU32 = AtomicU32::new(0x3F80_0000);
 
 /// Left and right folded into one signal on both channels, for every deck, from the next frame.
 pub fn set_mono(on: bool) {
@@ -247,6 +249,11 @@ pub fn set_mono(on: bool) {
 /// Whether tracks play at the gain they were loaded with, or as they come.
 pub fn set_normalize(on: bool) {
     NORMALIZE.store(on, Ordering::Relaxed);
+}
+
+/// How much louder or quieter than the reference normalized tracks play, in dB.
+pub fn set_loudness(offset_db: f32) {
+    LOUDNESS.store((10f32.powf(offset_db / 20.0)).to_bits(), Ordering::Relaxed);
 }
 
 /// Wraps a decoded stream in the equaliser. Cheap when flat: the filters are skipped entirely.
@@ -301,7 +308,8 @@ impl<S: Source> EqualizedSource<S> {
         if let Some(held) = self.held.take() {
             return Some(held);
         }
-        let gain = if NORMALIZE.load(Ordering::Relaxed) { self.gain } else { 1.0 };
+        // Never above unity: there is no limiter to catch what a boost would push past full scale.
+        let gain = if NORMALIZE.load(Ordering::Relaxed) { (self.gain * f32::from_bits(LOUDNESS.load(Ordering::Relaxed))).min(1.0) } else { 1.0 };
         let sample = self.inner.next()? * gain;
         if self.filters.len() != 2 {
             return Some(sample);
@@ -585,6 +593,13 @@ mod tests {
         let plain = played(2, &[1.0, 0.0]);
         super::set_normalize(true);
         assert_eq!(plain, [1.0, 0.0]);
+        super::set_loudness(-5.0);
+        let quiet = played(1, &[1.0]);
+        super::set_loudness(3.0);
+        let capped = EqualizedSource::new(rodio::buffer::SamplesBuffer::new(ChannelCount::new(1).unwrap(), SampleRate::new(48_000).unwrap(), vec![1.0]), 0.9).next();
+        super::set_loudness(0.0);
+        assert!(quiet[0] < 0.5, "quiet lowers the track below its gain");
+        assert_eq!(capped, Some(1.0), "a boost never goes past unity");
     }
 
     #[test]

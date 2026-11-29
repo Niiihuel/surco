@@ -31,7 +31,21 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 gpui_kit::open_window(options, cx, |window, cx| {
                     let bridge = host::HostBridge::restore(FileStorage::open(storage_path(&dir)));
-                    cx.new(|cx| host::SurcoApp::new(bridge, dir.join("offline"), window, cx))
+                    let app = cx.new(|cx| host::SurcoApp::new(bridge, dir.join("offline"), window, cx));
+                    // The window close button minimizes instead of quitting when the setting is on.
+                    let weak = app.downgrade();
+                    window.on_window_should_close(cx, move |window, cx| {
+                        let minimize = weak.read_with(cx, |app, _| app.bridge.state.settings.close_minimizes).unwrap_or(false);
+                        if minimize {
+                            window.minimize_window();
+                        }
+                        !minimize
+                    });
+                    // Autostart passes `--minimized` so the window opens in the background.
+                    if std::env::args().any(|arg| arg == "--minimized") {
+                        window.minimize_window();
+                    }
+                    app
                 })?;
                 cx.activate(true);
                 Ok(())

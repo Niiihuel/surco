@@ -11,11 +11,17 @@ use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use surco_engine::{
     scrobble::Service,
     sponsorblock::CATEGORIES,
-    state::{Language, LibraryView, Quality, SettingsPart, Sort, Updating, CROSSFADE_MAX},
+    state::{
+        equalizer_preset, Autostart, Language, LibraryView, Loudness, Quality, SettingsPart, Sort, Updating, CROSSFADE_MAX, EQUALIZER_DB,
+        EQUALIZER_PRESETS,
+    },
     update::Note,
 };
 
-use super::*;
+use super::{
+    equalizer::{gain_fraction, BAND_HZ},
+    *,
+};
 
 const SETTINGS_QUERY: &str = "settings-query";
 
@@ -240,6 +246,7 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
             vec![
                 labeled(text("desktop-npv-on-play"), "", npv),
                 labeled("Canvas", text("desktop-canvas-detail"), canvas),
+                toggle_row("setting:track-notifications", "desktop-track-notifications", "", settings.track_notifications, motion, window, cx),
                 toggle_row("setting:motion", "desktop-reduce-motion", "desktop-reduce-motion-detail", settings.reduce_motion, motion, window, cx),
                 toggle_row("setting:library-panel", "desktop-show-library-setting", "desktop-show-library-detail", state.library_open, motion, window, cx),
                 toggle_row("setting:player-panel", "desktop-now-playing", "desktop-show-now-playing-detail", state.panel_open, motion, window, cx),
@@ -291,8 +298,28 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
     }
 
     if want(SettingsPart::Audio) {
+        let heading = part_label(SettingsPart::Audio);
+        let preset = equalizer_preset(state.equalizer);
+        let mut preset_row = labeled(
+            text("common-equalizer"),
+            preset.map_or(text("desktop-equalizer-custom"), |(_, name)| name),
+            select(
+                "equalizer-preset",
+                EQUALIZER_PRESETS
+                    .into_iter()
+                    .map(|(id, label, _)| {
+                        (format!("equalizer-preset:{id}"), label.text().into(), preset.is_some_and(|(selected, _)| selected == id))
+                    })
+                    .collect(),
+                cx,
+            ),
+        );
+        // Also findable by the other language's word for it.
+        preset_row.search.push_str(" equalizer ecualizador");
+        let mut graph = plain(heading, equalizer_graph(state.equalizer.bands_db, window, cx));
+        graph.search.push_str(" equalizer ecualizador");
         sections.push(section(
-            part_label(SettingsPart::Audio),
+            heading,
             vec![
                 labeled(
                     text("common-settings-streaming"),
@@ -307,12 +334,33 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
                     ),
                 ),
                 toggle_row("setting:normalize", "desktop-normalize", "desktop-normalize-detail", settings.normalize, motion, window, cx),
-                toggle_row("setting:mono", "desktop-mono", "desktop-mono-detail", settings.mono, motion, window, cx),
                 labeled(
-                    text("common-equalizer"),
-                    text("common-settings-audio-about"),
-                    secondary("equalizer", text("common-equalizer"), false, cx),
+                    text("desktop-loudness"),
+                    text("desktop-loudness-detail"),
+                    // Disabled without normalization: show the current value, dimmed and not clickable.
+                    if settings.normalize {
+                        select(
+                            "setting:loudness",
+                            Loudness::ALL
+                                .into_iter()
+                                .map(|loudness| {
+                                    (
+                                        format!("setting:loudness:{}", loudness.slug()),
+                                        loudness.label().into(),
+                                        settings.loudness == loudness,
+                                    )
+                                })
+                                .collect(),
+                            cx,
+                        )
+                        .into_any_element()
+                    } else {
+                        div().opacity(0.4).child(select_static(settings.loudness.label())).into_any_element()
+                    },
                 ),
+                toggle_row("setting:mono", "desktop-mono", "desktop-mono-detail", settings.mono, motion, window, cx),
+                preset_row,
+                graph,
             ],
         ));
     }
@@ -338,6 +386,29 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
     if want(SettingsPart::Connected) {
         let heading = text("common-scrobble");
         sections.push(section(heading, connected.into_iter().map(|element| plain(heading, element)).collect()));
+    }
+
+    if want(SettingsPart::Display) {
+        sections.push(section(
+            text("desktop-startup-window"),
+            vec![
+                labeled(
+                    text("desktop-autostart"),
+                    "",
+                    select(
+                        "setting:autostart",
+                        Autostart::ALL
+                            .into_iter()
+                            .map(|autostart| {
+                                (format!("setting:autostart:{}", autostart.slug()), autostart.label().into(), settings.autostart == autostart)
+                            })
+                            .collect(),
+                        cx,
+                    ),
+                ),
+                toggle_row("setting:close-minimizes", "desktop-close-minimizes", "", settings.close_minimizes, motion, window, cx),
+            ],
+        ));
     }
 
     if want(SettingsPart::Storage) {
@@ -522,6 +593,27 @@ fn chip(
         .child(label.into())
 }
 
+// Spotify select look without the dropdown, for a disabled select showing its current value.
+fn select_static(label: &'static str) -> Div {
+    div()
+        .min_w(px(160.))
+        .h(px(32.))
+        .px(px(12.))
+        .gap_2()
+        .flex()
+        .items_center()
+        .justify_between()
+        .rounded(px(CONTROL_RADIUS))
+        .bg(rgb(0x333333))
+        .text_sm()
+        .text_color(rgb(TEXT_SECONDARY))
+        .child(div().min_w_0().child(label))
+        .child(
+            glyph("caret-right", 12., 0xA7A7A7)
+                .with_transformation(Transformation::rotate(radians(std::f32::consts::FRAC_PI_2))),
+        )
+}
+
 // Spotify select: 32px dark control showing the current option, with a chevron and a checked popup menu.
 fn select(
     id: &'static str,
@@ -532,7 +624,8 @@ fn select(
         .iter()
         .find(|(_, _, selected)| *selected)
         .map(|(_, label, _)| label.clone())
-        .unwrap_or_default();
+        // Only the equalizer can match none of its choices: hand-tuned bands are its custom curve.
+        .unwrap_or_else(|| text("desktop-equalizer-custom").into());
     let owner = cx.weak_entity();
     Button::new(id)
         .ghost()
@@ -736,6 +829,111 @@ fn crossfade_adjust(
         )
 }
 
+// Plot bounds from the canvas, and the column a press started in (kept while the mouse is dragged).
+#[derive(Default)]
+struct EqualizerGraph {
+    bounds: Cell<Option<Bounds<Pixels>>>,
+    drag: Cell<Option<usize>>,
+}
+
+// Spotify equalizer graph: 200px plot with dB labels in a 50px gutter, one column per band, and a reset pill.
+// Pressing a column sets its gain; dragging keeps setting the column where the press started.
+fn equalizer_graph(bands: [f32; 10], window: &mut Window, cx: &mut Cx<'_>) -> Div {
+    let graph = window
+        .use_keyed_state("settings-equalizer-graph", cx, |_, _| Rc::new(EqualizerGraph::default()))
+        .read(cx)
+        .clone();
+    let (capture, down, moving) = (graph.clone(), graph.clone(), graph.clone());
+
+    let mut columns = div().flex().size_full();
+    for db in bands {
+        // Handle height in the 200px plot; the bar runs from the handle to the centre line.
+        let handle = (1. - gain_fraction(db)) * 200.;
+        let (top, height) = (handle.min(100.), (handle - 100.).abs());
+        columns = columns.child(
+            div()
+                .relative()
+                .flex_1()
+                .h_full()
+                .child(div().absolute().top_0().h_full().left(relative(0.5)).ml(px(-0.5)).w(px(1.)).bg(rgba(0xFFFFFF1A)))
+                .child(div().absolute().top(px(top)).h(px(height)).left(relative(0.5)).ml(px(-2.)).w(px(4.)).bg(rgb(ACCENT)))
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(handle - 6.))
+                        .left(relative(0.5))
+                        .ml(px(-6.))
+                        .size(px(12.))
+                        .rounded_full()
+                        .bg(rgb(TEXT_PRIMARY)),
+                ),
+        );
+    }
+
+    let plot = div()
+        .relative()
+        .size_full()
+        .child(
+            canvas(move |bounds, _, _| capture.bounds.set(Some(bounds)), |_, (), _, _| {})
+                .absolute()
+                .size_full(),
+        )
+        .child(div().absolute().top(px(99.5)).w_full().h(px(1.)).bg(rgba(0xFFFFFF1A)))
+        .child(columns)
+        .on_mouse_down(MouseButton::Left, cx.listener(move |app, event: &MouseDownEvent, _, cx| {
+            let Some(bounds) = down.bounds.get() else { return };
+            let column = plot_column(bounds, event.position);
+            down.drag.set(Some(column));
+            set_band(app, bounds, event.position, column, cx);
+        }))
+        .on_mouse_move(cx.listener(move |app, event: &MouseMoveEvent, _, cx| {
+            if !event.dragging() {
+                moving.drag.set(None);
+                return;
+            }
+            let (Some(column), Some(bounds)) = (moving.drag.get(), moving.bounds.get()) else { return };
+            set_band(app, bounds, event.position, column, cx);
+        }));
+
+    let label = |db: String| div().absolute().left_0().text_sm().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_SECONDARY)).child(db);
+    let hz_labels = BAND_HZ.into_iter().map(|hz| {
+        let name = if hz >= 1000 { format!("{}kHz", hz / 1000) } else { format!("{hz}Hz") };
+        div().flex_1().text_center().text_sm().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_SECONDARY)).child(name)
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .relative()
+                        .w_full()
+                        .h(px(200.))
+                        .pl(px(50.))
+                        .child(label(format!("+{EQUALIZER_DB:.0}dB")).top_0())
+                        .child(label(format!("-{EQUALIZER_DB:.0}dB")).bottom_0())
+                        .child(plot),
+                )
+                .child(div().flex().mt_4().pl(px(50.)).children(hz_labels)),
+        )
+        .child(row().justify_end().child(secondary("equalizer-reset", text("desktop-equalizer-reset"), false, cx)))
+}
+
+// Column under `position`, from the plot bounds (10 equal columns).
+fn plot_column(bounds: Bounds<Pixels>, position: Point<Pixels>) -> usize {
+    ((position.x - bounds.left()).as_f32() / bounds.size.width.as_f32() * 10.).clamp(0., 9.) as usize
+}
+
+// Dispatches the band's gain for the mouse height within the plot (top is +max, bottom is -max).
+fn set_band(app: &mut SurcoApp, bounds: Bounds<Pixels>, position: Point<Pixels>, column: usize, cx: &mut Cx<'_>) {
+    let fraction = (1. - (position.y - bounds.top()).as_f32() / bounds.size.height.as_f32()).clamp(0., 1.);
+    app.dispatch(UiAction::SliderChanged { id: format!("equalizer:{column}"), fraction, committed: true }, cx);
+}
+
 pub(super) fn outputs(state: &State, cx: &mut Cx<'_>) -> Div {
     let mut list = div()
         .flex()
@@ -859,7 +1057,7 @@ fn scrobbling(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Vec<A
             };
             card = card
                 .child(div().text_sm().text_color(rgb(ACCENT)).child(status))
-                .child(row().child(button(format!("scrobble:{id}-out"), text("common-scrobble-sign-out"), cx)));
+                .child(row().child(secondary(format!("scrobble:{id}-out"), text("common-scrobble-sign-out"), false, cx)));
         } else {
             let missing = fields.iter().any(|(_, value, _, _)| value.trim().is_empty());
             for (field, value, label, secret) in fields {

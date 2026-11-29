@@ -27,7 +27,7 @@ use tokio::task::JoinHandle;
 use crate::i18n::t;
 use crate::handoff::{self, Bundle, Offer};
 use crate::library::Library;
-use crate::state::{cover_at, COVER_SIDE};
+use crate::state::{cover_at, Autostart, COVER_SIDE};
 use crate::types::{RasterImage, RasterImageFormat, Wake};
 use crate::update;
 use crate::media_keys::{MediaEvent, MediaKeys};
@@ -142,6 +142,12 @@ pub enum Command {
     Mono(bool),
     /// Turn the tracks louder than the reference down to it.
     Normalize(bool),
+    /// How many dB normalized tracks play above (or below) the reference.
+    Loudness(f32),
+    /// Open the app after logging in, minimized or not, or not at all.
+    Autostart(Autostart),
+    /// Say a song that started in a desktop notification.
+    NotifyTrack { title: String, artist: String },
     Previous,
     /// Seconds from the start of the current track.
     Seek(f64),
@@ -854,6 +860,9 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
         (Command::Equalizer(values), _) => equalizer::set_values(values),
         (Command::Mono(on), _) => equalizer::set_mono(on),
         (Command::Normalize(on), _) => equalizer::set_normalize(on),
+        (Command::Loudness(db), _) => equalizer::set_loudness(db),
+        (Command::Autostart(mode), _) => set_autostart(mode),
+        (Command::NotifyTrack { title, artist }, _) => notify_track(&title, &artist),
         (Command::SkipSilence(on), _) => surco_audio::silence::set_skip_silence(on),
         (Command::RoomHost { name }, Ok(shared)) => enter_room(shared, None, name),
         (Command::RoomJoin { code, name }, Ok(shared)) => enter_room(shared, Some(code), name),
@@ -1425,6 +1434,98 @@ fn announce_update(version: &str) {
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos", target_os = "android")))]
 fn announce_update(_version: &str) {}
+
+/// A song that started, by the system's notifications; nobody to tell is no failure.
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+fn notify_track(title: &str, artist: &str) {
+    let mut notification = notify_rust::Notification::new();
+    notification.appname("Surco").summary(title).body(artist);
+    #[cfg(target_os = "windows")]
+    notification.app_id(APP_USER_MODEL_ID);
+    let _ = notification.show();
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+fn notify_track(_title: &str, _artist: &str) {}
+
+/// Opens the app after logging in: a desktop entry, a launch agent or a Run value, each naming
+/// this program, with `--minimized` when it starts hidden. Off takes it away again.
+#[cfg(target_os = "linux")]
+fn set_autostart(mode: Autostart) {
+    let config = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")));
+    let Some(path) = config.map(|config| config.join("autostart/surco.desktop")) else { return };
+    write_autostart(&path, mode, desktop_entry);
+}
+
+/// The desktop entry that starts the app after login; `--minimized` when it starts hidden.
+#[cfg(any(target_os = "linux", test))]
+fn desktop_entry(exe: &str, minimized: bool) -> String {
+    let flag = if minimized { " --minimized" } else { "" };
+    format!("[Desktop Entry]\nType=Application\nName=Surco\nExec=\"{exe}\"{flag}\nX-GNOME-Autostart-enabled=true\n")
+}
+
+/// Writes what `text` makes for this program at `path`, or removes the file when it is off.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn write_autostart(path: &std::path::Path, mode: Autostart, text: impl Fn(&str, bool) -> String) {
+    if mode == Autostart::Off {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    let written = path.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|_| std::fs::write(path, text(&exe.display().to_string(), mode == Autostart::Minimized)));
+    if let Err(error) = written {
+        eprintln!("[surco] the autostart entry could not be written: {error}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn set_autostart(mode: Autostart) {
+    let Some(home) = std::env::var_os("HOME") else { return };
+    let path = PathBuf::from(home).join("Library/LaunchAgents/io.github.niiihuel.surco.plist");
+    write_autostart(&path, mode, |exe, minimized| {
+        let flag = if minimized { "\n    <string>--minimized</string>" } else { "" };
+        format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n  <key>Label</key>\n  <string>io.github.niiihuel.surco</string>\n  <key>ProgramArguments</key>\n  <array>\n    <string>{exe}</string>{flag}\n  </array>\n  <key>RunAtLoad</key>\n  <true/>\n</dict>\n</plist>\n")
+    });
+}
+
+// https://learn.microsoft.com/windows/win32/setupapi/run-and-runonce-registry-keys
+#[cfg(target_os = "windows")]
+fn set_autostart(mode: Autostart) {
+    use windows_sys::Win32::System::Registry::{RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ};
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let Ok(exe) = std::env::current_exe() else { return };
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Run");
+    let name = wide("Surco");
+    let mut handle: HKEY = std::ptr::null_mut();
+    // SAFETY: every string is NUL-terminated UTF-16 that outlives the call, and the key is
+    // closed once the value is written or taken away.
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, key.as_ptr(), 0, KEY_SET_VALUE, &mut handle) == 0 {
+            if mode == Autostart::Off {
+                RegDeleteValueW(handle, name.as_ptr());
+            } else {
+                let flag = if mode == Autostart::Minimized { " --minimized" } else { "" };
+                let value = wide(&format!("\"{}\"{flag}", exe.display()));
+                RegSetValueExW(handle, name.as_ptr(), 0, REG_SZ, value.as_ptr().cast(), (value.len() * 2) as u32);
+            }
+            RegCloseKey(handle);
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+fn set_autostart(_mode: Autostart) {}
+
+#[cfg(test)]
+mod autostart_tests {
+    #[test]
+    fn the_desktop_entry_starts_hidden_only_when_asked() {
+        let hidden = super::desktop_entry("/opt/surco", true);
+        assert!(hidden.contains("Exec=\"/opt/surco\" --minimized\n"), "{hidden}");
+        let shown = super::desktop_entry("/opt/surco", false);
+        assert!(shown.contains("Exec=\"/opt/surco\"\n") && !shown.contains("--minimized"), "{shown}");
+    }
+}
 
 async fn latest_release(shared: &Shared) -> Option<Release> {
     let request = shared.youtube.http().get(RELEASES).header("User-Agent", AGENT);
