@@ -98,7 +98,7 @@ fn card_play_action(action: &str) -> Option<String> {
     let playable = matches!(
         route,
         "artist" | "album" | "page-album" | "page-single" | "kept" | "news"
-            | "pick-artist" | "pick-album" | "more-album" | "heard" | "today"
+            | "pick-artist" | "fav-artist" | "pick-album" | "more-album" | "heard" | "today"
     ) || route.strip_prefix("fans-").and_then(|rest| rest.strip_suffix("-album"))
         .is_some_and(|shelf| shelf.parse::<usize>().is_ok());
     playable.then(|| format!("tile-play:{action}"))
@@ -137,7 +137,7 @@ pub(super) fn media_card(
         .when(round_art, |d| d.rounded_full())
         .when(!round_art, |d| d.rounded(px(encore::RADIUS_LG)))
         .child(if let Some(image) = art {
-            img(image).size_full().object_fit(ObjectFit::Cover).into_any_element()
+            img(image).size_full().object_fit(ObjectFit::Cover).when(round_art, |i| i.rounded_full()).when(!round_art, |i| i.rounded(px(encore::RADIUS_LG))).into_any_element()
         } else if art_loading {
             skeleton::shimmer_cover(format!("skel:card:{action}"), px(156.), round_art, app.bridge.state.motion)
                 .into_any_element()
@@ -197,15 +197,15 @@ pub(super) fn media_card(
                 .id("media-card-title")
                 .self_start()
                 .max_w_full()
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
+                .text_base()
+                .font_weight(FontWeight::MEDIUM)
                 .hover(|s| s.underline())
                 .truncate()
                 .child(title.into()),
         )
         .child(
             div()
-                .text_xs()
+                .text_sm()
                 .text_color(rgb(TEXT_SECONDARY))
                 .truncate()
                 .child(subtitle.into()),
@@ -243,7 +243,7 @@ pub(super) fn hero_header(
         .items_center()
         .justify_center()
         .child(if let Some(image) = art {
-            img(image).size_full().object_fit(ObjectFit::Cover).into_any_element()
+            img(image).size_full().object_fit(ObjectFit::Cover).when(round_art, |i| i.rounded_full()).when(!round_art, |i| i.rounded(px(encore::RADIUS_BASE))).into_any_element()
         } else if let Some(icon) = fallback_icon {
             glyph(icon, 52., TEXT_PRIMARY).into_any_element()
         } else {

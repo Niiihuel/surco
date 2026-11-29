@@ -270,6 +270,7 @@ pub(super) fn render(
         .left_0()
         .right_0()
         .h(px(PANEL_HEADER_H))
+        .rounded_t(px(PANEL_RADIUS))
         .px_3()
         .when(video_active, |d| {
             d.bg(linear_gradient(
@@ -323,6 +324,8 @@ pub(super) fn render(
                 .items_center()
                 .gap_1()
                 .flex_shrink_0()
+                .invisible()
+                .group_hover("now-playing-panel", |s| s.visible())
                 .opacity(chrome_opacity)
                 .child(icon_btn_at(
                     "cover-clips",
@@ -356,6 +359,7 @@ pub(super) fn render(
             .child(
                 div()
                     .id("right-panel-shell")
+                    .group("now-playing-panel")
                     .relative()
                     .size_full()
                     .on_hover(cx.listener(|app, entered: &bool, _, cx| {
@@ -489,26 +493,23 @@ fn render_now_playing_body(
         };
         div()
             .id("panel-switch-video")
-            .px_3()
-            .h(px(30.))
+            .px_4()
+            .h(px(32.))
             .rounded_full()
-            .bg(rgba(0x000000A8))
-            .hover(|s| s.bg(rgba(0x000000D9)))
-            .border_1()
-            .border_color(rgba(0xFFFFFF1F))
+            .bg(rgba(0xFFFFFF12))
+            .hover(|s| s.bg(rgba(0xFFFFFF1F)))
             .cursor_pointer()
             .flex()
             .items_center()
-            .gap_1p5()
-            .text_xs()
+            .gap_2()
+            .text_sm()
             .font_weight(FontWeight::BOLD)
             .text_color(rgb(TEXT_PRIMARY))
             .on_click(cx.listener(|app, _, _, cx| {
-                // The pill overlays the album link in cover mode; it only switches media.
                 cx.stop_propagation();
                 app.dispatch(UiAction::Clicked { id: "cover-clips".into() }, cx);
             }))
-            .child(glyph(icon_name, 14., TEXT_PRIMARY))
+            .child(glyph(icon_name, 16., TEXT_PRIMARY))
             .child(label)
     });
 
@@ -521,13 +522,20 @@ fn render_now_playing_body(
             .w_full()
             .h(px(tall))
             .overflow_hidden()
+            .rounded_t(px(PANEL_RADIUS))
             .bg(rgb(BG_ELEVATED))
             .child(if let Some(frame) = video_frame {
-                img(frame).size_full().object_fit(ObjectFit::Cover).into_any_element()
+                img(frame).size_full().object_fit(ObjectFit::Cover).rounded_t(px(PANEL_RADIUS)).into_any_element()
             } else if image.is_some() {
-                cover(image, px(tall)).w_full().into_any_element()
+                // GPUI does not clip child images to the parent's rounded corners, so round the image itself.
+                div()
+                    .w_full()
+                    .h(px(tall))
+                    .bg(rgb(BG_ELEVATED))
+                    .children(image.map(|image| img(image).size_full().rounded_t(px(PANEL_RADIUS)).object_fit(ObjectFit::Cover)))
+                    .into_any_element()
             } else {
-                super::skeleton::shimmer_box("skel:panel-video", relative(1.0).into(), px(tall), 0.0, app.bridge.state.motion)
+                super::skeleton::shimmer_box("skel:panel-video", relative(1.0).into(), px(tall), PANEL_RADIUS, app.bridge.state.motion)
                     .into_any_element()
             })
             .child(
@@ -571,13 +579,13 @@ fn render_now_playing_body(
                     .child(title_block),
             )
     } else {
-        // Cover view with floating Switch-to-video pill matching Spotify's right panel (`Image #5`)
+        // Cover view: Switch-to-video pill sits in its own row between the cover and the title
         div()
             .pt(px(PANEL_HEADER_H))
             .px(px(MEDIA_INSET))
             .flex()
             .flex_col()
-            .gap_3p5()
+            .gap_4()
             .child(
                 div()
                     .id(if is_peek { "peek-cover" } else { "panel-cover" })
@@ -591,13 +599,16 @@ fn render_now_playing_body(
                             app.dispatch(UiAction::Clicked { id: "now-album".into() }, cx);
                         }))
                     })
-                    .child(cover(image, px(side)))
-                    .when(!clips_on, |d| {
-                        d.when_some(switch_pill, |d, pill| {
-                            d.child(div().absolute().left_3().bottom_3().child(pill))
-                        })
-                    }),
+                    .child(
+                        div()
+                            .size(px(side))
+                            .flex_shrink_0()
+                            .rounded(px(PANEL_RADIUS))
+                            .bg(rgb(BG_ELEVATED))
+                            .children(image.map(|image| img(image).size_full().rounded(px(PANEL_RADIUS)).object_fit(ObjectFit::Cover))),
+                    ),
             )
+            .children(switch_pill.filter(|_| !clips_on).map(|pill| pill.self_start()))
             .child(title_block)
             .children(format.map(|fmt| div().text_xs().text_color(rgb(TEXT_MUTED)).child(fmt)))
     };

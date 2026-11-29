@@ -171,10 +171,11 @@ pub(super) fn render(
                         .border_color(rgba(encore::BACKGROUND_TINTED_BASE))
                 })
         })
-        .px_3p5()
+        .pl_3()
+        .pr_2()
         .flex()
         .items_center()
-        .gap_2p5()
+        .gap_3()
         .child(
             div()
                 .id("focus-global-search")
@@ -200,14 +201,14 @@ pub(super) fn render(
                 "close",
                 text("desktop-close-search"),
                 Placement::Bottom,
-                15.,
-                28.,
+                20.,
+                32.,
                 false,
                 false,
                 cx,
             ))
         })
-        .child(div().w(px(1.)).h(px(24.)).bg(rgba(0xFFFFFF29)))
+        .child(div().w(px(1.)).h(px(24.)).bg(rgb(TEXT_MUTED)))
         .child(icon_btn_at(
             "browse",
             if at_browse { "browse-fill" } else { "browse" },

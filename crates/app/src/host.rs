@@ -343,6 +343,11 @@ impl SurcoApp {
         entity
     }
 
+    /// The current text of a `text_input` field, or empty when it was never created.
+    pub(crate) fn input_value(&self, id: &str, cx: &Context<Self>) -> String {
+        self.inputs.get(id).map_or_else(String::new, |input| input.read(cx).value().to_string())
+    }
+
     pub(crate) fn image_for(&mut self, raster: &RasterImage) -> Arc<Image> {
         self.artwork.get(raster)
     }

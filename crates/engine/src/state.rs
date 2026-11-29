@@ -110,6 +110,7 @@ pub enum SectionKind {
     Heard,
     Today,
     PickedArtists,
+    FavoriteArtists,
     PickedAlbums,
     MoreOf(String),
     FansOf(String),
@@ -461,6 +462,8 @@ pub struct Settings {
     pub quality: Quality,
     /// Show a stretch of a song's own video where its cover is while it plays.
     pub clips: bool,
+    /// Open the now-playing panel when a click starts playback.
+    pub npv_on_play: bool,
     pub library_sort: Sort,
     pub library_view: LibraryView,
     /// Play the same in both speakers.
@@ -566,7 +569,7 @@ pub const CROSSFADE_MAX: f32 = 12.0;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { autoplay: true, reduce_motion: false, crossfade: 0.0, quality: Quality::High, clips: true, library_sort: Sort::Added, library_view: LibraryView::List, mono: false, normalize: true, import_dismissed: false, language: None, translate_lyrics: false, welcomed: false, onboarded: false, sponsorblock: crate::sponsorblock::DEFAULT, skip_silence: false }
+        Self { autoplay: true, reduce_motion: false, crossfade: 0.0, quality: Quality::High, clips: true, npv_on_play: true, library_sort: Sort::Added, library_view: LibraryView::List, mono: false, normalize: true, import_dismissed: false, language: None, translate_lyrics: false, welcomed: false, onboarded: false, sponsorblock: crate::sponsorblock::DEFAULT, skip_silence: false }
     }
 }
 
@@ -1171,6 +1174,8 @@ pub struct State {
     pub mix: Vec<Track>,
     pub because: Vec<(Track, Vec<Track>)>,
     pub picked_artists: Vec<ArtistRef>,
+    /// The artists played most, each with their page.
+    pub favorite_artists: Vec<ArtistRef>,
     pub picked_albums: Vec<AlbumRef>,
     /// What goes with the latest plays: today's picks.
     pub recent_picks: Vec<Track>,
@@ -1622,6 +1627,7 @@ impl Default for State {
             mix: Vec::new(),
             because: Vec::new(),
             picked_artists: Vec::new(),
+            favorite_artists: Vec::new(),
             picked_albums: Vec::new(),
             recent_picks: Vec::new(),
             fans_of: Vec::new(),
@@ -2101,6 +2107,7 @@ impl State {
                 "radios" => (Kind::Radios, Mixes(self.mixes().into_iter().filter(|mix| matches!(mix.kind, MixKind::Artist(_))).collect())),
                 "heard" => (Kind::Heard, Tracks(self.collection.heard.clone())),
                 "today" => (Kind::Today, Tracks(self.recent_picks.clone())),
+                "favorite-artists" => (Kind::FavoriteArtists, Artists(self.favorite_artists.clone())),
                 "picked-artists" => (Kind::PickedArtists, Artists(self.picked_artists.clone())),
                 "picked-albums" => (Kind::PickedAlbums, Albums(self.picked_albums.clone())),
                 _ => {
@@ -2210,6 +2217,7 @@ impl State {
             ("about-artist", None, _) => self.about_artist().map(|(artist, _)| Target::Artist(artist.id.clone())),
             ("news", Some(index), _) => self.collection.news.get(index).map(|(release, _)| album(release)),
             ("pick-artist", Some(index), _) => self.picked_artists.get(index).map(|artist| Target::Artist(artist.id.clone())),
+            ("fav-artist", Some(index), _) => self.favorite_artists.get(index).map(|artist| Target::Artist(artist.id.clone())),
             ("pick-album", Some(index), _) => self.picked_albums.get(index).map(album),
             ("more-album", Some(index), _) => self.more_of.as_ref().and_then(|(_, albums)| albums.get(index)).map(album),
             ("more-artist", None, _) => self.more_of.as_ref().map(|(artist, _)| Target::Artist(artist.id.clone())),
@@ -2638,7 +2646,17 @@ impl State {
                 }
                 Vec::new()
             }
-            UiAction::Clicked { id } => self.click(id),
+            UiAction::Clicked { id } => {
+                let mut commands = self.click(id);
+                // A click that starts a song opens the now-playing panel, as its button does.
+                if self.settings.npv_on_play && !self.panel_open && commands.iter().any(|command| matches!(command, Command::PlayList { .. })) {
+                    self.open_side(Side::Right, true);
+                    self.queue_open = false;
+                    commands.extend(self.ask_clip());
+                    commands.extend(self.ask_about());
+                }
+                commands
+            }
             _ => Vec::new(),
         }
     }
@@ -3536,6 +3554,10 @@ impl State {
                 self.settings.sponsorblock ^= 1 << bit;
                 vec![Command::SponsorBlock(self.settings.sponsorblock)]
             }
+            "setting:npv-on-play" => {
+                self.settings.npv_on_play = !self.settings.npv_on_play;
+                Vec::new()
+            }
             "setting:motion" => {
                 self.settings.reduce_motion = !self.settings.reduce_motion;
                 Vec::new()
@@ -4054,6 +4076,11 @@ impl State {
                 self.picks_coming[1] = false;
                 let covers = cover_requests(&mut self.covers, artists.iter().map(|artist| &artist.artwork_url));
                 self.picked_artists = artists;
+                covers
+            }
+            Event::Discovered(Picks::Favorites(artists)) => {
+                let covers = cover_requests(&mut self.covers, artists.iter().map(|artist| &artist.artwork_url));
+                self.favorite_artists = artists;
                 covers
             }
             Event::Discovered(Picks::Albums(albums)) => {
@@ -5860,6 +5887,25 @@ mod tests {
     }
 
     #[test]
+    fn a_click_that_starts_a_song_opens_the_now_playing_panel_unless_the_setting_is_off() {
+        let search = |settings: Settings| {
+            let mut state = State { query: "q".into(), panel_open: false, settings, ..State::default() };
+            state.search();
+            state.apply(Event::SearchResults { query: "q".into(), found: found(&["a", "b"]) });
+            state
+        };
+        let mut state = search(Settings::default());
+        assert!(click(&mut state, "track:1").iter().any(|command| matches!(command, Command::PlayList { .. })));
+        assert!(state.panel_open, "on by default, it opens");
+
+        let mut state = search(Settings::default());
+        click(&mut state, "setting:npv-on-play");
+        assert!(!state.settings.npv_on_play);
+        click(&mut state, "track:1");
+        assert!(!state.panel_open, "switched off, it stays shut");
+    }
+
+    #[test]
     fn the_artist_of_what_plays_is_asked_once_by_name_and_followed_from_their_card() {
         let playing = |id: &str| PlayerView { current: Some(track(id)), playing: true, ..PlayerView::default() };
         let asks = |commands: &[Command]| commands.iter().any(|command| matches!(command, Command::About(_)));
@@ -6187,10 +6233,14 @@ mod tests {
         assert!(click(&mut state, "made:9").is_empty() && click(&mut state, "tile-play:made:9").is_empty());
         let artist = ArtistRef { id: "who".into(), name: "Who".into(), subscribers: None, artwork_url: None };
         let album = AlbumRef { id: "lp".into(), title: "LP".into(), artist: Some("Who".into()), year: String::new(), artwork_url: None };
-        state.apply(Event::Discovered(Picks::Artists(vec![artist])));
+        state.apply(Event::Discovered(Picks::Artists(vec![artist.clone()])));
         state.apply(Event::Discovered(Picks::Albums(vec![album])));
         assert_eq!(click(&mut state, "pick-album:0"), vec![Command::Open(Target::Album("lp".into()))]);
         assert_eq!(click(&mut state, "pick-artist:0"), vec![Command::Open(Target::Artist("who".into()))]);
+        // The artists played most open their pages too, and apart from the picks.
+        state.apply(Event::Discovered(Picks::Favorites(vec![artist])));
+        assert_eq!(state.favorite_artists.len(), 1);
+        assert_eq!(click(&mut state, "fav-artist:0"), vec![Command::Open(Target::Artist("who".into()))]);
         // Today's picks play as a list; the fans' shelves open their albums and, from the face, the artist.
         state.apply(Event::Discovered(Picks::Recent(vec![track("t"), track("u")])));
         assert_eq!(click(&mut state, "today:1"), vec![Command::PlayList { tracks: vec![track("t"), track("u")], index: 1 }]);

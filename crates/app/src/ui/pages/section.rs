@@ -57,6 +57,7 @@ pub(super) fn render(section: Arc<Section>, app: &mut SurcoApp, cx: &mut Context
         Radios => text("desktop-made-for-you").into(),
         Heard => text("desktop-listen-again").into(),
         Today => text("desktop-recommended-today").into(),
+        FavoriteArtists => text("desktop-favorite-artists").into(),
         PickedArtists => text("desktop-artists-to-discover").into(),
         PickedAlbums => text("desktop-albums-for-you").into(),
         MoreOf(artist) => format!("{} {artist}", text("desktop-more-of")),

@@ -30,9 +30,9 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     let wash = app.bridge.state.home_wash(now);
     // Preserve the engine's animated alpha, including the transition back to
     // the default wash when a Quick Access cover has no extracted tint.
-    let wash_top = rgba(u32::from_be_bytes([wash.r, wash.g, wash.b, wash.a]));
-    let sticky_bg = rgb(0x30424D).blend(wash_top);
-    let wash_bottom = rgb(BG_SURFACE);
+    // Spotify's backdrop: the cover's color over gray, the tint fading in with the wash.
+    let base = rgb(0x535353).blend(rgba(u32::from_be_bytes([wash.r, wash.g, wash.b, (wash.a as f32 / 150.0 * 255.0) as u8])));
+    let sticky_bg = base.blend(rgba(0x00000099));
     let stuck_state = window.use_keyed_state("home-sticky-pills", cx, |_, _| Rc::new(Cell::new(false)));
     let stuck = stuck_state.read(cx).clone();
     let pills_bottom = Rc::new(Cell::new(None::<Pixels>));
@@ -58,6 +58,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     let because = app.bridge.state.because.clone();
     let recent_picks = app.bridge.state.recent_picks.clone();
     let picked_artists = app.bridge.state.picked_artists.clone();
+    let favorite_artists = app.bridge.state.favorite_artists.clone();
     let picked_albums = app.bridge.state.picked_albums.clone();
     let fans_of = app.bridge.state.fans_of.clone();
     let more_of = app.bridge.state.more_of.clone();
@@ -74,6 +75,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             || recent.iter().any(|(_, category, _, _)| *category == Category::Music),
         mixes: !mixes.is_empty() || editorial_available,
         artists: !picked_artists.is_empty()
+            || !favorite_artists.is_empty()
             || recent.iter().any(|(_, category, _, _)| *category == Category::Artists),
     };
     let requested = cx.try_global::<Category>().copied().unwrap_or_default();
@@ -94,11 +96,6 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .px_6()
         .pt_5()
         .pb_5()
-        .bg(linear_gradient(
-            180.0,
-            linear_color_stop(rgb(0x30424D).blend(wash_top), 0.0),
-            linear_color_stop(wash_bottom, 1.0),
-        ))
         .flex()
         .flex_col()
         .gap_4()
@@ -407,7 +404,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                             .overflow_hidden()
                             .shadow_md()
                             .bg(rgb(BG_CONTROL))
-                            .children(art.map(|image| img(image).size_full().object_fit(ObjectFit::Cover)))
+                            .children(art.map(|image| img(image).size_full().object_fit(ObjectFit::Cover).rounded(px(CONTROL_RADIUS))))
                             .child(
                                 div()
                                     .absolute()
@@ -521,6 +518,33 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         ));
     }
 
+    // Horizontal Carousel: "Your favorite artists", the artists played most
+    if show_artists && !favorite_artists.is_empty() {
+        let mut cards = Vec::new();
+        for (index, artist) in favorite_artists.iter().take(HOME_CARD_PREVIEW).enumerate() {
+            cards.push(
+                media_card(
+                    format!("fav-artist:{index}"),
+                    artist.name.clone(),
+                    text("common-artist"),
+                    artist.artwork_url.as_deref(),
+                    true,
+                    app,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        body = body.child(horizontal_shelf(
+            "shelf-favorite-artists",
+            ShelfHeader::plain(None, text("desktop-favorite-artists"))
+                .section("favorite-artists", favorite_artists.len()),
+            cards,
+            app,
+            cx,
+        ));
+    }
+
     // Horizontal Carousel: "Artistas para descubrir" (circular artist portraits matching Image#9)
     if show_artists && !picked_artists.is_empty() {
         let mut cards = Vec::new();
@@ -579,7 +603,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         body = body.child(skeleton::home_shelf_skeleton("today", 6, false, app.bridge.state.motion));
     }
 
-    // Full-bleed editorial radios in a horizontal Spotify-style carousel with working controls.
+    // Editorial radios: "Made for you" preview cards in a two-column grid.
     if show_mixes && editorial_available {
         let mix_offset = usize::from(!app.bridge.state.mix.is_empty());
         let playing_now = app.bridge.state.player.playing;
@@ -592,12 +616,22 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             }
             let mix_idx = mix_offset + artist_mix_slot;
             artist_mix_slot += 1;
-            let bg_url = tracks
-                .first()
-                .and_then(|t| t.artwork_url.as_deref())
-                .or(seed.artwork_url.as_deref());
-            let large_bg = bg_url.map(surco_engine::state::large_cover);
-            let bg_art = app.cover(large_bg.as_deref()).or_else(|| app.cover(bg_url));
+            // Slot 0 previews the seed; slot n previews tracks[n - 1], capped at nine tracks.
+            let slot_count = 1 + tracks.len().min(9);
+            let slot_state = window.use_keyed_state(
+                SharedString::from(format!("preview-slot:{idx}")),
+                cx,
+                |_, _| Rc::new(Cell::new(0usize)),
+            );
+            let slot_cell = slot_state.read(cx).clone();
+            let slot = slot_cell.get() % slot_count;
+            let slot_track = slot.checked_sub(1).and_then(|n| tracks.get(n));
+            let (slot_title, slot_id, slot_art_src) = match slot_track {
+                Some(t) => (t.title.clone(), t.id.clone(), t.artwork_url.clone()),
+                None => (seed.title.clone(), seed.id.clone(), seed.artwork_url.clone()),
+            };
+            let large_bg = slot_art_src.as_deref().map(surco_engine::state::large_cover);
+            let bg_art = app.cover(large_bg.as_deref()).or_else(|| app.cover(slot_art_src.as_deref()));
             let mini_art = app.cover(seed.artwork_url.as_deref());
             let (top_c, bot_c) = TALL_GRADIENTS[idx % TALL_GRADIENTS.len()];
 
@@ -613,12 +647,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
 
             let open_mix_id = format!("made:{mix_idx}");
             let play_mix_id = format!("tile-play:made:{mix_idx}");
-            let preview_play_id = format!("because:{idx}:0");
-            let queue_id = format!("do:queue:because:{idx}:0");
-            let like_id = format!("do:like:because:{idx}:0");
-            let more_id = format!("more:because:{idx}:0");
-            let seed_liked = app.bridge.state.is_liked(&seed.id);
-            let playing_seed = playing_now && current_id.as_deref() == Some(seed.id.as_str());
+            let preview_id = format!("because:{idx}:{slot}");
+            let like_id = format!("do:like:because:{idx}:{slot}");
+            let more_id = format!("more:because:{idx}:{slot}");
+            let slot_liked = app.bridge.state.is_liked(&slot_id);
+            let playing_slot = playing_now && current_id.as_deref() == Some(slot_id.as_str());
             let playing_radio = playing_now
                 && current_id.as_deref().is_some_and(|cid| {
                     cid == seed.id || tracks.iter().any(|t| t.id == cid)
@@ -628,10 +661,10 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             } else {
                 play_mix_id
             };
-            let preview_btn_action = if playing_seed {
+            let preview_btn_action = if playing_slot {
                 "play-pause".to_owned()
             } else {
-                preview_play_id
+                preview_id
             };
 
             let mut artists_row = div()
@@ -639,9 +672,9 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 .flex_wrap()
                 .items_center()
                 .gap_x_1()
-                .text_xs()
+                .text_base()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(rgba(0xFFFFFFDD));
+                .text_color(rgb(TEXT_PRIMARY));
             let total_artists = artist_links.len();
             for (a_idx, (artist_name, artist_action)) in artist_links.into_iter().enumerate() {
                 let suffix = if a_idx + 1 < total_artists { "," } else { "" };
@@ -659,239 +692,288 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 );
             }
 
-            tall_cards.push(
-                div()
-                    .id(SharedString::from(format!("tall-discovery:{idx}")))
-                    .relative()
-                    .w(px(332.))
-                    .h(px(376.))
-                    .flex_shrink_0()
+            let group_id = SharedString::from(format!("preview-card:{idx}"));
+            let bg_layer = bg_art.map(|photo| {
+                let layer = div()
+                    .absolute()
+                    .inset_0()
                     .rounded(px(PANEL_RADIUS))
                     .overflow_hidden()
-                    .bg(linear_gradient(
-                        180.0,
-                        linear_color_stop(rgb(top_c), 0.0),
-                        linear_color_stop(rgb(bot_c), 1.0),
-                    ))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: open_mix_id.clone() }, cx);
-                    }))
-                    .when_some(bg_art, |d, photo| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .child(img(photo).size_full().object_fit(ObjectFit::Cover)),
+                    .child(img(photo).size_full().rounded(px(PANEL_RADIUS)).object_fit(ObjectFit::Cover));
+                if reduce_motion {
+                    layer.into_any_element()
+                } else {
+                    layer
+                        .with_animation(
+                            SharedString::from(format!("preview-bg:{idx}:{slot}")),
+                            Animation::new(encore::MOTION_SLOW).with_easing(ease_in_out),
+                            |el, opacity| el.opacity(opacity),
                         )
-                    })
-                    .child(
-                        div()
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(124.))
-                            .bg(linear_gradient(
-                                180.0,
-                                linear_color_stop(rgba(0x000000C8), 0.0),
-                                linear_color_stop(rgba(0x00000000), 1.0),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .absolute()
-                            .bottom_0()
-                            .left_0()
-                            .right_0()
-                            .h(px(184.))
-                            .bg(linear_gradient(
-                                180.0,
-                                linear_color_stop(rgba(0x00000000), 0.0),
-                                linear_color_stop(rgba(0x000000EB), 1.0),
-                            )),
-                    )
-                    .child(
-                        div()
-                            .relative()
-                            .size_full()
-                            .p_4()
-                            .flex()
-                            .flex_col()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .child(
-                                        div()
-                                            .rounded(px(CONTROL_RADIUS))
-                                            .overflow_hidden()
-                                            .shadow_lg()
-                                            .child(cover(mini_art, px(52.))),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .child(
-                                                div()
-                                                    .id(SharedString::from(format!("editorial-radio-title:{idx}")))
-                                                    .text_lg()
-                                                    .font_weight(FontWeight::EXTRA_BOLD)
-                                                    .text_color(rgb(TEXT_PRIMARY))
-                                                    .hover(|s| s.underline())
-                                                    .truncate()
-                                                    .child(format!("{} Radio", seed.title)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_xs()
-                                                    .text_color(rgba(0xFFFFFFCC))
-                                                    .child(format!("{} · Surco", text("common-playlist"))),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap_3()
-                                    .child(artists_row)
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .gap_2()
-                                            .child(
-                                                div()
-                                                    .id(SharedString::from(format!("tall-preview:{idx}")))
-                                                    .max_w(px(148.))
-                                                    .px_3()
-                                                    .py_1p5()
-                                                    .rounded_full()
-                                                    .bg(rgba(0x00000078))
-                                                    .hover(|s| s.bg(rgba(0x000000A8)))
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .text_xs()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(if playing_seed { rgb(ACCENT) } else { rgb(TEXT_PRIMARY) })
-                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                        .into_any_element()
+                }
+            });
+            let prev_cell = slot_cell.clone();
+            let prev_stepper = (slot > 0).then(|| {
+                div()
+                    .id(SharedString::from(format!("preview-prev:{idx}")))
+                    .absolute()
+                    .left_4()
+                    .top(px(224.))
+                    .size(px(32.))
+                    .rounded_full()
+                    .bg(rgba(0x00000099))
+                    .hover(|s| s.bg(rgba(0x000000CC)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .invisible()
+                    .group_hover(group_id.clone(), |s| s.visible())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        prev_cell.set(slot - 1);
+                        cx.notify();
+                    }))
+                    .child(glyph("chevron-left", 16., TEXT_PRIMARY))
+            });
+            let next_cell = slot_cell.clone();
+            let next_stepper = div()
+                .id(SharedString::from(format!("preview-next:{idx}")))
+                .absolute()
+                .right_4()
+                .top(px(224.))
+                .size(px(32.))
+                .rounded_full()
+                .bg(rgba(0x00000099))
+                .hover(|s| s.bg(rgba(0x000000CC)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .invisible()
+                .group_hover(group_id.clone(), |s| s.visible())
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    next_cell.set((slot + 1) % slot_count);
+                    cx.notify();
+                }))
+                .child(glyph("chevron-right", 16., TEXT_PRIMARY));
+
+            let card = div()
+                .id(SharedString::from(format!("tall-discovery:{idx}")))
+                .group(group_id)
+                .relative()
+                .w_full()
+                .min_w_0()
+                .h(px(480.))
+                .p_5()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .rounded(px(PANEL_RADIUS))
+                .overflow_hidden()
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(rgb(top_c), 0.0),
+                    linear_color_stop(rgb(bot_c), 1.0),
+                ))
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: open_mix_id.clone() }, cx);
+                }))
+                .children(bg_layer)
+                .child(div().absolute().inset_0().bg(rgba(0x00000033)))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(160.))
+                        .bg(linear_gradient(
+                            180.0,
+                            linear_color_stop(rgba(0x00000080), 0.0),
+                            linear_color_stop(rgba(0x00000000), 1.0),
+                        )),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .h(px(264.))
+                        .bg(linear_gradient(
+                            180.0,
+                            linear_color_stop(rgba(0x00000000), 0.0),
+                            linear_color_stop(rgba(0x000000B3), 1.0),
+                        )),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_4()
+                        .child(
+                            div()
+                                .rounded(px(4.))
+                                .overflow_hidden()
+                                .shadow_lg()
+                                .child(cover(mini_art, px(72.))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("editorial-radio-title:{idx}")))
+                                        .text_size(px(28.))
+                                        .font_weight(FontWeight::EXTRA_BOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .hover(|s| s.underline())
+                                        .truncate()
+                                        .child(format!("{} Radio", seed.title)),
+                                )
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .text_color(rgba(0xFFFFFFB3))
+                                        .child(format!("{} • Surco", text("common-playlist"))),
+                                ),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_6()
+                        .child(artists_row)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("tall-preview:{idx}")))
+                                        .h(px(32.))
+                                        .max_w(px(220.))
+                                        .px_3()
+                                        .rounded_full()
+                                        .bg(rgba(0x00000080))
+                                        .hover(|s| s.bg(rgba(0x000000B3)))
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .text_base()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            cx.stop_propagation();
+                                            app.dispatch(UiAction::Clicked { id: preview_btn_action.clone() }, cx);
+                                        }))
+                                        .child(glyph(
+                                            if playing_slot { "pause" } else { "volume-high" },
+                                            16.,
+                                            if playing_slot { ACCENT } else { TEXT_PRIMARY },
+                                        ))
+                                        .child(div().min_w_0().truncate().child(slot_title)),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_4()
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!("tall-more:{idx}")))
+                                                .size(px(32.))
+                                                .rounded_full()
+                                                .hover(|s| s.bg(rgba(0xFFFFFF22)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .on_mouse_down(
+                                                    MouseButton::Left,
+                                                    cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
                                                         cx.stop_propagation();
-                                                        app.dispatch(UiAction::Clicked { id: preview_btn_action.clone() }, cx);
-                                                    }))
-                                                    .child(glyph(
-                                                        if playing_seed { "pause" } else { "volume-high" },
-                                                        13.,
-                                                        if playing_seed { ACCENT } else { TEXT_PRIMARY },
-                                                    ))
-                                                    .child(div().min_w_0().truncate().child(seed.title.clone())),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .gap_1p5()
-                                                    .child(
-                                                        div()
-                                                            .id(SharedString::from(format!("tall-queue:{idx}")))
-                                                            .size(px(30.))
-                                                            .rounded_full()
-                                                            .hover(|s| s.bg(rgba(0xFFFFFF22)))
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                                cx.stop_propagation();
-                                                                app.dispatch(UiAction::Clicked { id: queue_id.clone() }, cx);
-                                                            }))
-                                                            .child(glyph("queue", 15., TEXT_PRIMARY)),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .id(SharedString::from(format!("tall-more:{idx}")))
-                                                            .size(px(30.))
-                                                            .rounded_full()
-                                                            .hover(|s| s.bg(rgba(0xFFFFFF22)))
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .on_mouse_down(
-                                                                MouseButton::Left,
-                                                                cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
-                                                                    cx.stop_propagation();
-                                                                    app.open_menu_at(more_id.clone(), ev.position, cx);
-                                                                }),
-                                                            )
-                                                            .child(glyph("more", 16., TEXT_PRIMARY)),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .id(SharedString::from(format!("tall-like:{idx}")))
-                                                            .size(px(30.))
-                                                            .rounded_full()
-                                                            .hover(|s| s.bg(rgba(0xFFFFFF22)))
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                                cx.stop_propagation();
-                                                                app.dispatch(UiAction::Clicked { id: like_id.clone() }, cx);
-                                                            }))
-                                                            .child(glyph(
-                                                                if seed_liked { "added-circle" } else { "add-circle" },
-                                                                18.,
-                                                                if seed_liked { ACCENT } else { TEXT_PRIMARY },
-                                                            )),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .id(SharedString::from(format!("tall-play:{idx}")))
-                                                            .size(px(42.))
-                                                            .rounded_full()
-                                                            .bg(if playing_radio { rgb(ACCENT) } else { rgb(TEXT_PRIMARY) })
-                                                            .hover(|s| s.bg(if playing_radio { rgb(ACCENT_HOVER) } else { rgb(0xEAEAEA) }))
-                                                            .shadow_xl()
-                                                            .flex()
-                                                            .items_center()
-                                                            .justify_center()
-                                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                                cx.stop_propagation();
-                                                                app.dispatch(UiAction::Clicked { id: play_btn_action.clone() }, cx);
-                                                            }))
-                                                            .child(glyph(
-                                                                if playing_radio { "pause" } else { "play" },
-                                                                18.,
-                                                                BG_CANVAS,
-                                                            )),
-                                                    ),
-                                            ),
-                                    ),
-                            ),
-                    )
+                                                        app.open_menu_at(more_id.clone(), ev.position, cx);
+                                                    }),
+                                                )
+                                                .child(glyph("more", 24., TEXT_PRIMARY)),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!("tall-like:{idx}")))
+                                                .size(px(32.))
+                                                .rounded_full()
+                                                .hover(|s| s.bg(rgba(0xFFFFFF22)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    app.dispatch(UiAction::Clicked { id: like_id.clone() }, cx);
+                                                }))
+                                                .child(glyph(
+                                                    if slot_liked { "added-circle" } else { "add-circle" },
+                                                    24.,
+                                                    if slot_liked { ACCENT } else { TEXT_PRIMARY },
+                                                )),
+                                        )
+                                        .child(
+                                            div()
+                                                .id(SharedString::from(format!("tall-play:{idx}")))
+                                                .size(px(48.))
+                                                .rounded_full()
+                                                .bg(rgb(TEXT_PRIMARY))
+                                                .hover(|s| s.bg(rgb(0xF0F0F0)))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    app.dispatch(UiAction::Clicked { id: play_btn_action.clone() }, cx);
+                                                }))
+                                                .child(glyph(
+                                                    if playing_radio { "pause" } else { "play" },
+                                                    20.,
+                                                    BG_CANVAS,
+                                                )),
+                                        ),
+                                ),
+                        ),
+                )
+                .children(prev_stepper)
+                .child(next_stepper);
+
+            tall_cards.push(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(div().text_base().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-made-for-you")))
+                    .child(card)
                     .into_any_element(),
             );
         }
         if !tall_cards.is_empty() {
-            let total = tall_cards.len();
-            body = body.child(horizontal_shelf(
-                "shelf-editorial",
-                ShelfHeader::plain(None, text("desktop-made-for-you"))
-                .section("radios", total),
-                tall_cards,
-                app,
-                cx,
-            ));
+            let mut cells = tall_cards.into_iter();
+            let mut grid = div().flex().flex_col().gap_6();
+            while let Some(first) = cells.next() {
+                let second = cells.next().unwrap_or_else(|| div().flex_1().into_any_element());
+                grid = grid.child(div().flex().gap_6().child(first).child(second));
+            }
+            body = body.child(grid);
         }
     }
 
@@ -1015,7 +1097,27 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         );
     }
 
-    let content = div().flex().flex_col().child(top_section).child(body);
+    let content = div().relative().flex().flex_col().child(top_section).child(body);
+    // The cover's backdrop behind the content, as Spotify's 332px layer; children do not clip to the rounded corners.
+    let backdrop = div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(332.))
+        .bg(base)
+        .rounded_t(px(PANEL_RADIUS))
+        .child(
+            div()
+                .size_full()
+                .rounded_t(px(PANEL_RADIUS))
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(rgba(0x00000099), 0.0),
+                    linear_color_stop(rgb(BG_SURFACE), 1.0),
+                )),
+        );
+    let content = div().relative().child(backdrop).child(content);
     let observe = canvas(
         move |bounds, window, _| {
             if let Some(bottom) = pills_bottom.get() {
@@ -1042,6 +1144,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             .right_0()
             .h(px(64.))
             .px_6()
+            .rounded_t(px(PANEL_RADIUS))
             .bg(sticky_bg)
             .flex()
             .items_center()
@@ -1289,7 +1392,7 @@ fn shelf_header(id: &'static str, header: ShelfHeader, more: Option<Stateful<Div
             .into_any_element()
     } else {
         div()
-            .text_xl()
+            .text_2xl()
             .font_weight(FontWeight::BOLD)
             .text_color(rgb(TEXT_PRIMARY))
             .child(header.title)
@@ -1334,7 +1437,7 @@ fn shelf_header(id: &'static str, header: ShelfHeader, more: Option<Stateful<Div
                 .flex_col()
                 .gap_0p5()
                 .when_some(header.eyebrow, |d, label| {
-                    d.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(label))
+                    d.child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(label))
                 })
                 .child(title_el),
         )

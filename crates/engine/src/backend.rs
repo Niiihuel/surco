@@ -251,6 +251,8 @@ pub enum Picks {
     FansOf(Vec<(ArtistRef, Vec<AlbumRef>)>),
     /// The artist played most, with their releases.
     MoreOf(ArtistRef, Vec<AlbumRef>),
+    /// The artists played most, each with their page.
+    Favorites(Vec<ArtistRef>),
 }
 
 /// What comes back. Every answer names what it answers, because answers arrive late and out of
@@ -1690,6 +1692,16 @@ async fn discover(shared: &Shared, taste: Taste) {
     let own = |(seed, radio): (&Track, &Vec<Track>)| (seed.clone(), discover::blend(std::slice::from_ref(radio), &shown, MIX));
     let because = taste.seeds.iter().zip(&radios).take(BECAUSE).map(own).collect();
     (shared.reply)(Event::Discovered(Picks::Tracks { mix, because }));
+
+    // The artists played most, most played first, each with their page.
+    let played = join_all(taste.seeds.iter().map(|seed| shared.youtube.artist_named(&seed.artist))).await;
+    let mut favorites: Vec<ArtistRef> = Vec::new();
+    for artist in played.into_iter().filter_map(|artist| artist.ok().flatten()) {
+        if !favorites.iter().any(|known| known.id == artist.id) {
+            favorites.push(artist);
+        }
+    }
+    (shared.reply)(Event::Discovered(Picks::Favorites(favorites)));
 
     // Twice the names: a radio also names uploaders, who have no artist's page.
     let names = discover::newcomers(&radios, &taste.artists, PICKED_ARTISTS * 2);

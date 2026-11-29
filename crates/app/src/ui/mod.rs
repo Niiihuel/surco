@@ -304,7 +304,8 @@ pub(crate) fn cover(image: Option<std::sync::Arc<Image>>, size: Pixels) -> Div {
         .rounded(px(CONTROL_RADIUS))
         .overflow_hidden()
         .bg(rgb(BG_ELEVATED))
-        .children(image.map(|image| img(image).size_full().object_fit(ObjectFit::Cover)))
+        // GPUI clips children to rectangles, so the image carries the radius itself.
+        .children(image.map(|image| img(image).size_full().object_fit(ObjectFit::Cover).rounded(px(CONTROL_RADIUS))))
 }
 
 pub(crate) fn format_time(seconds: f64) -> String {
