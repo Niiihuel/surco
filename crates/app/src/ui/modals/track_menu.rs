@@ -190,7 +190,7 @@ pub(super) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Di
             .child(action("artist", "profile", TEXT_SECONDARY, text("desktop-go-to-artist"), cx))
             .when(has_album, |el| el.child(action("album", "music", TEXT_SECONDARY, text("desktop-go-to-album"), cx)))
             .child(separator())
-            .child(trigger(Flyout::Sleep, "track-sleep-timer", "sleep-timer", cx))
+            .child(trigger(Flyout::Sleep, "track-sleep-timer", "clock", cx))
             .child(trigger(Flyout::Share, "track-share", "share-2", cx))
             .when(in_playlist, |el| el.child(separator()).child(action("remove", "close", TEXT_SECONDARY,
                 text("desktop-remove-from-playlist"), cx)));
@@ -218,7 +218,7 @@ pub(super) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Di
                 let options = sleep_options();
                 let height = ROW * options.len() as f32;
                 (rows.children(options.map(|(id, label)| {
-                    flyout_action_row(id, "sleep-timer", label, FlyoutAction::Sleep(id), row, cx)
+                    flyout_action_row(id, "clock", label, FlyoutAction::Sleep(id), row, cx)
                 })), height)
             }
             Flyout::Share => (
