@@ -1,26 +1,30 @@
 use gpui_kit::{component::Selectable, prelude::*, *};
+use surco_engine::i18n;
 use surco_engine::state::{SearchFilter, Searched};
 use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
-use crate::theme::{BG_ELEVATED, BG_HOVER, CONTROL_RADIUS, DISPLAY_FONT, PANEL_RADIUS, TEXT_SECONDARY};
+use crate::icons::glyph;
+use crate::theme::{
+    encore, BG_ELEVATED, CONTROL_RADIUS, DISPLAY_FONT, PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY,
+};
 use crate::ui::{button, cover, primary_button, text};
 
 use super::{is_current_track, media_card, section_heading, track_row};
 
-const BROWSE_GENRES: &[(&str, &str)] = &[
-    ("Rock", "rock"),
-    ("Pop", "pop"),
-    ("Electronic", "electronic"),
-    ("Hip-Hop", "hip hop"),
-    ("Jazz", "jazz"),
-    ("Indie", "indie"),
-    ("Classical", "classical"),
-    ("Lo-Fi", "lofi"),
-    ("Latin", "latin"),
-    ("Metal", "metal"),
-    ("Folk", "folk"),
-    ("Soul & R&B", "r&b soul"),
+const BROWSE_GENRES: &[(&str, &str, u32)] = &[
+    ("Rock", "rock", 0xE91429),
+    ("Pop", "pop", 0x148A08),
+    ("Electronic", "electronic", 0x0D73EC),
+    ("Hip-Hop", "hip hop", 0xBC5900),
+    ("Jazz", "jazz", 0x477D95),
+    ("Indie", "indie", 0xE91429),
+    ("Classical", "classical", 0x7D4B32),
+    ("Lo-Fi", "lofi", 0x503750),
+    ("Latin", "latin", 0xE1118C),
+    ("Metal", "metal", 0x777777),
+    ("Folk", "folk", 0x006450),
+    ("Soul & R&B", "r&b soul", 0xDC148C),
 ];
 
 pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
@@ -167,7 +171,7 @@ pub(super) fn render_browse(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
         .collection
         .searches
         .iter()
-        .take(10)
+        .take(8)
         .enumerate()
         .map(|(i, s)| {
             let label = match s {
@@ -179,26 +183,61 @@ pub(super) fn render_browse(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
         })
         .collect();
 
-    let mut page = div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .child(div().text_2xl().font_family(DISPLAY_FONT).child(text("common-search")));
+    let (browse_heading, recent_heading, clear_label) = match i18n::current() {
+        i18n::Language::English => ("Browse all", "Recent searches", "Clear all"),
+        i18n::Language::Spanish => ("Explorar todo", "Búsquedas recientes", "Borrar todo"),
+    };
+
+    let mut page = div().flex().flex_col().gap_5();
 
     if !recent.is_empty() {
         let mut row = div().flex().flex_wrap().gap_2();
         for (index, label) in recent {
+            let open_id = format!("recent-search:{index}");
+            let remove_id = format!("recent-search-remove:{index}");
             row = row.child(
                 div()
+                    .h(px(36.))
+                    .max_w_full()
+                    .pl_3p5()
+                    .pr_1p5()
+                    .rounded_full()
+                    .bg(rgb(BG_ELEVATED))
+                    .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)))
                     .flex()
                     .items_center()
-                    .gap_1()
-                    .px_2()
-                    .py_1()
-                    .rounded(px(CONTROL_RADIUS))
-                    .bg(rgb(BG_ELEVATED))
-                    .child(button(format!("recent-search:{index}"), label, cx))
-                    .child(button(format!("recent-search-remove:{index}"), "×", cx)),
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("browse-recent:{index}")))
+                            .min_w_0()
+                            .truncate()
+                            .cursor_pointer()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .hover(|s| s.underline())
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.dispatch(UiAction::Clicked { id: open_id.clone() }, cx);
+                            }))
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("browse-recent-rm:{index}")))
+                            .size(px(24.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .hover(|s| s.bg(rgba(0xFFFFFF1F)))
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.dispatch(UiAction::Clicked { id: remove_id.clone() }, cx);
+                            }))
+                            .child(glyph("close", 12., TEXT_SECONDARY)),
+                    ),
             );
         }
         page = page
@@ -207,34 +246,81 @@ pub(super) fn render_browse(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(section_heading("Recent searches"))
-                    .child(button("recent-search-clear", "Clear", cx)),
+                    .child(section_heading(recent_heading))
+                    .child(
+                        div()
+                            .id("browse-recent-clear")
+                            .cursor_pointer()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .hover(|s| s.underline().text_color(rgb(TEXT_PRIMARY)))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.dispatch(
+                                    UiAction::Clicked {
+                                        id: "recent-search-clear".into(),
+                                    },
+                                    cx,
+                                );
+                            }))
+                            .child(clear_label),
+                    ),
             )
             .child(row);
     }
 
-    let mut genres = div().flex().flex_wrap().gap_3();
-    for (label, slug) in BROWSE_GENRES {
+    let mut genres = div().flex().flex_wrap().gap_4();
+    for (label, slug, color_hex) in BROWSE_GENRES {
         let id = format!("browse:{slug}");
         let action = id.clone();
         genres = genres.child(
             div()
                 .id(SharedString::from(id))
-                .w(px(164.))
-                .h(px(76.))
-                .p_3()
+                .relative()
+                .w(px(210.))
+                .max_w_full()
+                .h(px(124.))
+                .p_4()
                 .rounded(px(PANEL_RADIUS))
-                .bg(rgb(BG_ELEVATED))
-                .hover(|s| s.bg(rgb(BG_HOVER)))
+                .overflow_hidden()
+                .bg(rgb(*color_hex))
+                .hover(|s| s.opacity(0.92))
                 .cursor_pointer()
-                .flex()
-                .items_end()
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
                 }))
-                .child(div().font_weight(FontWeight::BOLD).child(*label)),
+                .child(
+                    div()
+                        .pr_10()
+                        .font_family(DISPLAY_FONT)
+                        .text_size(px(20.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .child(*label),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .right(px(-14.))
+                        .bottom(px(-14.))
+                        .size(px(84.))
+                        .rounded(px(CONTROL_RADIUS))
+                        .bg(rgba(0x00000038))
+                        .shadow_lg()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(glyph("music", 34., TEXT_PRIMARY)),
+                ),
         );
     }
 
-    page.child(section_heading("Browse genres")).child(genres)
+    page.child(
+        div()
+            .text_2xl()
+            .font_family(DISPLAY_FONT)
+            .font_weight(FontWeight::BOLD)
+            .child(browse_heading),
+    )
+    .child(genres)
 }
