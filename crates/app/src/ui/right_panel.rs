@@ -1,7 +1,7 @@
 //! Spotify / Surco Right Sidebar:
 //! - Collapsed `PeekPanel` sliver showing a dimmed slice of the live Now Playing panel with hover `<` chevron
-//! - Expanded Now Playing panel with hover-reveal floating header (`panel-right`, video/cover toggle, `···`, Cinema),
-//!   full-bleed tall video with top/bottom scrims + overlaid title, clickable title/artist + hover-reveal Share + Like,
+//! - Expanded Now Playing panel with a persistent context header, full-bleed video with scrims,
+//!   clickable title/artist, Share, and Like,
 //!   5-line focus-dimmed Lyrics preview card, 3:2 full-bleed "About the artist" photo card with subscribers & bio,
 //!   and "Next in queue" card
 //! - Queue view with Now Playing + Up Next + Clear Queue
@@ -17,7 +17,7 @@ use surco_engine::state::large_cover;
 use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
-use crate::icons::icon_btn_at;
+use crate::icons::{glyph, icon_btn_at, with_tooltip};
 use crate::theme::{
     encore, BG_ELEVATED, BG_HOVER, BG_SURFACE, CONTROL_RADIUS, PANEL_RADIUS, TEXT_MUTED,
     TEXT_PRIMARY, TEXT_SECONDARY,
@@ -136,11 +136,11 @@ pub(super) fn render(
 
     let video_active = app.bridge.state.screening().is_some();
     let clips_on = app.bridge.state.settings.clips;
-    let context_label = track
-        .album
-        .as_deref()
-        .unwrap_or(&track.artist)
-        .to_owned();
+    let album_context = track.album_id.as_ref().zip(track.album.as_deref());
+    let (context_label, context_action) = match album_context {
+        Some((_, label)) if !label.trim().is_empty() => (label.to_owned(), "now-album"),
+        _ => (track.artist.clone(), "now-artist"),
+    };
     let (footage_icon, footage_tip) = if clips_on {
         ("picture", text("desktop-show-cover"))
     } else {
@@ -149,9 +149,6 @@ pub(super) fn render(
 
     let scrollable_body = render_now_playing_body(app, target_w, window, cx, false);
 
-    // Floating header matching original `view.rs:4006-4035`:
-    // Hide-panel icon on left (revealed on panel hover), context title in middle (hidden over
-    // video while at top), and video/more/cinema tools on right (revealed on panel hover).
     let floating_header = div()
         .absolute()
         .top_0()
@@ -159,52 +156,52 @@ pub(super) fn render(
         .right_0()
         .h(px(PANEL_HEADER_H))
         .px_3()
+        .when(video_active, |d| {
+            d.bg(linear_gradient(
+                180.0,
+                linear_color_stop(rgba(0x000000ED), 0.),
+                linear_color_stop(rgba(0x00000099), 1.),
+            ))
+        })
         .when(!video_active, |d| d.bg(rgb(BG_SURFACE)))
         .flex()
         .items_center()
         .gap_2()
+        .child(icon_btn_at(
+            "toggle-panel",
+            "panel-right",
+            text("desktop-hide-panel"),
+            Placement::Bottom,
+            16.,
+            30.,
+            false,
+            false,
+            cx,
+        ))
         .child(
-            div()
-                .opacity(0.)
-                .group_hover("right-panel-hover", |s| s.opacity(1.))
-                .child(icon_btn_at(
-                    "toggle-panel",
-                    "panel-right",
-                    text("desktop-hide-panel"),
-                    Placement::Bottom,
-                    16.,
-                    30.,
-                    false,
-                    false,
-                    cx,
-                )),
-        )
-        .child(
-            div()
-                .id("panel-context")
-                .flex_1()
-                .min_w_0()
-                .cursor_pointer()
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: "now-album".into() }, cx);
-                }))
-                .when(!video_active, |d| {
-                    d.child(
-                        div()
-                            .text_base()
-                            .font_weight(FontWeight::BOLD)
-                            .truncate()
-                            .child(context_label),
-                    )
-                }),
+            with_tooltip(
+                div()
+                    .id("panel-context")
+                    .flex_1()
+                    .min_w_0()
+                    .cursor_pointer()
+                    .text_base()
+                    .font_weight(FontWeight::BOLD)
+                    .hover(|s| s.underline())
+                    .truncate()
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: context_action.into() }, cx);
+                    }))
+                    .child(context_label.clone()),
+                context_label,
+            ),
         )
         .child(
             div()
                 .flex()
                 .items_center()
                 .gap_1()
-                .opacity(0.)
-                .group_hover("right-panel-hover", |s| s.opacity(1.))
+                .flex_shrink_0()
                 .child(icon_btn_at(
                     "cover-clips",
                     footage_icon,
@@ -216,6 +213,7 @@ pub(super) fn render(
                     false,
                     cx,
                 ))
+                .child(panel_track_menu(cx))
                 .child(icon_btn_at(
                     "cinema",
                     "fullscreen",
@@ -231,7 +229,6 @@ pub(super) fn render(
 
     Some(
         pane()
-            .group("right-panel-hover")
             .relative()
             .w(px(panel_width))
             .flex_shrink_0()
@@ -243,6 +240,29 @@ pub(super) fn render(
                     .child(div().w(px(target_w)).child(scrollable_body)),
             )
             .child(floating_header),
+    )
+}
+
+fn panel_track_menu(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    with_tooltip(
+        div()
+            .id("panel-track-menu")
+            .size(px(28.))
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, event: &MouseDownEvent, _, cx| {
+                    cx.stop_propagation();
+                    app.open_menu_at("more:current".into(), event.position, cx);
+                }),
+            )
+            .child(glyph("more", 16., TEXT_PRIMARY)),
+        text("common-song-options"),
     )
 }
 
@@ -267,7 +287,7 @@ fn render_now_playing_body(
         .cover(large.as_deref())
         .or_else(|| app.cover(track.artwork_url.as_deref()));
 
-    // Track title + artist + hover-reveal Share + Like (exact `view.rs:3948-3962`)
+    // Keep playback actions visible on both artwork and video.
     let title_block = div()
         .w_full()
         .flex()
@@ -312,22 +332,17 @@ fn render_now_playing_body(
                 ),
         )
         .when(!is_peek, |d| {
-            d.child(
-                div()
-                    .opacity(0.)
-                    .group_hover("right-panel-hover", |s| s.opacity(1.))
-                    .child(icon_btn_at(
-                        "now-share",
-                        "share-2",
-                        text("desktop-share"),
-                        Placement::Top,
-                        16.,
-                        28.,
-                        false,
-                        false,
-                        cx,
-                    )),
-            )
+            d.child(icon_btn_at(
+                "now-share",
+                "share-2",
+                text("desktop-share"),
+                Placement::Top,
+                16.,
+                28.,
+                false,
+                false,
+                cx,
+            ))
             .child(icon_btn_at(
                 "like",
                 if liked { "added-circle" } else { "add-circle" },
@@ -362,14 +377,14 @@ fn render_now_playing_body(
             .child(
                 div()
                     .absolute()
-                    .top_0()
+                    .top(px(if is_peek { 0. } else { PANEL_HEADER_H }))
                     .left_0()
                     .right_0()
-                    .h(px(width * 0.28))
+                    .h(px(44.))
                     .bg(linear_gradient(
                         180.0,
-                        linear_color_stop(rgba(0x121212A1), 0.0),
-                        linear_color_stop(rgba(0x12121200), 1.0),
+                        linear_color_stop(rgba(0x00000099), 0.0),
+                        linear_color_stop(rgba(0x00000000), 1.0),
                     )),
             )
             .child(
@@ -464,6 +479,11 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div
             rgb((r << 16) | (g << 8) | b)
         });
 
+    let (preview_label, show_more) = match surco_engine::i18n::current() {
+        surco_engine::i18n::Language::English => ("Lyrics preview", "Show more"),
+        surco_engine::i18n::Language::Spanish => ("Vista previa de la letra", "Ver más"),
+    };
+
     let mut card = div()
         .p_4()
         .rounded(px(PANEL_RADIUS))
@@ -473,14 +493,14 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div
         .gap_2p5()
         .child(
             div()
-                .text_xs()
+                .text_base()
                 .font_weight(FontWeight::BOLD)
-                .text_color(rgba(0xFFFFFFCC))
-                .child(text("desktop-lyrics").to_uppercase()),
+                .text_color(rgb(TEXT_PRIMARY))
+                .child(preview_label),
         );
 
     if !lines.is_empty() {
-        let sung = app.bridge.state.active_line().map_or(0usize, |i| i);
+        let sung = app.bridge.state.active_line().unwrap_or(0);
         let start = sung.saturating_sub(1);
         for (idx, line) in lines.iter().enumerate().skip(start).take(5) {
             let dist = idx as i64 - sung as i64;
@@ -519,24 +539,27 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div
     Some(
         card.child(
             div()
-                .pt_1()
+                .pt_2()
                 .flex()
+                .justify_end()
                 .child(
                     div()
                         .id("lyrics-card-open")
-                        .px_3p5()
-                        .py_1()
+                        .px_4()
+                        .min_h(px(32.))
+                        .flex()
+                        .items_center()
                         .rounded_full()
-                        .border_1()
-                        .border_color(rgb(0x727272))
-                        .hover(|s| s.border_color(rgb(TEXT_PRIMARY)))
+                        .bg(rgb(0xFFFFFF))
+                        .text_color(rgb(0x000000))
+                        .hover(|s| s.bg(rgb(0xF0F0F0)))
                         .cursor_pointer()
-                        .text_xs()
+                        .text_sm()
                         .font_weight(FontWeight::BOLD)
                         .on_click(cx.listener(|app, _, _, cx| {
                             app.dispatch(UiAction::Clicked { id: "lyrics".into() }, cx);
                         }))
-                        .child(text("desktop-lyrics")),
+                        .child(show_more),
                 ),
         ),
     )
