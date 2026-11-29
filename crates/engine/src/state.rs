@@ -26,6 +26,7 @@ use crate::types::{
 use crate::types::{Point, RasterImageFormat};
 
 const SEARCH_DELAY: Duration = Duration::from_millis(200);
+const ARTIST_PAGE_ABOUT_KEPT: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SearchFilter {
@@ -1103,6 +1104,10 @@ pub struct State {
     /// Who the artist of what plays is, asked by their name as the track writes it:
     /// nobody yet while they are looked for, and still nobody when the catalog knows none.
     pub about: Option<(String, Option<Known>)>,
+    /// One lookup for the detail page at a time, independent of the playback panel.
+    artist_page_about_pending: Option<String>,
+    /// Recently fetched descriptions (including misses), keyed by catalog id.
+    artist_page_about: VecDeque<(String, Option<String>)>,
     /// A later version of the app, and how far taking it in has got.
     pub update: Option<Release>,
     /// The streams the last few tracks were fetched from, by their ids, the latest last.
@@ -1538,6 +1543,8 @@ impl Default for State {
             patches_asked: false,
             clip: None,
             about: None,
+            artist_page_about_pending: None,
+            artist_page_about: VecDeque::new(),
             update: None,
             formats: Vec::new(),
             updating: Updating::Idle,
@@ -2210,6 +2217,8 @@ impl State {
             self.hearing = None;
             commands.push(Command::StopRecognizing);
         }
+        // An action can restore an already loaded Artist from navigation history.
+        commands.extend(self.ask_artist_page_about());
         commands
     }
 
@@ -3574,7 +3583,9 @@ impl State {
                     Page::Artist(artist) => {
                         let shown = &artist.songs[..artist.songs.len().min(ARTIST_SONGS_SHOWN)];
                         let releases = artist.albums.iter().chain(&artist.singles).map(|album| &album.artwork_url);
-                        cover_requests(&mut self.covers, std::iter::once(&artist.artwork_url).chain(covers_of(shown)).chain(releases))
+                        let mut commands = cover_requests(&mut self.covers, std::iter::once(&artist.artwork_url).chain(covers_of(shown)).chain(releases));
+                        commands.extend(self.ask_artist_page_about());
+                        commands
                     }
                     Page::Album(album) => cover_requests(&mut self.covers, [&album.artwork_url]),
                     Page::Song(track) => cover_requests(&mut self.covers, [&track.artwork_url]),
@@ -3639,6 +3650,18 @@ impl State {
                     }
                 }
                 covers
+            }
+            Event::ArtistPageAbout { id, description } => {
+                if self.artist_page_about_pending.as_deref() != Some(id.as_str()) {
+                    return Vec::new();
+                }
+                self.artist_page_about_pending = None;
+                self.artist_page_about.push_back((id, description));
+                if self.artist_page_about.len() > ARTIST_PAGE_ABOUT_KEPT {
+                    self.artist_page_about.pop_front();
+                }
+                // Navigation may have continued; request only the artist now on screen.
+                self.ask_artist_page_about().into_iter().collect()
             }
             Event::Clip { track_id, footage } => {
                 if let Some((asked, found)) = &mut self.clip {
@@ -3990,6 +4013,26 @@ impl State {
     pub fn about_artist(&self) -> Option<&Known> {
         let (asked, found) = self.about.as_ref()?;
         (*asked == self.player.current.as_ref()?.artist).then_some(found.as_ref()?)
+    }
+
+    fn ask_artist_page_about(&mut self) -> Option<Command> {
+        let Page::Artist(artist) = &self.page else { return None };
+        if self.artist_page_about_pending.is_some() || self.artist_page_about_entry(&artist.id).is_some() {
+            return None;
+        }
+        self.artist_page_about_pending = Some(artist.id.clone());
+        Some(Command::ArtistPageAbout(artist.id.clone()))
+    }
+
+    fn artist_page_about_entry(&self, id: &str) -> Option<&Option<String>> {
+        self.artist_page_about.iter().find(|(key, _)| key == id).map(|(_, description)| description)
+    }
+
+    /// The catalog description for the Artist page on screen, if it has arrived and exists.
+    /// Loading, missing, and non-Artist pages all return `None`.
+    pub fn artist_page_description(&self) -> Option<&str> {
+        let Page::Artist(artist) = &self.page else { return None };
+        self.artist_page_about_entry(&artist.id)?.as_deref()
     }
 
     /// Whether the right panel shows what plays, the one place a clip is seen.
@@ -4452,6 +4495,100 @@ mod tests {
             albums: vec![release("lp")],
             singles: vec![release("single")],
         }
+    }
+
+    fn open_artist_page(state: &mut State, id: &str, target: Target) -> Vec<Command> {
+        assert_eq!(state.open(target.clone()), vec![Command::Open(target.clone())]);
+        let mut artist = artist(id);
+        artist.name = "Same name".into();
+        for song in &mut artist.songs {
+            song.artwork_url = None;
+        }
+        let commands = state.apply(Event::Opened { target, result: Ok(Content::Artist(artist.clone())) });
+        assert_eq!(state.page, Page::Artist(artist), "render the page before the description arrives");
+        commands
+    }
+
+    fn artist_page_about_reply(state: &mut State, id: &str, description: Option<&str>) -> Vec<Command> {
+        state.apply(Event::ArtistPageAbout { id: id.into(), description: description.map(Into::into) })
+    }
+
+    #[test]
+    fn artist_page_about_uses_the_resolved_catalog_id_and_caches_back_and_forward() {
+        let mut state = State::default();
+        let target = Target::ArtistNamed("Same name".into());
+        assert_eq!(open_artist_page(&mut state, "a", target.clone()), vec![Command::ArtistPageAbout("a".into())]);
+        assert_eq!(state.artist_page_description(), None);
+        assert!(artist_page_about_reply(&mut state, "other", Some("Unsolicited")).is_empty());
+        assert_eq!(state.artist_page_description(), None);
+        assert!(artist_page_about_reply(&mut state, "a", Some("From the catalog.\nSecond line.")).is_empty());
+        assert_eq!(state.artist_page_description(), Some("From the catalog.\nSecond line."));
+        assert!(click(&mut state, "back").is_empty());
+        assert_eq!(state.artist_page_description(), None);
+        assert!(click(&mut state, "forward").is_empty());
+        assert_eq!(state.artist_page_description(), Some("From the catalog.\nSecond line."));
+        assert!(open_artist_page(&mut state, "a", target).is_empty(), "a new catalog open reuses the description");
+        assert_eq!(state.artist_page_description(), Some("From the catalog.\nSecond line."));
+    }
+
+    #[test]
+    fn artist_page_about_keeps_one_lookup_and_skips_intermediate_pages() {
+        let mut state = State::default();
+        let open = |state: &mut State, id: &str| open_artist_page(state, id, Target::Artist(id.into()));
+        assert_eq!(open(&mut state, "a"), vec![Command::ArtistPageAbout("a".into())]);
+        assert!(open(&mut state, "b").is_empty());
+        assert!(open(&mut state, "c").is_empty());
+        assert!(click(&mut state, "back").is_empty());
+        assert!(click(&mut state, "forward").is_empty());
+        assert_eq!(artist_page_about_reply(&mut state, "a", Some("Only A")), vec![Command::ArtistPageAbout("c".into())]);
+        assert_eq!(state.artist_page_description(), None, "A and C share a name, not a biography");
+        assert!(artist_page_about_reply(&mut state, "c", Some("Only C")).is_empty());
+        assert_eq!(state.artist_page_description(), Some("Only C"));
+        assert_eq!(click(&mut state, "back"), vec![Command::ArtistPageAbout("b".into())]);
+        assert_eq!(state.artist_page_description(), None);
+        assert!(artist_page_about_reply(&mut state, "b", None).is_empty());
+        assert!(click(&mut state, "forward").is_empty());
+        assert_eq!(state.artist_page_description(), Some("Only C"));
+        assert!(click(&mut state, "back").is_empty(), "an absent description is cached too");
+        assert_eq!(state.artist_page_description(), None);
+        assert!(click(&mut state, "back").is_empty());
+        assert_eq!(state.artist_page_description(), Some("Only A"), "late replies are cached by id");
+    }
+
+    #[test]
+    fn artist_page_about_refetches_evicted_history_without_leaking_another_bio() {
+        let mut state = State::default();
+        for index in 0..17 {
+            let id = index.to_string();
+            assert_eq!(open_artist_page(&mut state, &id, Target::Artist(id.clone())), vec![Command::ArtistPageAbout(id.clone())]);
+            assert!(artist_page_about_reply(&mut state, &id, Some(&id)).is_empty());
+        }
+        for index in (1..16).rev() {
+            assert!(click(&mut state, "back").is_empty());
+            assert_eq!(state.artist_page_description(), Some(index.to_string().as_str()));
+        }
+        assert_eq!(click(&mut state, "back"), vec![Command::ArtistPageAbout("0".into())]);
+        assert_eq!(state.artist_page_description(), None);
+    }
+
+    #[test]
+    fn artist_page_about_preserves_now_playing_and_ignores_superseded_catalog_loads() {
+        let mut state = without_clips();
+        let current = Track { artist_id: Some("a".into()), ..track("now") };
+        assert!(state.show(PlayerView { current: Some(current.clone()), ..PlayerView::default() })
+            .contains(&Command::About(current)));
+        let who = ArtistRef { id: "a".into(), name: "artist".into(), subscribers: None, artwork_url: None };
+        let playing = (who, Some("Now Playing bio".into()));
+        state.apply(Event::About { artist: "artist".into(), found: Some(playing.clone()) });
+
+        let superseded = Target::Artist("old".into());
+        state.open(superseded.clone());
+        assert_eq!(open_artist_page(&mut state, "a", Target::Artist("a".into())), vec![Command::ArtistPageAbout("a".into())]);
+        assert!(state.apply(Event::Opened { target: superseded, result: Ok(Content::Artist(artist("old"))) }).is_empty());
+        assert_eq!(state.artist_page_description(), None, "the playback result is separate even for the same id");
+        assert!(artist_page_about_reply(&mut state, "a", Some("Page bio")).is_empty());
+        assert_eq!(state.artist_page_description(), Some("Page bio"));
+        assert_eq!(state.about_artist(), Some(&playing), "the page result does not replace the playback bio");
     }
 
     #[test]

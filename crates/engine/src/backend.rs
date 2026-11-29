@@ -177,6 +177,8 @@ pub enum Command {
     Swap(Track),
     /// Ask who the artist of a track is.
     About(Track),
+    /// Look up the description of an open artist page by its catalog id.
+    ArtistPageAbout(String),
     /// Ask what each of these artists, by their ids, has released.
     News(Vec<String>),
     /// Ask whether a later version of the app has been published.
@@ -311,6 +313,8 @@ pub enum Event {
     /// Who the artist a track names is, or nobody when the catalog knows no artist of
     /// that name.
     About { artist: String, found: Option<Known> },
+    /// The description returned for a catalog artist id, if any.
+    ArtistPageAbout { id: String, description: Option<String> },
     /// What an artist has out, the albums and then the singles, the latest first.
     Releases { artist: String, releases: Vec<AlbumRef> },
     /// A later version of the app.
@@ -988,6 +992,16 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
             });
         }
         (Command::About(track), Err(_)) => reply(Event::About { artist: track.artist, found: None }),
+        (Command::ArtistPageAbout(id), Ok(shared)) => {
+            let shared = shared.clone();
+            tokio::spawn(async move {
+                // One detail lookup at a time; a slow catalog must not hold up the next artist.
+                let description = tokio::time::timeout(Duration::from_secs(10), shared.youtube.about(&id))
+                    .await.ok().and_then(Result::ok).and_then(|(_, description)| description);
+                (shared.reply)(Event::ArtistPageAbout { id, description });
+            });
+        }
+        (Command::ArtistPageAbout(id), Err(_)) => reply(Event::ArtistPageAbout { id, description: None }),
         (Command::News(artists), Ok(shared)) => {
             for artist in artists {
                 let shared = shared.clone();
