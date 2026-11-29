@@ -1127,6 +1127,8 @@ pub struct State {
     /// Whether the television's page has scrolled, sending its tabs aside.
     pub tv_scrolled: bool,
     pub queue_open: bool,
+    /// Whether the right panel shows the listen-together activity, in place of the queue.
+    pub activity_open: bool,
     pub collection: Collection,
     pub profile: Profile,
     /// The account's menu, at the end of the top bar.
@@ -1646,6 +1648,7 @@ impl Default for State {
             tv_resting: None,
             tv_scrolled: false,
             queue_open: false,
+            activity_open: false,
             collection: Collection::default(),
             profile: Profile::default(),
             account_open: false,
@@ -2728,7 +2731,7 @@ impl State {
                 // A click that starts a song opens the now-playing panel, as its button does.
                 if self.settings.npv_on_play && !self.panel_open && commands.iter().any(|command| matches!(command, Command::PlayList { .. })) {
                     self.open_side(Side::Right, true);
-                    self.queue_open = false;
+                    (self.queue_open, self.activity_open) = (false, false);
                     commands.extend(self.ask_clip());
                     commands.extend(self.ask_about());
                 }
@@ -2984,9 +2987,19 @@ impl State {
             // Its button in the bar, and the link under what comes next in the panel.
             "queue" | "next-queue" => {
                 self.queue_open = !self.queue_open;
+                self.activity_open = false;
                 self.open_side(Side::Right, self.queue_open);
                 let mut commands = self.upcoming_covers();
                 commands.extend(self.ask_clip());
+                commands.extend(self.ask_about());
+                commands
+            }
+            // The bar's friends button: the same face switch, for the listen-together activity.
+            "activity" => {
+                self.activity_open = !self.activity_open;
+                self.queue_open = false;
+                self.open_side(Side::Right, self.activity_open);
+                let mut commands = self.ask_clip();
                 commands.extend(self.ask_about());
                 commands
             }
@@ -3100,7 +3113,7 @@ impl State {
             // Each panel is shut from its own header and opened from the bar above.
             "toggle-panel" | "toggle-panel-open" | "setting:player-panel" => {
                 self.open_side(Side::Right, !self.panel_open);
-                self.queue_open = false;
+                (self.queue_open, self.activity_open) = (false, false);
                 let mut commands = self.ask_clip();
                 commands.extend(self.ask_about());
                 commands
@@ -3582,8 +3595,8 @@ impl State {
                 index.map(|index| Command::PlayList { tracks, index }).into_iter().collect()
             }
             "now-playing-view" => {
-                let showing = self.panel_open && !self.queue_open;
-                self.queue_open = false;
+                let showing = self.panel_open && !self.queue_open && !self.activity_open;
+                (self.queue_open, self.activity_open) = (false, false);
                 self.open_side(Side::Right, !showing);
                 if showing { return Vec::new(); }
                 let mut commands = self.ask_clip();
@@ -4431,7 +4444,7 @@ impl State {
 
     /// Whether the right panel shows what plays, the one place a clip is seen.
     fn shows_playing(&self) -> bool {
-        !self.mobile && self.panel_open && !self.queue_open
+        !self.mobile && self.panel_open && !self.queue_open && !self.activity_open
     }
 
     /// The song that plays, also while its video's own sound has its place.
@@ -6547,6 +6560,21 @@ mod tests {
         assert_eq!(covers(state.show(playing("a"))), vec![Command::FetchArtwork("https://img/a".into())]);
         assert!(state.show(playing("a")).is_empty(), "the same track again is only a position");
         assert_eq!(state.current(), Some(&track("a")));
+    }
+
+    #[test]
+    fn the_activity_panel_takes_the_queues_place_on_the_right_panel() {
+        let mut state = State::default();
+        click(&mut state, "queue");
+        click(&mut state, "activity");
+        assert!(state.panel_open && state.activity_open && !state.queue_open, "activity opens in the queue's place");
+        assert!(!state.shows_playing(), "what plays gives way to it");
+        click(&mut state, "queue");
+        assert!(state.queue_open && !state.activity_open, "the queue closes the activity");
+        click(&mut state, "activity");
+        assert!(state.activity_open && !state.queue_open);
+        click(&mut state, "activity");
+        assert!(!state.panel_open && !state.activity_open && !state.queue_open, "shut again by its own button");
     }
 
     #[test]

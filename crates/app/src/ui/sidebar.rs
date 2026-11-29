@@ -16,13 +16,13 @@ use surco_engine::{
 };
 
 use crate::host::SurcoApp;
-use crate::icons::{glyph, icon_btn};
+use crate::icons::{glyph, icon_btn, with_tooltip};
 use crate::theme::{
     encore, BG_CANVAS, BG_CONTROL, BG_ELEVATED, BG_HOVER, CONTROL_RADIUS, TEXT_PRIMARY,
     TEXT_SECONDARY,
 };
 
-use super::{cover, pane, text};
+use super::{pane, text};
 
 mod model;
 use model::{items, layout, Item};
@@ -111,7 +111,7 @@ pub(super) fn render(
         let thumb = (art_size > 0.).then(|| thumbnail(app, &item, art_size));
         expanded_row(item, thumb, columns > 1, cx)
     });
-    let mut rows = div().flex().flex_col().gap_1();
+    let mut rows = div().flex().flex_col().gap(px(if columns > 1 { 4. } else { 0. }));
     while let Some(card) = cards.next() {
         rows = rows.child(if columns == 1 {
             div().child(card)
@@ -125,43 +125,23 @@ pub(super) fn render(
     pane()
         .w(px(rail_width))
         .flex_shrink_0()
-        .p_3()
-        .gap_3()
         .child(
             div()
+                .h(px(64.))
+                .px_4()
                 .flex()
                 .items_center()
-                .justify_between()
-                .child(
-                    div()
-                        .id("toggle-library-open")
-                        .flex()
-                        .items_center()
-                        .gap_2p5()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            if app.bridge.state.library_menu {
-                                app.dispatch(UiAction::Clicked { id: "library-menu-close".into() }, cx);
-                            }
-                            app.dispatch(UiAction::Clicked { id: "toggle-library-open".into() }, cx);
-                        }))
-                        .child(glyph("library", 18., TEXT_SECONDARY))
-                        .child(div().text_sm().font_weight(FontWeight::BOLD).child(text("common-library"))),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .child(icon_btn("import-open", "handoff", text("common-import"), 15., 28., false, false, cx))
-                        .child(icon_btn("playlist-new", "plus", text("common-create-playlist"), 16., 28., false, false, cx)),
-                ),
+                .gap_2()
+                .child(library_toggle(cx))
+                .child(create_button(cx)),
         )
         .child(
             div()
                 .flex()
                 .flex_wrap()
-                .gap_1p5()
+                .gap_2()
+                .px_4()
+                .pb_2()
                 .children(filters.into_iter().map(|(f, id, label)| {
                     pill_chip(id, label, filter == f, cx)
                 })),
@@ -171,20 +151,80 @@ pub(super) fn render(
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(icon_btn("library-search", "search", text("desktop-search-library"), 15., 28., searching, false, cx))
+                .px_4()
+                .pb_2()
+                .child(icon_btn("library-search", "search", text("desktop-search-library"), 16., 32., searching, false, cx))
                 .child(sort_view(sort, view, menu_open, cx)),
         )
         .when_some(search_field, |d, input| {
             d.child(
-                div()
-                    .px_2p5()
-                    .py_1()
-                    .rounded(px(CONTROL_RADIUS))
-                    .bg(rgb(BG_ELEVATED))
-                    .child(Input::new(&input).appearance(false)),
+                div().px_4().pb_2().child(
+                    div()
+                        .px_2p5()
+                        .py_1()
+                        .rounded(px(CONTROL_RADIUS))
+                        .bg(rgb(BG_ELEVATED))
+                        .child(Input::new(&input).appearance(false)),
+                ),
             )
         })
-        .child(div().min_h_0().flex_1().overflow_y_scrollbar().child(rows))
+        .child(div().min_h_0().flex_1().px_2().overflow_y_scrollbar().child(rows))
+}
+
+fn library_toggle(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    div()
+        .id("toggle-library-open")
+        .group("library-toggle")
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .items_center()
+        .gap_3()
+        .cursor_pointer()
+        .on_click(cx.listener(|app, _, _, cx| {
+            if app.bridge.state.library_menu {
+                app.dispatch(UiAction::Clicked { id: "library-menu-close".into() }, cx);
+            }
+            app.dispatch(UiAction::Clicked { id: "toggle-library-open".into() }, cx);
+        }))
+        .child(
+            div().size(px(32.)).flex_shrink_0().flex().items_center().justify_center().child(
+                glyph("library", 16., TEXT_SECONDARY)
+                    .group_hover("library-toggle", |s| s.text_color(rgb(TEXT_PRIMARY))),
+            ),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .text_base()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(TEXT_PRIMARY))
+                .truncate()
+                .child(text("common-library")),
+        )
+}
+
+fn create_button(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    with_tooltip(
+        div()
+            .id("playlist-new")
+            .group("library-create")
+            .size(px(32.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(rgb(BG_ELEVATED))
+            .hover(|s| s.bg(rgb(BG_HOVER)))
+            .cursor_pointer()
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: "playlist-new".into() }, cx);
+            }))
+            .child(glyph("plus", 16., TEXT_SECONDARY).group_hover("library-create", |s| s.text_color(rgb(TEXT_PRIMARY)))),
+        text("common-create-playlist"),
+    )
 }
 
 fn pill_chip(
@@ -226,21 +266,20 @@ fn sort_view(sort: Sort, view: LibraryView, open: bool, cx: &mut Context<SurcoAp
     let label = sorts.iter().find(|(value, ..)| *value == sort).unwrap().2;
     let trigger = div()
         .id("library-sort")
-        .h(px(28.))
+        .group("library-sort")
+        .h(px(32.))
         .flex()
         .items_center()
-        .gap_1()
-        .px_1p5()
-        .rounded(px(CONTROL_RADIUS))
-        .text_xs()
+        .gap_2()
+        .text_sm()
         .text_color(rgb(TEXT_SECONDARY))
-        .hover(|s| s.bg(rgb(BG_HOVER)))
+        .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
         .cursor_pointer()
         .on_click(cx.listener(|app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: "library-sort".into() }, cx);
         }))
-        .child(glyph("sort", 13., TEXT_SECONDARY))
-        .child(text(label));
+        .child(text(label))
+        .child(glyph("sort", 16., TEXT_SECONDARY).group_hover("library-sort", |s| s.text_color(rgb(TEXT_PRIMARY))));
     if !open {
         return div().child(trigger);
     }
@@ -260,7 +299,7 @@ fn sort_view(sort: Sort, view: LibraryView, open: bool, cx: &mut Context<SurcoAp
 
     // The absolute wrapper includes the toggle in its click-away bounds; defer the
     // popover so it stays above the scrollable library content without shifting it.
-    div().relative().h(px(28.)).w(px(160.)).child(
+    div().relative().h(px(32.)).w(px(160.)).child(
         div()
             .absolute()
             .top_0()
@@ -295,29 +334,43 @@ fn setting_row(id: &'static str, label: &'static str, selected: bool, cx: &mut C
 }
 
 fn expanded_row(item: Item, thumb: Option<Div>, grid: bool, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+    // Compact rows have no thumbnail and no subtitle, so their pin sits beside the title.
+    let subtitled = thumb.is_some();
+    let active = item.active;
+    let title = div()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .gap_1()
+        .when(!subtitled && item.pinned, |d| d.child(pin_indicator()))
+        .child(div().min_w_0().text_base().text_color(rgb(TEXT_PRIMARY)).truncate().child(item.title.clone()));
     let label = div()
         .min_w_0()
         .flex_1()
         .flex()
         .flex_col()
         .gap_0p5()
-        .child(div().flex().items_center().gap_1p5()
-            .when(item.pinned, |d| d.child(pin_indicator()))
-            .child(div().min_w_0().text_sm().font_weight(FontWeight::MEDIUM)
-                .text_color(rgb(TEXT_PRIMARY)).truncate().child(item.title.clone())))
-        .when(thumb.is_some(), |d| d.child(
-            div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(item.subtitle.clone()),
+        .child(title)
+        .when(subtitled, |d| d.child(
+            div()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_1()
+                .text_sm()
+                .text_color(rgb(TEXT_SECONDARY))
+                .when(item.pinned, |d| d.child(pin_indicator()))
+                .child(div().min_w_0().truncate().child(item.subtitle.clone())),
         ));
     let row = div()
         .id(SharedString::from(item.key.clone()))
         .flex()
         .min_w_0()
-        .when(grid, |d| d.flex_1().flex_col().items_center().gap_1p5())
-        .when(!grid, |d| d.w_full().items_center().gap_3().min_h(px(32.)))
-        .p_1p5()
-        .rounded(px(CONTROL_RADIUS))
-        .when(item.active, |d| d.bg(rgb(BG_ELEVATED)))
-        .hover(|s| s.bg(rgb(BG_HOVER)))
+        .rounded(px(6.))
+        .when(grid, |d| d.flex_1().flex_col().items_center().gap_1p5().p_1p5().rounded(px(CONTROL_RADIUS)))
+        .when(!grid, |d| d.w_full().items_center().gap_3().p_2().min_h(px(64.)))
+        .when(active, |d| d.bg(rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)))
+        .hover(move |s| s.bg(rgba(if active { encore::BACKGROUND_TINTED_HIGHLIGHT } else { encore::BACKGROUND_TINTED_BASE })))
         .cursor_pointer()
         .children(thumb)
         .child(label.when(grid, |d| d.w_full()));
@@ -336,10 +389,17 @@ fn pin_indicator() -> Div {
 fn thumbnail(app: &mut SurcoApp, item: &Item, size: f32) -> Div {
     let art = app.cover(item.artwork.as_deref());
     if let (None, Some(icon)) = (&art, item.icon) {
-        icon_tile(icon, size)
-    } else {
-        cover(art, px(size)).when(item.artist, |d| d.rounded_full())
+        return icon_tile(icon, size);
     }
+    // GPUI does not clip children to rounded corners, so the image carries the radius too.
+    let radius = if item.artist { size / 2. } else { CONTROL_RADIUS };
+    div()
+        .size(px(size))
+        .flex_shrink_0()
+        .rounded(px(radius))
+        .overflow_hidden()
+        .bg(rgb(BG_ELEVATED))
+        .children(art.map(|image| img(image).size_full().object_fit(ObjectFit::Cover).rounded(px(radius))))
 }
 
 fn icon_tile(icon: &'static str, size: f32) -> Div {
@@ -436,14 +496,14 @@ fn run_item_action(app: &mut SurcoApp, key: &str, rail: bool, label: &str, cx: &
 }
 
 fn playlist_subtitle(count: usize) -> String {
-    format!("{} · {}", text("common-playlist"), songs_count(count))
+    format!("{} • {}", text("common-playlist"), songs_count(count))
 }
 
 fn entry_subtitle(entry: &Entry) -> String {
     match entry {
         Entry::Artist(_) => text("common-artist").to_owned(),
         Entry::Album(album) => match &album.artist {
-            Some(artist) => format!("{} · {artist}", text("common-album")),
+            Some(artist) => format!("{} • {artist}", text("common-album")),
             None => text("common-album").to_owned(),
         },
     }

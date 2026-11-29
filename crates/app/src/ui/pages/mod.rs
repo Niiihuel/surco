@@ -6,9 +6,6 @@ mod section;
 use std::time::Duration;
 
 use gpui_kit::{
-    component::{
-        tooltip::Tooltip,
-    },
     prelude::*,
     *,
 };
@@ -320,7 +317,7 @@ pub(super) fn hero_play_button(
         .flex()
         .items_center()
         .justify_center()
-        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .tooltip(crate::icons::spotify_tip(tip.clone().into()))
         .on_click(cx.listener(move |app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: id.into() }, cx);
         }))
@@ -408,7 +405,7 @@ pub(super) fn track_row(
         .justify_center()
         .cursor_pointer()
         .hover(|s| s.bg(rgb(BG_HOVER)))
-        .tooltip(move |window, cx| Tooltip::new(more_tip.clone()).build(window, cx))
+        .tooltip(crate::icons::spotify_tip(more_tip.clone().into()))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |app, event: &MouseDownEvent, _, cx| {

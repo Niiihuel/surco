@@ -3,7 +3,7 @@
 
 use std::time::Instant;
 
-use gpui_kit::{component::tooltip::Tooltip, prelude::*, *};
+use gpui_kit::{prelude::*, *};
 use surco_core::Track;
 use surco_engine::i18n;
 use surco_engine::state::{SearchFilter, Searched, SEARCH_CARD_PREVIEW, SEARCH_SONGS_PREVIEW, SEARCH_TOP_SONGS};
@@ -471,7 +471,7 @@ pub(super) fn top_song_row(
                 .opacity(0.)
                 .group_hover(group, |s| s.opacity(1.))
                 .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)))
-                .tooltip(|window, cx| Tooltip::new(text("common-song-options")).build(window, cx))
+                .tooltip(crate::icons::spotify_tip(text("common-song-options").into()))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |app, event: &MouseDownEvent, _, cx| {

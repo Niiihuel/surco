@@ -559,7 +559,7 @@ fn adjust(
         .child(slider_step(id, "up", "+", fraction(value + step), value >= max, cx))
 }
 
-fn localization_args<A: Default>(
+pub(crate) fn localization_args<A: Default>(
     _: impl FnOnce(i18n::Language, &str, Option<&A>) -> std::borrow::Cow<'static, str>,
 ) -> A {
     A::default()
@@ -572,4 +572,4 @@ macro_rules! localized {
         i18n::text(i18n::current(), $key, Some(&args)).into_owned()
     }};
 }
-use localized;
+pub(crate) use localized;

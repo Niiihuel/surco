@@ -401,3 +401,7 @@ desktop-autostart-off = No
 desktop-autostart-minimized = Minimizado
 desktop-autostart-normal = Sí
 desktop-close-minimizes = El botón Cerrar debería minimizar la ventana de Surco
+desktop-news-subtitle = Los últimos lanzamientos de artistas que seguís.
+desktop-news-empty-title = Aún no tenemos novedades para vos
+desktop-news-filter-music = Música
+desktop-activity = Actividad de Escuchar juntos

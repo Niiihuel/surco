@@ -68,6 +68,7 @@ pub(super) fn render(
     let at_browse = matches!(app.bridge.state.page, Page::Browse);
     let at_recognize = matches!(app.bridge.state.page, Page::Recognize);
     let at_news = matches!(app.bridge.state.page, Page::News);
+    let activity_open = app.bridge.state.panel_open && app.bridge.state.activity_open;
     let has_query = !app.bridge.state.query.is_empty();
     let search_focus = app.search.focus_handle(cx);
     let search_focused = search_focus.is_focused(window);
@@ -412,6 +413,17 @@ pub(super) fn render(
             )
         })
         .child(bell)
+        .child(icon_btn_at(
+            "activity",
+            "friends",
+            text("desktop-activity"),
+            Placement::Bottom,
+            16.,
+            32.,
+            activity_open,
+            false,
+            cx,
+        ))
         .child(icon_btn_at(
             "recognize",
             "listen",

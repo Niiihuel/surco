@@ -3,12 +3,15 @@ mod chrome;
 mod menu;
 
 use gpui_kit::{component::input::Input, prelude::*, *};
+use surco_engine::i18n;
 use surco_engine::state::{large_cover, Entry, MixKind, Page};
+use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
-use crate::icons::icon_btn;
+use crate::icons::{glyph, icon_btn};
+use crate::ui::modals::{localization_args, localized};
 use crate::theme::{
-    encore, ACCENT, BG_CONTROL, BG_ELEVATED, BG_HOVER, CONTROL_RADIUS, DISPLAY_FONT, PANEL_RADIUS,
+    encore, BG_CONTROL, BG_ELEVATED, BG_HOVER, CONTROL_RADIUS, DISPLAY_FONT, PANEL_RADIUS,
     TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::ui::{button, cover, primary_button, text};
@@ -721,45 +724,215 @@ pub(super) fn render_account_pages(
         Page::News => {
             let news = app.bridge.state.collection.news.clone();
             let update = app.bridge.state.update.clone();
-            let mut view = div().flex().flex_col().gap_4().child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(div().text_2xl().font_weight(FontWeight::BOLD).child(text("desktop-news")))
-                    .child(button("patches", text("common-patches"), cx)),
-            );
+            let music_state = window.use_keyed_state("news-filter-music", cx, |_, _| false);
+            let music_on = *music_state.read(cx);
+            let mut view = div().flex().flex_col();
 
             if let Some(rel) = update {
                 view = view.child(
                     div()
+                        .mb_8()
                         .flex()
                         .items_center()
-                        .justify_between()
-                        .p_4()
-                        .rounded(px(PANEL_RADIUS))
-                        .bg(rgb(BG_ELEVATED))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_color(rgb(ACCENT)).child(format!("Surco {}", rel.version)))
-                        .child(primary_button("update-get", text("desktop-update"), cx)),
+                        .gap_4()
+                        .py_3()
+                        .px_4()
+                        .rounded(px(4.))
+                        .bg(rgb(0x0D72EA))
+                        .child(glyph("info", 24., 0xFFFFFF))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_base()
+                                .text_color(rgb(0xFFFFFF))
+                                .child(localized!("desktop-update-toast", version = rel.version.as_str())),
+                        )
+                        .child(
+                            div()
+                                .id("update-get")
+                                .h(px(32.))
+                                .px_4()
+                                .rounded_full()
+                                .flex()
+                                .items_center()
+                                .bg(rgb(0xFFFFFF))
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(0x000000))
+                                .cursor_pointer()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.dispatch(UiAction::Clicked { id: "update-get".into() }, cx);
+                                }))
+                                .child(text("desktop-update")),
+                        ),
                 );
             }
 
+            let patches = div()
+                .id("news-patches")
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(TEXT_SECONDARY))
+                .cursor_pointer()
+                .hover(|s| s.text_color(rgb(TEXT_PRIMARY)).underline())
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: "patches".into() }, cx);
+                }))
+                .child(text("common-patches"));
+            view = view
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_size(px(32.)).font_weight(FontWeight::BOLD).child(text("desktop-news")))
+                        .child(patches),
+                )
+                .child(div().mt_1().text_base().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-news-subtitle")))
+                .child(
+                    div().mt_4().flex().child(
+                        div()
+                            .id("news-filter-music")
+                            .h(px(32.))
+                            .px_3()
+                            .rounded_full()
+                            .flex()
+                            .items_center()
+                            .text_sm()
+                            .font_weight(FontWeight::BOLD)
+                            .cursor_pointer()
+                            .when(music_on, |d| d.bg(rgb(0xFFFFFF)).text_color(rgb(0x000000)))
+                            .when(!music_on, |d| {
+                                d.bg(rgba(0xFFFFFF1A))
+                                    .text_color(rgb(TEXT_PRIMARY))
+                                    .hover(|s| s.bg(rgba(0xFFFFFF24)))
+                            })
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                music_state.update(cx, |on, _| *on = !*on);
+                                cx.notify();
+                            }))
+                            .child(text("desktop-news-filter-music")),
+                    ),
+                );
+
             if news.is_empty() {
-                view = view.child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-news-empty-detail")));
-            } else {
-                let mut shelf = div().flex().flex_wrap().gap_3();
-                for (index, (album, _fresh)) in news.iter().enumerate() {
-                    shelf = shelf.child(media_card(
-                        format!("news:{index}"),
-                        album.title.clone(),
-                        album.artist.clone().unwrap_or_default(),
-                        album.artwork_url.as_deref(),
-                        false,
-                        app,
-                        cx,
-                    ));
+                view = view.child(
+                    div().mt(px(64.)).w_full().flex().justify_center().child(
+                        div()
+                            .max_w(px(640.))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap_4()
+                            .text_center()
+                            .child(div().text_size(px(32.)).font_weight(FontWeight::BOLD).child(text("desktop-news-empty-title")))
+                            .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).child(text("desktop-news-empty-detail"))),
+                    ),
+                );
+            }
+
+            for (section_fresh, heading) in [(true, "desktop-news-new"), (false, "desktop-news-earlier")] {
+                let rows: Vec<usize> = news
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (_, fresh))| *fresh == section_fresh)
+                    .map(|(index, _)| index)
+                    .collect();
+                if rows.is_empty() {
+                    continue;
                 }
-                view = view.child(shelf);
+                view = view.child(
+                    div()
+                        .mt_5()
+                        .mb_2()
+                        .text_base()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .child(text(heading)),
+                );
+                let mut list = div().flex().flex_col();
+                for (position, index) in rows.into_iter().enumerate() {
+                    if position > 0 {
+                        list = list.child(div().h(px(1.)).w_full().bg(rgba(0xFFFFFF1A)));
+                    }
+                    let (album, _) = &news[index];
+                    let art = app.cover(album.artwork_url.as_deref());
+                    let kind = if album.year.is_empty() {
+                        text("common-album").to_owned()
+                    } else {
+                        format!("{} • {}", text("common-album"), album.year)
+                    };
+                    let row = SharedString::from(format!("news-row:{index}"));
+                    list = list.child(
+                        div()
+                            .id(row.clone())
+                            .group(row.clone())
+                            .flex()
+                            .items_center()
+                            .gap_6()
+                            .px_4()
+                            .py_4()
+                            .rounded(px(8.))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(rgba(0xFFFFFF1A)))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.dispatch(UiAction::Clicked { id: format!("news:{index}") }, cx);
+                            }))
+                            .child(cover(art, px(112.)).shadow_lg())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_1()
+                                    .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(kind))
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(rgb(TEXT_PRIMARY))
+                                            .truncate()
+                                            .hover(|s| s.underline())
+                                            .child(album.title.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .truncate()
+                                            .child(album.artist.clone().unwrap_or_default()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_8()
+                                    .opacity(0.)
+                                    .group_hover(row.clone(), |s| s.opacity(1.))
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("news-play:{index}")))
+                                            .size(px(32.))
+                                            .rounded_full()
+                                            .bg(rgb(0xFFFFFF))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                            .on_click(cx.listener(move |app, _, _, cx| {
+                                                cx.stop_propagation();
+                                                app.dispatch(UiAction::Clicked { id: format!("tile-play:news:{index}") }, cx);
+                                            }))
+                                            .child(glyph("play", 14., 0x000000)),
+                                    ),
+                            ),
+                    );
+                }
+                view = view.child(list);
             }
             view
         }

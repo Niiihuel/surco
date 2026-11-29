@@ -1,7 +1,7 @@
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
 use gpui_kit::{
-    component::{scroll::ScrollableElement, tooltip::Tooltip},
+    component::scroll::ScrollableElement,
     prelude::*,
     *,
 };
@@ -193,7 +193,7 @@ impl DetailChrome {
                 .flex()
                 .items_center()
                 .justify_center()
-                .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+                .tooltip(crate::icons::spotify_tip(label.into()))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.dispatch(UiAction::Clicked { id: action.into() }, cx);
                 }))

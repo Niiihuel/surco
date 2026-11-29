@@ -146,8 +146,15 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         });
 
     if !recent.is_empty() {
+        // Spotify drops Quick Access to two columns when the centre pane is narrow; the pane's
+        // width is the window less the side panels as the shell sizes them.
+        let state = &app.bridge.state;
+        let width = f32::from(window.viewport_size().width);
+        let left = if state.library_open { state.left_width.min(width * 0.27).max(240.) } else { 72. };
+        let right = if state.panel_open { state.right_width.min(width * 0.30).max(280.) } else { 0. };
+        let columns = if width - left - right - 32. - 48. >= 4. * 200. + 3. * 8. { 4 } else { 2 };
         let mut grid = div().flex().flex_col().gap_2();
-        for chunk in recent.chunks(4) {
+        for chunk in recent.chunks(columns) {
             let mut row = div().w_full().flex().gap_2();
             for (index, _, title, artwork) in chunk {
                 let art = app.cover(artwork.as_deref());
@@ -217,7 +224,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                         ),
                 );
             }
-            for _ in chunk.len()..4 {
+            for _ in chunk.len()..columns {
                 row = row.child(div().flex_1());
             }
             grid = grid.child(row);
@@ -692,7 +699,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 );
             }
 
-            let group_id = SharedString::from(format!("preview-card:{idx}"));
+            let hover_key = format!("preview:{idx}");
+            let hover_key_cb = hover_key.clone();
+            // Playing cards stay expanded, as Spotify does; reduce-motion snaps inside set_card_hover.
+            let hover = app.card_hover_progress(&hover_key, now);
+            let expanded = if playing_radio { 1.0 } else { hover };
             let bg_layer = bg_art.map(|photo| {
                 let layer = div()
                     .absolute()
@@ -713,7 +724,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 }
             });
             let prev_cell = slot_cell.clone();
-            let prev_stepper = (slot > 0).then(|| {
+            let prev_stepper = (slot > 0 && expanded >= 0.05).then(|| {
                 div()
                     .id(SharedString::from(format!("preview-prev:{idx}")))
                     .absolute()
@@ -726,8 +737,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                     .flex()
                     .items_center()
                     .justify_center()
-                    .invisible()
-                    .group_hover(group_id.clone(), |s| s.visible())
+                    .opacity(expanded)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.stop_propagation();
@@ -737,7 +747,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                     .child(glyph("chevron-left", 16., TEXT_PRIMARY))
             });
             let next_cell = slot_cell.clone();
-            let next_stepper = div()
+            let next_stepper = (expanded >= 0.05).then(|| div()
                 .id(SharedString::from(format!("preview-next:{idx}")))
                 .absolute()
                 .right_4()
@@ -749,19 +759,17 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 .flex()
                 .items_center()
                 .justify_center()
-                .invisible()
-                .group_hover(group_id.clone(), |s| s.visible())
+                .opacity(expanded)
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.stop_propagation();
                     next_cell.set((slot + 1) % slot_count);
                     cx.notify();
                 }))
-                .child(glyph("chevron-right", 16., TEXT_PRIMARY));
+                .child(glyph("chevron-right", 16., TEXT_PRIMARY)));
 
             let card = div()
                 .id(SharedString::from(format!("tall-discovery:{idx}")))
-                .group(group_id)
                 .relative()
                 .w_full()
                 .min_w_0()
@@ -778,11 +786,14 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                     linear_color_stop(rgb(bot_c), 1.0),
                 ))
                 .cursor_pointer()
+                .on_hover(cx.listener(move |app, entered: &bool, _, cx| {
+                    app.set_card_hover(&hover_key_cb, *entered, cx);
+                }))
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.dispatch(UiAction::Clicked { id: open_mix_id.clone() }, cx);
                 }))
                 .children(bg_layer)
-                .child(div().absolute().inset_0().bg(rgba(0x00000033)))
+                .child(div().absolute().inset_0().rounded(px(PANEL_RADIUS)).bg(rgba(0x00000033)))
                 .child(
                     div()
                         .absolute()
@@ -790,6 +801,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                         .left_0()
                         .right_0()
                         .h(px(160.))
+                        .rounded_t(px(PANEL_RADIUS))
                         .bg(linear_gradient(
                             180.0,
                             linear_color_stop(rgba(0x00000080), 0.0),
@@ -803,6 +815,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                         .left_0()
                         .right_0()
                         .h(px(264.))
+                        .rounded_b(px(PANEL_RADIUS))
                         .bg(linear_gradient(
                             180.0,
                             linear_color_stop(rgba(0x00000000), 0.0),
@@ -831,10 +844,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                                     div()
                                         .id(SharedString::from(format!("editorial-radio-title:{idx}")))
                                         .text_size(px(28.))
+                                        .line_height(px(32.))
                                         .font_weight(FontWeight::EXTRA_BOLD)
                                         .text_color(rgb(TEXT_PRIMARY))
                                         .hover(|s| s.underline())
-                                        .truncate()
+                                        .line_clamp(2)
                                         .child(format!("{} Radio", seed.title)),
                                 )
                                 .child(
@@ -849,110 +863,121 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                     div()
                         .flex()
                         .flex_col()
-                        .gap_6()
-                        .child(artists_row)
                         .child(
                             div()
+                                .h(px(72. * expanded))
+                                .w_full()
+                                .overflow_hidden()
                                 .flex()
-                                .items_center()
-                                .justify_between()
-                                .gap_2()
+                                .flex_col()
+                                .justify_end()
+                                .pb(px(24.))
                                 .child(
                                     div()
-                                        .id(SharedString::from(format!("tall-preview:{idx}")))
-                                        .h(px(32.))
-                                        .max_w(px(220.))
-                                        .px_3()
-                                        .rounded_full()
-                                        .bg(rgba(0x00000080))
-                                        .hover(|s| s.bg(rgba(0x000000B3)))
                                         .flex()
+                                        .flex_shrink_0()
                                         .items_center()
+                                        .justify_between()
                                         .gap_2()
-                                        .text_base()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(TEXT_PRIMARY))
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                        .on_click(cx.listener(move |app, _, _, cx| {
-                                            cx.stop_propagation();
-                                            app.dispatch(UiAction::Clicked { id: preview_btn_action.clone() }, cx);
-                                        }))
-                                        .child(glyph(
-                                            if playing_slot { "pause" } else { "volume-high" },
-                                            16.,
-                                            if playing_slot { ACCENT } else { TEXT_PRIMARY },
-                                        ))
-                                        .child(div().min_w_0().truncate().child(slot_title)),
-                                )
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_4()
+                                        .opacity(expanded)
                                         .child(
                                             div()
-                                                .id(SharedString::from(format!("tall-more:{idx}")))
-                                                .size(px(32.))
+                                                .id(SharedString::from(format!("tall-preview:{idx}")))
+                                                .h(px(32.))
+                                                .max_w(px(220.))
+                                                .px_3()
                                                 .rounded_full()
-                                                .hover(|s| s.bg(rgba(0xFFFFFF22)))
+                                                .bg(rgba(0x00000080))
+                                                .hover(|s| s.bg(rgba(0x000000B3)))
                                                 .flex()
                                                 .items_center()
-                                                .justify_center()
-                                                .on_mouse_down(
-                                                    MouseButton::Left,
-                                                    cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
-                                                        cx.stop_propagation();
-                                                        app.open_menu_at(more_id.clone(), ev.position, cx);
-                                                    }),
+                                                .gap_2()
+                                                .text_base()
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                .on_click(cx.listener(move |app, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    app.dispatch(UiAction::Clicked { id: preview_btn_action.clone() }, cx);
+                                                }))
+                                                .child(glyph(
+                                                    if playing_slot { "pause" } else { "volume-high" },
+                                                    16.,
+                                                    if playing_slot { ACCENT } else { TEXT_PRIMARY },
+                                                ))
+                                                .child(div().min_w_0().truncate().child(slot_title)),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_4()
+                                                .child(
+                                                    div()
+                                                        .id(SharedString::from(format!("tall-more:{idx}")))
+                                                        .size(px(32.))
+                                                        .rounded_full()
+                                                        .hover(|s| s.bg(rgba(0xFFFFFF22)))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .on_mouse_down(
+                                                            MouseButton::Left,
+                                                            cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                                                cx.stop_propagation();
+                                                                app.open_menu_at(more_id.clone(), ev.position, cx);
+                                                            }),
+                                                        )
+                                                        .child(glyph("more", 24., TEXT_PRIMARY)),
                                                 )
-                                                .child(glyph("more", 24., TEXT_PRIMARY)),
-                                        )
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!("tall-like:{idx}")))
-                                                .size(px(32.))
-                                                .rounded_full()
-                                                .hover(|s| s.bg(rgba(0xFFFFFF22)))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    app.dispatch(UiAction::Clicked { id: like_id.clone() }, cx);
-                                                }))
-                                                .child(glyph(
-                                                    if slot_liked { "added-circle" } else { "add-circle" },
-                                                    24.,
-                                                    if slot_liked { ACCENT } else { TEXT_PRIMARY },
-                                                )),
-                                        )
-                                        .child(
-                                            div()
-                                                .id(SharedString::from(format!("tall-play:{idx}")))
-                                                .size(px(48.))
-                                                .rounded_full()
-                                                .bg(rgb(TEXT_PRIMARY))
-                                                .hover(|s| s.bg(rgb(0xF0F0F0)))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                                .on_click(cx.listener(move |app, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    app.dispatch(UiAction::Clicked { id: play_btn_action.clone() }, cx);
-                                                }))
-                                                .child(glyph(
-                                                    if playing_radio { "pause" } else { "play" },
-                                                    20.,
-                                                    BG_CANVAS,
-                                                )),
+                                                .child(
+                                                    div()
+                                                        .id(SharedString::from(format!("tall-like:{idx}")))
+                                                        .size(px(32.))
+                                                        .rounded_full()
+                                                        .hover(|s| s.bg(rgba(0xFFFFFF22)))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                                            cx.stop_propagation();
+                                                            app.dispatch(UiAction::Clicked { id: like_id.clone() }, cx);
+                                                        }))
+                                                        .child(glyph(
+                                                            if slot_liked { "added-circle" } else { "add-circle" },
+                                                            24.,
+                                                            if slot_liked { ACCENT } else { TEXT_PRIMARY },
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id(SharedString::from(format!("tall-play:{idx}")))
+                                                        .size(px(48.))
+                                                        .rounded_full()
+                                                        .bg(rgb(TEXT_PRIMARY))
+                                                        .hover(|s| s.bg(rgb(0xF0F0F0)))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                                            cx.stop_propagation();
+                                                            app.dispatch(UiAction::Clicked { id: play_btn_action.clone() }, cx);
+                                                        }))
+                                                        .child(glyph(
+                                                            if playing_radio { "pause" } else { "play" },
+                                                            20.,
+                                                            BG_CANVAS,
+                                                        )),
+                                                ),
                                         ),
                                 ),
-                        ),
+                        )
+                        .child(artists_row),
                 )
                 .children(prev_stepper)
-                .child(next_stepper);
+                .children(next_stepper);
 
             tall_cards.push(
                 div()
@@ -971,7 +996,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             let mut grid = div().flex().flex_col().gap_6();
             while let Some(first) = cells.next() {
                 let second = cells.next().unwrap_or_else(|| div().flex_1().into_any_element());
-                grid = grid.child(div().flex().gap_6().child(first).child(second));
+                grid = grid.child(div().flex().flex_shrink_0().gap_6().child(first).child(second));
             }
             body = body.child(grid);
         }

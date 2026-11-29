@@ -53,6 +53,7 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "downloaded.svg" => include_bytes!("../assets/icons/glyph/downloaded.svg"),
         "equalizer.svg" => include_bytes!("../assets/icons/glyph/equalizer.svg"),
         "forward.svg" => include_bytes!("../assets/icons/glyph/forward.svg"),
+        "friends.svg" => include_bytes!("../assets/icons/glyph/users-round.svg"),
         "fullscreen.svg" => include_bytes!("../assets/icons/glyph/fullscreen.svg"),
         "handoff.svg" => include_bytes!("../assets/icons/glyph/handoff.svg"),
         "heart.svg" => HEART_SVG,
@@ -214,6 +215,8 @@ pub(crate) fn icon_btn_at(
         .p_0()
         .icon(icon)
         .disabled(disabled)
+        // gpui_kit's tooltip is the only one that centres on its trigger (Spotify places them
+        // below or above the icon); its #282828 popover already matches Spotify's look.
         .tooltip(tip)
         .tooltip_placement(placement)
         .on_click(cx.listener(move |app, _, _, cx| {
@@ -241,10 +244,44 @@ pub(crate) fn icon_btn_at(
 }
 
 pub(crate) fn with_tooltip(el: Stateful<Div>, tip: impl Into<SharedString>) -> Stateful<Div> {
-    let tip = tip.into();
-    el.tooltip(move |window, cx| {
-        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
-    })
+    el.tooltip(spotify_tip(tip.into()))
+}
+
+/// Spotify desktop tooltip: #282828 box, white 14px text, 4px radius, no border, 200ms fade.
+pub(crate) fn spotify_tip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| cx.new(|_| SpotifyTip { text: text.clone() }).into()
+}
+
+struct SpotifyTip {
+    text: SharedString,
+}
+
+impl Render for SpotifyTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let shadow = |y, blur, alpha: u32| BoxShadow {
+            color: rgba(alpha).into(),
+            offset: point(px(0.), px(y)),
+            blur_radius: px(blur),
+            spread_radius: px(0.),
+            inset: false,
+        };
+        div()
+            .max_w(px(380.)) // approximates Spotify's max-width: 50ch
+            .px_2()
+            .py_1()
+            .rounded(px(4.))
+            .bg(rgb(0x282828))
+            .shadow(vec![shadow(16., 24., 0x0000004D), shadow(6., 8., 0x00000033)])
+            .text_size(px(14.))
+            .text_color(rgb(0xFFFFFF))
+            .line_clamp(4)
+            .child(self.text.clone())
+            .with_animation(
+                "spotify-tip-fade",
+                Animation::new(crate::theme::encore::MOTION_BASE).with_easing(ease_in_out),
+                |el, t| el.opacity(t),
+            )
+    }
 }
 
 #[cfg(test)]
@@ -327,7 +364,7 @@ mod tests {
             "added-circle", "shuffle", "shuffle-smart", "previous", "play", "pause",
             "next", "repeat", "repeat-one", "now-playing-view", "microphone", "queue",
             "connect-device", "equalizer", "volume-high", "volume-low", "volume-off",
-            "fullscreen", "video", "clock", "more",
+            "fullscreen", "video", "clock", "more", "friends",
         ];
         for name in used {
             let bytes = SurcoAssets

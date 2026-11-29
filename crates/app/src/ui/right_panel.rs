@@ -5,24 +5,27 @@
 //!   5-line focus-dimmed Lyrics preview card, 3:2 full-bleed "About the artist" photo card with subscribers & bio,
 //!   and "Next in queue" card
 //! - Queue view with Now Playing + Up Next + Clear Queue
+//! - Listen-together activity: the room's people, what they play, and its chat
 
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    component::{scroll::ScrollableElement, Placement},
+    component::{input::Input, scroll::ScrollableElement, Placement},
     prelude::*,
     *,
 };
+use surco_engine::room::{Phase, Said};
 use surco_engine::state::large_cover;
-use surco_engine::UiAction;
+use surco_engine::{i18n, UiAction};
 
 use crate::host::SurcoApp;
 use crate::icons::{glyph, icon_btn_at, with_tooltip};
 use crate::theme::{
-    encore, BG_ELEVATED, BG_HOVER, BG_SURFACE, CONTROL_RADIUS, PANEL_RADIUS, TEXT_MUTED,
-    TEXT_PRIMARY, TEXT_SECONDARY,
+    encore, ACCENT_AVATAR, BG_ELEVATED, BG_HOVER, BG_SURFACE, CONTROL_RADIUS, PANEL_RADIUS,
+    TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 
+use super::modals::{localization_args, localized};
 use super::{button, cover, pane, text};
 
 const PEEK_WIDTH: f32 = 36.0;
@@ -195,6 +198,15 @@ pub(super) fn render(
     }
 
     let panel_width = (PEEK_WIDTH + (target_w - PEEK_WIDTH) * slide).max(PEEK_WIDTH);
+
+    if app.bridge.state.activity_open {
+        return Some(
+            pane()
+                .w(px(panel_width))
+                .flex_shrink_0()
+                .child(render_activity_panel(app, window, cx)),
+        );
+    }
 
     if app.bridge.state.queue_open {
         return Some(
@@ -1090,6 +1102,244 @@ fn render_queue_panel(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         .flex_col()
         .child(header)
         .child(div().min_h_0().flex_1().overflow_y_scrollbar().child(body))
+}
+
+/// Listen-together activity, in the buddy-feed layout: the room's people, what they play, and its chat.
+fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+    let room = app.bridge.state.room.clone();
+    let (invite, invite_tip) = if room.is_some() {
+        ("room-invite", "common-together-invite")
+    } else {
+        ("room-host", "common-together-host")
+    };
+    let header = div()
+        .h(px(PANEL_HEADER_H))
+        .px_4()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(div().text_base().font_weight(FontWeight::BOLD).child(text("common-together")))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(icon_btn_at(invite, "share-2", text(invite_tip), Placement::Bottom, 16., 32., false, false, cx))
+                // Shut from its own header, as the queue is: the same as the bar's toggle, but
+                // not the bar's element id, which this button would share.
+                .child(icon_btn_at("toggle-panel", "panel-right", text("desktop-hide-panel"), Placement::Bottom, 16., 30., false, false, cx)),
+        );
+
+    let mut body = div().flex().flex_col();
+    match room {
+        None => {
+            let code = app.bridge.state.room_code.clone();
+            let code_input = room_input(app, "room-code", &code, "common-code", window, cx);
+            body = body
+                .child(
+                    div()
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).child(text("common-together-detail")))
+                        .child(
+                            div()
+                                .mt_4()
+                                .flex()
+                                .flex_col()
+                                .child(placeholder_row(1.0))
+                                .child(placeholder_row(0.6))
+                                .child(placeholder_row(0.3)),
+                        )
+                        .child(div().mt_6().child(pill("activity-host", "room-host", text("common-together-host-go"), true, true, cx)))
+                        .child(
+                            div()
+                                .mt_6()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().flex_1().min_w_0().h(px(40.)).px_3().rounded(px(4.)).bg(rgba(0xFFFFFF1A)).flex().items_center().child(code_input))
+                                .child(pill("activity-join", "room-join", text("common-together-join-go"), false, !code.is_empty(), cx)),
+                        )
+                        .when_some(app.bridge.state.room_error.clone(), |d, error| {
+                            d.child(div().mt_3().text_sm().text_color(rgb(encore::TEXT_NEGATIVE)).child(error))
+                        }),
+                );
+        }
+        Some(room) => {
+            let status = match room.phase {
+                Phase::Connecting => text("common-together-connecting").to_owned(),
+                Phase::Waiting => text("common-together-waiting").to_owned(),
+                Phase::Live if room.hosting => localized!("common-together-hosting", relays = room.relays),
+                Phase::Live => localized!("common-together-live", relays = room.relays),
+                Phase::LostHost => text("common-together-lost").to_owned(),
+                Phase::Ended => text("common-together-ended").to_owned(),
+            };
+            body = body.child(div().px_4().pt_2().pb_2().text_sm().text_color(rgb(TEXT_SECONDARY)).child(status));
+            let playing = app.bridge.state.current().map(|track| format!("{} • {}", track.title, track.artist)).unwrap_or_default();
+            for member in &room.members {
+                let initial = member.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                body = body.child(
+                    div()
+                        .px_4()
+                        .py_2()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .hover(|s| s.bg(rgba(0xFFFFFF1A)))
+                        .child(
+                            div()
+                                .size(px(40.))
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .bg(rgb(ACCENT_AVATAR))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_base()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(0xFFFFFF))
+                                .child(initial),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_2()
+                                        .min_w_0()
+                                        .child(div().flex_1().min_w_0().text_sm().font_weight(FontWeight::BOLD).text_color(rgb(0xFFFFFF)).truncate().child(member.name.clone()))
+                                        .when(member.host, |d| d.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(text("common-together-host-tag")))),
+                                )
+                                .child(div().text_xs().text_color(rgba(0xFFFFFFB3)).truncate().child(playing.clone()))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(glyph("friends", 12., TEXT_SECONDARY))
+                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(room.code.clone())),
+                                ),
+                        ),
+                );
+            }
+
+            let chat = app.bridge.state.room_chat.clone();
+            let mut lines = div().id("activity-chat-lines").max_h(px(160.)).overflow_y_scroll().flex().flex_col().gap_1();
+            if room.chat.is_empty() {
+                lines = lines.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(text("common-together-chat-empty")));
+            }
+            for line in room.chat {
+                let name: &str = if line.mine { text("common-together-you") } else { &line.name };
+                lines = lines.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(match line.said {
+                    Said::Joined => localized!("common-together-joined", name = name),
+                    Said::Suggested => localized!("common-together-suggested", name = name, title = line.text),
+                    Said::Chat | Said::Reacted => format!("{name}: {}", line.text),
+                }));
+            }
+            let chat_input = room_input(app, "room-chat", &chat, "common-together-chat-placeholder", window, cx);
+            body = body
+                .child(
+                    div()
+                        .px_4()
+                        .pt_3()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(div().text_sm().font_weight(FontWeight::BOLD).child(text("common-together-chat")))
+                        .child(lines)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(div().flex_1().min_w_0().h(px(40.)).px_3().rounded(px(4.)).bg(rgba(0xFFFFFF1A)).flex().items_center().child(chat_input))
+                                .child(pill("activity-send", "room-send", text("common-together-send"), true, !chat.trim().is_empty(), cx)),
+                        ),
+                )
+                .child(
+                    div()
+                        .px_4()
+                        .py_4()
+                        .flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .child(pill("activity-copy", "room-copy", text("common-together-copy"), false, true, cx))
+                        .child(pill("activity-leave", "room-leave", text("common-together-leave"), false, true, cx)),
+                );
+        }
+    }
+
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(div().min_h_0().flex_1().overflow_y_scrollbar().child(body))
+}
+
+/// A Spotify pill: white with black text for the lead action, outlined for the rest. Its element
+/// id is its own, so the same action can sit in two places at once.
+fn pill(elem: &'static str, action: &'static str, label: &'static str, lead: bool, enabled: bool, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    let pill = div()
+        .id(elem)
+        .h(px(32.))
+        .px_4()
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_sm()
+        .font_weight(FontWeight::BOLD)
+        .child(label);
+    let pill = if lead {
+        pill.bg(rgb(0xFFFFFF)).text_color(rgb(0x000000))
+    } else {
+        pill.border_1().border_color(rgb(0x7C7C7C)).text_color(rgb(0xFFFFFF))
+    };
+    if !enabled {
+        return pill.opacity(0.4);
+    }
+    pill.cursor_pointer().on_click(cx.listener(move |app, _, _, cx| {
+        app.dispatch(UiAction::Clicked { id: action.to_owned() }, cx);
+    }))
+}
+
+/// A room's code or chat field, on the translucent well the Spotify inputs sit in.
+fn room_input(app: &mut SurcoApp, id: &str, value: &str, placeholder: &str, window: &mut Window, cx: &mut Context<SurcoApp>) -> Input {
+    let entity = app.text_input(id, value, text(placeholder), window, cx);
+    if app.bridge.state.focus.as_deref() == Some(id) {
+        app.bridge.state.focus.take();
+        entity.focus_handle(cx).focus(window, cx);
+    }
+    Input::new(&entity).appearance(false)
+}
+
+/// A placeholder row of the empty activity: a disc and two bars, dimmed by its place in the list.
+fn placeholder_row(opacity: f32) -> Div {
+    const GREY: u32 = 0x2A2A2A;
+    div()
+        .h(px(56.))
+        .flex()
+        .items_center()
+        .gap_3()
+        .opacity(opacity)
+        .child(div().size(px(40.)).flex_shrink_0().rounded_full().bg(rgb(GREY)))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(div().h(px(12.)).w(relative(0.6)).rounded(px(6.)).bg(rgb(GREY)))
+                .child(div().h(px(12.)).w(relative(0.4)).rounded(px(6.)).bg(rgb(GREY))),
+        )
 }
 
 #[cfg(test)]

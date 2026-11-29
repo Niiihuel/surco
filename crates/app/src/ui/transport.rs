@@ -4,7 +4,6 @@ use gpui_kit::{
     base::{Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack},
     component::{
         slider::{SliderEvent, SliderState},
-        tooltip::Tooltip,
     },
     prelude::*,
     *,
@@ -163,7 +162,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     let volume = state.volume;
     let lyrics_open = state.lyrics_open();
     let queue_open = state.panel_open && state.queue_open;
-    let now_playing_open = state.panel_open && !state.queue_open;
+    let now_playing_open = state.panel_open && !state.queue_open && !state.activity_open;
     let device_open = state.device_open;
     let sleep_open = state.sleep_open || state.player.sleep.is_some();
     let eq_open = state.equalizer_open || matches!(state.page, Page::Equalizer);
@@ -261,7 +260,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .flex()
         .items_center()
         .justify_center()
-        .tooltip(move |window, cx| Tooltip::new(play_tip.clone()).build(window, cx))
+        .tooltip(crate::icons::spotify_tip(play_tip.clone().into()))
         .when(has_track, |d| {
             d.cursor_pointer()
                 .hover(|s| s.bg(rgb(encore::TEXT_BASE)).shadow_sm())
