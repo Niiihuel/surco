@@ -25,23 +25,6 @@ pub(crate) fn is_search_shortcut(key: &Keystroke) -> bool {
     (key.modifiers.control || key.modifiers.platform) && matches!(key.key.as_str(), "k" | "l")
 }
 
-#[cfg(test)]
-mod shortcut_tests {
-    use super::is_search_shortcut;
-    use gpui_kit::Keystroke;
-
-    #[test]
-    fn window_path_only_intercepts_search_chords() {
-        let intercepts = |key| is_search_shortcut(&Keystroke::parse(key).unwrap());
-        for key in ["ctrl-l", "ctrl-k", "cmd-l", "cmd-k"] {
-            assert!(intercepts(key), "{key} should reach search at the window level");
-        }
-        for key in ["alt-left", "alt-right", "space", "escape", "ctrl-left", "l", "k"] {
-            assert!(!intercepts(key), "{key} should stay on the normal element path");
-        }
-    }
-}
-
 pub(crate) fn search_input(window: &mut Window, cx: &mut Context<SurcoApp>) -> Entity<InputState> {
     cx.new(|cx| InputState::new(window, cx).placeholder(text("common-search-placeholder")))
 }
@@ -383,4 +366,21 @@ pub(super) fn render(
         .child(left)
         .child(center)
         .child(right)
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::is_search_shortcut;
+    use gpui_kit::Keystroke;
+
+    #[test]
+    fn window_path_only_intercepts_search_chords() {
+        let intercepts = |key| is_search_shortcut(&Keystroke::parse(key).unwrap());
+        for key in ["ctrl-l", "ctrl-k", "cmd-l", "cmd-k"] {
+            assert!(intercepts(key), "{key} should reach search at the window level");
+        }
+        for key in ["alt-left", "alt-right", "space", "escape", "ctrl-left", "l", "k"] {
+            assert!(!intercepts(key), "{key} should stay on the normal element path");
+        }
+    }
 }

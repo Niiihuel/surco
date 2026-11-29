@@ -67,6 +67,46 @@ enum Overlay {
     Invite,
 }
 
+fn entrance_duration(motion: bool, popover: bool) -> Option<Duration> {
+    motion.then_some(if popover { encore::MOTION_SHORTEST_2 } else { encore::MOTION_FAST })
+}
+
+// Encore's (0, 0, .2, 1) curve: invert x to sample opacity at elapsed time.
+fn entrance_opacity(time: f32) -> f32 {
+    if time <= 0. || time >= 1. {
+        return time.clamp(0., 1.);
+    }
+    let [_, _, x2, _] = encore::MOTION_DECELERATE;
+    let (mut low, mut high) = (0., 1.);
+    for _ in 0..16 {
+        let t = (low + high) * 0.5;
+        let x = t * t * (3. * x2 * (1. - t) + t);
+        if x < time {
+            low = t;
+        } else {
+            high = t;
+        }
+    }
+    let t = (low + high) * 0.5;
+    t * t * (3. - 2. * t)
+}
+
+fn fade_in(
+    card: Stateful<Div>,
+    id: impl Into<ElementId>,
+    motion: bool,
+    popover: bool,
+) -> AnyElement {
+    match entrance_duration(motion, popover) {
+        Some(duration) => card
+            .with_animation(id, Animation::new(duration).with_easing(entrance_opacity), |el, opacity| {
+                el.opacity(opacity)
+            })
+            .into_any_element(),
+        None => card.into_any_element(),
+    }
+}
+
 fn active_overlay(state: &State) -> Option<Overlay> {
     [
         (state.confirm.is_some(), Overlay::Confirm),
@@ -189,12 +229,13 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
                 .overflow_y_scrollbar()
                 .p_6()
                 .child(dialog),
-        )
-        .with_animation(
-            format!("anim:modal:{overlay:?}"),
-            Animation::new(encore::MOTION_FAST).with_easing(ease_in_out),
-            |el, delta| el.opacity(delta),
         );
+    let card = fade_in(
+        card,
+        format!("anim:modal:{overlay:?}"),
+        app.bridge.state.motion,
+        false,
+    );
 
     let mut backdrop = div()
         .id("desktop-modal-backdrop")
@@ -240,12 +281,8 @@ fn render_account_popover(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
         .when(has_plays, |d| d.child(popover_item("replay", "replay", "Replay", cx)))
         .child(div().my(px(4.)).h(px(1.)).bg(rgba(0xFFFFFF1A)))
         .child(popover_item("account-handoff", "handoff", text("desktop-handoff"), cx))
-        .child(popover_item("together", "together", text("common-together"), cx))
-        .with_animation(
-            "anim:account-popover",
-            Animation::new(Duration::from_millis(120)).with_easing(ease_in_out),
-            |el, delta| el.opacity(delta),
-        );
+        .child(popover_item("together", "together", text("common-together"), cx));
+    let popover = fade_in(popover, "anim:account-popover", app.bridge.state.motion, true);
 
     div()
         .absolute()
@@ -306,12 +343,8 @@ fn render_output_popover(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
                         .child(button("together", text("common-together"), cx))
                         .child(button(dismiss, text("common-close"), cx)),
                 ),
-        )
-        .with_animation(
-            "anim:output-popover",
-            Animation::new(Duration::from_millis(120)).with_easing(ease_in_out),
-            |el, delta| el.opacity(delta),
         );
+    let popover = fade_in(popover, "anim:output-popover", app.bridge.state.motion, true);
 
     div()
         .absolute()
@@ -340,7 +373,7 @@ fn sleep_options() -> [(&'static str, &'static str); 5] {
     ]
 }
 
-fn render_sleep_popover(_app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
+fn render_sleep_popover(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
     let mut list = div()
         .id("sleep-popover")
         .absolute()
@@ -372,11 +405,7 @@ fn render_sleep_popover(_app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
     for (id, label) in sleep_options() {
         list = list.child(localized_menu_item(id.to_owned(), label, cx));
     }
-    let popover = list.with_animation(
-        "anim:sleep-popover",
-        Animation::new(Duration::from_millis(120)).with_easing(ease_in_out),
-        |el, delta| el.opacity(delta),
-    );
+    let popover = fade_in(list, "anim:sleep-popover", app.bridge.state.motion, true);
     div().absolute().inset_0().child(
         div()
             .id("sleep-backdrop")

@@ -461,7 +461,8 @@ pub(super) fn track_row(
                                 .opacity(1.)
                                 .group_hover(group_id.clone(), |s| s.opacity(0.))
                                 .child(if is_current && is_playing {
-                                    playing_bars(&row_id).into_any_element()
+                                    let motion = cx.entity().read(cx).bridge.state.motion;
+                                    playing_bars(&row_id, motion).into_any_element()
                                 } else {
                                     div()
                                         .text_sm()
@@ -564,26 +565,35 @@ pub(super) fn track_row(
         )
 }
 
-/// Animated 3-bar Spotify playing indicator in Encore `#1ED760`.
-fn playing_bars(row_id: &str) -> Div {
-    let bars = [(0, 480u64, 4.0f32, 13.0f32), (1, 620, 6.0, 14.0), (2, 540, 3.0, 11.0)];
+/// Animated 3-bar Spotify playing indicator in Encore `#1ED760`, static when reduced motion is on.
+fn playing_bars(row_id: &str, motion: bool) -> Div {
+    let bars = [
+        (0, 480u64, 4.0f32, 13.0f32, 8.0f32),
+        (1, 620, 6.0, 14.0, 13.0),
+        (2, 540, 3.0, 11.0, 6.0),
+    ];
     div()
         .h(px(14.))
         .flex()
         .items_end()
         .gap(px(2.))
-        .children(bars.into_iter().map(|(i, ms, min_h, max_h)| {
-            div()
+        .children(bars.into_iter().map(|(i, ms, min_h, max_h, still_h)| {
+            let bar = div()
                 .w(px(3.))
                 .rounded_full()
-                .bg(rgb(encore::TEXT_BRIGHT_ACCENT))
-                .with_animation(
+                .bg(rgb(encore::TEXT_BRIGHT_ACCENT));
+            if motion {
+                bar.with_animation(
                     SharedString::from(format!("eq-bar:{row_id}:{i}")),
                     Animation::new(Duration::from_millis(ms))
                         .repeat()
                         .with_easing(pulsating_between(min_h, max_h)),
                     |el, h| el.h(px(h)),
                 )
+                .into_any_element()
+            } else {
+                bar.h(px(still_h)).into_any_element()
+            }
         }))
 }
 

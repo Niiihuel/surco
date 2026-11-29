@@ -6,7 +6,7 @@
 //!   and "Next in queue" card
 //! - Queue view with Now Playing + Up Next + Clear Queue
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{
     component::{scroll::ScrollableElement, Placement},
@@ -28,6 +28,101 @@ use super::{button, cover, pane, text};
 const PEEK_WIDTH: f32 = 36.0;
 const PANEL_HEADER_H: f32 = 56.0;
 const ABOUT_WORDS: usize = 150;
+
+const MEDIA_INSET: f32 = 16.;
+const TITLE_GAP: f32 = 8.;
+const SHARE_SIZE: f32 = 28.;
+const LIKE_SIZE: f32 = 30.;
+const TITLE_SIZE: f32 = 22.;
+const TITLE_HEIGHT: f32 = 26.;
+const MARQUEE_PAUSE: f32 = 0.75;
+const MARQUEE_SPEED: f32 = 36.;
+
+fn marquee_distance(title: f32, available: f32, motion: bool) -> Option<f32> {
+    (motion && available > 0. && title > available).then_some(title - available)
+}
+
+fn marquee_offset(elapsed: f32, leg: f32, distance: f32) -> f32 {
+    let half = MARQUEE_PAUSE + leg;
+    let elapsed = elapsed % (2. * half);
+    let progress = ((elapsed % half - MARQUEE_PAUSE) / leg).clamp(0., 1.);
+    let glide = progress * progress * (3. - 2. * progress);
+    distance * if elapsed < half { glide } else { 1. - glide }
+}
+
+fn now_playing_title(
+    title: SharedString,
+    available: f32,
+    motion: bool,
+    is_peek: bool,
+    window: &Window,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
+    let distance = if motion && !is_peek {
+        let mut font = window.text_style().font();
+        font.weight = FontWeight::BOLD;
+        let run = TextRun {
+            len: title.len(),
+            font,
+            color: rgb(TEXT_PRIMARY).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let line = window.text_system().shape_line(title.clone(), px(TITLE_SIZE), &[run], None);
+        marquee_distance(f32::from(line.width), available, motion)
+    } else {
+        None
+    };
+
+    let label = div()
+        .id(if is_peek { "peek-album" } else { "panel-album" })
+        .cursor_pointer()
+        .text_size(px(TITLE_SIZE))
+        .line_height(px(TITLE_HEIGHT))
+        .font_weight(FontWeight::BOLD)
+        .when(!is_peek, |d| {
+            d.hover(|s| s.underline()).on_click(cx.listener(|app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: "now-album".into() }, cx);
+            }))
+        });
+
+    if let Some(distance) = distance {
+        let leg = (distance / MARQUEE_SPEED).max(0.5);
+        let period = 2. * (MARQUEE_PAUSE + leg);
+        let animation = Animation::new(Duration::from_secs_f32(period)).repeat();
+        let id = format!("title-marquee:{title}");
+        label.relative().h(px(TITLE_HEIGHT)).overflow_hidden().child(
+            div()
+                .absolute()
+                .top_0()
+                .whitespace_nowrap()
+                .child(title)
+                .with_animation(id, animation, move |el, progress| {
+                    el.left(px(-marquee_offset(progress * period, leg, distance)))
+                }),
+        )
+    } else {
+        label.truncate().child(title)
+    }
+}
+
+fn card_tint(bg: Rgba, id: &str, app: &SurcoApp) -> Rgba {
+    let highlight = (encore::BACKGROUND_TINTED_BASE & 0xff) as f32 / 255.;
+    let tint = highlight * app.card_hover_progress(id, Instant::now());
+    Rgba {
+        r: bg.r + (1. - bg.r) * tint,
+        g: bg.g + (1. - bg.g) * tint,
+        b: bg.b + (1. - bg.b) * tint,
+        a: bg.a,
+    }
+}
+
+fn hover_card(card: Div, id: &'static str, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    card.id(id)
+        .overflow_hidden()
+        .on_hover(cx.listener(move |app, entered: &bool, _, cx| app.set_card_hover(id, *entered, cx)))
+}
 
 pub(super) fn render(
     app: &mut SurcoApp,
@@ -287,12 +382,13 @@ fn render_now_playing_body(
         .cover(large.as_deref())
         .or_else(|| app.cover(track.artwork_url.as_deref()));
 
-    // Keep playback actions visible on both artwork and video.
+    // Two fixed-size action buttons and their gaps share the inset media row.
+    let available = width - 2. * MEDIA_INSET - 2. * TITLE_GAP - SHARE_SIZE - LIKE_SIZE;
     let title_block = div()
         .w_full()
         .flex()
         .items_center()
-        .gap_2()
+        .gap(px(TITLE_GAP))
         .child(
             div()
                 .flex_1()
@@ -300,21 +396,14 @@ fn render_now_playing_body(
                 .flex()
                 .flex_col()
                 .gap_0p5()
-                .child(
-                    div()
-                        .id(if is_peek { "peek-album" } else { "panel-album" })
-                        .cursor_pointer()
-                        .text_size(px(22.))
-                        .line_height(px(26.))
-                        .font_weight(FontWeight::BOLD)
-                        .truncate()
-                        .when(!is_peek, |d| {
-                            d.on_click(cx.listener(|app, _, _, cx| {
-                                app.dispatch(UiAction::Clicked { id: "now-album".into() }, cx);
-                            }))
-                        })
-                        .child(track.title.clone()),
-                )
+                .child(now_playing_title(
+                    track.title.into(),
+                    available,
+                    app.bridge.state.motion,
+                    is_peek,
+                    window,
+                    cx,
+                ))
                 .child(
                     div()
                         .id(if is_peek { "peek-artist" } else { "panel-artist" })
@@ -338,7 +427,7 @@ fn render_now_playing_body(
                 text("desktop-share"),
                 Placement::Top,
                 16.,
-                28.,
+                SHARE_SIZE,
                 false,
                 false,
                 cx,
@@ -349,7 +438,7 @@ fn render_now_playing_body(
                 if liked { text("desktop-remove-like") } else { text("common-like") },
                 Placement::Top,
                 19.,
-                30.,
+                LIKE_SIZE,
                 liked,
                 false,
                 cx,
@@ -406,14 +495,14 @@ fn render_now_playing_body(
                     .bottom_0()
                     .left_0()
                     .right_0()
-                    .p_4()
+                    .p(px(MEDIA_INSET))
                     .child(title_block),
             )
     } else {
         // Square cover under floating header with 16px inset (exact `view.rs:3982-3985`)
         div()
             .pt(px(PANEL_HEADER_H))
-            .px_4()
+            .px(px(MEDIA_INSET))
             .flex()
             .flex_col()
             .gap_4()
@@ -458,7 +547,8 @@ fn render_now_playing_body(
     sections
 }
 
-fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
+fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Stateful<Div>> {
+    const HOVER_ID: &str = "panel-lyrics-preview";
     let lines = app.bridge.state.lines();
     let plain = app.bridge.state.plain_lyrics();
     if lines.is_empty() && plain.is_empty() {
@@ -487,7 +577,7 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div
     let mut card = div()
         .p_4()
         .rounded(px(PANEL_RADIUS))
-        .bg(card_bg)
+        .bg(card_tint(card_bg, HOVER_ID, app))
         .flex()
         .flex_col()
         .gap_2p5()
@@ -537,7 +627,7 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div
     }
 
     Some(
-        card.child(
+        hover_card(card, HOVER_ID, cx).child(
             div()
                 .pt_2()
                 .flex()
@@ -565,7 +655,9 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div
     )
 }
 
-fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>) -> Option<Div> {
+fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>) -> Option<Stateful<Div>> {
+    const HOVER_ID: &str = "panel-about-artist";
+    let card_bg = card_tint(rgb(BG_ELEVATED), HOVER_ID, app);
     let (artist, words) = app.bridge.state.about_artist()?.clone();
     let followed = app.bridge.state.is_followed(&artist);
     let art = app.cover(artist.artwork_url.as_deref());
@@ -629,11 +721,9 @@ fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>)
             .into_any_element()
     };
 
+    let card = div().rounded(px(PANEL_RADIUS)).bg(card_bg);
     Some(
-        div()
-            .rounded(px(PANEL_RADIUS))
-            .overflow_hidden()
-            .bg(rgb(BG_ELEVATED))
+        hover_card(card, HOVER_ID, cx)
             .flex()
             .flex_col()
             .child(top_media)
@@ -893,4 +983,36 @@ fn render_queue_panel(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         .flex_col()
         .child(header)
         .child(div().min_h_0().flex_1().overflow_y_scrollbar().child(body))
+}
+
+#[cfg(test)]
+mod marquee_tests {
+    use super::{marquee_distance, marquee_offset, MARQUEE_PAUSE};
+
+    #[test]
+    fn only_animated_overflow_travels_the_exact_hidden_width() {
+        assert_eq!(marquee_distance(220., 180., true), Some(40.));
+        assert_eq!(marquee_distance(220., 180., false), None);
+        assert_eq!(marquee_distance(180., 180., true), None);
+        assert_eq!(marquee_distance(179., 180., true), None);
+        assert_eq!(marquee_distance(220., 0., true), None);
+    }
+
+    #[test]
+    fn marquee_pauses_before_both_glides() {
+        let leg = 2.;
+        let distance = 80.;
+        let half = MARQUEE_PAUSE + leg;
+        for (time, expected) in [
+            (0., 0.),
+            (MARQUEE_PAUSE, 0.),
+            (MARQUEE_PAUSE + 1., 40.),
+            (half, 80.),
+            (half + MARQUEE_PAUSE, 80.),
+            (half + MARQUEE_PAUSE + 1., 40.),
+            (2. * half, 0.),
+        ] {
+            assert_eq!(marquee_offset(time, leg, distance), expected);
+        }
+    }
 }

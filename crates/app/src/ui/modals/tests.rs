@@ -6,7 +6,7 @@ use surco_engine::{
 };
 
 use super::{
-    active_overlay,
+    active_overlay, encore, entrance_duration,
     equalizer::gain_fraction,
     sleep_options,
     track_menu::{
@@ -145,6 +145,14 @@ fn desktop_track_share_flyout_can_copy_link_directly_or_keep_the_share_dialog() 
     assert_eq!(state.copy.take().as_deref(), Some("https://music.youtube.com/watch?v=test-track"));
     state.update(&UiAction::Clicked { id: "share-close".into() });
     assert_eq!(active_overlay(&state), None);
+}
+
+#[test]
+fn overlay_entrance_uses_encore_timing_only_when_motion_is_enabled() {
+    assert_eq!(entrance_duration(false, false), None);
+    assert_eq!(entrance_duration(false, true), None);
+    assert_eq!(entrance_duration(true, false), Some(encore::MOTION_FAST));
+    assert_eq!(entrance_duration(true, true), Some(encore::MOTION_SHORTEST_2));
 }
 
 #[test]

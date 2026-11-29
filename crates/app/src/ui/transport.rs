@@ -120,6 +120,28 @@ fn spotify_slider(
         )
 }
 
+#[allow(clippy::too_many_arguments)]
+fn transport_icon(
+    id: &'static str,
+    icon: &'static str,
+    tip: impl Into<SharedString>,
+    icon_size: f32,
+    size: f32,
+    active: bool,
+    disabled: bool,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
+    div()
+        .id((ElementId::from("transport-control"), id))
+        .flex_shrink_0()
+        .rounded_full()
+        .when(!disabled, |d| {
+            d.hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
+                .active(|s| s.bg(rgba(encore::BACKGROUND_TINTED_PRESS)))
+        })
+        .child(icon_btn(id, icon, tip, icon_size, size, active, disabled, cx))
+}
+
 pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
     let state = &app.bridge.state;
     let track = state.current().cloned();
@@ -191,7 +213,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                                 .child(t.artist),
                         ),
                 )
-                .child(icon_btn(
+                .child(transport_icon(
                     "like",
                     if liked { "added-circle" } else { "add-circle" },
                     like_tip,
@@ -214,14 +236,15 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .size(px(encore::CONTROL_SM))
         .flex_shrink_0()
         .rounded_full()
-        .bg(if has_track { rgb(TEXT_PRIMARY) } else { rgb(0x535353) })
+        .bg(if has_track { rgba(0xFFFFFFF0) } else { rgb(encore::ESSENTIAL_SUBDUED) })
         .flex()
         .items_center()
         .justify_center()
         .tooltip(move |window, cx| Tooltip::new(play_tip.clone()).build(window, cx))
         .when(has_track, |d| {
             d.cursor_pointer()
-                .hover(|s| s.bg(rgb(0xE6E6E6)))
+                .hover(|s| s.bg(rgb(encore::TEXT_BASE)).shadow_sm())
+                .active(|s| s.bg(rgb(encore::TEXT_SUBDUED)).shadow_none())
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.dispatch(UiAction::Clicked { id: "play-pause".into() }, cx);
                 }))
@@ -255,12 +278,12 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             div()
                 .flex()
                 .items_center()
-                .gap_3()
-                .child(icon_btn("shuffle", shuffle_icon, shuffle_tip, 16., 32., shuffle, false, cx))
-                .child(icon_btn("previous", "previous", text("desktop-previous"), 16., 32., false, !has_track, cx))
+                .gap_2p5()
+                .child(transport_icon("shuffle", shuffle_icon, shuffle_tip, 16., 32., shuffle, false, cx))
+                .child(transport_icon("previous", "previous", text("desktop-previous"), 16., 32., false, !has_track, cx))
                 .child(play_circle)
-                .child(icon_btn("next", "next", text("desktop-next"), 16., 32., false, !has_track, cx))
-                .child(icon_btn("repeat", repeat_icon, text("desktop-repeat"), 16., 32., repeat != Repeat::Off, false, cx)),
+                .child(transport_icon("next", "next", text("desktop-next"), 16., 32., false, !has_track, cx))
+                .child(transport_icon("repeat", repeat_icon, text("desktop-repeat"), 16., 32., repeat != Repeat::Off, false, cx)),
         )
         .child(
             div()
@@ -296,7 +319,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .items_center()
         .justify_end()
         .gap_1()
-        .child(icon_btn(
+        .child(transport_icon(
             "now-playing-view",
             "now-playing-view",
             text("desktop-now-playing-view"),
@@ -306,9 +329,9 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             false,
             cx,
         ))
-        .child(icon_btn("lyrics", "microphone", text("desktop-lyrics"), 16., 30., lyrics_open, false, cx))
-        .child(icon_btn("queue", "queue", text("desktop-queue"), 16., 30., queue_open, false, cx))
-        .child(icon_btn(
+        .child(transport_icon("lyrics", "microphone", text("desktop-lyrics"), 16., 30., lyrics_open, false, cx))
+        .child(transport_icon("queue", "queue", text("desktop-queue"), 16., 30., queue_open, false, cx))
+        .child(transport_icon(
             "device",
             "connect-device",
             text("desktop-connect-device"),
@@ -318,9 +341,9 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             false,
             cx,
         ))
-        .child(icon_btn("equalizer", "equalizer", text("common-equalizer"), 16., 30., eq_open, false, cx))
-        .child(icon_btn("sleep", "moon", text("desktop-sleep"), 15., 30., sleep_open, false, cx))
-        .child(icon_btn("mute", volume_icon, text("native-volume"), 16., 30., false, false, cx))
+        .child(transport_icon("equalizer", "equalizer", text("common-equalizer"), 16., 30., eq_open, false, cx))
+        .child(transport_icon("sleep", "moon", text("desktop-sleep"), 15., 30., sleep_open, false, cx))
+        .child(transport_icon("mute", volume_icon, text("native-volume"), 16., 30., false, false, cx))
         .child(
             div()
                 .w(px(92.))
@@ -329,7 +352,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 .items_center()
                 .child(spotify_slider("volume-bar", &app.volume, volume, false, cx)),
         )
-        .child(icon_btn("cinema", "fullscreen", "Cinema", 15., 30., false, !has_track, cx));
+        .child(transport_icon("cinema", "fullscreen", "Cinema", 15., 30., false, !has_track, cx));
 
     div()
         .h(px(encore::NOW_PLAYING_BAR_HEIGHT))

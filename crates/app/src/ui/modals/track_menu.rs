@@ -194,15 +194,13 @@ pub(super) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Di
             .child(trigger(Flyout::Share, "track-share", "share-2", cx))
             .when(in_playlist, |el| el.child(separator()).child(action("remove", "close", TEXT_SECONDARY,
                 text("desktop-remove-from-playlist"), cx)));
-        overlay = overlay.child(
+        overlay = overlay.child(fade_in(
             card("track-menu-popover", left, top, width, height)
-                .child(scroll_card("track-menu-scroll", height, rows))
-                .with_animation(
-                    "anim:track-menu",
-                    Animation::new(Duration::from_millis(120)).with_easing(ease_in_out),
-                    |el, delta| el.opacity(delta),
-                ),
-        );
+                .child(scroll_card("track-menu-scroll", height, rows)),
+            "anim:track-menu",
+            state.motion,
+            true,
+        ));
     }
 
     if let Some(kind) = open {
