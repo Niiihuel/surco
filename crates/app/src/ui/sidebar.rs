@@ -11,7 +11,7 @@ use gpui_kit::{
 };
 use surco_engine::{
     i18n,
-    state::{Entry, Filter, Page, Sort},
+    state::{Entry, Filter, LibraryView, Page, Sort},
     UiAction, SIDE_RAIL_WIDTH,
 };
 
@@ -23,6 +23,9 @@ use crate::theme::{
 };
 
 use super::{cover, pane, text};
+
+mod model;
+use model::{items, layout, Item};
 
 pub(super) fn render(
     app: &mut SurcoApp,
@@ -36,66 +39,15 @@ pub(super) fn render(
     let rail_width = SIDE_RAIL_WIDTH + (expanded_w - SIDE_RAIL_WIDTH) * slide;
 
     if !app.bridge.state.library_open && slide < 0.15 {
-        let playlists = app.bridge.state.collection.playlists.clone();
-        let kept = app.bridge.state.collection.kept.clone();
-        let active_page = app.bridge.state.page.clone();
-
-        let liked_tile = rail_item(
-            "liked".into(),
-            text("common-liked-songs"),
-            playlist_subtitle(app.bridge.state.collection.liked.len()),
-            icon_tile("heart-fill"),
-            matches!(active_page, Page::Liked),
-            cx,
-        );
-        let downloads_tile = rail_item(
-            "downloads".into(),
-            text("common-downloads"),
-            playlist_subtitle(app.bridge.state.saved.len()),
-            icon_tile("download"),
-            matches!(active_page, Page::Downloads),
-            cx,
-        );
-
-        let mut rail_items = div()
-            .id("library-rail-items")
+        let rail_items = div()
             .flex()
             .flex_col()
             .items_center()
             .gap_1()
-            .child(liked_tile)
-            .child(downloads_tile);
-
-        for (index, playlist) in playlists.iter().enumerate() {
-            let art = app.cover(
-                playlist
-                    .picture
-                    .as_deref()
-                    .or_else(|| playlist.cover().map(String::as_str)),
-            );
-            let active = matches!(active_page, Page::Playlist(id) if id == playlist.id);
-            rail_items = rail_items.child(rail_item(
-                format!("playlist:{index}"),
-                playlist.name.clone(),
-                playlist_subtitle(playlist.tracks.len()),
-                if art.is_some() { cover(art, px(48.)) } else { icon_tile("music") },
-                active,
-                cx,
-            ));
-        }
-
-        for (index, entry) in kept.iter().enumerate() {
-            let art = app.cover(entry.artwork().as_deref());
-            let is_artist = matches!(entry, Entry::Artist(_));
-            rail_items = rail_items.child(rail_item(
-                format!("kept:{index}"),
-                entry.title().to_owned(),
-                entry_subtitle(entry),
-                cover(art, px(48.)).when(is_artist, |d| d.rounded_full()),
-                kept_row_active(entry, &active_page),
-                cx,
-            ));
-        }
+            .children(items(&app.bridge.state, true).into_iter().map(|item| {
+                let thumb = thumbnail(app, &item, 48.);
+                rail_item(item, thumb, cx)
+            }));
 
         return pane()
             .w(px(rail_width))
@@ -140,18 +92,9 @@ pub(super) fn render(
     let filter = app.bridge.state.filter;
     let searching = app.bridge.state.library_searching;
     let search_text = app.bridge.state.library_search.clone();
-    let search_lower = search_text.trim().to_lowercase();
-    let active_page = app.bridge.state.page.clone();
-    let liked_count = app.bridge.state.collection.liked.len();
-    let saved_count = app.bridge.state.saved.len();
-    let playlists = app.bridge.state.collection.playlists.clone();
-    let kept = app.bridge.state.collection.kept.clone();
-    let sort_label = match app.bridge.state.settings.library_sort {
-        Sort::Added => text("desktop-sort-added"),
-        Sort::Alphabetical => text("desktop-sort-alphabetical"),
-        Sort::Creator => text("common-creator"),
-    };
-
+    let sort = app.bridge.state.settings.library_sort;
+    let view = app.bridge.state.settings.library_view;
+    let menu_open = app.bridge.state.library_menu;
     let search_field = searching.then(|| {
         app.text_input("library-query", &search_text, text("desktop-search-library"), window, cx)
     });
@@ -163,99 +106,20 @@ pub(super) fn render(
         (Filter::Albums, "filter:albums", text("common-albums")),
     ];
 
-    let mut rows = div()
-        .id("library-rows")
-        .flex()
-        .flex_col()
-        .gap_1();
-
-    if search_lower.is_empty()
-        || text("common-downloads").to_lowercase().contains(&search_lower)
-    {
-        rows = rows.child(sidebar_icon_item(
-            "downloads",
-            "download",
-            text("common-downloads"),
-            playlist_subtitle(saved_count),
-            matches!(active_page, Page::Downloads),
-            cx,
-        ));
-    }
-
-    if matches!(filter, Filter::All | Filter::Lists) {
-        for (index, playlist) in playlists.iter().enumerate() {
-            if !search_lower.is_empty() && !playlist.name.to_lowercase().contains(&search_lower) {
-                continue;
-            }
-            let art = app.cover(
-                playlist
-                    .picture
-                    .as_deref()
-                    .or_else(|| playlist.cover().map(String::as_str)),
-            );
-            let active = matches!(active_page, Page::Playlist(id) if id == playlist.id);
-            let sub = playlist_subtitle(playlist.tracks.len());
-            if art.is_some() {
-                rows = rows.child(sidebar_media_item(
-                    format!("playlist:{index}"),
-                    playlist.name.clone(),
-                    sub,
-                    art,
-                    false,
-                    active,
-                    cx,
-                ));
-            } else {
-                rows = rows.child(sidebar_icon_item(
-                    format!("playlist:{index}"),
-                    "music",
-                    playlist.name.clone(),
-                    sub,
-                    active,
-                    cx,
-                ));
-            }
-        }
-    }
-
-    if search_lower.is_empty()
-        || text("common-liked-songs").to_lowercase().contains(&search_lower)
-    {
-        rows = rows.child(sidebar_icon_item(
-            "liked",
-            "heart-fill",
-            text("common-liked-songs"),
-            playlist_subtitle(liked_count),
-            matches!(active_page, Page::Liked),
-            cx,
-        ));
-    }
-
-    for (index, entry) in kept.iter().enumerate() {
-        let allowed = match filter {
-            Filter::All => true,
-            Filter::Lists => false,
-            Filter::Artists => matches!(entry, Entry::Artist(_)),
-            Filter::Albums => matches!(entry, Entry::Album(_)),
-        };
-        if !allowed {
-            continue;
-        }
-        let title = entry.title().to_owned();
-        if !search_lower.is_empty() && !title.to_lowercase().contains(&search_lower) {
-            continue;
-        }
-        let art = app.cover(entry.artwork().as_deref());
-        let is_artist = matches!(entry, Entry::Artist(_));
-        rows = rows.child(sidebar_media_item(
-            format!("kept:{index}"),
-            title,
-            entry_subtitle(entry),
-            art,
-            is_artist,
-            kept_row_active(entry, &active_page),
-            cx,
-        ));
+    let (art_size, columns) = layout(view);
+    let mut cards = items(&app.bridge.state, false).into_iter().map(|item| {
+        let thumb = (art_size > 0.).then(|| thumbnail(app, &item, art_size));
+        expanded_row(item, thumb, columns > 1, cx)
+    });
+    let mut rows = div().flex().flex_col().gap_1();
+    while let Some(card) = cards.next() {
+        rows = rows.child(if columns == 1 {
+            div().child(card)
+        } else {
+            div().flex().gap_1().child(card).child(
+                cards.next().map_or_else(|| div().flex_1().into_any_element(), IntoElement::into_any_element),
+            )
+        });
     }
 
     pane()
@@ -276,6 +140,9 @@ pub(super) fn render(
                         .gap_2p5()
                         .cursor_pointer()
                         .on_click(cx.listener(|app, _, _, cx| {
+                            if app.bridge.state.library_menu {
+                                app.dispatch(UiAction::Clicked { id: "library-menu-close".into() }, cx);
+                            }
                             app.dispatch(UiAction::Clicked { id: "toggle-library-open".into() }, cx);
                         }))
                         .child(glyph("library", 18., TEXT_SECONDARY))
@@ -305,30 +172,7 @@ pub(super) fn render(
                 .items_center()
                 .justify_between()
                 .child(icon_btn("library-search", "search", text("desktop-search-library"), 15., 28., searching, false, cx))
-                .child(
-                    div()
-                        .id("library-sort")
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .px_1p5()
-                        .py_0p5()
-                        .rounded(px(CONTROL_RADIUS))
-                        .hover(|s| s.bg(rgb(BG_HOVER)))
-                        .cursor_pointer()
-                        .text_xs()
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            let next = match app.bridge.state.settings.library_sort {
-                                Sort::Added => "library-sort:alphabetical",
-                                Sort::Alphabetical => "library-sort:creator",
-                                Sort::Creator => "library-sort:added",
-                            };
-                            app.dispatch(UiAction::Clicked { id: next.into() }, cx);
-                        }))
-                        .child(glyph("sort", 13., TEXT_SECONDARY))
-                        .child(sort_label),
-                ),
+                .child(sort_view(sort, view, menu_open, cx)),
         )
         .when_some(search_field, |d, input| {
             d.child(
@@ -368,85 +212,139 @@ fn pill_chip(
         .child(label)
 }
 
-fn sidebar_icon_item(
-    id: impl Into<SharedString>,
-    icon_name: &'static str,
-    title: impl Into<SharedString>,
-    subtitle: impl Into<SharedString>,
-    active: bool,
-    cx: &mut Context<SurcoApp>,
-) -> impl IntoElement {
-    expanded_row(id, title, subtitle, icon_tile(icon_name), active, cx)
-}
-
-fn sidebar_media_item(
-    id: impl Into<SharedString>,
-    title: impl Into<SharedString>,
-    subtitle: impl Into<SharedString>,
-    art: Option<std::sync::Arc<Image>>,
-    round_art: bool,
-    active: bool,
-    cx: &mut Context<SurcoApp>,
-) -> impl IntoElement {
-    let thumb = cover(art, px(48.)).when(round_art, |d| d.rounded_full());
-    expanded_row(id, title, subtitle, thumb, active, cx)
-}
-
-fn expanded_row(
-    id: impl Into<SharedString>,
-    title: impl Into<SharedString>,
-    subtitle: impl Into<SharedString>,
-    thumb: Div,
-    active: bool,
-    cx: &mut Context<SurcoApp>,
-) -> impl IntoElement {
-    let id = id.into();
-    let action = id.to_string();
-    let row = div()
-        .id(id)
-        .w_full()
+fn sort_view(sort: Sort, view: LibraryView, open: bool, cx: &mut Context<SurcoApp>) -> Div {
+    let sorts = [
+        (Sort::Added, "library-sort:added", "desktop-sort-added"),
+        (Sort::Alphabetical, "library-sort:alphabetical", "desktop-sort-alphabetical"),
+        (Sort::Creator, "library-sort:creator", "common-creator"),
+    ];
+    let views = [
+        (LibraryView::Compact, "library-view:compact", "desktop-view-compact"),
+        (LibraryView::List, "library-view:list", "desktop-view-list"),
+        (LibraryView::Grid, "library-view:grid", "desktop-view-grid"),
+    ];
+    let label = sorts.iter().find(|(value, ..)| *value == sort).unwrap().2;
+    let trigger = div()
+        .id("library-sort")
+        .h(px(28.))
         .flex()
         .items_center()
-        .gap_3()
-        .p_1p5()
+        .gap_1()
+        .px_1p5()
         .rounded(px(CONTROL_RADIUS))
-        .when(active, |d| d.bg(rgb(BG_ELEVATED)))
+        .text_xs()
+        .text_color(rgb(TEXT_SECONDARY))
         .hover(|s| s.bg(rgb(BG_HOVER)))
         .cursor_pointer()
-        .on_click(cx.listener({
-            let action = action.clone();
-            move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: "library-sort".into() }, cx);
         }))
-        .child(thumb)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .truncate()
-                        .child(title.into()),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .truncate()
-                        .child(subtitle.into()),
-                ),
-        );
-    with_open_menu(row, action, cx)
+        .child(glyph("sort", 13., TEXT_SECONDARY))
+        .child(text(label));
+    if !open {
+        return div().child(trigger);
+    }
+    let heading = |label| div().px_3().py_1().text_xs().text_color(rgb(TEXT_SECONDARY)).child(text(label));
+    let panel = div()
+        .occlude()
+        .w(px(206.))
+        .p_1()
+        .rounded(px(4.))
+        .bg(rgb(encore::CONTEXT_MENU_BG))
+        .shadow_lg()
+        .child(heading("desktop-sort-by"))
+        .children(sorts.map(|(value, id, label)| setting_row(id, label, value == sort, cx)))
+        .child(div().my_1().h(px(1.)).bg(rgba(0xFFFFFF1A)))
+        .child(heading("desktop-view-as"))
+        .children(views.map(|(value, id, label)| setting_row(id, label, value == view, cx)));
+
+    // The absolute wrapper includes the toggle in its click-away bounds; defer the
+    // popover so it stays above the scrollable library content without shifting it.
+    div().relative().h(px(28.)).w(px(160.)).child(
+        div()
+            .absolute()
+            .top_0()
+            .right_0()
+            .flex()
+            .flex_col()
+            .items_end()
+            .child(trigger)
+            .on_mouse_down_out(cx.listener(|app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: "library-menu-close".into() }, cx);
+            }))
+            .child(deferred(div().pt_1().child(panel))),
+    )
 }
 
-fn icon_tile(icon: &'static str) -> Div {
+fn setting_row(id: &'static str, label: &'static str, selected: bool, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
     div()
-        .size(px(48.))
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(40.))
+        .px_3()
+        .rounded(px(2.))
+        .text_sm()
+        .text_color(rgb(if selected { encore::TEXT_BRIGHT_ACCENT } else { TEXT_PRIMARY }))
+        .hover(|s| s.bg(rgba(0xFFFFFF1A)))
+        .cursor_pointer()
+        .on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: id.into() }, cx)))
+        .child(text(label))
+        .when(selected, |d| d.child(glyph("check", 14., encore::TEXT_BRIGHT_ACCENT)))
+}
+
+fn expanded_row(item: Item, thumb: Option<Div>, grid: bool, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+    let label = div()
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .child(div().flex().items_center().gap_1p5()
+            .when(item.pinned, |d| d.child(pin_indicator()))
+            .child(div().min_w_0().text_sm().font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(TEXT_PRIMARY)).truncate().child(item.title.clone())))
+        .when(thumb.is_some(), |d| d.child(
+            div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(item.subtitle.clone()),
+        ));
+    let row = div()
+        .id(SharedString::from(item.key.clone()))
+        .flex()
+        .min_w_0()
+        .when(grid, |d| d.flex_1().flex_col().items_center().gap_1p5())
+        .when(!grid, |d| d.w_full().items_center().gap_3().min_h(px(32.)))
+        .p_1p5()
+        .rounded(px(CONTROL_RADIUS))
+        .when(item.active, |d| d.bg(rgb(BG_ELEVATED)))
+        .hover(|s| s.bg(rgb(BG_HOVER)))
+        .cursor_pointer()
+        .children(thumb)
+        .child(label.when(grid, |d| d.w_full()));
+    interactive(row, item, false, cx)
+}
+
+fn pin_indicator() -> Div {
+    let green = rgb(encore::TEXT_BRIGHT_ACCENT);
+    div().w(px(12.)).h(px(14.)).flex_shrink_0().flex().flex_col().items_center().justify_center()
+        .child(div().w(px(7.)).h(px(2.)).rounded(px(1.)).bg(green))
+        .child(div().w(px(4.)).h(px(4.)).bg(green))
+        .child(div().w(px(10.)).h(px(2.)).rounded(px(1.)).bg(green))
+        .child(div().w(px(2.)).h(px(4.)).rounded_b(px(1.)).bg(green))
+}
+
+fn thumbnail(app: &mut SurcoApp, item: &Item, size: f32) -> Div {
+    let art = app.cover(item.artwork.as_deref());
+    if let (None, Some(icon)) = (&art, item.icon) {
+        icon_tile(icon, size)
+    } else {
+        cover(art, px(size)).when(item.artist, |d| d.rounded_full())
+    }
+}
+
+fn icon_tile(icon: &'static str, size: f32) -> Div {
+    div()
+        .size(px(size))
         .flex_shrink_0()
         .rounded(px(CONTROL_RADIUS))
         .when(icon == "heart-fill", |d| {
@@ -461,40 +359,30 @@ fn icon_tile(icon: &'static str) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .child(glyph(icon, 18., if icon == "download" { crate::theme::ACCENT } else { TEXT_PRIMARY }))
+        .child(glyph(icon, size * 0.375, if icon == "download" { crate::theme::ACCENT } else { TEXT_PRIMARY }))
 }
 
-fn rail_item(
-    action: String,
-    title: impl Into<SharedString>,
-    subtitle: String,
-    thumb: Div,
-    active: bool,
-    cx: &mut Context<SurcoApp>,
-) -> impl IntoElement {
-    let title = title.into();
-    let subtitle: SharedString = subtitle.into();
+fn rail_item(item: Item, thumb: Div, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+    let title: SharedString = item.title.clone().into();
+    let subtitle: SharedString = item.subtitle.clone().into();
     let row = div()
-        .id(SharedString::from(format!("rail:{action}")))
+        .id(SharedString::from(item.key.clone()))
+        .relative()
         .p_2()
         .flex_shrink_0()
         .rounded(px(CONTROL_RADIUS))
-        .when(active, |d| d.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
+        .when(item.active, |d| d.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
         .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)))
         .cursor_pointer()
         .tooltip(move |_, cx| {
-            cx.new(|_| RailTip {
-                title: title.clone(),
-                subtitle: subtitle.clone(),
-            })
-            .into()
+            cx.new(|_| RailTip { title: title.clone(), subtitle: subtitle.clone() }).into()
         })
-        .on_click(cx.listener({
-            let action = action.clone();
-            move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)
-        }))
-        .child(thumb);
-    with_open_menu(row, action, cx)
+        .child(thumb)
+        .when(item.pinned, |d| d.child(
+            div().absolute().bottom_1().right_1().p_0p5().rounded_full().bg(rgb(BG_ELEVATED))
+                .child(pin_indicator()),
+        ));
+    interactive(row, item, true, cx)
 }
 
 struct RailTip {
@@ -519,19 +407,32 @@ impl Render for RailTip {
     }
 }
 
-fn with_open_menu(
-    row: Stateful<Div>,
-    action: String,
-    cx: &Context<SurcoApp>,
-) -> impl IntoElement {
-    let entity = cx.entity().clone();
-    row.context_menu(move |menu, _, _| {
-        let entity = entity.clone();
-        let id = action.clone();
-        menu.item(PopupMenuItem::new(text("native-open")).on_click(move |_, _, cx| {
-            entity.update(cx, |app, cx| app.dispatch(UiAction::Clicked { id: id.clone() }, cx));
-        }))
+fn interactive(row: Stateful<Div>, item: Item, rail: bool, cx: &Context<SurcoApp>) -> impl IntoElement {
+    let owner = cx.weak_entity();
+    let actions = item.menu();
+    let key = item.key;
+    row.on_click(cx.listener({
+        let key = key.clone();
+        move |app, _, _, cx| run_item_action(app, &key, rail, "native-open", cx)
+    }))
+    .context_menu(move |menu, _, _| {
+        actions.iter().fold(menu, |menu, &(_, label)| {
+            let owner = owner.clone();
+            let key = key.clone();
+            menu.item(PopupMenuItem::new(text(label)).on_click(move |_, _, cx| {
+                let _ = owner.update(cx, |app, cx| run_item_action(app, &key, rail, label, cx));
+            }))
+        })
     })
+}
+
+fn run_item_action(app: &mut SurcoApp, key: &str, rail: bool, label: &str, cx: &mut Context<SurcoApp>) {
+    // Resolve indices and the toggle label against current state, not an open popup's snapshot.
+    let action = items(&app.bridge.state, rail).into_iter().find(|item| item.key == key)
+        .and_then(|item| item.menu().into_iter().find(|(_, current)| *current == label));
+    if let Some((id, _)) = action {
+        app.dispatch(UiAction::Clicked { id }, cx);
+    }
 }
 
 fn playlist_subtitle(count: usize) -> String {
@@ -579,6 +480,139 @@ fn songs_count(count: usize) -> String {
 mod tests {
     use super::{kept_row_active, Entry, Page};
     use surco_core::{Album, AlbumRef, Artist, ArtistRef};
+
+    use super::model::{items, layout, Item};
+    use surco_core::Track;
+    use surco_engine::{
+        backend::{Command, Content, Event, Target},
+        state::{LibraryView, Playlist, Sort, State},
+        UiAction,
+    };
+
+    fn library() -> State {
+        let mut state = State::default();
+        state.collection.playlists = vec![Playlist {
+            id: 42, name: "Zebra".into(), collaborative: false, picture: None, tracks: vec![],
+        }];
+        state.collection.kept = vec![
+            Entry::Artist(ArtistRef {
+                id: "same".into(), name: "mira".into(), subscribers: None, artwork_url: None,
+            }),
+            Entry::Album(AlbumRef {
+                id: "same".into(), title: "alpha".into(), artist: Some("Zoe".into()),
+                year: String::new(), artwork_url: None,
+            }),
+        ];
+        state
+    }
+
+    fn click(state: &mut State, id: &str) -> Vec<Command> {
+        state.update(&UiAction::Clicked { id: id.into() })
+    }
+
+    fn keys(state: &State, rail: bool) -> Vec<String> {
+        items(state, rail).into_iter().map(|row| row.key).collect()
+    }
+
+    #[test]
+    fn pins_use_stable_keys_and_keep_pin_order_in_both_layouts() {
+        let mut state = library();
+        let actions = ["pin:album:same", "pin:playlist:42", "pin:artist:same", "pin:downloads", "pin:liked"];
+        for action in actions {
+            assert!(items(&state, false).iter().any(|row| {
+                row.menu().contains(&(action.into(), "native-pin"))
+            }), "missing {action}");
+            assert!(click(&mut state, action).is_empty());
+        }
+        let order = ["album:same", "playlist:42", "artist:same", "downloads", "liked"];
+        for rail in [false, true] {
+            assert_eq!(keys(&state, rail), order);
+        }
+        let first = items(&state, false).remove(0);
+        assert!(first.pinned);
+        assert!(first.menu().contains(&("pin:album:same".into(), "native-unpin")));
+        click(&mut state, "pin:album:same");
+        assert_eq!(keys(&state, false), ["playlist:42", "artist:same", "downloads", "liked", "album:same"]);
+    }
+
+    #[test]
+    fn sorting_uses_case_insensitive_titles_and_album_creators_without_changing_open_ids() {
+        let mut state = library();
+        click(&mut state, "pin:artist:same");
+        let kept = |state: &State| items(state, false).into_iter()
+            .filter(|row| row.key.contains(':')).map(|row| (row.key, row.open)).collect::<Vec<_>>();
+        let expected = |second, third| vec![
+            ("artist:same".into(), "kept:0".into()), second, third,
+        ];
+        let list = || ("playlist:42".into(), "playlist:0".into());
+        let album = || ("album:same".into(), "kept:1".into());
+        assert_eq!(kept(&state), expected(list(), album()));
+        click(&mut state, "library-sort:alphabetical");
+        assert_eq!(kept(&state), expected(album(), list()));
+        click(&mut state, "library-sort:creator");
+        assert_eq!(kept(&state), expected(list(), album()));
+        assert_eq!(state.settings.library_sort, Sort::Creator);
+    }
+
+    #[test]
+    fn view_actions_select_distinct_layouts_and_close_popover() {
+        let mut state = library();
+        for (action, view, art, columns) in [
+            ("library-view:compact", LibraryView::Compact, 0., 1),
+            ("library-view:list", LibraryView::List, 48., 1),
+            ("library-view:grid", LibraryView::Grid, 96., 2),
+        ] {
+            click(&mut state, "library-sort");
+            assert!(state.library_menu);
+            click(&mut state, action);
+            assert!(!state.library_menu);
+            assert_eq!(state.settings.library_view, view);
+            assert_eq!(layout(state.settings.library_view), (art, columns));
+        }
+        click(&mut state, "library-sort");
+        click(&mut state, "library-menu-close");
+        assert!(!state.library_menu);
+    }
+
+    #[test]
+    fn menu_only_offers_play_for_actions_that_play_the_selected_item() {
+        let mut state = library();
+        let song = Track {
+            id: "song".into(), title: "Song".into(), artist: "Artist".into(),
+            artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 0,
+        };
+        state.collection.liked.push(song.clone());
+        state.collection.playlists[0].tracks.push(song.clone());
+        state.saved.push(song.clone());
+        let row = |state: &State, key: &str| -> Item {
+            items(state, false).into_iter().find(|row| row.key == key).unwrap()
+        };
+        for (key, open) in [("liked", "liked"), ("downloads", "downloads"), ("playlist:42", "playlist:0")] {
+            assert_eq!(row(&state, key).menu(),
+                [(open.into(), "native-open"), (format!("pin:{key}"), "native-pin")]);
+            click(&mut state, open);
+            assert_eq!(row(&state, key).menu()[1], ("page-play".into(), "common-play"));
+            assert_eq!(click(&mut state, "page-play"), [Command::PlayList { tracks: vec![song.clone()], index: 0 }]);
+            state.page = Page::Search;
+        }
+        state.collection.liked.clear();
+        state.page = Page::Liked;
+        assert!(!row(&state, "liked").menu().iter().any(|(_, label)| *label == "common-play"));
+        for (key, index) in [("artist:same", 0), ("album:same", 1)] {
+            assert_eq!(row(&state, key).menu()[1], (format!("tile-play:kept:{index}"), "common-play"));
+        }
+        let target = Target::Album("same".into());
+        let action = row(&state, "album:same").menu()[1].0.clone();
+        assert_eq!(click(&mut state, &action), [Command::Open(target.clone())]);
+        assert_eq!(state.page, Page::Liked);
+        assert_eq!(state.apply(Event::Opened {
+            target, result: Ok(Content::Album(Album {
+                id: "same".into(), title: "Alpha".into(), artist: "Zoe".into(), artist_id: None,
+                year: String::new(), artwork_url: None, tracks: vec![song.clone()],
+            })),
+        }), [Command::PlayList { tracks: vec![song], index: 0 }]);
+    }
+
 
     #[test]
     fn kept_rows_highlight_by_catalog_kind_and_id() {
