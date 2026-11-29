@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui_kit::{component::scroll::ScrollableElement, prelude::*, *};
 use surco_engine::{state::{Entry, Searched}, UiAction};
 
-use crate::{host::SurcoApp, icons::{glyph, with_tooltip}, theme::{TEXT_PRIMARY, TEXT_SECONDARY}};
+use crate::{host::SurcoApp, icons::{glyph, with_tooltip}, theme::{encore, TEXT_PRIMARY, TEXT_SECONDARY}};
 
 use super::text;
 
@@ -36,7 +36,7 @@ fn visible_rows<'a>(focused: bool, query: &str, history: &'a [Searched]) -> Vec<
     fn subtitle(kind: &str, creator: Option<&str>) -> String {
         let kind = text(kind);
         match creator.filter(|creator| !creator.is_empty()) {
-            Some(creator) => format!("{kind} · {creator}"),
+            Some(creator) => format!("{kind} • {creator}"),
             None => kind.to_owned(),
         }
     }
@@ -80,29 +80,32 @@ pub(super) fn render(
     let rows: Vec<_> = rows.into_iter().map(|row| {
         let open = row.open_id();
         let remove = row.remove_id();
-        (open, remove, row.title.to_owned(), row.subtitle, row.artwork.map(str::to_owned), row.playable)
+        let circular = matches!(state.collection.searches.get(row.index), Some(Searched::Entry(Entry::Artist(_))));
+        (open, remove, row.title.to_owned(), row.subtitle, row.artwork.map(str::to_owned), row.playable, circular)
     }).collect();
 
     let list = div()
         .id("recent-search-list")
-        .max_h(max_height)
+        .flex_1()
         .min_h_0()
         .overflow_y_scrollbar()
-        .children(rows.into_iter().map(|(open, remove, title, subtitle, artwork, playable)| {
+        .children(rows.into_iter().map(|(open, remove, title, subtitle, artwork, playable, circular)| {
             let group = SharedString::from(open.clone());
             let image = app.cover(artwork.as_deref());
+            // GPUI does not clip children to rounded corners, so the image is rounded itself.
+            let radius = if circular { px(24.) } else { px(4.) };
             let tile = div()
                 .relative()
                 .size(px(48.))
                 .flex_shrink_0()
-                .rounded(px(4.))
+                .rounded(radius)
                 .overflow_hidden()
                 .bg(rgb(0x383838))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(match image {
-                    Some(image) => img(image).size_full().object_fit(ObjectFit::Cover).into_any_element(),
+                    Some(image) => img(image).size_full().rounded(radius).object_fit(ObjectFit::Cover).into_any_element(),
                     None => glyph(if subtitle.is_none() { "search" } else { "music" }, 20., TEXT_SECONDARY).into_any_element(),
                 })
                 .when(playable, |d| {
@@ -132,8 +135,7 @@ pub(super) fn render(
                     .flex()
                     .items_center()
                     .gap_3()
-                    .px_2()
-                    .py_2()
+                    .p_2()
                     .cursor_pointer()
                     .on_click(cx.listener(move |app, _, window, cx| {
                         window.blur(cx);
@@ -143,9 +145,12 @@ pub(super) fn render(
                     .child(div()
                         .min_w_0()
                         .flex_1()
-                        .child(div().text_sm().truncate().child(title))
+                        .flex()
+                        .flex_col()
+                        .gap_0p5()
+                        .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).truncate().child(title))
                         .when_some(subtitle, |d, subtitle| {
-                            d.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(subtitle))
+                            d.child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(subtitle))
                         })))
                 .child(with_tooltip(
                     div()
@@ -166,29 +171,54 @@ pub(super) fn render(
                 ))
         }));
 
+    // Spotify `.HrbnNN7vkqezs06y4T6p`: elevated `#2A2A2A`, radius 8, padding 8, two shadows.
     let panel = div()
         .id("recent-search-dropdown")
         .occlude()
+        .flex()
+        .flex_col()
+        .max_h(max_height)
         .rounded(px(8.))
-        .bg(rgb(0x282828))
-        .shadow(vec![BoxShadow {
-            color: rgba(0x0000004D).into(),
-            offset: point(px(0.), px(16.)),
-            blur_radius: px(24.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
-        .p_1()
+        .bg(rgb(encore::BACKGROUND_ELEVATED_HIGHLIGHT))
+        .shadow(vec![
+            BoxShadow {
+                color: rgba(0x0000004D).into(),
+                offset: point(px(0.), px(16.)),
+                blur_radius: px(24.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+            BoxShadow {
+                color: rgba(0x00000033).into(),
+                offset: point(px(0.), px(6.)),
+                blur_radius: px(8.),
+                spread_radius: px(0.),
+                inset: false,
+            },
+        ])
+        .p_2()
         .child(div()
-            .h(px(32.))
+            .pt_2()
+            .pb_1()
             .px_2()
             .flex()
             .items_center()
             .justify_between()
             .gap_2()
-            .child(div().min_w_0().text_sm().font_weight(FontWeight::BOLD).truncate()
+            .child(div().min_w_0().text_base().font_weight(FontWeight::BOLD).truncate()
                 .child(text("desktop-recent-searches")))
-            .child(super::super::button(CLEAR_ID, text("common-clear"), cx)))
+            .child(div()
+                .id(CLEAR_ID)
+                .flex_shrink_0()
+                .cursor_pointer()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(TEXT_SECONDARY))
+                .hover(|s| s.text_color(rgb(TEXT_PRIMARY)).underline())
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: CLEAR_ID.into() }, cx);
+                }))
+                .child(text("common-clear"))))
         .child(list);
     Some(if reduce_motion {
         panel.into_any_element()

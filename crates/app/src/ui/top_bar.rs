@@ -73,10 +73,12 @@ pub(super) fn render(
     let search_focused = search_focus.is_focused(window);
     let search_icon_focus = search_focus.clone();
     let viewport = window.viewport_size();
+    // Spotify caps the dropdown at 398px, or 590px on tall windows.
+    let panel_max = if viewport.height >= px(1200.) { px(590.) } else { px(398.) };
     let recent = recent::render(
         app,
         search_focused && unobstructed,
-        (viewport.height - px(112.)).clamp(px(0.), px(344.)),
+        (viewport.height - px(112.)).clamp(px(0.), panel_max),
         cx,
     );
     let news_count = app.bridge.state.news_count();
@@ -202,65 +204,44 @@ pub(super) fn render(
             .child(glyph("close", 24., mix(TEXT_SECONDARY, TEXT_PRIMARY, clear_lit))),
         text("desktop-close-search"),
     );
-    // Keyboard hint: only while hovered with an empty query. Edge fades are two gradients
-    // (transparent at the outer 10%) around a solid `#2a2a2a` middle, as in Spotify's mask.
+    // Keyboard hint: only while hovered with an empty query. Spotify places it inline after the
+    // placeholder: an absolute overlay (no handlers, so input clicks pass through) whose invisible
+    // placeholder copy reserves the text width, followed by the keycaps.
     let hint = div()
-        .relative()
-        .h_full()
-        .flex_shrink_0()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .pl(px(48.))
+        .pr(px(64.))
         .flex()
         .items_center()
-        .px_3()
         .opacity(nav_search)
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(relative(0.1))
-                .right(relative(0.1))
-                .bg(rgb(encore::BACKGROUND_ELEVATED_HIGHLIGHT)),
-        )
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .w(relative(0.1))
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(rgba(0x2A2A2A00), 0.),
-                    linear_color_stop(rgb(encore::BACKGROUND_ELEVATED_HIGHLIGHT), 1.),
-                )),
-        )
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .right_0()
-                .w(relative(0.1))
-                .bg(linear_gradient(
-                    90.,
-                    linear_color_stop(rgb(encore::BACKGROUND_ELEVATED_HIGHLIGHT), 0.),
-                    linear_color_stop(rgba(0x2A2A2A00), 1.),
-                )),
-        )
-        .children(["Ctrl", "L"].map(|key| {
-            div()
-                .relative()
-                .rounded(px(4.))
-                .border_1()
-                .border_color(rgb(TEXT_MUTED))
-                .mx(px(2.))
-                .px(px(6.))
-                .py(px(2.))
-                .text_xs()
-                .line_height(relative(1.5))
-                .text_color(rgb(TEXT_SECONDARY))
-                .child(key)
-        }));
+        .child(div()
+            .min_w_0()
+            .truncate()
+            .text_base()
+            .invisible()
+            .child(text("common-search-placeholder")))
+        .child(div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .pl_3()
+            .children(["Ctrl", "L"].map(|key| {
+                div()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(rgb(TEXT_MUTED))
+                    .mx(px(2.))
+                    .px(px(6.))
+                    .py(px(2.))
+                    .text_base()
+                    .line_height(relative(1.5))
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .child(key)
+            })));
     let browse_lit = app.card_hover_progress("nav-browse", now);
     let browse = with_tooltip(
         div()
@@ -301,7 +282,8 @@ pub(super) fn render(
             app.set_card_hover("nav-search", *entered, cx);
         }))
         .child(search_icon)
-        .child(div().flex_1().min_w_0().child(Input::new(&app.search).appearance(false).large()))
+        // Large inputs pad 12px themselves; Spotify starts the text 48px in, right after the icon.
+        .child(div().flex_1().min_w_0().ml(px(-12.)).child(Input::new(&app.search).appearance(false).large()))
         .when(has_query, |d| d.child(clear))
         .when(!has_query && viewport.width >= px(820.), |d| d.child(hint))
         .child(browse)

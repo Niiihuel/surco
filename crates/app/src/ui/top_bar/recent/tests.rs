@@ -31,9 +31,9 @@ fn shows_history_in_engine_order_only_for_focused_empty_search() {
     let rows = visible_rows(true, "", &history);
     assert_eq!(rows, [
         RecentRow { index: 0, title: "ambient", subtitle: None, artwork: None, playable: false },
-        RecentRow { index: 1, title: "First Light", subtitle: Some(format!("{} · Dawn", text("common-song"))), artwork: Some("track-cover"), playable: true },
+        RecentRow { index: 1, title: "First Light", subtitle: Some(format!("{} • Dawn", text("common-song"))), artwork: Some("track-cover"), playable: true },
         RecentRow { index: 2, title: "Dawn", subtitle: Some(text("common-artist").into()), artwork: None, playable: false },
-        RecentRow { index: 3, title: "Sunrise", subtitle: Some(format!("{} · Dawn", text("common-album"))), artwork: Some("album-cover"), playable: false },
+        RecentRow { index: 3, title: "Sunrise", subtitle: Some(format!("{} • Dawn", text("common-album"))), artwork: Some("album-cover"), playable: false },
     ]);
 }
 
