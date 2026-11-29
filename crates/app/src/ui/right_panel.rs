@@ -28,6 +28,7 @@ use super::{button, cover, pane, text};
 const PEEK_WIDTH: f32 = 36.0;
 const PANEL_HEADER_H: f32 = 56.0;
 const ABOUT_WORDS: usize = 150;
+const LYRICS_CARD_H: f32 = 214.0;
 
 const MEDIA_INSET: f32 = 16.;
 const TITLE_GAP: f32 = 8.;
@@ -37,6 +38,17 @@ const TITLE_SIZE: f32 = 22.;
 const TITLE_HEIGHT: f32 = 26.;
 const MARQUEE_PAUSE: f32 = 0.75;
 const MARQUEE_SPEED: f32 = 36.;
+
+/// Hover-revealed "Show more" pill geometry for the Lyrics preview card:
+/// glides upward 8px while fading in (matching Spotify's Now Playing Lyrics preview);
+/// stays visible when reduced motion is enabled.
+fn lyrics_show_more_state(hover: f32, motion: bool) -> (f32, f32) {
+    if !motion {
+        return (1.0, 16.0);
+    }
+    let progress = hover.clamp(0.0, 1.0);
+    (progress, 8.0 + 8.0 * progress)
+}
 
 fn marquee_distance(title: f32, available: f32, motion: bool) -> Option<f32> {
     (motion && available > 0. && title > available).then_some(title - available)
@@ -242,6 +254,14 @@ pub(super) fn render(
         ("video", text("desktop-show-video"))
     };
 
+    const PANEL_HOVER_ID: &str = "right-panel-chrome";
+    let panel_hover = app.card_hover_progress(PANEL_HOVER_ID, Instant::now());
+    let chrome_opacity = if app.bridge.state.motion {
+        0.55 + 0.45 * panel_hover
+    } else {
+        1.0
+    };
+
     let scrollable_body = render_now_playing_body(app, target_w, window, cx, false);
 
     let floating_header = div()
@@ -254,15 +274,21 @@ pub(super) fn render(
         .when(video_active, |d| {
             d.bg(linear_gradient(
                 180.0,
-                linear_color_stop(rgba(0x000000ED), 0.),
-                linear_color_stop(rgba(0x00000099), 1.),
+                linear_color_stop(rgba(0x121212E8), 0.),
+                linear_color_stop(rgba(0x12121200), 1.),
             ))
         })
-        .when(!video_active, |d| d.bg(rgb(BG_SURFACE)))
+        .when(!video_active, |d| {
+            d.bg(linear_gradient(
+                180.0,
+                linear_color_stop(rgb(BG_SURFACE), 0.),
+                linear_color_stop(rgba(0x121212E6), 1.),
+            ))
+        })
         .flex()
         .items_center()
         .gap_2()
-        .child(icon_btn_at(
+        .child(div().opacity(chrome_opacity).child(icon_btn_at(
             "toggle-panel",
             "panel-right",
             text("desktop-hide-panel"),
@@ -272,7 +298,7 @@ pub(super) fn render(
             false,
             false,
             cx,
-        ))
+        )))
         .child(
             with_tooltip(
                 div()
@@ -297,6 +323,7 @@ pub(super) fn render(
                 .items_center()
                 .gap_1()
                 .flex_shrink_0()
+                .opacity(chrome_opacity)
                 .child(icon_btn_at(
                     "cover-clips",
                     footage_icon,
@@ -324,17 +351,25 @@ pub(super) fn render(
 
     Some(
         pane()
-            .relative()
             .w(px(panel_width))
             .flex_shrink_0()
             .child(
                 div()
-                    .id("right-panel-scroll")
+                    .id("right-panel-shell")
+                    .relative()
                     .size_full()
-                    .overflow_y_scrollbar()
-                    .child(div().w(px(target_w)).child(scrollable_body)),
-            )
-            .child(floating_header),
+                    .on_hover(cx.listener(|app, entered: &bool, _, cx| {
+                        app.set_card_hover(PANEL_HOVER_ID, *entered, cx);
+                    }))
+                    .child(
+                        div()
+                            .id("right-panel-scroll")
+                            .size_full()
+                            .overflow_y_scrollbar()
+                            .child(div().w(px(target_w)).child(scrollable_body)),
+                    )
+                    .child(floating_header),
+            ),
     )
 }
 
@@ -555,35 +590,37 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Sta
         return None;
     }
 
-    let card_bg = app
+    let (base_r, base_g, base_b) = app
         .bridge
         .state
         .current()
         .and_then(|t| t.artwork_url.as_ref())
         .and_then(|u| app.bridge.state.tints.get(u))
-        .map_or(rgb(BG_ELEVATED), |c| {
+        .map_or((0x24u32, 0x24u32, 0x24u32), |c| {
             // Deepen cover tint for crisp white lyric contrast (matching Spotify f_025)
-            let r = (u32::from(c.r) * 45) / 100;
-            let g = (u32::from(c.g) * 45) / 100;
-            let b = (u32::from(c.b) * 45) / 100;
-            rgb((r << 16) | (g << 8) | b)
+            (
+                (u32::from(c.r) * 45) / 100,
+                (u32::from(c.g) * 45) / 100,
+                (u32::from(c.b) * 45) / 100,
+            )
         });
+    let card_rgb = (base_r << 16) | (base_g << 8) | base_b;
+    let card_bg = rgb(card_rgb);
+    let hover = app.card_hover_progress(HOVER_ID, Instant::now());
+    let (btn_opacity, btn_bottom) = lyrics_show_more_state(hover, app.bridge.state.motion);
 
     let (preview_label, show_more) = match surco_engine::i18n::current() {
         surco_engine::i18n::Language::English => ("Lyrics preview", "Show more"),
         surco_engine::i18n::Language::Spanish => ("Vista previa de la letra", "Ver más"),
     };
 
-    let mut card = div()
-        .p_4()
-        .rounded(px(PANEL_RADIUS))
-        .bg(card_tint(card_bg, HOVER_ID, app))
+    let mut content = div()
         .flex()
         .flex_col()
-        .gap_2p5()
+        .gap_2()
         .child(
             div()
-                .text_base()
+                .text_sm()
                 .font_weight(FontWeight::BOLD)
                 .text_color(rgb(TEXT_PRIMARY))
                 .child(preview_label),
@@ -592,16 +629,18 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Sta
     if !lines.is_empty() {
         let sung = app.bridge.state.active_line().unwrap_or(0);
         let start = sung.saturating_sub(1);
-        for (idx, line) in lines.iter().enumerate().skip(start).take(5) {
+        for (idx, line) in lines.iter().enumerate().skip(start).take(4) {
             let dist = idx as i64 - sung as i64;
             let opacity = match dist {
                 0 => 1.0,
-                1.. => (0.55 - 0.08 * (dist - 1) as f32).max(0.22),
-                _ => 0.42,
+                1 => 0.65,
+                2.. => 0.40,
+                _ => 0.48,
             };
-            card = card.child(
+            content = content.child(
                 div()
                     .text_base()
+                    .line_height(px(22.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(TEXT_PRIMARY))
                     .opacity(opacity)
@@ -613,11 +652,12 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Sta
             );
         }
     } else {
-        for line in plain.iter().take(5) {
+        for line in plain.iter().take(4) {
             if !line.trim().is_empty() {
-                card = card.child(
+                content = content.child(
                     div()
                         .text_base()
+                        .line_height(px(22.))
                         .font_weight(FontWeight::BOLD)
                         .text_color(rgb(TEXT_SECONDARY))
                         .child(line.clone()),
@@ -626,33 +666,58 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Sta
         }
     }
 
-    Some(
-        hover_card(card, HOVER_ID, cx).child(
+    let fade_top = rgba((card_rgb << 8) | 0x00);
+    let fade_bottom = rgba((card_rgb << 8) | 0xF2);
+
+    let card = div()
+        .relative()
+        .h(px(LYRICS_CARD_H))
+        .p_4()
+        .rounded(px(PANEL_RADIUS))
+        .bg(card_tint(card_bg, HOVER_ID, app))
+        .overflow_hidden()
+        .child(content)
+        .child(
             div()
-                .pt_2()
-                .flex()
-                .justify_end()
-                .child(
-                    div()
-                        .id("lyrics-card-open")
-                        .px_4()
-                        .min_h(px(32.))
-                        .flex()
-                        .items_center()
-                        .rounded_full()
-                        .bg(rgb(0xFFFFFF))
-                        .text_color(rgb(0x000000))
-                        .hover(|s| s.bg(rgb(0xF0F0F0)))
-                        .cursor_pointer()
-                        .text_sm()
-                        .font_weight(FontWeight::BOLD)
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.dispatch(UiAction::Clicked { id: "lyrics".into() }, cx);
-                        }))
-                        .child(show_more),
-                ),
-        ),
-    )
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(72.))
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(fade_top, 0.0),
+                    linear_color_stop(fade_bottom, 1.0),
+                )),
+        )
+        .when(btn_opacity > 0.01, |d| {
+            d.child(
+                div()
+                    .id("lyrics-card-open")
+                    .absolute()
+                    .right_4()
+                    .bottom(px(btn_bottom))
+                    .opacity(btn_opacity)
+                    .px_4()
+                    .h(px(32.))
+                    .flex()
+                    .items_center()
+                    .rounded_full()
+                    .bg(rgb(0xFFFFFF))
+                    .text_color(rgb(0x000000))
+                    .hover(|s| s.bg(rgb(0xF0F0F0)))
+                    .shadow_md()
+                    .cursor_pointer()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: "lyrics".into() }, cx);
+                    }))
+                    .child(show_more),
+            )
+        });
+
+    Some(hover_card(card, HOVER_ID, cx))
 }
 
 fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>) -> Option<Stateful<Div>> {
@@ -987,7 +1052,15 @@ fn render_queue_panel(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
 
 #[cfg(test)]
 mod marquee_tests {
-    use super::{marquee_distance, marquee_offset, MARQUEE_PAUSE};
+    use super::{lyrics_show_more_state, marquee_distance, marquee_offset, MARQUEE_PAUSE};
+
+    #[test]
+    fn lyrics_show_more_glides_up_on_hover_and_stays_visible_with_reduced_motion() {
+        assert_eq!(lyrics_show_more_state(0.0, true), (0.0, 8.0));
+        assert_eq!(lyrics_show_more_state(0.5, true), (0.5, 12.0));
+        assert_eq!(lyrics_show_more_state(1.0, true), (1.0, 16.0));
+        assert_eq!(lyrics_show_more_state(0.0, false), (1.0, 16.0));
+    }
 
     #[test]
     fn only_animated_overflow_travels_the_exact_hidden_width() {
