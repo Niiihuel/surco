@@ -122,12 +122,8 @@ fn encore_glyph(bytes: &[u8]) -> Option<()> {
 
 fn local_glyph(path: &str) -> Option<Vec<u8>> {
     let name = path.strip_prefix("surco/")?;
-    // DOM labels corroborate these roles in the captured Web Player.
-    if !matches!(
-        name,
-        "browse.svg" | "chevron-left.svg" | "chevron-right.svg" | "close.svg"
-            | "home-fill.svg" | "plus.svg" | "search.svg"
-    ) {
+    // Keep Surco's slider-shaped equalizer glyph (no Spotify equalizer icon exists).
+    if name == "equalizer.svg" {
         return None;
     }
     let bytes = crate::theme::read_local_encore(name, 16 * 1024)?;
@@ -250,14 +246,12 @@ mod tests {
     use gpui_kit::AssetSource;
 
     #[test]
-    fn encore_keeps_unconfirmed_equalizer_and_connect_on_builtins() {
-        for (name, shape) in [("equalizer", "M3 1.5v13"), ("connect-device", "x=\"7.25\"")] {
-            let bytes = SurcoAssets
-                .load(&format!("surco/{name}.svg"))
-                .unwrap()
-                .unwrap();
-            assert!(std::str::from_utf8(&bytes).unwrap().contains(shape), "{name}");
-        }
+    fn encore_keeps_equalizer_on_builtin_slider_glyph() {
+        let bytes = SurcoAssets
+            .load("surco/equalizer.svg")
+            .unwrap()
+            .unwrap();
+        assert!(std::str::from_utf8(&bytes).unwrap().contains("M3 1.5v13"));
     }
 
     #[test]
@@ -276,6 +270,8 @@ mod tests {
         };
         if std::env::var_os(PROBE).is_some() {
             assert_eq!(&*load("search"), FIXTURE.as_bytes());
+            assert_eq!(&*load("play"), FIXTURE.as_bytes());
+            assert_eq!(&*load("connect-device"), FIXTURE.as_bytes());
             for name in ["home-fill", "equalizer", "close"] {
                 assert!(matches!(load(name), std::borrow::Cow::Borrowed(_)), "{name}");
             }
@@ -291,6 +287,8 @@ mod tests {
         );
         for (name, bytes) in [
             ("search", FIXTURE),
+            ("play", FIXTURE),
+            ("connect-device", FIXTURE),
             ("home-fill", &unsupported),
             ("equalizer", FIXTURE),
         ] {

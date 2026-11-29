@@ -120,12 +120,30 @@ impl From<FontFamily> for gpui_kit::SharedString {
     }
 }
 
-/// The local overlay is explicit and read-only; never consult the checkout or network.
+/// Resolves the local Encore assets directory:
+/// 1. Explicit `SURCO_ENCORE_ASSETS` env var (empty string disables local overlay; must be absolute).
+/// 2. Gitignored `.encore-assets/` in cwd, next to the binary, or at the workspace root.
+fn encore_assets_root() -> Option<PathBuf> {
+    if let Some(raw) = std::env::var_os("SURCO_ENCORE_ASSETS") {
+        let path = PathBuf::from(raw);
+        return (path.is_absolute() && path.is_dir()).then_some(path);
+    }
+    let candidates = [
+        std::env::current_dir().ok().map(|d| d.join(".encore-assets")),
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.join(".encore-assets"))),
+        Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.encore-assets")),
+    ];
+    candidates.into_iter().flatten().find(|dir| dir.is_dir())
+}
+
+/// Reads one bounded file from the local Encore overlay; never fetches from the network.
 pub(crate) fn read_local_encore(name: &str, limit: u64) -> Option<Vec<u8>> {
-    let root = PathBuf::from(std::env::var_os("SURCO_ENCORE_ASSETS")?);
-    if !root.is_absolute() {
+    if name.contains('/') || name.contains('\\') || name.contains("..") {
         return None;
     }
+    let root = encore_assets_root()?;
     let path = root.join(name);
     let metadata = fs::symlink_metadata(&path).ok()?;
     if !metadata.is_file() || metadata.len() > limit {

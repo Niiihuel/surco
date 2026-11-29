@@ -33,13 +33,18 @@ The web DOM corroborates Search (`10442`), Home filled (`46749`), Browse
 path in a web bundle does not establish that it is used for the same desktop
 control.
 
-## Local opt-in
+## Local auto-discovery & opt-in
 
-By default Surco loads Figtree, Dela Gothic One, and its existing built-in
-SVGs. Set `SURCO_ENCORE_ASSETS=/absolute/path/to/private/encore-assets` before
-launching Surco to use a trusted local directory. No files are downloaded,
-written, or packaged by this feature. Keep the variable unset for the defaults;
-restart Surco after changing the directory or its contents.
+By default, if a gitignored `.encore-assets/` directory exists in the workspace
+root (or next to the executable), Surco loads Spotify Mix UI/Title fonts and all
+valid monochrome path-only Spotify Encore SVGs from it (keeping Surco's slider
+`equalizer.svg` on built-in). Otherwise Surco falls back seamlessly to Figtree,
+Dela Gothic One, and its built-in SVGs.
+
+Set `SURCO_ENCORE_ASSETS=/absolute/path/to/private/encore-assets` to point to a
+different local directory, or `SURCO_ENCORE_ASSETS=""` to force the built-in
+defaults even when `.encore-assets/` is present. No files are downloaded,
+written, or packaged into Git.
 
 Place only the files you want to try directly in that directory:
 
