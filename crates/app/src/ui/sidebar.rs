@@ -1,6 +1,14 @@
 use std::time::Instant;
 
-use gpui_kit::{component::{input::Input, scroll::ScrollableElement}, prelude::*, *};
+use gpui_kit::{
+    component::{
+        input::Input,
+        menu::{ContextMenuExt, PopupMenuItem},
+        scroll::ScrollableElement,
+    },
+    prelude::*,
+    *,
+};
 use surco_engine::{
     i18n,
     state::{Entry, Filter, Page, Sort},
@@ -10,7 +18,8 @@ use surco_engine::{
 use crate::host::SurcoApp;
 use crate::icons::{glyph, icon_btn};
 use crate::theme::{
-    BG_CANVAS, BG_CONTROL, BG_ELEVATED, BG_HOVER, CONTROL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY,
+    encore, BG_CANVAS, BG_CONTROL, BG_ELEVATED, BG_HOVER, CONTROL_RADIUS, TEXT_PRIMARY,
+    TEXT_SECONDARY,
 };
 
 use super::{cover, pane, text};
@@ -31,47 +40,29 @@ pub(super) fn render(
         let kept = app.bridge.state.collection.kept.clone();
         let active_page = app.bridge.state.page.clone();
 
-        let liked_tile = div()
-            .id("rail-liked")
-            .size(px(48.))
-            .flex_shrink_0()
-            .rounded(px(CONTROL_RADIUS))
-            .bg(linear_gradient(
-                135.0,
-                linear_color_stop(rgb(0x4A2CE8), 0.0),
-                linear_color_stop(rgb(0xB8B5E8), 1.0),
-            ))
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: "liked".into() }, cx);
-            }))
-            .child(glyph("heart-fill", 18., TEXT_PRIMARY));
-
-        let downloads_tile = div()
-            .id("rail-downloads")
-            .size(px(48.))
-            .flex_shrink_0()
-            .rounded(px(CONTROL_RADIUS))
-            .bg(rgb(0x163827))
-            .hover(|s| s.bg(rgb(0x1E4B35)))
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .justify_center()
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: "downloads".into() }, cx);
-            }))
-            .child(glyph("download", 18., crate::theme::ACCENT));
+        let liked_tile = rail_item(
+            "liked".into(),
+            text("common-liked-songs"),
+            playlist_subtitle(app.bridge.state.collection.liked.len()),
+            icon_tile("heart-fill"),
+            matches!(active_page, Page::Liked),
+            cx,
+        );
+        let downloads_tile = rail_item(
+            "downloads".into(),
+            text("common-downloads"),
+            playlist_subtitle(app.bridge.state.saved.len()),
+            icon_tile("download"),
+            matches!(active_page, Page::Downloads),
+            cx,
+        );
 
         let mut rail_items = div()
             .id("library-rail-items")
             .flex()
             .flex_col()
             .items_center()
-            .gap_2()
+            .gap_1()
             .child(liked_tile)
             .child(downloads_tile);
 
@@ -83,50 +74,27 @@ pub(super) fn render(
                     .or_else(|| playlist.cover().map(String::as_str)),
             );
             let active = matches!(active_page, Page::Playlist(id) if id == playlist.id);
-            let action = format!("playlist:{index}");
-            rail_items = rail_items.child(
-                div()
-                    .id(SharedString::from(format!("rail-pl:{index}")))
-                    .size(px(48.))
-                    .flex_shrink_0()
-                    .rounded(px(CONTROL_RADIUS))
-                    .overflow_hidden()
-                    .bg(rgb(BG_CONTROL))
-                    .when(active, |d| d.border_2().border_color(rgb(TEXT_PRIMARY)))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
-                    }))
-                    .child(if art.is_some() {
-                        cover(art, px(48.)).into_any_element()
-                    } else {
-                        glyph("music", 18., TEXT_SECONDARY).into_any_element()
-                    }),
-            );
+            rail_items = rail_items.child(rail_item(
+                format!("playlist:{index}"),
+                playlist.name.clone(),
+                playlist_subtitle(playlist.tracks.len()),
+                if art.is_some() { cover(art, px(48.)) } else { icon_tile("music") },
+                active,
+                cx,
+            ));
         }
 
         for (index, entry) in kept.iter().enumerate() {
             let art = app.cover(entry.artwork().as_deref());
             let is_artist = matches!(entry, Entry::Artist(_));
-            let action = format!("kept:{index}");
-            rail_items = rail_items.child(
-                div()
-                    .id(SharedString::from(format!("rail-kept:{index}")))
-                    .size(px(48.))
-                    .flex_shrink_0()
-                    .overflow_hidden()
-                    .bg(rgb(BG_CONTROL))
-                    .when(is_artist, |d| d.rounded_full())
-                    .when(!is_artist, |d| d.rounded(px(CONTROL_RADIUS)))
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
-                    }))
-                    .child(cover(art, px(48.))),
-            );
+            rail_items = rail_items.child(rail_item(
+                format!("kept:{index}"),
+                entry.title().to_owned(),
+                entry_subtitle(entry),
+                cover(art, px(48.)).when(is_artist, |d| d.rounded_full()),
+                kept_row_active(entry, &active_page),
+                cx,
+            ));
         }
 
         return pane()
@@ -208,7 +176,7 @@ pub(super) fn render(
             "downloads",
             "download",
             text("common-downloads"),
-            format!("{} · {}", text("common-playlist"), songs_count(saved_count)),
+            playlist_subtitle(saved_count),
             matches!(active_page, Page::Downloads),
             cx,
         ));
@@ -226,7 +194,7 @@ pub(super) fn render(
                     .or_else(|| playlist.cover().map(String::as_str)),
             );
             let active = matches!(active_page, Page::Playlist(id) if id == playlist.id);
-            let sub = format!("{} · {}", text("common-playlist"), songs_count(playlist.tracks.len()));
+            let sub = playlist_subtitle(playlist.tracks.len());
             if art.is_some() {
                 rows = rows.child(sidebar_media_item(
                     format!("playlist:{index}"),
@@ -257,7 +225,7 @@ pub(super) fn render(
             "liked",
             "heart-fill",
             text("common-liked-songs"),
-            format!("{} · {}", text("common-playlist"), songs_count(liked_count)),
+            playlist_subtitle(liked_count),
             matches!(active_page, Page::Liked),
             cx,
         ));
@@ -279,20 +247,13 @@ pub(super) fn render(
         }
         let art = app.cover(entry.artwork().as_deref());
         let is_artist = matches!(entry, Entry::Artist(_));
-        let subtitle = match entry {
-            Entry::Artist(_) => text("common-artist").to_owned(),
-            Entry::Album(a) => match &a.artist {
-                Some(artist) => format!("{} · {artist}", text("common-album")),
-                None => text("common-album").to_owned(),
-            },
-        };
         rows = rows.child(sidebar_media_item(
             format!("kept:{index}"),
             title,
-            subtitle,
+            entry_subtitle(entry),
             art,
             is_artist,
-            false,
+            kept_row_active(entry, &active_page),
             cx,
         ));
     }
@@ -391,14 +352,16 @@ fn pill_chip(
     div()
         .id(id)
         .px_3()
-        .py_1()
+        .min_h(px(32.))
+        .flex()
+        .items_center()
         .rounded_full()
-        .text_xs()
+        .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
-        .bg(if selected { rgb(TEXT_PRIMARY) } else { rgb(BG_CONTROL) })
+        .bg(if selected { rgb(TEXT_PRIMARY) } else { rgba(encore::BACKGROUND_TINTED_BASE) })
         .text_color(if selected { rgb(BG_CANVAS) } else { rgb(TEXT_PRIMARY) })
-        .hover(|s| s.bg(if selected { rgb(0xEAEAEA) } else { rgb(BG_HOVER) }))
+        .hover(|s| s.bg(if selected { rgb(0xEAEAEA) } else { rgba(encore::BACKGROUND_TINTED_HIGHLIGHT) }))
         .on_click(cx.listener(move |app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: id.into() }, cx);
         }))
@@ -412,57 +375,8 @@ fn sidebar_icon_item(
     subtitle: impl Into<SharedString>,
     active: bool,
     cx: &mut Context<SurcoApp>,
-) -> Stateful<Div> {
-    let id = id.into();
-    let action = id.to_string();
-    div()
-        .id(id)
-        .w_full()
-        .flex()
-        .items_center()
-        .gap_3()
-        .p_1p5()
-        .rounded(px(CONTROL_RADIUS))
-        .when(active, |d| d.bg(rgb(BG_ELEVATED)))
-        .hover(|s| s.bg(rgb(BG_HOVER)))
-        .cursor_pointer()
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
-        }))
-        .child(
-            div()
-                .size(px(48.))
-                .flex_shrink_0()
-                .rounded(px(CONTROL_RADIUS))
-                .bg(rgb(BG_CONTROL))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(glyph(icon_name, 18., TEXT_PRIMARY)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .truncate()
-                        .child(title.into()),
-                )
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .truncate()
-                        .child(subtitle.into()),
-                ),
-        )
+) -> impl IntoElement {
+    expanded_row(id, title, subtitle, icon_tile(icon_name), active, cx)
 }
 
 fn sidebar_media_item(
@@ -473,19 +387,22 @@ fn sidebar_media_item(
     round_art: bool,
     active: bool,
     cx: &mut Context<SurcoApp>,
-) -> Stateful<Div> {
+) -> impl IntoElement {
+    let thumb = cover(art, px(48.)).when(round_art, |d| d.rounded_full());
+    expanded_row(id, title, subtitle, thumb, active, cx)
+}
+
+fn expanded_row(
+    id: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    thumb: Div,
+    active: bool,
+    cx: &mut Context<SurcoApp>,
+) -> impl IntoElement {
     let id = id.into();
     let action = id.to_string();
-    let thumb = div()
-        .size(px(48.))
-        .flex_shrink_0()
-        .overflow_hidden()
-        .bg(rgb(BG_CONTROL))
-        .when(round_art, |d| d.rounded_full())
-        .when(!round_art, |d| d.rounded(px(CONTROL_RADIUS)))
-        .child(cover(art, px(48.)));
-
-    div()
+    let row = div()
         .id(id)
         .w_full()
         .flex()
@@ -496,8 +413,9 @@ fn sidebar_media_item(
         .when(active, |d| d.bg(rgb(BG_ELEVATED)))
         .hover(|s| s.bg(rgb(BG_HOVER)))
         .cursor_pointer()
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+        .on_click(cx.listener({
+            let action = action.clone();
+            move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)
         }))
         .child(thumb)
         .child(
@@ -522,7 +440,120 @@ fn sidebar_media_item(
                         .truncate()
                         .child(subtitle.into()),
                 ),
-        )
+        );
+    with_open_menu(row, action, cx)
+}
+
+fn icon_tile(icon: &'static str) -> Div {
+    div()
+        .size(px(48.))
+        .flex_shrink_0()
+        .rounded(px(CONTROL_RADIUS))
+        .when(icon == "heart-fill", |d| {
+            d.bg(linear_gradient(
+                135.0,
+                linear_color_stop(rgb(0x450AF5), 0.0),
+                linear_color_stop(rgb(0x8E8EE5), 1.0),
+            ))
+        })
+        .when(icon == "download", |d| d.bg(rgb(0x163827)))
+        .when(icon == "music", |d| d.bg(rgb(BG_CONTROL)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(glyph(icon, 18., if icon == "download" { crate::theme::ACCENT } else { TEXT_PRIMARY }))
+}
+
+fn rail_item(
+    action: String,
+    title: impl Into<SharedString>,
+    subtitle: String,
+    thumb: Div,
+    active: bool,
+    cx: &mut Context<SurcoApp>,
+) -> impl IntoElement {
+    let title = title.into();
+    let subtitle: SharedString = subtitle.into();
+    let row = div()
+        .id(SharedString::from(format!("rail:{action}")))
+        .p_2()
+        .flex_shrink_0()
+        .rounded(px(CONTROL_RADIUS))
+        .when(active, |d| d.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
+        .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)))
+        .cursor_pointer()
+        .tooltip(move |_, cx| {
+            cx.new(|_| RailTip {
+                title: title.clone(),
+                subtitle: subtitle.clone(),
+            })
+            .into()
+        })
+        .on_click(cx.listener({
+            let action = action.clone();
+            move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)
+        }))
+        .child(thumb);
+    with_open_menu(row, action, cx)
+}
+
+struct RailTip {
+    title: SharedString,
+    subtitle: SharedString,
+}
+
+impl Render for RailTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .max_w(px(260.))
+            .px_3()
+            .py_2()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .rounded(px(CONTROL_RADIUS))
+            .bg(rgb(BG_ELEVATED))
+            .shadow_lg()
+            .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).truncate().child(self.title.clone()))
+            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(self.subtitle.clone()))
+    }
+}
+
+fn with_open_menu(
+    row: Stateful<Div>,
+    action: String,
+    cx: &Context<SurcoApp>,
+) -> impl IntoElement {
+    let entity = cx.entity().clone();
+    row.context_menu(move |menu, _, _| {
+        let entity = entity.clone();
+        let id = action.clone();
+        menu.item(PopupMenuItem::new(text("native-open")).on_click(move |_, _, cx| {
+            entity.update(cx, |app, cx| app.dispatch(UiAction::Clicked { id: id.clone() }, cx));
+        }))
+    })
+}
+
+fn playlist_subtitle(count: usize) -> String {
+    format!("{} · {}", text("common-playlist"), songs_count(count))
+}
+
+fn entry_subtitle(entry: &Entry) -> String {
+    match entry {
+        Entry::Artist(_) => text("common-artist").to_owned(),
+        Entry::Album(album) => match &album.artist {
+            Some(artist) => format!("{} · {artist}", text("common-album")),
+            None => text("common-album").to_owned(),
+        },
+    }
+}
+
+fn kept_row_active(entry: &Entry, page: &Page) -> bool {
+    match (entry, page) {
+        (Entry::Artist(kept), Page::Artist(open)) => kept.id == open.id,
+        (Entry::Album(kept), Page::Album(open)) => kept.id == open.id,
+        _ => false,
+    }
 }
 
 fn songs_count(count: usize) -> String {
@@ -541,5 +572,55 @@ fn songs_count(count: usize) -> String {
                 format!("{count} songs")
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{kept_row_active, Entry, Page};
+    use surco_core::{Album, AlbumRef, Artist, ArtistRef};
+
+    #[test]
+    fn kept_rows_highlight_by_catalog_kind_and_id() {
+        let artist = Entry::Artist(ArtistRef {
+            id: "shared-id".into(),
+            name: "Library name".into(),
+            subscribers: None,
+            artwork_url: None,
+        });
+        let album = Entry::Album(AlbumRef {
+            id: "shared-id".into(),
+            title: "Library name".into(),
+            artist: None,
+            year: String::new(),
+            artwork_url: None,
+        });
+        let artist_page = |id: &str| Page::Artist(Artist {
+            id: id.into(),
+            name: "Catalog name".into(),
+            subscribers: None,
+            artwork_url: None,
+            songs: vec![],
+            albums: vec![],
+            singles: vec![],
+        });
+        let album_page = |id: &str| Page::Album(Album {
+            id: id.into(),
+            title: "Catalog name".into(),
+            artist: String::new(),
+            artist_id: None,
+            year: String::new(),
+            artwork_url: None,
+            tracks: vec![],
+        });
+
+        assert!(kept_row_active(&artist, &artist_page("shared-id")));
+        assert!(kept_row_active(&album, &album_page("shared-id")));
+        assert!(!kept_row_active(&artist, &album_page("shared-id")));
+        assert!(!kept_row_active(&album, &artist_page("shared-id")));
+        assert!(!kept_row_active(&artist, &artist_page("another-id")));
+        assert!(!kept_row_active(&album, &album_page("another-id")));
+        assert!(!kept_row_active(&artist, &Page::Liked));
+        assert!(!kept_row_active(&album, &Page::Liked));
     }
 }
