@@ -1,4 +1,6 @@
+mod artist;
 mod chrome;
+mod menu;
 
 use gpui_kit::{component::input::Input, prelude::*, *};
 use surco_engine::state::{large_cover, Entry, MixKind, Page};
@@ -11,7 +13,7 @@ use crate::theme::{
 };
 use crate::ui::{button, cover, primary_button, text};
 
-use chrome::{artist_hero, artist_wash, DetailChrome};
+use chrome::{artist_hero, detail_wash, list_hero, DetailChrome};
 
 use super::{
     hero_header, hero_play_button, is_current_track, media_card, section_heading, track_row,
@@ -48,7 +50,7 @@ pub(super) fn render_catalog(
                 .flex()
                 .items_center()
                 .gap_4()
-                .child(hero_play_button("page-play", playing_here, cx))
+                .child(hero_play_button(artist::play_action(playing_here), playing_here, cx))
                 .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., 40., shuffle, false, cx))
                 .child(
                     div()
@@ -66,7 +68,8 @@ pub(super) fn render_catalog(
                             app.dispatch(surco_engine::UiAction::Clicked { id: "keep".into() }, cx);
                         }))
                         .child(if kept { text("common-following") } else { text("common-follow") }),
-                );
+                )
+                .children(menu::trigger(&app.bridge.state, cx));
 
             let mut body = div().px_6().pb_6().flex().flex_col().gap_5();
             if !artist.songs.is_empty() {
@@ -93,33 +96,17 @@ pub(super) fn render_catalog(
                     .child(rows);
             }
 
-            if !artist.albums.is_empty() {
-                let mut shelf = div().flex().flex_wrap().gap_3();
-                for (index, album) in artist.albums.iter().enumerate() {
-                    let sub = if album.year.is_empty() {
-                        album.artist.clone().unwrap_or_default()
-                    } else {
-                        album.year.clone()
-                    };
-                    shelf = shelf.child(media_card(
-                        format!("artist-album:{index}"),
-                        album.title.clone(),
-                        sub,
-                        album.artwork_url.as_deref(),
-                        false,
-                        app,
-                        cx,
-                    ));
-                }
-                body = body.child(section_heading(text("common-albums"))).child(shelf);
-            }
+            body = body
+                .children(artist::discography(&artist, app, window, cx))
+                .children(artist::about_card(&app.bridge.state, art.clone()))
+                .children(artist::fans_shelf(&artist, app, cx));
 
             let action_bar = chrome.track_action_bar(action_bar);
             let content = div()
                 .flex()
                 .flex_col()
                 .child(artist_hero(artist.name.clone(), artist.subscribers, art, tint))
-                .child(artist_wash(action_bar, body, tint));
+                .child(detail_wash(action_bar, body, tint));
             chrome.render(content, artist.name, tint, playing_here, reduce_motion, cx)
         }
         Page::Album(album) => {
@@ -164,7 +151,8 @@ pub(super) fn render_catalog(
                     downloaded,
                     false,
                     cx,
-                ));
+                ))
+                .children(menu::trigger(&app.bridge.state, cx));
 
             let mut rows = div().flex().flex_col();
             for (index, track) in album.tracks.iter().enumerate() {
@@ -184,28 +172,13 @@ pub(super) fn render_catalog(
                 ));
             }
 
+            let hero = hero_header(None, text("common-album").to_uppercase(), album.title.clone(), meta, art, false, Some("music"));
+            let body = div().px_6().pb_6().flex().flex_col().child(tracklist_header(false)).child(rows);
             let content = div()
                 .flex()
                 .flex_col()
-                .child(hero_header(
-                    tint,
-                    text("common-album").to_uppercase(),
-                    album.title.clone(),
-                    meta,
-                    art,
-                    false,
-                    Some("music"),
-                ))
-                .child(chrome.track_action_bar(action_bar))
-                .child(
-                    div()
-                        .px_6()
-                        .pb_6()
-                        .flex()
-                        .flex_col()
-                        .child(tracklist_header(false))
-                        .child(rows),
-                );
+                .child(list_hero(hero, tint))
+                .child(detail_wash(chrome.track_action_bar(action_bar), body, tint));
             chrome.render(content, album.title, tint, playing_here, reduce_motion, cx)
         }
         Page::Song(track) => {
@@ -314,20 +287,13 @@ pub(super) fn render_catalog(
                 ));
             }
 
+            let hero = hero_header(None, eyebrow, title.clone(), meta, art, false, Some("music"));
+            let body = div().px_6().pb_6().flex().flex_col().child(tracklist_header(true)).child(rows);
             let content = div()
                 .flex()
                 .flex_col()
-                .child(hero_header(tint, eyebrow, title.clone(), meta, art, false, Some("music")))
-                .child(chrome.track_action_bar(action_bar))
-                .child(
-                    div()
-                        .px_6()
-                        .pb_6()
-                        .flex()
-                        .flex_col()
-                        .child(tracklist_header(true))
-                        .child(rows),
-                );
+                .child(list_hero(hero, tint))
+                .child(detail_wash(chrome.track_action_bar(action_bar), body, tint));
             chrome.render(content, title, tint, playing_here, reduce_motion, cx)
         }
         _ => div(),
@@ -434,7 +400,8 @@ pub(super) fn render_collection(
         action_left = action_left
             .child(icon_btn("playlist-picture", "picture", text("desktop-profile-picture"), 20., 36., false, false, cx))
             .child(icon_btn("playlist-share", "handoff", text("desktop-share"), 18., 36., false, false, cx))
-            .child(icon_btn("playlist-delete", "close", text("common-delete"), 18., 36., false, false, cx));
+            .child(icon_btn("playlist-delete", "close", text("common-delete"), 18., 36., false, false, cx))
+            .children(menu::trigger(&app.bridge.state, cx));
     }
 
     let sorts = [
@@ -570,20 +537,12 @@ pub(super) fn render_collection(
         }
     }
 
+    let hero = hero_header(None, eyebrow, title.clone(), tracks_meta(&tracks_only), header_art, false, fallback_icon);
     let content = div()
         .flex()
         .flex_col()
-        .child(hero_header(
-            tint,
-            eyebrow,
-            title.clone(),
-            tracks_meta(&tracks_only),
-            header_art,
-            false,
-            fallback_icon,
-        ))
-        .child(chrome.track_action_bar(action_bar))
-        .child(body);
+        .child(list_hero(hero, tint))
+        .child(detail_wash(chrome.track_action_bar(action_bar), body, tint));
     chrome.render(content, title, tint, playing_here, reduce_motion, cx)
 }
 

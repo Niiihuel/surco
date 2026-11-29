@@ -95,7 +95,18 @@ pub(super) fn artist_hero(
         )
 }
 
-pub(super) fn artist_wash(action_bar: Div, body: Div, tint: Option<Color>) -> Div {
+/// Replace the list hero's terminal canvas color with the exact first stop of the wash below.
+/// The profile and song heroes keep their standalone background.
+pub(super) fn list_hero(hero: Div, tint: Option<Color>) -> Div {
+    let top = tint.map_or(rgba(0x3B3E44CC), |c| rgba(u32::from_be_bytes([c.r, c.g, c.b, 0x99])));
+    hero.bg(linear_gradient(
+        180.,
+        linear_color_stop(top, 0.),
+        linear_color_stop(tinted_surface(tint), 1.),
+    ))
+}
+
+pub(super) fn detail_wash(action_bar: Div, body: Div, tint: Option<Color>) -> Div {
     div()
         .relative()
         .flex()
