@@ -37,7 +37,7 @@ pub(super) fn render(
     }
     stage.child(
         div()
-            .id("center-stage")
+            .id(if matches!(app.bridge.state.page, Page::Section(_)) { "section-stage" } else { "center-stage" })
             .size_full()
             .overflow_y_scrollbar()
             .when(!full_bleed, |d| d.p_6())

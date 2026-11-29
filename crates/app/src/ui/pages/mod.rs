@@ -1,6 +1,7 @@
 mod detail;
 mod home;
 mod search;
+mod section;
 
 use std::time::Duration;
 
@@ -35,6 +36,7 @@ pub(crate) fn render_page(
         Page::Search if app.bridge.state.at_home() => Some(home::render(app, window, cx)),
         Page::Search => Some(search::render_search(app, cx)),
         Page::Browse => Some(search::render_browse(app, cx)),
+        Page::Section(section) => Some(section::render(section.clone(), app, cx)),
         Page::Artist(_) | Page::Album(_) | Page::Song(_) | Page::Mix(_) => {
             Some(detail::render_catalog(app, window, cx))
         }
@@ -87,6 +89,9 @@ pub(super) fn section_heading(title: impl Into<SharedString>) -> Div {
 }
 
 fn card_play_action(action: &str) -> Option<String> {
+    if action.strip_prefix("section-card:").is_some_and(|id| !id.is_empty()) {
+        return Some(format!("tile-play:{action}"));
+    }
     let (route, index) = action.split_once(':')?;
     index.parse::<usize>().ok()?;
     // Only expose Play where the engine's tile-play route can actually start playback.

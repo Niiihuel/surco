@@ -126,7 +126,7 @@ pub(super) fn render_catalog(
             }
 
             body = body
-                .children(artist::discography(&artist, app, window, cx))
+                .children(artist::discography(&artist, app, cx))
                 .children(artist::about_card(
                     &app.bridge.state,
                     &artist.id,

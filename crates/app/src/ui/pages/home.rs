@@ -2,7 +2,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc, time::Instant};
 
 use chrono::{Datelike, Timelike, Weekday};
 use gpui_kit::{component::scroll::ScrollableElement, prelude::*, *};
-use surco_engine::state::{greeting, MixKind};
+use surco_engine::state::{greeting, MixKind, HOME_CARD_PREVIEW, HOME_RELEASE_PREVIEW};
 use surco_engine::{i18n, UiAction};
 
 use crate::host::SurcoApp;
@@ -13,7 +13,7 @@ use crate::theme::{
 };
 use crate::ui::{button, cover, skeleton, text};
 
-use super::media_card;
+use super::{media_card, section::show_all};
 
 mod filters;
 use filters::{Available, Category};
@@ -53,7 +53,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .enumerate()
         .map(|(i, e)| (i, Category::for_entry(e), e.title().to_owned(), e.artwork().clone()))
         .collect();
-    let heard: Vec<_> = app.bridge.state.collection.heard.iter().take(12).cloned().collect();
+    let heard: Vec<_> = app.bridge.state.collection.heard.iter().take(HOME_CARD_PREVIEW).cloned().collect();
     let mixes = app.bridge.state.mixes();
     let because = app.bridge.state.because.clone();
     let recent_picks = app.bridge.state.recent_picks.clone();
@@ -355,6 +355,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .filter(|(_, m)| !matches!(m.kind, MixKind::Moment))
         .collect();
     if show_mixes && !card_mixes.is_empty() {
+        let total = card_mixes.len();
         let mut cards = Vec::new();
         for (slot, (index, mix)) in card_mixes.into_iter().enumerate() {
             let (badge_title, card_title, subtitle) = match &mix.kind {
@@ -485,7 +486,8 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         }
         body = body.child(horizontal_shelf(
             "shelf-mixes",
-            ShelfHeader::plain(Some(text("desktop-made-for-you")), text("desktop-your-mixes")),
+            ShelfHeader::plain(Some(text("desktop-made-for-you")), text("desktop-your-mixes"))
+                .section("mixes", total),
             cards,
             app,
             cx,
@@ -511,7 +513,8 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         }
         body = body.child(horizontal_shelf(
             "shelf-heard",
-            ShelfHeader::plain(None, text("desktop-listen-again")),
+            ShelfHeader::plain(None, text("desktop-listen-again"))
+                .section("heard", app.bridge.state.collection.heard.len()),
             cards,
             app,
             cx,
@@ -521,7 +524,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     // Horizontal Carousel: "Artistas para descubrir" (circular artist portraits matching Image#9)
     if show_artists && !picked_artists.is_empty() {
         let mut cards = Vec::new();
-        for (index, artist) in picked_artists.iter().take(12).enumerate() {
+        for (index, artist) in picked_artists.iter().take(HOME_CARD_PREVIEW).enumerate() {
             cards.push(
                 media_card(
                     format!("pick-artist:{index}"),
@@ -537,7 +540,8 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         }
         body = body.child(horizontal_shelf(
             "shelf-artists",
-            ShelfHeader::plain(None, text("desktop-artists-to-discover")),
+            ShelfHeader::plain(None, text("desktop-artists-to-discover"))
+                .section("picked-artists", picked_artists.len()),
             cards,
             app,
             cx,
@@ -549,7 +553,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     // Horizontal Carousel: "Inspirado en lo que escuchaste hace poco / Recomendado para hoy"
     if show_music && !recent_picks.is_empty() {
         let mut cards = Vec::new();
-        for (index, track) in recent_picks.iter().take(12).enumerate() {
+        for (index, track) in recent_picks.iter().take(HOME_CARD_PREVIEW).enumerate() {
             cards.push(
                 media_card(
                     format!("today:{index}"),
@@ -565,7 +569,8 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         }
         body = body.child(horizontal_shelf(
             "shelf-today",
-            ShelfHeader::plain(Some(text("desktop-inspired-recent")), text("desktop-recommended-today")),
+            ShelfHeader::plain(Some(text("desktop-inspired-recent")), text("desktop-recommended-today"))
+                .section("today", recent_picks.len()),
             cards,
             app,
             cx,
@@ -878,9 +883,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             );
         }
         if !tall_cards.is_empty() {
+            let total = tall_cards.len();
             body = body.child(horizontal_shelf(
                 "shelf-editorial",
-                ShelfHeader::plain(None, text("desktop-made-for-you")),
+                ShelfHeader::plain(None, text("desktop-made-for-you"))
+                .section("radios", total),
                 tall_cards,
                 app,
                 cx,
@@ -891,7 +898,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     // Horizontal Carousel: "Discos para vos"
     if show_music && !picked_albums.is_empty() {
         let mut cards = Vec::new();
-        for (index, album) in picked_albums.iter().take(12).enumerate() {
+        for (index, album) in picked_albums.iter().take(HOME_CARD_PREVIEW).enumerate() {
             cards.push(
                 media_card(
                     format!("pick-album:{index}"),
@@ -907,7 +914,8 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         }
         body = body.child(horizontal_shelf(
             "shelf-albums",
-            ShelfHeader::plain(None, text("desktop-albums-for-you")),
+            ShelfHeader::plain(None, text("desktop-albums-for-you"))
+                .section("picked-albums", picked_albums.len()),
             cards,
             app,
             cx,
@@ -919,7 +927,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         if !albums.is_empty() {
             let artist_art = app.cover(artist.artwork_url.as_deref());
             let mut cards = Vec::new();
-            for (index, album) in albums.iter().take(10).enumerate() {
+            for (index, album) in albums.iter().take(HOME_RELEASE_PREVIEW).enumerate() {
                 cards.push(
                     media_card(
                         format!("more-album:{index}"),
@@ -935,7 +943,8 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             }
             body = body.child(horizontal_shelf(
                 "shelf-more-of",
-                ShelfHeader::artist(text("desktop-more-of"), artist.name, "more-artist", artist_art),
+                ShelfHeader::artist(text("desktop-more-of"), artist.name, &artist.id, artist_art)
+                    .section(format!("more:{}", artist.id), albums.len()),
                 cards,
                 app,
                 cx,
@@ -950,7 +959,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         }
         let artist_art = app.cover(artist.artwork_url.as_deref());
         let mut cards = Vec::new();
-        for (index, album) in albums.iter().take(10).enumerate() {
+        for (index, album) in albums.iter().take(HOME_RELEASE_PREVIEW).enumerate() {
             cards.push(
                 media_card(
                     format!("fans-{group_idx}-album:{index}"),
@@ -969,9 +978,10 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             ShelfHeader::artist(
                 text("desktop-for-fans-of"),
                 artist.name,
-                if group_idx == 0 { "fans-0" } else { "fans-1" },
+                &artist.id,
                 artist_art,
-            ),
+            )
+            .section(format!("fans:{group_idx}:{}", artist.id), albums.len()),
             cards,
             app,
             cx,
@@ -1101,22 +1111,36 @@ fn category_pills(
 struct ShelfHeader {
     eyebrow: Option<&'static str>,
     title: SharedString,
-    action: Option<&'static str>,
+    action: Option<String>,
     avatar: Option<Arc<Image>>,
+    section: Option<ShelfSection>,
+}
+
+struct ShelfSection {
+    key: String,
+    total: usize,
 }
 
 impl ShelfHeader {
     fn plain(eyebrow: Option<&'static str>, title: impl Into<SharedString>) -> Self {
-        Self { eyebrow, title: title.into(), action: None, avatar: None }
+        Self { eyebrow, title: title.into(), action: None, avatar: None, section: None }
     }
 
     fn artist(
         eyebrow: &'static str,
         title: impl Into<SharedString>,
-        action: &'static str,
+        artist_id: &str,
         avatar: Option<Arc<Image>>,
     ) -> Self {
-        Self { eyebrow: Some(eyebrow), title: title.into(), action: Some(action), avatar }
+        let mut header = Self::plain(Some(eyebrow), title);
+        header.action = (!artist_id.is_empty()).then(|| format!("catalog-artist:{artist_id}"));
+        header.avatar = avatar;
+        header
+    }
+
+    fn section(mut self, key: impl Into<String>, total: usize) -> Self {
+        self.section = Some(ShelfSection { key: key.into(), total });
+        self
     }
 }
 
@@ -1135,11 +1159,15 @@ fn horizontal_shelf(
     app: &mut SurcoApp,
     cx: &mut Context<SurcoApp>,
 ) -> Div {
-    let header_el = shelf_header(id, header, cx);
     let handle = app.shelf_scroll(id);
     let group_id: SharedString = format!("shelf-grp:{id}").into();
 
     let edges = shelf_edges(handle.offset().x, handle.max_offset().x);
+    let mut header = header;
+    let more = header.section.take()
+        .filter(|section| section.total > cards.len() || (cards.len() > 1 && (edges.0 || edges.1)));
+    let more = more.and_then(|section| show_all(&section.key, app, cx));
+    let header_el = shelf_header(id, header, more, cx);
     let view = cx.entity().downgrade();
     // The strip updates its handle in prepaint, after Home renders. Observe
     // it after the strip so layout changes don't depend on an unrelated redraw.
@@ -1245,8 +1273,8 @@ fn shelf_arrow(
         )
 }
 
-fn shelf_header(id: &'static str, header: ShelfHeader, cx: &mut Context<SurcoApp>) -> Div {
-    let title_el = if let Some(action) = header.action {
+fn shelf_header(id: &'static str, header: ShelfHeader, more: Option<Stateful<Div>>, cx: &mut Context<SurcoApp>) -> Div {
+    let title_el = if let Some(action) = header.action.clone() {
         div()
             .id(SharedString::from(format!("shelf-title-link:{id}")))
             .text_2xl()
@@ -1255,7 +1283,7 @@ fn shelf_header(id: &'static str, header: ShelfHeader, cx: &mut Context<SurcoApp
             .cursor_pointer()
             .hover(|s| s.underline())
             .on_click(cx.listener(move |app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: action.into() }, cx);
+                app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
             }))
             .child(header.title)
             .into_any_element()
@@ -1272,8 +1300,7 @@ fn shelf_header(id: &'static str, header: ShelfHeader, cx: &mut Context<SurcoApp
         .flex()
         .items_center()
         .gap_3()
-        .when(header.action.is_some(), |d| {
-            let action = header.action.unwrap();
+        .when_some(header.action, |d, action| {
             d.child(
                 div()
                     .id(SharedString::from(format!("shelf-artist-avatar:{id}")))
@@ -1284,7 +1311,7 @@ fn shelf_header(id: &'static str, header: ShelfHeader, cx: &mut Context<SurcoApp
                     .bg(rgb(BG_ELEVATED))
                     .cursor_pointer()
                     .on_click(cx.listener(move |app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: action.into() }, cx);
+                        app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
                     }))
                     .child(if let Some(photo) = header.avatar {
                         img(photo).size_full().object_fit(ObjectFit::Cover).into_any_element()
@@ -1302,6 +1329,8 @@ fn shelf_header(id: &'static str, header: ShelfHeader, cx: &mut Context<SurcoApp
         .child(
             div()
                 .flex()
+                .flex_1()
+                .min_w_0()
                 .flex_col()
                 .gap_0p5()
                 .when_some(header.eyebrow, |d, label| {
@@ -1309,6 +1338,7 @@ fn shelf_header(id: &'static str, header: ShelfHeader, cx: &mut Context<SurcoApp
                 })
                 .child(title_el),
         )
+        .when_some(more, |row, link| row.child(link))
 }
 
 fn localized_moment_title(weekday: Weekday, hour: u32) -> String {

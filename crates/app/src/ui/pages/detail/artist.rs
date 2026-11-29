@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use gpui_kit::{prelude::*, *};
 use surco_core::{AlbumRef, Artist};
-use surco_engine::{i18n, state::State};
+use surco_engine::{i18n, state::{Discography, State, DISCOGRAPHY_PREVIEW}, UiAction};
 
 use crate::{
     host::SurcoApp,
@@ -10,27 +10,7 @@ use crate::{
     ui::text,
 };
 
-use super::super::{media_card, section_heading};
-
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub(super) enum Discography {
-    #[default]
-    Popular,
-    Albums,
-    Singles,
-}
-
-impl Discography {
-    fn releases(self, artist: &Artist) -> impl Iterator<Item = (String, &AlbumRef)> {
-        // The catalog exposes top albums and top singles, not a cross-format ranking.
-        artist.albums.iter().enumerate()
-            .filter(move |_| self != Self::Singles)
-            .map(|(index, album)| (format!("page-album:{index}"), album))
-            .chain(artist.singles.iter().enumerate()
-                .filter(move |_| self != Self::Albums)
-                .map(|(index, single)| (format!("page-single:{index}"), single)))
-    }
-}
+use super::super::{media_card, section_heading, section::{discography_title, preview_heading}};
 
 pub(super) const POPULAR_COLLAPSED: usize = 5;
 
@@ -60,64 +40,25 @@ fn fan_releases<'a>(state: &'a State, artist_id: &'a str) -> impl Iterator<Item 
 pub(super) fn discography(
     artist: &Artist,
     app: &mut SurcoApp,
-    window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> Option<Div> {
     if artist.albums.is_empty() && artist.singles.is_empty() {
         return None;
     }
-    let state = window.use_keyed_state(
-        SharedString::from(format!("artist-discography:{}", artist.id)),
-        cx,
-        |_, _| Discography::default(),
-    );
-    let show_all_state = window.use_keyed_state(
-        SharedString::from(format!("artist-discography-all:{}", artist.id)),
-        cx,
-        |_, _| false,
-    );
-    let active = *state.read(cx);
-    let show_all = *show_all_state.read(cx);
-    let (heading, popular, singles, show_all_label) = match i18n::current() {
-        i18n::Language::English => (
-            "Discography",
-            "Popular releases",
-            "Singles",
-            if show_all { "Show less" } else { "Show all" },
-        ),
-        i18n::Language::Spanish => (
-            "Discografía",
-            "Lanzamientos populares",
-            "Sencillos",
-            if show_all { "Mostrar menos" } else { "Mostrar todo" },
-        ),
+    let active = app.bridge.state.discography_filter(&artist.id);
+    let (popular, singles) = match i18n::current() {
+        i18n::Language::English => ("Popular releases", "Singles"),
+        i18n::Language::Spanish => ("Lanzamientos populares", "Sencillos"),
     };
-    let toggle_all = show_all_state.clone();
-    let header_row = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(section_heading(heading))
-        .child(
-            div()
-                .id("artist-discography-show-all")
-                .cursor_pointer()
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(TEXT_SECONDARY))
-                .hover(|s| s.underline().text_color(rgb(TEXT_PRIMARY)))
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    toggle_all.update(cx, |open, _| *open = !*open);
-                    cx.notify();
-                }))
-                .child(show_all_label),
-        );
+    let releases: Vec<_> = active.releases(artist).collect();
+    let section_key = format!("discography:{}", artist.id);
+    let header_row = preview_heading(discography_title(),
+        (releases.len() > DISCOGRAPHY_PREVIEW).then_some(section_key.as_str()), app, cx);
     let filters = div().flex().flex_wrap().gap_2().children([
-        (Discography::Popular, "artist-filter-popular", popular),
-        (Discography::Albums, "artist-filter-albums", text("common-albums")),
-        (Discography::Singles, "artist-filter-singles", singles),
+        (Discography::Popular, "discography-filter:popular", popular),
+        (Discography::Albums, "discography-filter:albums", text("common-albums")),
+        (Discography::Singles, "discography-filter:singles", singles),
     ].into_iter().map(|(filter, id, label)| {
-        let state = state.clone();
         let selected = active == filter;
         div()
             .id(id)
@@ -130,13 +71,11 @@ pub(super) fn discography(
             .bg(rgb(if selected { TEXT_PRIMARY } else { BG_CONTROL }))
             .text_color(rgb(if selected { encore::BACKGROUND_PRESS } else { TEXT_PRIMARY }))
             .hover(move |style| style.bg(rgb(if selected { 0xEAEAEA } else { BG_HOVER })))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                state.update(cx, |active, _| *active = filter);
-                cx.notify();
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: id.into() }, cx);
             }))
             .child(label)
     }));
-    let releases: Vec<_> = active.releases(artist).map(|(a, r)| (a, r.clone())).collect();
     let shelf = if releases.is_empty() {
         div()
             .py_4()
@@ -144,8 +83,6 @@ pub(super) fn discography(
             .text_color(rgb(TEXT_SECONDARY))
             .child(text("desktop-nothing-yet"))
             .into_any_element()
-    } else if show_all {
-        release_shelf(releases.into_iter(), app, cx).into_any_element()
     } else {
         div()
             .id(SharedString::from(format!("artist-discog-strip:{}", artist.id)))
@@ -154,13 +91,13 @@ pub(super) fn discography(
             .flex()
             .flex_nowrap()
             .gap_3()
-            .children(releases.into_iter().map(|(action, album)| {
+            .children(releases.into_iter().take(DISCOGRAPHY_PREVIEW).map(|(action, album)| {
                 let subtitle = if album.year.is_empty() {
                     album.artist.clone().unwrap_or_default()
                 } else {
                     album.year.clone()
                 };
-                media_card(action, album.title, subtitle, album.artwork_url.as_deref(), false, app, cx)
+                media_card(action, album.title.clone(), subtitle, album.artwork_url.as_deref(), false, app, cx)
             }))
             .into_any_element()
     };

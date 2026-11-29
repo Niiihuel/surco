@@ -78,6 +78,8 @@ pub enum Page {
     Browse,
     /// One of the lists the home makes out of what the user plays, as it was when opened.
     Mix(Mix),
+    /// An already loaded shelf, frozen when it was opened.
+    Section(Arc<Section>),
     /// The local account: who uses this Surco, and what they play most.
     Profile,
     /// What was listened to, summed up: how long, who and what most, and when.
@@ -86,6 +88,96 @@ pub enum Page {
     Recognize,
     /// Listening together: hosting a room, or joining one by its code.
     Together,
+}
+
+pub const HOME_CARD_PREVIEW: usize = 12;
+pub const HOME_RELEASE_PREVIEW: usize = 10;
+pub const DISCOGRAPHY_PREVIEW: usize = 5;
+pub const SEARCH_TOP_SONGS: usize = 4;
+pub const SEARCH_SONGS_PREVIEW: usize = 25;
+pub const SEARCH_CARD_PREVIEW: usize = 12;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Section {
+    pub kind: SectionKind,
+    pub items: SectionItems,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SectionKind {
+    Mixes,
+    Radios,
+    Heard,
+    Today,
+    PickedArtists,
+    PickedAlbums,
+    MoreOf(String),
+    FansOf(String),
+    Discography(String),
+    SearchSongs,
+    SearchArtists,
+    SearchAlbums,
+}
+
+impl SectionKind {
+    fn is_search(&self) -> bool {
+        matches!(self, Self::SearchSongs | Self::SearchArtists | Self::SearchAlbums)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum SectionItems {
+    Albums(Vec<AlbumRef>),
+    Artists(Vec<ArtistRef>),
+    Tracks(Vec<Track>),
+    Mixes(Vec<Mix>),
+}
+
+impl Section {
+    fn show_action(&self, key: &str) -> String {
+        // Encode the key separately so catalog IDs can contain action delimiters.
+        let key = percent_encoding::utf8_percent_encode(key, percent_encoding::NON_ALPHANUMERIC);
+        let ids: Vec<Vec<&str>> = match &self.items {
+            SectionItems::Albums(items) => vec![items.iter().map(|item| item.id.as_str()).collect()],
+            SectionItems::Artists(items) => vec![items.iter().map(|item| item.id.as_str()).collect()],
+            SectionItems::Tracks(items) => vec![items.iter().map(|item| item.id.as_str()).collect()],
+            SectionItems::Mixes(items) => items.iter().map(|mix| {
+                let kind = match &mix.kind {
+                    MixKind::Artist(_) => "artist",
+                    MixKind::Repeat => "repeat",
+                    MixKind::Moment => "moment",
+                };
+                std::iter::once(kind).chain(mix.tracks.iter().map(|track| track.id.as_str())).collect()
+            }).collect(),
+        };
+        let ids = serde_json::to_string(&ids).expect("section identities are strings");
+        format!("show-section:{key}|{ids}")
+    }
+
+    fn track(&self, id: &str) -> Option<&Track> {
+        let SectionItems::Tracks(tracks) = &self.items else { return None };
+        tracks.iter().find(|track| track.id == id)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Discography {
+    #[default]
+    Popular,
+    Albums,
+    Singles,
+}
+
+impl Discography {
+    pub fn releases(self, artist: &Artist) -> impl Iterator<Item = (String, &AlbumRef)> {
+        // The catalog exposes top albums and top singles, not a cross-format ranking.
+        artist.albums.iter().enumerate()
+            .filter(move |_| self != Self::Singles)
+            .map(|(index, album)| (format!("page-album:{index}"), album))
+            .chain(artist.singles.iter().enumerate()
+                .filter(move |_| self != Self::Albums)
+                .map(|(index, single)| (format!("page-single:{index}"), single)))
+    }
 }
 
 /// A list the home makes out of what the user plays, opened and played as a playlist is.
@@ -889,6 +981,7 @@ pub struct State {
     pub search_due: Option<(String, Instant)>,
     /// Which of the results show: all of them, or one kind.
     pub search_filter: SearchFilter,
+    desktop_discography: HashMap<String, Discography>,
     pub found: Found,
     pub search_error: Option<String>,
     pub page: Page,
@@ -1437,6 +1530,7 @@ impl Default for State {
             searching: false,
             search_due: None,
             search_filter: SearchFilter::All,
+            desktop_discography: HashMap::new(),
             found: Found::default(),
             search_error: None,
             page: Page::Search,
@@ -1978,6 +2072,109 @@ impl State {
         self.ahead.clear();
     }
 
+    pub fn discography_filter(&self, artist: &str) -> Discography {
+        self.desktop_discography.get(artist).copied().unwrap_or_default()
+    }
+
+    /// Capture the identity and order of the loaded shelf when its button is rendered.
+    pub fn show_section_action(&self, key: &str) -> Option<String> {
+        if self.mobile || self.tv { return None; }
+        self.section(key).map(|section| section.show_action(key))
+    }
+
+    fn section(&self, key: &str) -> Option<Section> {
+        use SectionItems::*;
+        use SectionKind as Kind;
+
+        let (kind, items) = if let Page::Artist(artist) = &self.page {
+            if key.strip_prefix("discography:") != Some(artist.id.as_str()) {
+                return None;
+            }
+            let albums: Vec<_> = self.discography_filter(&artist.id).releases(artist)
+                .map(|(_, album)| album.clone()).collect();
+            if albums.len() <= DISCOGRAPHY_PREVIEW { return None; }
+            (Kind::Discography(artist.name.clone()), Albums(albums))
+        } else if self.at_home() {
+            // The UI additionally checks that a Home strip overflows or clips its data.
+            match key {
+                "mixes" => (Kind::Mixes, Mixes(self.mixes().into_iter().filter(|mix| !matches!(mix.kind, MixKind::Moment)).collect())),
+                "radios" => (Kind::Radios, Mixes(self.mixes().into_iter().filter(|mix| matches!(mix.kind, MixKind::Artist(_))).collect())),
+                "heard" => (Kind::Heard, Tracks(self.collection.heard.clone())),
+                "today" => (Kind::Today, Tracks(self.recent_picks.clone())),
+                "picked-artists" => (Kind::PickedArtists, Artists(self.picked_artists.clone())),
+                "picked-albums" => (Kind::PickedAlbums, Albums(self.picked_albums.clone())),
+                _ => {
+                    if let Some((artist, albums)) = self.more_of.as_ref().filter(|(artist, _)| key == format!("more:{}", artist.id)) {
+                        (Kind::MoreOf(artist.name.clone()), Albums(albums.clone()))
+                    } else {
+                        let (_, (artist, albums)) = self.fans_of.iter().take(2).enumerate()
+                            .find(|(slot, (artist, _))| key == format!("fans:{slot}:{}", artist.id))?;
+                        (Kind::FansOf(artist.name.clone()), Albums(albums.clone()))
+                    }
+                }
+            }
+        } else if self.page == Page::Search && self.submitted.is_some() && !self.searching {
+            match key {
+                "search-songs" if match self.search_filter {
+                    SearchFilter::All => self.found.tracks.len() > SEARCH_TOP_SONGS,
+                    SearchFilter::Tracks => self.found.tracks.len() > SEARCH_SONGS_PREVIEW,
+                    _ => false,
+                } => (Kind::SearchSongs, Tracks(self.found.tracks.clone())),
+                "search-artists" if matches!(self.search_filter, SearchFilter::All | SearchFilter::Artists)
+                    && self.found.artists.len() > SEARCH_CARD_PREVIEW => (Kind::SearchArtists, Artists(self.found.artists.clone())),
+                "search-albums" if matches!(self.search_filter, SearchFilter::All | SearchFilter::Albums)
+                    && self.found.albums.len() > SEARCH_CARD_PREVIEW => (Kind::SearchAlbums, Albums(self.found.albums.clone())),
+                _ => return None,
+            }
+        } else {
+            return None;
+        };
+        let len = match &items {
+            Albums(items) => items.len(),
+            Artists(items) => items.len(),
+            Tracks(items) => items.len(),
+            Mixes(items) => items.len(),
+        };
+        (len > 1).then_some(Section { kind, items })
+    }
+
+    fn section_card(&mut self, id: &str, play: bool) -> Vec<Command> {
+        let Page::Section(section) = &self.page else { return Vec::new() };
+        let entry = match &section.items {
+            SectionItems::Albums(items) => items.iter().find(|item| item.id == id).cloned().map(Entry::Album),
+            SectionItems::Artists(items) => items.iter().find(|item| item.id == id).cloned().map(Entry::Artist),
+            SectionItems::Tracks(tracks) => {
+                let Some(index) = tracks.iter().position(|track| track.id == id) else { return Vec::new() };
+                if section.kind == SectionKind::SearchSongs { return Vec::new(); }
+                return if play && self.current().is_some_and(|current| current.id == id) { vec![Command::PlayPause] }
+                    else { vec![Command::PlayList { tracks: tracks.clone(), index }] };
+            }
+            SectionItems::Mixes(mixes) => {
+                let Some(mix) = mixes.iter().find(|mix| mix.key() == id).cloned() else { return Vec::new() };
+                if play {
+                    // Home's Radio button pauses any playing track in that radio, even at the end.
+                    let playing_radio = section.kind == SectionKind::Radios && self.player.playing
+                        && self.current().is_some_and(|current| mix.tracks.iter().any(|track| track.id == current.id));
+                    return if playing_radio || self.plays_from(&mix.tracks) { vec![Command::PlayPause] }
+                        else { vec![Command::PlayList { tracks: mix.tracks, index: 0 }] };
+                }
+                self.go(Page::Mix(mix));
+                return Vec::new();
+            }
+        };
+        let Some(entry) = entry else { return Vec::new() };
+        let target = entry.target();
+        if section.kind.is_search() {
+            self.collection.searched(Searched::Entry(entry));
+        }
+        if play {
+            self.play_when = Some(target.clone());
+            vec![Command::Open(target)]
+        } else {
+            self.open(target)
+        }
+    }
+
     fn open(&mut self, target: Target) -> Vec<Command> {
         self.go(Page::Loading(target.clone()));
         vec![Command::Open(target)]
@@ -2050,6 +2247,10 @@ impl State {
     pub fn track_at(&self, row: &str) -> Option<&Track> {
         if row == "current" {
             return self.current();
+        }
+        if let Some(id) = row.strip_prefix("section-track:") {
+            let Page::Section(section) = &self.page else { return None };
+            return (section.kind == SectionKind::SearchSongs).then(|| section.track(id)).flatten();
         }
         if let Some(rest) = row.strip_prefix("because:") {
             let (radio, slot) = rest.split_once(':')?;
@@ -2445,6 +2646,50 @@ impl State {
     fn click(&mut self, id: &str) -> Vec<Command> {
         if let Some(commands) = self.onboarding_click(id) {
             return commands;
+        }
+        if let Some(action) = id.strip_prefix("show-section:") {
+            if !self.mobile && !self.tv {
+                let section = action.split_once('|')
+                    .and_then(|(key, _)| percent_encoding::percent_decode_str(key).decode_utf8().ok())
+                    .and_then(|key| self.section(&key).filter(|section| section.show_action(&key) == id));
+                if let Some(section) = section {
+                    self.go(Page::Section(Arc::new(section)));
+                }
+            }
+            return Vec::new();
+        }
+        if id.starts_with("section-track:") {
+            if let Some(track) = self.track_at(id).cloned() {
+                self.collection.searched(Searched::Track { track: track.clone() });
+                // Like a Search preview result, play the song on its own, not the whole shelf.
+                return if self.current().is_some_and(|current| current.id == track.id) {
+                    vec![Command::PlayPause]
+                } else {
+                    vec![Command::PlayList { tracks: vec![track], index: 0 }]
+                };
+            }
+            return Vec::new();
+        }
+        if let Some(filter) = id.strip_prefix("discography-filter:") {
+            if let Page::Artist(artist) = &self.page {
+                let filter = match filter {
+                    "popular" => Discography::Popular,
+                    "albums" => Discography::Albums,
+                    "singles" => Discography::Singles,
+                    _ => return Vec::new(),
+                };
+                self.desktop_discography.insert(artist.id.clone(), filter);
+            }
+            return Vec::new();
+        }
+        if let Some(card) = id.strip_prefix("section-card:") {
+            return self.section_card(card, false);
+        }
+        if let Some(card) = id.strip_prefix("tile-play:section-card:") {
+            return self.section_card(card, true);
+        }
+        if let Some(artist) = id.strip_prefix("catalog-artist:").filter(|id| !id.is_empty()) {
+            return self.open(Target::Artist(artist.to_owned()));
         }
         // A link in what a release says of itself: its address comes last in its id.
         if let Some(link) = id.strip_prefix(RELEASE_LINK) {
@@ -5185,6 +5430,142 @@ mod tests {
         click(&mut state, "profile-edit");
         click(&mut state, "profile-cancel");
         assert!(state.profile_draft.is_none() && state.profile.name.starts_with("Nihuel"), "cancelling keeps the name");
+    }
+
+    fn show_section(state: &mut State, key: &str) -> Vec<Command> {
+        let action = state.show_section_action(key).expect("show all is available");
+        click(state, &action)
+    }
+
+    #[test]
+    fn show_section_is_local_and_preserves_history_and_card_identity() {
+        let mut state = State::default();
+        let album = |id: &str| AlbumRef { id: id.into(), title: id.into(), artist: None, year: String::new(), artwork_url: None };
+        let artist = |id: &str| ArtistRef { id: id.into(), name: id.into(), subscribers: None, artwork_url: None };
+        state.apply(Event::Discovered(Picks::MoreOf(artist("seed"), vec![album("first"), album("second")])));
+        let collection = state.collection.clone();
+        assert!(state.show_section_action("more:stale").is_none());
+        assert!(state.at_home() && !state.can_go_back() && !state.can_go_forward());
+        assert!(show_section(&mut state, "more:seed").is_empty());
+        assert!(!state.at_home() && state.can_go_back() && !state.can_go_forward());
+        let section = state.page.clone();
+        assert!(click(&mut state, "back").is_empty());
+        assert!(state.at_home() && state.can_go_forward());
+        state.apply(Event::Discovered(Picks::MoreOf(artist("new-seed"), vec![album("new-first")])));
+        assert!(click(&mut state, "forward").is_empty());
+        assert_eq!(state.page, section);
+        assert!(click(&mut state, "section-card:missing").is_empty());
+        assert_eq!(state.page, section);
+        assert_eq!(click(&mut state, "tile-play:section-card:second"), vec![Command::Open(Target::Album("second".into()))]);
+        assert_eq!(state.page, section);
+        assert_eq!(state.collection, collection);
+        assert_eq!(click(&mut state, "section-card:first"), vec![Command::Open(Target::Album("first".into()))]);
+        assert!(click(&mut state, "back").is_empty());
+        assert_eq!(state.page, section);
+        click(&mut state, "back");
+        assert_eq!(click(&mut state, "catalog-artist:seed"), vec![Command::Open(Target::Artist("seed".into()))]);
+        assert!(!state.can_go_forward());
+    }
+
+    #[test]
+    fn show_section_rejects_reordered_results_for_the_same_seed() {
+        let mut state = State::default();
+        let seed = ArtistRef { id: "seed:with|delimiters".into(), name: "Seed".into(), subscribers: None, artwork_url: None };
+        let album = |id: &str| AlbumRef { id: id.into(), title: id.into(), artist: None, year: String::new(), artwork_url: None };
+        let initial = vec![album("one"), album("two")];
+        state.apply(Event::Discovered(Picks::MoreOf(seed.clone(), initial.clone())));
+        let key = format!("more:{}", seed.id);
+        let rendered = |state: &State| state.show_section_action(&key).unwrap();
+        let stale = rendered(&state);
+        let replacement = initial.into_iter().rev().collect::<Vec<_>>();
+        state.apply(Event::Discovered(Picks::MoreOf(seed, replacement.clone())));
+        let collection = state.collection.clone();
+        assert!(click(&mut state, &stale).is_empty());
+        assert!(state.at_home() && !state.can_go_back() && !state.can_go_forward());
+        assert_eq!(state.collection, collection);
+        let fresh = rendered(&state);
+        assert!(click(&mut state, &fresh).is_empty());
+        assert!(matches!(&state.page, Page::Section(section) if section.items == SectionItems::Albums(replacement)));
+    }
+
+    #[test]
+    fn show_section_radio_play_pauses_on_the_last_track_without_changing_mixes() {
+        let mut state = State::default();
+        let radio = vec![track("seed"), track("last")];
+        state.apply(Event::Discovered(Picks::Tracks {
+            mix: Vec::new(), because: vec![(radio[0].clone(), vec![radio[1].clone()]), (track("other"), vec![track("extra")])],
+        }));
+        assert!(show_section(&mut state, "radios").is_empty());
+        let play = "tile-play:section-card:artist-seed";
+        let start = vec![Command::PlayList { tracks: radio.clone(), index: 0 }];
+        assert_eq!(click(&mut state, play), start);
+        state.show(PlayerView { current: Some(radio[1].clone()), playing: true, ..PlayerView::default() });
+        assert_eq!(click(&mut state, play), vec![Command::PlayPause]);
+        assert!(matches!(&state.page, Page::Section(section) if section.kind == SectionKind::Radios));
+        click(&mut state, "back");
+        assert_eq!(click(&mut state, "tile-play:made:0"), start);
+        assert!(show_section(&mut state, "mixes").is_empty());
+        assert_eq!(click(&mut state, play), start);
+    }
+
+    #[test]
+    fn show_section_keeps_discography_filter_and_original_release_order() {
+        let mut state = State::default();
+        let mut catalog = artist("catalog");
+        catalog.singles = (0..6).map(|i| AlbumRef { id: format!("single-{i}"), title: format!("Single {i}"), artist: None, year: "2020".into(), artwork_url: None }).collect();
+        state.page = Page::Artist(catalog.clone());
+        click(&mut state, "discography-filter:singles");
+        show_section(&mut state, "discography:catalog");
+        let Page::Section(section) = &state.page else { panic!("expected discography destination") };
+        assert_eq!(section.kind, SectionKind::Discography(catalog.name.clone()));
+        assert_eq!(section.items, SectionItems::Albums(catalog.singles.clone()));
+        assert_eq!(click(&mut state, "section-card:single-5"), vec![Command::Open(Target::Album("single-5".into()))]);
+        click(&mut state, "back");
+        click(&mut state, "back");
+        assert_eq!(state.page, Page::Artist(catalog));
+        assert_eq!(state.discography_filter("catalog"), Discography::Singles);
+        assert_eq!(click(&mut state, "page-single:0"), vec![Command::Open(Target::Album("single-0".into()))]);
+    }
+
+    #[test]
+    fn show_section_search_preview_does_not_change_the_filter() {
+        let mut state = State { query: "query".into(), ..State::default() };
+        state.search();
+        state.apply(Event::SearchResults { query: "query".into(), found: found(&["a", "b", "c", "d", "e"]) });
+        assert!(show_section(&mut state, "search-songs").is_empty());
+        let Page::Section(section) = &state.page else { panic!("expected song destination") };
+        assert_eq!(section.kind, SectionKind::SearchSongs);
+        assert_eq!(state.search_filter, SearchFilter::All);
+        state.apply(Event::SearchResults { query: "query".into(), found: found(&["a", "updated"]) });
+        let row = "section-track:e";
+        let song = track("e");
+        assert_eq!(state.track_at(row), Some(&song));
+        assert!(click(&mut state, "more:section-track:e").is_empty());
+        assert_eq!(state.menu.as_deref(), Some(row));
+        assert_eq!(click(&mut state, "do:queue:section-track:e"), vec![Command::Enqueue(song.clone())]);
+        assert!(state.menu.is_none());
+        assert!(click(&mut state, "do:like:section-track:e").is_empty());
+        assert!(state.is_liked("e"));
+        assert_eq!(click(&mut state, "do:artist:section-track:e"), vec![Command::Open(artist_of(&song))]);
+        click(&mut state, "back");
+        assert_eq!(click(&mut state, row), vec![Command::PlayList { tracks: vec![song.clone()], index: 0 }]);
+        assert_eq!(state.collection.searches.first(), Some(&Searched::Track { track: song.clone() }));
+        state.show(PlayerView { current: Some(song.clone()), playing: true, ..PlayerView::default() });
+        assert_eq!(click(&mut state, row), vec![Command::PlayPause]);
+        assert_eq!(state.collection.searches.first(), Some(&Searched::Track { track: song }));
+        click(&mut state, "back");
+        assert!(state.track_at(row).is_none());
+        assert_eq!(state.page, Page::Search);
+        click(&mut state, "search-filter:tracks");
+        assert!(state.show_section_action("search-songs").is_none());
+        assert_eq!(state.page, Page::Search);
+        assert_eq!(state.search_filter, SearchFilter::Tracks);
+        let updated = track("updated");
+        assert_eq!(click(&mut state, "track:1"), vec![Command::PlayList { tracks: vec![updated.clone()], index: 0 }]);
+        assert_eq!(click(&mut state, "do:queue:track:1"), vec![Command::Enqueue(updated.clone())]);
+        assert!(click(&mut state, "do:like:track:1").is_empty());
+        assert!(state.is_liked("updated"));
+        assert_eq!(click(&mut state, "do:artist:track:1"), vec![Command::Open(artist_of(&updated))]);
     }
 
     #[test]

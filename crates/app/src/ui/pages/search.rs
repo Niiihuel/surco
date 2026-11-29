@@ -6,7 +6,7 @@ use std::time::Instant;
 use gpui_kit::{component::tooltip::Tooltip, prelude::*, *};
 use surco_core::Track;
 use surco_engine::i18n;
-use surco_engine::state::{SearchFilter, Searched};
+use surco_engine::state::{SearchFilter, Searched, SEARCH_CARD_PREVIEW, SEARCH_SONGS_PREVIEW, SEARCH_TOP_SONGS};
 use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
@@ -17,7 +17,7 @@ use crate::theme::{
 };
 use crate::ui::{cover, text};
 
-use super::{is_current_track, media_card, section_heading, track_duration, track_row};
+use super::{is_current_track, media_card, section::preview_heading, section_heading, track_duration, track_row};
 
 const BROWSE_GENRES: &[(&str, &str, u32)] = &[
     ("Rock", "rock", 0xE91429),
@@ -252,8 +252,8 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
             });
 
         let mut top_songs = div().flex().flex_col();
-        for (index, track) in found.tracks.iter().take(4).enumerate() {
-            top_songs = top_songs.child(top_song_row(index, track, app, cx));
+        for (index, track) in found.tracks.iter().take(SEARCH_TOP_SONGS).enumerate() {
+            top_songs = top_songs.child(top_song_row(format!("track:{index}"), track, app, cx));
         }
 
         page = page.child(
@@ -265,13 +265,14 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
                 )
                 .child(
                     top_songs_column()
-                        .child(section_heading(text("common-songs-heading")))
+                        .child(preview_heading(text("common-songs-heading"),
+                            (found.tracks.len() > SEARCH_TOP_SONGS).then_some("search-songs"), app, cx))
                         .child(top_songs),
                 ),
         );
     } else if matches!(filter, SearchFilter::Tracks) && !found.tracks.is_empty() {
         let mut list = div().flex().flex_col();
-        for (index, track) in found.tracks.iter().take(25).enumerate() {
+        for (index, track) in found.tracks.iter().take(SEARCH_SONGS_PREVIEW).enumerate() {
             let art = app.cover(track.artwork_url.as_deref());
             let is_cur = is_current_track(&app.bridge.state, &track.id);
             let is_liked = app.bridge.state.is_liked(&track.id);
@@ -288,14 +289,15 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
             ));
         }
         page = page
-            .child(section_heading(text("common-songs-heading")))
+            .child(preview_heading(text("common-songs-heading"),
+                (found.tracks.len() > SEARCH_SONGS_PREVIEW).then_some("search-songs"), app, cx))
             .child(list);
     }
 
     // Artists shelf
     if matches!(filter, SearchFilter::All | SearchFilter::Artists) && !found.artists.is_empty() {
         let mut shelf = div().flex().flex_wrap().gap_3();
-        for (index, artist) in found.artists.iter().take(12).enumerate() {
+        for (index, artist) in found.artists.iter().take(SEARCH_CARD_PREVIEW).enumerate() {
             shelf = shelf.child(media_card(
                 format!("artist:{index}"),
                 artist.name.clone(),
@@ -307,14 +309,15 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
             ));
         }
         page = page
-            .child(section_heading(text("common-artists")))
+            .child(preview_heading(text("common-artists"),
+                (found.artists.len() > SEARCH_CARD_PREVIEW).then_some("search-artists"), app, cx))
             .child(shelf);
     }
 
     // Albums shelf
     if matches!(filter, SearchFilter::All | SearchFilter::Albums) && !found.albums.is_empty() {
         let mut shelf = div().flex().flex_wrap().gap_3();
-        for (index, album) in found.albums.iter().take(12).enumerate() {
+        for (index, album) in found.albums.iter().take(SEARCH_CARD_PREVIEW).enumerate() {
             shelf = shelf.child(media_card(
                 format!("album:{index}"),
                 album.title.clone(),
@@ -326,7 +329,8 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
             ));
         }
         page = page
-            .child(section_heading(text("common-albums")))
+            .child(preview_heading(text("common-albums"),
+                (found.albums.len() > SEARCH_CARD_PREVIEW).then_some("search-albums"), app, cx))
             .child(shelf);
     }
 
@@ -335,16 +339,18 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
 
 // Put the play affordance over the cover rather than reserving an index column.
 // The fixed controls leave room for the title in a pane flanked by both sidebars.
-fn top_song_row(
-    index: usize,
+pub(super) fn top_song_row(
+    row_id: String,
     track: &Track,
     app: &mut SurcoApp,
     cx: &mut Context<SurcoApp>,
 ) -> impl IntoElement {
-    let row_id = format!("track:{index}");
     let group: SharedString = format!("tr:{row_id}").into();
     let artist_id = format!("do:artist:{row_id}");
+    let artist_element_id = SharedString::from(format!("row-artist:{row_id}"));
+    let like_id = format!("do:like:{row_id}");
     let more_id = format!("more:{row_id}");
+    let more_element_id = SharedString::from(format!("more-btn:{row_id}"));
     let more_click = more_id.clone();
     let liked = app.bridge.state.is_liked(&track.id);
     let current = is_current_track(&app.bridge.state, &track.id);
@@ -418,7 +424,7 @@ fn top_song_row(
                         )
                         .child(
                             div()
-                                .id(SharedString::from(format!("row-artist:track:{index}")))
+                                .id(artist_element_id)
                                 .text_xs()
                                 .text_color(rgb(TEXT_SECONDARY))
                                 .cursor_pointer()
@@ -439,7 +445,7 @@ fn top_song_row(
                 .opacity(if liked { 1. } else { 0. })
                 .group_hover(group.clone(), |s| s.opacity(1.))
                 .child(icon_btn(
-                    format!("do:like:track:{index}"),
+                    like_id,
                     if liked { "added-circle" } else { "add-circle" },
                     if liked { text("desktop-remove-like") } else { text("common-like") },
                     16., 28., liked, false, cx,
@@ -454,7 +460,7 @@ fn top_song_row(
         )
         .child(
             div()
-                .id(SharedString::from(format!("more-btn:track:{index}")))
+                .id(more_element_id)
                 .size(px(28.))
                 .flex_shrink_0()
                 .rounded_full()
