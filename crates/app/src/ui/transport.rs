@@ -3,7 +3,9 @@ use std::time::Instant;
 use gpui_kit::{
     base::{Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack},
     component::{
+        hover_card::HoverCard,
         slider::{SliderEvent, SliderState},
+        Placement,
     },
     prelude::*,
     *,
@@ -12,7 +14,7 @@ use surco_core::Repeat;
 use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
-use crate::icons::glyph;
+use crate::icons::{glyph, tip_at};
 use crate::theme::{encore, ACCENT, BG_CANVAS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY};
 
 use super::{cover, format_time, text};
@@ -135,7 +137,7 @@ fn transport_icon(
     disabled: bool,
     dot: bool,
     cx: &mut Context<SurcoApp>,
-) -> Stateful<Div> {
+) -> HoverCard {
     let tint = if disabled {
         rgb(TEXT_MUTED)
     } else if active {
@@ -145,7 +147,7 @@ fn transport_icon(
     };
     let action = id.to_string();
     let group: SharedString = format!("transport-icon:{id}").into();
-    div()
+    let control = div()
         .id((ElementId::from("transport-control"), id))
         .group(group.clone())
         .relative()
@@ -154,7 +156,6 @@ fn transport_icon(
         .flex()
         .items_center()
         .justify_center()
-        .tooltip(crate::icons::spotify_tip(tip.into()))
         .when(!disabled, |d| {
             d.cursor_pointer().on_click(cx.listener(move |app, _, _, cx| {
                 app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
@@ -172,7 +173,8 @@ fn transport_icon(
         )
         .when(dot && active && !disabled, |d| {
             d.child(div().absolute().bottom_0().left(px(14.)).size(px(4.)).rounded_full().bg(rgb(ACCENT)))
-        })
+        });
+    tip_at(control, format!("tip:{id}"), tip, Placement::Top)
 }
 
 pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
@@ -265,7 +267,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                         ),
                 )
                 .child(
-                    transport_icon(
+                    div().ml_2().child(transport_icon(
                         "like",
                         if liked { "added-circle" } else { "add-circle" },
                         like_tip,
@@ -273,8 +275,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                         false,
                         false,
                         cx,
-                    )
-                    .ml_2(),
+                    )),
                 )
         });
 
@@ -293,7 +294,6 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .flex()
         .items_center()
         .justify_center()
-        .tooltip(crate::icons::spotify_tip(play_tip.clone()))
         .when(has_track, |d| {
             d.cursor_pointer()
                 .hover(|s| s.bg(rgb(encore::TEXT_BASE)).shadow_sm())
@@ -335,7 +335,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 .gap_2()
                 .child(transport_icon("shuffle", shuffle_icon, shuffle_tip, shuffle, false, true, cx))
                 .child(transport_icon("previous", "previous", text("desktop-previous"), false, !has_track, false, cx))
-                .child(play_circle)
+                .child(tip_at(play_circle, "tip:play-pause", play_tip, Placement::Top))
                 .child(transport_icon("next", "next", text("desktop-next"), false, !has_track, false, cx))
                 .child(transport_icon("repeat", repeat_icon, text("desktop-repeat"), repeat != Repeat::Off, false, true, cx)),
         )

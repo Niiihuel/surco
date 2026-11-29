@@ -535,7 +535,7 @@ fn render_now_playing_body(
             .h(px(tall))
             .overflow_hidden()
             .rounded_t(px(PANEL_RADIUS))
-            .bg(rgb(BG_ELEVATED))
+            .when(video_frame.is_none() && image.is_none(), |d| d.bg(rgb(BG_ELEVATED)))
             .child(if let Some(frame) = video_frame {
                 img(frame).size_full().object_fit(ObjectFit::Cover).rounded_t(px(PANEL_RADIUS)).into_any_element()
             } else if image.is_some() {
@@ -543,7 +543,6 @@ fn render_now_playing_body(
                 div()
                     .w_full()
                     .h(px(tall))
-                    .bg(rgb(BG_ELEVATED))
                     .children(image.map(|image| img(image).size_full().rounded_t(px(PANEL_RADIUS)).object_fit(ObjectFit::Cover)))
                     .into_any_element()
             } else {
@@ -605,7 +604,6 @@ fn render_now_playing_body(
                     .cursor_pointer()
                     .rounded(px(PANEL_RADIUS))
                     .overflow_hidden()
-                    .shadow_lg()
                     .when(!is_peek, |d| {
                         d.on_click(cx.listener(|app, _, _, cx| {
                             app.dispatch(UiAction::Clicked { id: "now-album".into() }, cx);
@@ -616,7 +614,8 @@ fn render_now_playing_body(
                             .size(px(side))
                             .flex_shrink_0()
                             .rounded(px(PANEL_RADIUS))
-                            .bg(rgb(BG_ELEVATED))
+                            // Placeholder fill only: a painted bg behind a loaded cover shows as a rim at the rounded edges.
+                            .when(image.is_none(), |d| d.bg(rgb(BG_ELEVATED)))
                             .children(image.map(|image| img(image).size_full().rounded(px(PANEL_RADIUS)).object_fit(ObjectFit::Cover))),
                     ),
             )

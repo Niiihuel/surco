@@ -7,9 +7,11 @@ use std::{
 
 use gpui_kit::{
     component::{
+        hover_card::HoverCard,
         input::Input,
         menu::{ContextMenuExt, PopupMenuItem},
         scroll::ScrollableElement,
+        Placement,
     },
     prelude::*,
     *,
@@ -21,7 +23,7 @@ use surco_engine::{
 };
 
 use crate::host::SurcoApp;
-use crate::icons::{glyph, with_tooltip};
+use crate::icons::{glyph, tip_at};
 use crate::theme::{
     encore, BG_CANVAS, BG_CONTROL, BG_ELEVATED, BG_HOVER, CONTROL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY,
 };
@@ -210,8 +212,8 @@ pub(super) fn render(
 }
 
 /// Spotify's 32px ghost icon button. An open sort menu closes before the action runs.
-fn ghost_btn(id: &'static str, icon: &'static str, tip: &'static str, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
-    with_tooltip(
+fn ghost_btn(id: &'static str, icon: &'static str, tip: &'static str, cx: &mut Context<SurcoApp>) -> HoverCard {
+    tip_at(
         div()
             .id(id)
             .group(id)
@@ -229,12 +231,14 @@ fn ghost_btn(id: &'static str, icon: &'static str, tip: &'static str, cx: &mut C
                 app.dispatch(UiAction::Clicked { id: id.into() }, cx);
             }))
             .child(glyph(icon, 16., TEXT_SECONDARY).group_hover(id, |s| s.text_color(rgb(TEXT_PRIMARY)))),
+        format!("tip:{id}"),
         tip,
+        Placement::Bottom,
     )
 }
 
-fn create_button(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
-    with_tooltip(
+fn create_button(cx: &mut Context<SurcoApp>) -> HoverCard {
+    tip_at(
         div()
             .id("playlist-new")
             .group("library-create")
@@ -251,7 +255,9 @@ fn create_button(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
                 app.dispatch(UiAction::Clicked { id: "playlist-new".into() }, cx);
             }))
             .child(glyph("plus", 16., TEXT_SECONDARY).group_hover("library-create", |s| s.text_color(rgb(TEXT_PRIMARY)))),
+        "tip:playlist-new",
         text("common-create-playlist"),
+        Placement::Bottom,
     )
 }
 
@@ -277,8 +283,8 @@ fn create_pill(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
         .child(div().text_sm().font_weight(FontWeight::BOLD).child(text("desktop-create")))
 }
 
-fn clear_filters(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
-    with_tooltip(
+fn clear_filters(cx: &mut Context<SurcoApp>) -> HoverCard {
+    tip_at(
         div()
             .id("filter:all")
             .size(px(32.))
@@ -293,7 +299,9 @@ fn clear_filters(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
                 app.dispatch(UiAction::Clicked { id: "filter:all".into() }, cx);
             }))
             .child(glyph("close", 16., TEXT_PRIMARY)),
+        "tip:filter:all",
         text("desktop-clear-filters"),
+        Placement::Bottom,
     )
 }
 
@@ -596,15 +604,16 @@ fn setting_row(id: String, label: &'static str, selected: bool, cx: &mut Context
 }
 
 /// One of the four view choices in the popover's row.
-fn view_cell(value: LibraryView, selected: bool, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+fn view_cell(value: LibraryView, selected: bool, cx: &mut Context<SurcoApp>) -> HoverCard {
     let action = format!("library-view:{}", value.slug());
+    let tip_id = format!("tip:{action}");
     let icon = match value {
         LibraryView::Compact => "view-compact-list",
         LibraryView::List => "sort",
         LibraryView::CompactGrid => "view-compact-grid",
         LibraryView::Grid => "view-grid",
     };
-    with_tooltip(
+    tip_at(
         div()
             .id(SharedString::from(action.clone()))
             .flex_1()
@@ -617,8 +626,12 @@ fn view_cell(value: LibraryView, selected: bool, cx: &mut Context<SurcoApp>) -> 
             .cursor_pointer()
             .on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)))
             .child(glyph(icon, 16., if selected { encore::TEXT_BRIGHT_ACCENT } else { TEXT_SECONDARY })),
+        tip_id,
         value.label(),
+        Placement::Top,
     )
+    // The popover row lays cells out with flex_1; the card's trigger wrapper must take that share.
+    .trigger_style(StyleRefinement::default().flex_1())
 }
 
 /// How a library item is drawn: a row, or a tile in one of the grids.

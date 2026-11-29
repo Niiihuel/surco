@@ -5,6 +5,7 @@ use std::borrow::Cow;
 use gpui_kit::{
     component::{
         button::{Button, ButtonVariants},
+        hover_card::HoverCard,
         Disableable, Icon, Placement, Sizable,
     },
     prelude::*,
@@ -259,36 +260,66 @@ pub(crate) fn spotify_tip(text: SharedString) -> impl Fn(&mut Window, &mut App) 
     move |_, cx| cx.new(|_| SpotifyTip { text: text.clone() }).into()
 }
 
+/// A tooltip anchored to its trigger's bounds: centred above (`Placement::Top`) or below the
+/// control, unlike the native `.tooltip` which spawns at the mouse cursor.
+pub(crate) fn tip_at(
+    trigger: impl IntoElement + 'static,
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    placement: Placement,
+) -> HoverCard {
+    let text = text.into();
+    let above = placement == Placement::Top;
+    HoverCard::new(id)
+        // The card sits on the opposite side of the anchor: `BottomCenter` puts it above the trigger.
+        .anchor(if above { Anchor::BottomCenter } else { Anchor::TopCenter })
+        .appearance(false)
+        .open_delay(std::time::Duration::from_millis(400))
+        .close_delay(std::time::Duration::from_millis(30))
+        .trigger(trigger)
+        .content(move |_, _, _| {
+            div()
+                .when(above, |d| d.mb(px(6.)))
+                .when(!above, |d| d.mt(px(6.)))
+                .child(tip_card(text.clone()))
+        })
+}
+
 struct SpotifyTip {
     text: SharedString,
 }
 
 impl Render for SpotifyTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let shadow = |y, blur, alpha: u32| BoxShadow {
-            color: rgba(alpha).into(),
-            offset: point(px(0.), px(y)),
-            blur_radius: px(blur),
-            spread_radius: px(0.),
-            inset: false,
-        };
-        div()
-            .max_w(px(380.)) // approximates Spotify's max-width: 50ch
-            .px_2()
-            .py_1()
-            .rounded(px(4.))
-            .bg(rgb(0x282828))
-            .shadow(vec![shadow(16., 24., 0x0000004D), shadow(6., 8., 0x00000033)])
-            .text_size(px(14.))
-            .text_color(rgb(0xFFFFFF))
-            .line_clamp(4)
-            .child(self.text.clone())
-            .with_animation(
-                "spotify-tip-fade",
-                Animation::new(crate::theme::encore::MOTION_BASE).with_easing(ease_in_out),
-                |el, t| el.opacity(t),
-            )
+        tip_card(self.text.clone())
     }
+}
+
+/// The card shared by `spotify_tip` and `tip_at`.
+fn tip_card(text: SharedString) -> impl IntoElement {
+    let shadow = |y, blur, alpha: u32| BoxShadow {
+        color: rgba(alpha).into(),
+        offset: point(px(0.), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(0.),
+        inset: false,
+    };
+    div()
+        .max_w(px(380.)) // approximates Spotify's max-width: 50ch
+        .px_2()
+        .py_1()
+        .rounded(px(4.))
+        .bg(rgb(0x282828))
+        .shadow(vec![shadow(16., 24., 0x0000004D), shadow(6., 8., 0x00000033)])
+        .text_size(px(14.))
+        .text_color(rgb(0xFFFFFF))
+        .line_clamp(4)
+        .child(text)
+        .with_animation(
+            "spotify-tip-fade",
+            Animation::new(crate::theme::encore::MOTION_BASE).with_easing(ease_in_out),
+            |el, t| el.opacity(t),
+        )
 }
 
 #[cfg(test)]

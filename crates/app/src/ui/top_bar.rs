@@ -46,6 +46,13 @@ pub(crate) fn subscribe_search(
 }
 
 /// Linear blend of two `0xRRGGBB` colours, used for CSS-style transitions driven by hover progress.
+// Header glyph sizes calibrated to Spotify's drawn ink (logical px, trimmed bounds).
+const BELL_ICON: f32 = 15.;
+const FRIENDS_ICON: f32 = 17.5;
+const RECOGNIZE_ICON: f32 = 17.;
+// The 24px browse glyph's ink sits 1px inside its box, so 13px padding gives a 14px gap each side.
+const BROWSE_GAP: f32 = 13.;
+
 fn mix(from: u32, to: u32, t: f32) -> u32 {
     let t = t.clamp(0., 1.);
     let channel = |shift: u32| {
@@ -54,6 +61,34 @@ fn mix(from: u32, to: u32, t: f32) -> u32 {
         (a + (b - a) * t).round() as u32
     };
     (channel(16) << 16) | (channel(8) << 8) | channel(0)
+}
+
+/// Header icon button with the ghost hover of `icon_btn_at`. That helper draws its glyph through
+/// the small Button's fixed 14px icon box, so these glyphs are sized directly instead.
+fn header_icon(
+    id: &'static str,
+    icon_name: &'static str,
+    tip: impl Into<SharedString>,
+    icon_size: f32,
+    active: bool,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    let color = if active { TEXT_PRIMARY } else { TEXT_SECONDARY };
+    div().relative().flex_shrink_0().child(
+        Button::new(id)
+            .ghost()
+            .small()
+            .rounded(px(9999.))
+            .w(px(32.))
+            .h(px(32.))
+            .p_0()
+            .child(glyph(icon_name, icon_size, color))
+            .tooltip(tip)
+            .tooltip_placement(Placement::Bottom)
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: id.into() }, cx);
+            })),
+    )
 }
 
 pub(super) fn render(
@@ -117,7 +152,7 @@ pub(super) fn render(
         });
 
     let left = div()
-        .w(px(140.))
+        .w(px(184.))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -251,8 +286,8 @@ pub(super) fn render(
             .flex_shrink_0()
             .flex()
             .items_center()
-            .pl_3()
-            .pr_1()
+            .pl(px(BROWSE_GAP))
+            .pr(px(BROWSE_GAP))
             .border_l_1()
             .border_color(rgb(TEXT_MUTED))
             .cursor_pointer()
@@ -325,15 +360,13 @@ pub(super) fn render(
 
     let bell = div()
         .relative()
-        .child(icon_btn_at(
+        .flex_shrink_0()
+        .child(header_icon(
             "news",
             if at_news { "bell-fill" } else { "bell" },
             text("desktop-news"),
-            Placement::Bottom,
-            16.,
-            32.,
+            BELL_ICON,
             at_news,
-            false,
             cx,
         ))
         .when(news_count > 0, |d| {
@@ -353,6 +386,7 @@ pub(super) fn render(
         div()
             .id("account")
             .size(px(encore::CONTROL_BASE))
+            .flex_shrink_0()
             .rounded_full()
             .bg(rgb(encore::BACKGROUND_ELEVATED_BASE))
             .hover(|s| s.bg(rgb(BG_HOVER)))
@@ -366,6 +400,7 @@ pub(super) fn render(
             .child(
                 div()
                     .size(px(32.))
+                    .flex_shrink_0()
                     .rounded_full()
                     .overflow_hidden()
                     .bg(rgb(ACCENT_AVATAR))
@@ -387,7 +422,7 @@ pub(super) fn render(
     );
 
     let right = div()
-        .w(px(140.))
+        .w(px(184.))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -397,6 +432,8 @@ pub(super) fn render(
             d.child(
                 div()
                     .id("import-show")
+                    .min_w_0()
+                    .overflow_hidden()
                     .px_2p5()
                     .py_1()
                     .rounded_full()
@@ -413,26 +450,20 @@ pub(super) fn render(
             )
         })
         .child(bell)
-        .child(icon_btn_at(
+        .child(header_icon(
             "activity",
             "friends",
             text("desktop-activity"),
-            Placement::Bottom,
-            16.,
-            32.,
+            FRIENDS_ICON,
             activity_open,
-            false,
             cx,
         ))
-        .child(icon_btn_at(
+        .child(header_icon(
             "recognize",
             "listen",
             text("common-search"),
-            Placement::Bottom,
-            17.,
-            30.,
+            RECOGNIZE_ICON,
             at_recognize,
-            false,
             cx,
         ))
         .child(avatar);
