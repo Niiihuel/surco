@@ -146,13 +146,8 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         });
 
     if !recent.is_empty() {
-        // Spotify drops Quick Access to two columns when the centre pane is narrow; the pane's
-        // width is the window less the side panels as the shell sizes them.
-        let state = &app.bridge.state;
-        let width = f32::from(window.viewport_size().width);
-        let left = if state.library_open { state.left_width.min(width * 0.27).max(240.) } else { 72. };
-        let right = if state.panel_open { state.right_width.min(width * 0.30).max(280.) } else { 0. };
-        let columns = if width - left - right - 32. - 48. >= 4. * 200. + 3. * 8. { 4 } else { 2 };
+        // Spotify drops Quick Access to two columns when the centre pane is narrow.
+        let columns = if content_width(app, window) >= 4. * 200. + 3. * 8. { 4 } else { 2 };
         let mut grid = div().flex().flex_col().gap_2();
         for chunk in recent.chunks(columns) {
             let mut row = div().w_full().flex().gap_2();
@@ -863,6 +858,8 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                     div()
                         .flex()
                         .flex_col()
+                        // Spotify: the artists line rises as the controls slide in under it.
+                        .child(artists_row)
                         .child(
                             div()
                                 .h(px(72. * expanded))
@@ -871,7 +868,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                                 .flex()
                                 .flex_col()
                                 .justify_end()
-                                .pb(px(24.))
+                                .pt(px(24.))
                                 .child(
                                     div()
                                         .flex()
@@ -884,6 +881,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                                             div()
                                                 .id(SharedString::from(format!("tall-preview:{idx}")))
                                                 .h(px(32.))
+                                                .min_w_0()
                                                 .max_w(px(220.))
                                                 .px_3()
                                                 .rounded_full()
@@ -912,6 +910,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                                                 .flex()
                                                 .items_center()
                                                 .gap_4()
+                                                .flex_shrink_0()
                                                 .child(
                                                     div()
                                                         .id(SharedString::from(format!("tall-more:{idx}")))
@@ -973,8 +972,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                                                 ),
                                         ),
                                 ),
-                        )
-                        .child(artists_row),
+                        ),
                 )
                 .children(prev_stepper)
                 .children(next_stepper);
@@ -994,9 +992,14 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         if !tall_cards.is_empty() {
             let mut cells = tall_cards.into_iter();
             let mut grid = div().flex().flex_col().gap_6();
+            // Two columns only when each card keeps room for its controls, as Spotify's grid does.
+            let two = content_width(app, window) >= 2. * 340. + 24.;
             while let Some(first) = cells.next() {
-                let second = cells.next().unwrap_or_else(|| div().flex_1().into_any_element());
-                grid = grid.child(div().flex().flex_shrink_0().gap_6().child(first).child(second));
+                let mut row = div().flex().flex_shrink_0().gap_6().child(first);
+                if two {
+                    row = row.child(cells.next().unwrap_or_else(|| div().flex_1().into_any_element()));
+                }
+                grid = grid.child(row);
             }
             body = body.child(grid);
         }
@@ -1202,6 +1205,16 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         // Read the marker only after the scroll viewport applies its offset.
         .child(observe)
         .children(sticky_bar)
+}
+
+/// The Home content's width: the window less the side panels as the shell sizes them, the
+/// panel gaps and Home's own 24px padding.
+fn content_width(app: &SurcoApp, window: &Window) -> f32 {
+    let state = &app.bridge.state;
+    let width = f32::from(window.viewport_size().width);
+    let left = if state.library_open { state.left_width.min(width * 0.27).max(240.) } else { 72. };
+    let right = if state.panel_open { state.right_width.min(width * 0.30).max(280.) } else { 0. };
+    width - left - right - 32. - 48.
 }
 
 fn category_pills(
