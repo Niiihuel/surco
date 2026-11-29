@@ -11,7 +11,8 @@ pub(super) fn render(
 ) -> impl IntoElement {
     let owns_scroll = matches!(
         app.bridge.state.page,
-        Page::Artist(_)
+        Page::Lyrics
+            | Page::Artist(_)
             | Page::Album(_)
             | Page::Song(_)
             | Page::Mix(_)

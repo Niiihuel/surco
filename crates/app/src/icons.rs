@@ -3,11 +3,7 @@
 use std::borrow::Cow;
 
 use gpui_kit::{
-    component::{
-        button::{Button, ButtonVariants},
-        hover_card::HoverCard,
-        Disableable, Icon, Placement, Sizable,
-    },
+    component::{hover_card::HoverCard, Placement},
     prelude::*,
     *,
 };
@@ -180,12 +176,13 @@ pub(crate) fn icon_btn(
     active: bool,
     disabled: bool,
     cx: &mut Context<SurcoApp>,
-) -> Div {
+) -> impl IntoElement {
     icon_btn_at(id, icon_name, tip, Placement::Top, icon_size, box_size, active, disabled, cx)
 }
 
-/// Anchored circular icon button using GPUI Component's `Button` so tooltips center
-/// cleanly above or below the button's exact bounding box (never drifting to the side).
+/// Anchored circular icon button. Drawn directly rather than with gpui_kit's `Button`, whose
+/// small size pins the icon to a 14px box, so `icon_size` is honoured. The tooltip is anchored
+/// centred above or below the button, in Spotify's style.
 pub(crate) fn icon_btn_at(
     id: impl Into<SharedString>,
     icon_name: &'static str,
@@ -196,9 +193,10 @@ pub(crate) fn icon_btn_at(
     active: bool,
     disabled: bool,
     cx: &mut Context<SurcoApp>,
-) -> Div {
+) -> impl IntoElement {
     let id = id.into();
     let action = id.to_string();
+    let group = SharedString::from(format!("icon-btn:{id}"));
     let color = if disabled {
         TEXT_MUTED
     } else if active && icon_name == "added-circle" {
@@ -208,28 +206,28 @@ pub(crate) fn icon_btn_at(
     } else {
         TEXT_SECONDARY
     };
+    // Only idle buttons react to hover: the glyph brightens and the ghost surface appears.
+    let hover = !active && !disabled;
 
-    let icon = Icon::empty()
-        .path(format!("surco/{icon_name}.svg"))
-        .size(px(icon_size))
-        .text_color(rgb(color));
-
-    let btn = Button::new(id)
-        .ghost()
-        .small()
-        .rounded(px(9999.))
-        .w(px(box_size))
-        .h(px(box_size))
-        .p_0()
-        .icon(icon)
-        .disabled(disabled)
-        // gpui_kit's tooltip is the only one that centres on its trigger (Spotify places them
-        // below or above the icon); its #282828 popover already matches Spotify's look.
-        .tooltip(tip)
-        .tooltip_placement(placement)
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
-        }));
+    let btn = div()
+        .id(id.clone())
+        .group(group.clone())
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .size(px(box_size))
+        .rounded_full()
+        .when(!disabled, |d| d.cursor_pointer())
+        .when(hover, |d| d.hover(|s| s.bg(rgba(0x26262680))))
+        .child(glyph(icon_name, icon_size, color).when(hover, |g| {
+            g.group_hover(group, |s| s.text_color(rgb(TEXT_PRIMARY)))
+        }))
+        .when(!disabled, |d| {
+            d.on_click(cx.listener(move |app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+            }))
+        });
 
     div()
         .relative()
@@ -238,7 +236,7 @@ pub(crate) fn icon_btn_at(
         .flex_col()
         .items_center()
         .justify_center()
-        .child(btn)
+        .child(tip_at(btn, format!("tip:{id}"), tip, placement))
         .when(active && !disabled && placement == Placement::Top, |d| {
             d.child(
                 div()
@@ -260,6 +258,8 @@ pub(crate) fn spotify_tip(text: SharedString) -> impl Fn(&mut Window, &mut App) 
     move |_, cx| cx.new(|_| SpotifyTip { text: text.clone() }).into()
 }
 
+const TIP_SHADOW_ROOM: f32 = 12.;
+
 /// A tooltip anchored to its trigger's bounds: centred above (`Placement::Top`) or below the
 /// control, unlike the native `.tooltip` which spawns at the mouse cursor.
 pub(crate) fn tip_at(
@@ -278,9 +278,14 @@ pub(crate) fn tip_at(
         .close_delay(std::time::Duration::from_millis(30))
         .trigger(trigger)
         .content(move |_, _, _| {
+            // The popup clips to its box, so transparent padding leaves room for the card's
+            // shadows. The negative margin on the anchored side keeps the card 6px from the
+            // trigger, after the popover's own 4px inset on that side.
+            let inset = px(6. - 4. - TIP_SHADOW_ROOM);
             div()
-                .when(above, |d| d.mb(px(6.)))
-                .when(!above, |d| d.mt(px(6.)))
+                .p(px(TIP_SHADOW_ROOM))
+                .when(above, |d| d.mb(inset))
+                .when(!above, |d| d.mt(inset))
                 .child(tip_card(text.clone()))
         })
 }

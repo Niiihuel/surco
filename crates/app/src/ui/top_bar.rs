@@ -63,34 +63,6 @@ fn mix(from: u32, to: u32, t: f32) -> u32 {
     (channel(16) << 16) | (channel(8) << 8) | channel(0)
 }
 
-/// Header icon button with the ghost hover of `icon_btn_at`. That helper draws its glyph through
-/// the small Button's fixed 14px icon box, so these glyphs are sized directly instead.
-fn header_icon(
-    id: &'static str,
-    icon_name: &'static str,
-    tip: impl Into<SharedString>,
-    icon_size: f32,
-    active: bool,
-    cx: &mut Context<SurcoApp>,
-) -> Div {
-    let color = if active { TEXT_PRIMARY } else { TEXT_SECONDARY };
-    div().relative().flex_shrink_0().child(
-        Button::new(id)
-            .ghost()
-            .small()
-            .rounded(px(9999.))
-            .w(px(32.))
-            .h(px(32.))
-            .p_0()
-            .child(glyph(icon_name, icon_size, color))
-            .tooltip(tip)
-            .tooltip_placement(Placement::Bottom)
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: id.into() }, cx);
-            })),
-    )
-}
-
 pub(super) fn render(
     app: &mut SurcoApp,
     window: &Window,
@@ -361,14 +333,7 @@ pub(super) fn render(
     let bell = div()
         .relative()
         .flex_shrink_0()
-        .child(header_icon(
-            "news",
-            if at_news { "bell-fill" } else { "bell" },
-            text("desktop-news"),
-            BELL_ICON,
-            at_news,
-            cx,
-        ))
+        .child(icon_btn_at("news", if at_news { "bell-fill" } else { "bell" }, text("desktop-news"), Placement::Bottom, BELL_ICON, 32., at_news, false, cx))
         .when(news_count > 0, |d| {
             d.child(
                 div()
@@ -450,22 +415,8 @@ pub(super) fn render(
             )
         })
         .child(bell)
-        .child(header_icon(
-            "activity",
-            "friends",
-            text("desktop-activity"),
-            FRIENDS_ICON,
-            activity_open,
-            cx,
-        ))
-        .child(header_icon(
-            "recognize",
-            "listen",
-            text("common-search"),
-            RECOGNIZE_ICON,
-            at_recognize,
-            cx,
-        ))
+        .child(icon_btn_at("activity", "friends", text("desktop-activity"), Placement::Bottom, FRIENDS_ICON, 32., activity_open, false, cx))
+        .child(icon_btn_at("recognize", "listen", text("common-search"), Placement::Bottom, RECOGNIZE_ICON, 32., at_recognize, false, cx))
         .child(avatar);
 
     div()
