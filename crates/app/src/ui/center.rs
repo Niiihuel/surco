@@ -9,18 +9,17 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> impl IntoElement {
-    let full_bleed = matches!(
+    let detail = matches!(
         app.bridge.state.page,
-        Page::Search
-            | Page::Artist(_)
+        Page::Artist(_)
             | Page::Album(_)
             | Page::Song(_)
             | Page::Mix(_)
             | Page::Liked
             | Page::Downloads
             | Page::Playlist(_)
-            | Page::Profile
     );
+    let full_bleed = matches!(app.bridge.state.page, Page::Search | Page::Profile);
     let content = if matches!(app.bridge.state.page, Page::Lyrics) {
         super::lyrics::render(app, window, cx)
     } else if let Some(page) = super::modals::render_page(app, window, cx) {
@@ -31,7 +30,12 @@ pub(super) fn render(
         div()
     };
 
-    pane().flex_1().min_w_0().child(
+    let stage = pane().flex_1().min_w_0();
+    if detail {
+        // Detail chrome owns the scroll viewport so its header can stay above it.
+        return stage.child(content);
+    }
+    stage.child(
         div()
             .id("center-stage")
             .size_full()

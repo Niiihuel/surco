@@ -1,3 +1,5 @@
+mod chrome;
+
 use gpui_kit::{component::input::Input, prelude::*, *};
 use surco_engine::state::{large_cover, Entry, MixKind, Page};
 
@@ -9,6 +11,8 @@ use crate::theme::{
 };
 use crate::ui::{button, cover, primary_button, text};
 
+use chrome::{artist_hero, artist_wash, DetailChrome};
+
 use super::{
     hero_header, hero_play_button, is_current_track, media_card, section_heading, track_row,
     tracklist_header, tracks_meta,
@@ -16,15 +20,17 @@ use super::{
 
 pub(super) fn render_catalog(
     app: &mut SurcoApp,
-    _window: &mut Window,
+    window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> Div {
     let page = app.bridge.state.page.clone();
     let playing_now = app.bridge.state.player.playing;
     let shuffle = app.bridge.state.player.shuffle;
 
+    let reduce_motion = app.bridge.state.settings.reduce_motion;
     match page {
         Page::Artist(artist) => {
+            let chrome = DetailChrome::new(format!("detail:artist:{}", artist.id), window, cx);
             let art = app
                 .cover(artist.artwork_url.as_deref().map(large_cover).as_deref())
                 .or_else(|| app.cover(artist.artwork_url.as_deref()));
@@ -108,22 +114,16 @@ pub(super) fn render_catalog(
                 body = body.child(section_heading(text("common-albums"))).child(shelf);
             }
 
-            div()
+            let action_bar = chrome.track_action_bar(action_bar);
+            let content = div()
                 .flex()
                 .flex_col()
-                .child(hero_header(
-                    tint,
-                    text("common-artist").to_uppercase(),
-                    artist.name,
-                    artist.subscribers.unwrap_or_default(),
-                    art,
-                    true,
-                    Some("profile"),
-                ))
-                .child(action_bar)
-                .child(body)
+                .child(artist_hero(artist.name.clone(), artist.subscribers, art, tint))
+                .child(artist_wash(action_bar, body, tint));
+            chrome.render(content, artist.name, tint, playing_here, reduce_motion, cx)
         }
         Page::Album(album) => {
+            let chrome = DetailChrome::new(format!("detail:album:{}", album.id), window, cx);
             let art = app
                 .cover(album.artwork_url.as_deref().map(large_cover).as_deref())
                 .or_else(|| app.cover(album.artwork_url.as_deref()));
@@ -184,19 +184,19 @@ pub(super) fn render_catalog(
                 ));
             }
 
-            div()
+            let content = div()
                 .flex()
                 .flex_col()
                 .child(hero_header(
                     tint,
                     text("common-album").to_uppercase(),
-                    album.title,
+                    album.title.clone(),
                     meta,
                     art,
                     false,
                     Some("music"),
                 ))
-                .child(action_bar)
+                .child(chrome.track_action_bar(action_bar))
                 .child(
                     div()
                         .px_6()
@@ -205,9 +205,11 @@ pub(super) fn render_catalog(
                         .flex_col()
                         .child(tracklist_header(false))
                         .child(rows),
-                )
+                );
+            chrome.render(content, album.title, tint, playing_here, reduce_motion, cx)
         }
         Page::Song(track) => {
+            let chrome = DetailChrome::new(format!("detail:song:{}", track.id), window, cx);
             let art = app
                 .cover(track.artwork_url.as_deref().map(large_cover).as_deref())
                 .or_else(|| app.cover(track.artwork_url.as_deref()));
@@ -253,21 +255,23 @@ pub(super) fn render_catalog(
                 ))
                 .child(icon_btn("more:page-track:0", "more", text("common-song-options"), 20., 36., false, false, cx));
 
-            div()
+            let content = div()
                 .flex()
                 .flex_col()
                 .child(hero_header(
                     tint,
                     text("common-song").to_uppercase(),
-                    track.title,
+                    track.title.clone(),
                     meta,
                     art,
                     false,
                     Some("music"),
                 ))
-                .child(action_bar)
+                .child(chrome.track_action_bar(action_bar));
+            chrome.render(content, track.title, tint, cur && playing_now, reduce_motion, cx)
         }
         Page::Mix(mix) => {
+            let chrome = DetailChrome::new(format!("detail:mix:{}", mix.key()), window, cx);
             let (eyebrow, title) = match &mix.kind {
                 MixKind::Moment => (text("desktop-moment").to_uppercase(), text("desktop-moment").to_owned()),
                 MixKind::Artist(seed) => (text("desktop-made-for-you").to_uppercase(), format!("Mix · {}", seed.artist)),
@@ -310,11 +314,11 @@ pub(super) fn render_catalog(
                 ));
             }
 
-            div()
+            let content = div()
                 .flex()
                 .flex_col()
-                .child(hero_header(tint, eyebrow, title, meta, art, false, Some("music")))
-                .child(action_bar)
+                .child(hero_header(tint, eyebrow, title.clone(), meta, art, false, Some("music")))
+                .child(chrome.track_action_bar(action_bar))
                 .child(
                     div()
                         .px_6()
@@ -323,7 +327,8 @@ pub(super) fn render_catalog(
                         .flex_col()
                         .child(tracklist_header(true))
                         .child(rows),
-                )
+                );
+            chrome.render(content, title, tint, playing_here, reduce_motion, cx)
         }
         _ => div(),
     }
@@ -339,6 +344,14 @@ pub(super) fn render_collection(
         return render_library_overview(app, cx);
     }
 
+    let id = match &page {
+        Page::Liked => "detail:liked".to_owned(),
+        Page::Downloads => "detail:downloads".to_owned(),
+        Page::Playlist(id) => format!("detail:playlist:{id}"),
+        _ => return div(),
+    };
+    let chrome = DetailChrome::new(id, window, cx);
+    let reduce_motion = app.bridge.state.settings.reduce_motion;
     let playing_now = app.bridge.state.player.playing;
     let shuffle = app.bridge.state.player.shuffle;
     let playlist_id = match page {
@@ -557,20 +570,21 @@ pub(super) fn render_collection(
         }
     }
 
-    div()
+    let content = div()
         .flex()
         .flex_col()
         .child(hero_header(
             tint,
             eyebrow,
-            title,
+            title.clone(),
             tracks_meta(&tracks_only),
             header_art,
             false,
             fallback_icon,
         ))
-        .child(action_bar)
-        .child(body)
+        .child(chrome.track_action_bar(action_bar))
+        .child(body);
+    chrome.render(content, title, tint, playing_here, reduce_motion, cx)
 }
 
 fn render_library_overview(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
