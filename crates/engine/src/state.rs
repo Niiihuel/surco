@@ -1,7 +1,7 @@
 //! Everything the window shows, and the two ways it changes: an action from the user
 //! (`update`) or an answer from the backend (`apply`). Both return the commands to send.
 
-pub(crate) mod onboarding;
+pub mod onboarding;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -4263,7 +4263,7 @@ impl State {
     /// The lyrics are only looked for while they are on screen, once for each track.
     fn ask_lyrics(&mut self) -> Vec<Command> {
         // Their page shows them all, and the panel of what plays a few of them.
-        let shown = self.lyrics_open() || self.shows_playing() || (self.mobile && self.page == Page::Playing);
+        let shown = self.lyrics_open() || self.shows_playing() || self.cinema || (self.mobile && self.page == Page::Playing);
         let Some(track) = self.player.current.as_ref().filter(|_| shown) else { return Vec::new() };
         if self.lyrics.as_ref().is_some_and(|(asked, _)| *asked == track.id) {
             return Vec::new();

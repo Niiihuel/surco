@@ -7480,8 +7480,11 @@ name = "surco"
 version = "0.17.2"
 dependencies = [
  "async-channel",
+ "chrono",
  "futures",
  "gpui-kit",
+ "image",
+ "smallvec",
  "surco-core",
  "surco-engine",
  "tempfile",
