@@ -1,7 +1,20 @@
-use std::{collections::{HashMap, VecDeque}, io, path::PathBuf, sync::{mpsc::Receiver, Arc}, time::{Duration, Instant}};
+use std::{
+    collections::{HashMap, VecDeque},
+    io,
+    path::PathBuf,
+    sync::{mpsc::Receiver, Arc},
+    time::{Duration, Instant},
+};
 
 use futures::future::{select, Either};
-use gpui_kit::{component::{input::{InputEvent, InputState}, slider::SliderState}, AppContext, Context, Entity, Image, ImageFormat, IntoElement, Render, Subscription, Task, Window};
+use gpui_kit::{
+    component::{
+        input::{InputEvent, InputState},
+        slider::SliderState,
+    },
+    AppContext, Context, Entity, Focusable, Image, ImageFormat, IntoElement, KeyDownEvent, Render,
+    Subscription, Task, Window,
+};
 use surco_engine::{
     backend::{self, Command, Event},
     i18n::{self, Language},
@@ -15,6 +28,7 @@ use tokio::sync::{mpsc::UnboundedSender, watch};
 
 const SAVE_DELAY: Duration = Duration::from_millis(750);
 const PLAYBACK_TICK: Duration = Duration::from_millis(200);
+const ANIMATION_TICK: Duration = Duration::from_millis(16);
 
 /// The engine-facing part of the desktop host, independent of a window and worker thread.
 pub struct HostBridge {
@@ -58,29 +72,44 @@ impl Saved {
     }
 
     fn differs(&self, state: &State) -> bool {
-        self.volume != state.volume || self.settings != state.settings
-            || self.sides != Self::sides(state) || self.output != state.output
-            || self.profile != state.profile || self.scrobbling != state.scrobbling
+        self.volume != state.volume
+            || self.settings != state.settings
+            || self.sides != Self::sides(state)
+            || self.output != state.output
+            || self.profile != state.profile
+            || self.scrobbling != state.scrobbling
             || self.equalizer != surco_engine::state::equalizer_text(state.equalizer)
-            || self.session != state.session() || self.collection != state.collection
+            || self.session != state.session()
+            || self.collection != state.collection
     }
 }
 
 impl HostBridge {
     pub fn restore(storage: FileStorage) -> Self {
-        let (state, session) = restore_state(&storage);
+        let (mut state, session) = restore_state(&storage);
+        state.motion = !state.settings.reduce_motion;
         let saved = Saved::capture(&state);
-        Self { state, storage, session, saved, save_due: None }
+        Self {
+            state,
+            storage,
+            session,
+            saved,
+            save_due: None,
+        }
     }
 
     pub fn startup_commands(&mut self) -> Vec<Command> {
         let state = &mut self.state;
         let settings = &state.settings;
         let mut commands = vec![
-            Command::Volume(state.volume), Command::Equalizer(state.equalizer),
-            Command::Autoplay(settings.autoplay), Command::Crossfade(f64::from(settings.crossfade)),
-            Command::Quality(settings.quality.bps()), Command::Mono(settings.mono),
-            Command::Normalize(settings.normalize), Command::SponsorBlock(settings.sponsorblock),
+            Command::Volume(state.volume),
+            Command::Equalizer(state.equalizer),
+            Command::Autoplay(settings.autoplay),
+            Command::Crossfade(f64::from(settings.crossfade)),
+            Command::Quality(settings.quality.bps()),
+            Command::Mono(settings.mono),
+            Command::Normalize(settings.normalize),
+            Command::SponsorBlock(settings.sponsorblock),
             Command::SkipSilence(settings.skip_silence),
         ];
         if let Some(output) = &state.output {
@@ -100,6 +129,7 @@ impl HostBridge {
 
     pub fn dispatch(&mut self, action: &UiAction) -> Vec<Command> {
         let commands = self.state.update(action);
+        self.state.motion = !self.state.settings.reduce_motion;
         self.mark_dirty(Instant::now());
         commands
     }
@@ -141,11 +171,14 @@ impl ArtworkCache {
                 RasterImageFormat::Webp => ImageFormat::Webp,
                 RasterImageFormat::Gif => ImageFormat::Gif,
             };
-            (raster.digest.clone(), Arc::new(Image::from_bytes(format, raster.bytes().to_vec())))
+            (
+                raster.digest.clone(),
+                Arc::new(Image::from_bytes(format, raster.bytes().to_vec())),
+            )
         };
         let image = entry.1.clone();
         self.0.push_front(entry);
-        self.0.truncate(128);
+        self.0.truncate(256);
         image
     }
 }
@@ -156,6 +189,9 @@ pub(crate) struct SurcoApp {
     pub(crate) seek: Entity<SliderState>,
     pub(crate) volume: Entity<SliderState>,
     pub(crate) video: crate::video_surface::VideoSurface,
+    pub(crate) menu_anchor: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+    shelf_scrolls: HashMap<String, gpui_kit::ScrollHandle>,
+    hover_transitions: HashMap<String, surco_engine::motion::ScalarTransition>,
     inputs: HashMap<String, Entity<InputState>>,
     artwork: ArtworkCache,
     commands: UnboundedSender<Command>,
@@ -167,19 +203,27 @@ pub(crate) struct SurcoApp {
 }
 
 impl SurcoApp {
-    pub(crate) fn new(mut bridge: HostBridge, offline_dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        mut bridge: HostBridge,
+        offline_dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         i18n::set(bridge.state.settings.language.unwrap_or_else(Language::system));
         let (wake, wakes) = async_channel::bounded(1);
         let signal = wake.clone();
-        let (commands, events, player) = backend::spawn(Arc::new(move || { let _ = signal.try_send(()); }), offline_dir);
+        let (commands, events, player) = backend::spawn(
+            Arc::new(move || {
+                let _ = signal.try_send(());
+            }),
+            offline_dir,
+        );
         for command in bridge.startup_commands() {
             let _ = commands.send(command);
         }
         let pump = cx.spawn(async move |entity, cx| {
             let mut delay = None;
             loop {
-                // One coalescing wake channel for the backend and local action scheduling.
-                // When idle there is no timer or polling.
                 let recv = Box::pin(wakes.recv());
                 if let Some(delay) = delay {
                     let timer = cx.background_executor().timer(delay);
@@ -189,7 +233,9 @@ impl SurcoApp {
                 } else if recv.await.is_err() {
                     break;
                 }
-                let Ok(next) = entity.update(cx, |app, cx| app.pump(cx)) else { break };
+                let Ok(next) = entity.update(cx, |app, cx| app.pump(cx)) else {
+                    break;
+                };
                 delay = next;
             }
         });
@@ -201,12 +247,31 @@ impl SurcoApp {
             crate::ui::subscribe_slider(&seek, "seek", cx),
             crate::ui::subscribe_slider(&volume, "volume", cx),
         ];
-        Self { bridge, search, seek, volume, video: crate::video_surface::VideoSurface::default(), inputs: HashMap::new(), artwork: ArtworkCache::default(), commands, events, player, wake, _subscriptions: subscriptions, _pump: pump }
+        Self {
+            bridge,
+            search,
+            seek,
+            volume,
+            video: crate::video_surface::VideoSurface::default(),
+            menu_anchor: None,
+            shelf_scrolls: HashMap::new(),
+            hover_transitions: HashMap::new(),
+            inputs: HashMap::new(),
+            artwork: ArtworkCache::default(),
+            commands,
+            events,
+            player,
+            wake,
+            _subscriptions: subscriptions,
+            _pump: pump,
+        }
     }
 
     pub(crate) fn wake_handle(&self) -> Wake {
         let signal = self.wake.clone();
-        Arc::new(move || { let _ = signal.try_send(()); })
+        Arc::new(move || {
+            let _ = signal.try_send(());
+        })
     }
 
     pub(crate) fn text_input(
@@ -226,8 +291,14 @@ impl SurcoApp {
             let sub = cx.subscribe(&input, move |app, input, event: &InputEvent, cx| {
                 let value = input.read(cx).value().to_string();
                 let action = match event {
-                    InputEvent::Change => UiAction::InputChanged { id: action_id.clone(), value },
-                    InputEvent::PressEnter { .. } => UiAction::Submitted { id: action_id.clone(), value },
+                    InputEvent::Change => UiAction::InputChanged {
+                        id: action_id.clone(),
+                        value,
+                    },
+                    InputEvent::PressEnter { .. } => UiAction::Submitted {
+                        id: action_id.clone(),
+                        value,
+                    },
                     _ => return,
                 };
                 app.dispatch(action, cx);
@@ -247,11 +318,167 @@ impl SurcoApp {
         self.artwork.get(raster)
     }
 
+    pub(crate) fn shelf_scroll(&mut self, id: &str) -> gpui_kit::ScrollHandle {
+        self.shelf_scrolls
+            .entry(id.to_owned())
+            .or_default()
+            .clone()
+    }
+
+    /// Drives smooth 200ms Spotify hover glide transitions (`.Fsmfu0OPeDuZT7x2AmOA`) when
+    /// moving the pointer between cards so entering/leaving cards animate simultaneously.
+    pub(crate) fn set_card_hover(&mut self, id: &str, hovered: bool, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let instant = self.bridge.state.settings.reduce_motion;
+        let target = if hovered { 1.0 } else { 0.0 };
+        let entry = self
+            .hover_transitions
+            .entry(id.to_owned())
+            .or_insert_with(|| surco_engine::motion::ScalarTransition::new(0.0, now));
+        if (entry.target() - target).abs() > 0.01 {
+            entry.retarget_with_motion(target, now, crate::theme::encore::MOTION_BASE, instant);
+            let _ = self.wake.try_send(());
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn card_hover_progress(&self, id: &str, now: Instant) -> f32 {
+        self.hover_transitions
+            .get(id)
+            .map_or(0.0, |tr| tr.value(now))
+    }
+
+    pub(crate) fn point_at(&mut self, entry: Option<&str>, cx: &mut Context<Self>) {
+        if self.bridge.state.point_at(entry) {
+            let _ = self.wake.try_send(());
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn open_menu_at(
+        &mut self,
+        id: String,
+        position: gpui_kit::Point<gpui_kit::Pixels>,
+        cx: &mut Context<Self>,
+    ) {
+        self.menu_anchor = Some(position);
+        self.dispatch(UiAction::Clicked { id }, cx);
+    }
+
     pub(crate) fn dispatch(&mut self, action: UiAction, cx: &mut Context<Self>) {
         let commands = self.bridge.dispatch(&action);
         self.send(commands);
+        self.handle_side_effects(cx);
         let _ = self.wake.try_send(());
         cx.notify();
+    }
+
+    pub(crate) fn handle_key_down(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ks = &event.keystroke;
+        let mods = &ks.modifiers;
+
+        // Ctrl+K / Ctrl+L focuses the global search bar from anywhere.
+        if (mods.control || mods.platform) && (ks.key == "k" || ks.key == "l") {
+            self.search.focus_handle(cx).focus(window, cx);
+            return;
+        }
+
+        // Escape dismisses topmost overlay, menu, or cinema mode.
+        if ks.key == "escape" {
+            let s = &self.bridge.state;
+            let dismiss = if s.confirm.is_some() {
+                Some("confirm-cancel")
+            } else if s.menu.is_some() {
+                Some("menu-close")
+            } else if s.account_open {
+                Some("account-dismiss")
+            } else if s.device_open {
+                Some("device-dismiss")
+            } else if s.output_open {
+                Some("setting:output-dismiss")
+            } else if s.cropping.is_some() {
+                Some("crop-cancel")
+            } else if s.sharing.is_some() {
+                Some("share-close")
+            } else if s.handoff.is_some() {
+                Some("handoff-close")
+            } else if s.creating.is_some() {
+                Some("playlist-cancel")
+            } else if s.importing.is_some() {
+                Some("import-cancel")
+            } else if s.replay_story.is_some() {
+                Some("story-close")
+            } else if s.cinema {
+                Some("cinema")
+            } else {
+                None
+            };
+            if let Some(id) = dismiss {
+                self.dispatch(UiAction::Clicked { id: id.into() }, cx);
+            }
+            return;
+        }
+
+        // Alt+Left / Alt+Right browser-style history navigation.
+        if mods.alt && ks.key == "left" && self.bridge.state.can_go_back() {
+            self.dispatch(UiAction::Clicked { id: "back".into() }, cx);
+            return;
+        }
+        if mods.alt && ks.key == "right" && self.bridge.state.can_go_forward() {
+            self.dispatch(UiAction::Clicked { id: "forward".into() }, cx);
+            return;
+        }
+
+        // Ctrl+Left/Right skips tracks; Ctrl+Up/Down adjusts volume.
+        if mods.control || mods.platform {
+            match ks.key.as_str() {
+                "left" => {
+                    self.dispatch(UiAction::Clicked { id: "previous".into() }, cx);
+                    return;
+                }
+                "right" => {
+                    self.dispatch(UiAction::Clicked { id: "next".into() }, cx);
+                    return;
+                }
+                "up" => {
+                    let next = (self.bridge.state.volume + 0.05).clamp(0.0, 1.0);
+                    self.dispatch(
+                        UiAction::SliderChanged {
+                            id: "volume".into(),
+                            fraction: next,
+                            committed: true,
+                        },
+                        cx,
+                    );
+                    return;
+                }
+                "down" => {
+                    let next = (self.bridge.state.volume - 0.05).clamp(0.0, 1.0);
+                    self.dispatch(
+                        UiAction::SliderChanged {
+                            id: "volume".into(),
+                            fraction: next,
+                            committed: true,
+                        },
+                        cx,
+                    );
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        // Plain Space toggles play/pause only when no text input is focused.
+        let any_input_focused = self.search.focus_handle(cx).is_focused(window)
+            || self.inputs.values().any(|i| i.focus_handle(cx).is_focused(window));
+        if !any_input_focused && ks.key == "space" && !mods.control && !mods.alt && !mods.platform {
+            self.dispatch(UiAction::Clicked { id: "play-pause".into() }, cx);
+        }
     }
 
     fn send(&self, commands: Vec<Command>) {
@@ -260,14 +487,43 @@ impl SurcoApp {
         }
     }
 
+    fn handle_side_effects(&mut self, cx: &mut Context<Self>) {
+        if let Some(text) = self.bridge.state.copy.take() {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        }
+        if let Some(url) = self.bridge.state.open_url.take() {
+            cx.open_url(&url);
+        }
+        if let Some(target_id) = self.bridge.state.paste.take() {
+            if let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                let cmds = self.bridge.dispatch(&UiAction::InputChanged {
+                    id: target_id,
+                    value: pasted,
+                });
+                self.send(cmds);
+            }
+        }
+    }
+
     fn pump(&mut self, cx: &mut Context<Self>) -> Option<Duration> {
         let now = Instant::now();
         let mut changed = false;
+
+        // Drain all queued backend events in a single batch so rapid cover/search responses coalesce.
+        let mut drained = 0usize;
         while let Ok(event) = self.events.try_recv() {
             let commands = self.bridge.state.apply(event);
             self.send(commands);
             changed = true;
+            drained += 1;
+            if drained >= 128 {
+                break;
+            }
         }
+        if drained >= 128 {
+            let _ = self.wake.try_send(());
+        }
+
         if self.player.has_changed().unwrap_or(false) {
             let player = self.player.borrow_and_update().clone();
             let commands = self.bridge.state.show(player);
@@ -279,25 +535,45 @@ impl SurcoApp {
             self.send(commands);
             changed = true;
         }
+        let story_cmds = self.bridge.state.story_tick(now);
+        if !story_cmds.is_empty() {
+            self.send(story_cmds);
+            changed = true;
+        }
+
+        self.handle_side_effects(cx);
+
         if changed {
             self.bridge.mark_dirty(now);
         }
         let wake = self.wake_handle();
         let video_changed = self.video.sync(&self.bridge.state, &wake);
-        if let Some(text) = self.bridge.state.copy.take() {
-            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-        }
+        // Prune settled 0.0 hover transitions so the map stays tiny.
+        self.hover_transitions
+            .retain(|_, tr| tr.is_active(now) || tr.value(now) > 0.001);
+        let hover_animating = self.hover_transitions.values().any(|tr| tr.is_active(now));
+        let animating = self.bridge.state.is_sliding(now) || self.bridge.state.ambient() || hover_animating;
         self.flush(false);
-        if changed || video_changed || self.bridge.state.player.playing {
+        if changed || video_changed || animating || self.bridge.state.player.playing {
             cx.notify();
         }
+
         let state = &self.bridge.state;
-        [self.bridge.save_due, state.search_due.as_ref().map(|(_, due)| *due), state.player.playing.then_some(now + PLAYBACK_TICK)]
-            .into_iter().flatten().min().map(|due| due.saturating_duration_since(Instant::now()))
+        [
+            self.bridge.save_due,
+            state.search_due.as_ref().map(|(_, due)| *due),
+            animating.then_some(now + ANIMATION_TICK),
+            state.player.playing.then_some(now + PLAYBACK_TICK),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
+        .map(|due| due.saturating_duration_since(Instant::now()))
     }
 
     pub(crate) fn cover(&mut self, url: Option<&str>) -> Option<Arc<Image>> {
-        url.and_then(|url| self.bridge.state.artwork.get(url)).map(|image| self.artwork.get(image))
+        url.and_then(|url| self.bridge.state.artwork.get(url))
+            .map(|image| self.artwork.get(image))
     }
 
     fn flush(&mut self, force: bool) {

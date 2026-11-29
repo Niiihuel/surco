@@ -91,11 +91,7 @@ pub(crate) fn render(
         );
 
     let body = match lyrics_state {
-        None | Some((_, Lyrics::Loading)) => div()
-            .py_8()
-            .text_sm()
-            .text_color(rgb(TEXT_SECONDARY))
-            .child("Loading lyrics…"),
+        None | Some((_, Lyrics::Loading)) => super::skeleton::lyrics_skeleton(),
         Some((_, Lyrics::Missing)) => div()
             .py_8()
             .text_sm()

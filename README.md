@@ -58,14 +58,8 @@ cargo run -p surco
 cargo test --workspace
 ```
 
-On NixOS, through the shell that brings the system libraries:
-
-```sh
-nix-shell shell.nix --run "cargo run -p surco"
-```
-
-On other Linux systems the build needs the development packages of ALSA, fontconfig,
-libxkbcommon, Wayland and XCB.
+On Linux, the build needs the development packages of ALSA, fontconfig, libxkbcommon,
+Wayland and XCB.
 
 ## Releases
 

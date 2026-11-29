@@ -78,11 +78,11 @@ impl OutputEpoch {
     fn accepts(&self, epoch: u64) -> bool { self.current() == Some(epoch) }
 
     fn prepare(&self) {
-        let _ = self.0.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |epoch| Some(epoch | 1));
+        let _ = self.0.try_update(Ordering::SeqCst, Ordering::SeqCst, |epoch| Some(epoch | 1));
     }
 
     fn release(&self) {
-        let _ = self.0.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |epoch| Some(if epoch & 1 != 0 { epoch.wrapping_add(1) } else { epoch }));
+        let _ = self.0.try_update(Ordering::SeqCst, Ordering::SeqCst, |epoch| Some(if epoch & 1 != 0 { epoch.wrapping_add(1) } else { epoch }));
     }
 }
 

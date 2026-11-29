@@ -1,32 +1,45 @@
 use std::time::Instant;
 
-use chrono::Timelike;
+use chrono::{Datelike, Timelike, Weekday};
 use gpui_kit::{prelude::*, *};
 use surco_engine::state::{greeting, MixKind};
 use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
-use crate::theme::{ACCENT, BG_ELEVATED, BG_HOVER, CONTROL_RADIUS, DISPLAY_FONT, PANEL_RADIUS, TEXT_SECONDARY};
-use crate::ui::{button, cover, text};
+use crate::icons::glyph;
+use crate::theme::{
+    encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_CONTROL, BG_ELEVATED, BG_HOVER, BG_SURFACE,
+    CONTROL_RADIUS, PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY,
+};
+use crate::ui::{button, cover, skeleton, text};
 
-use super::{media_card, section_heading};
+use super::media_card;
+
+const MIX_ACCENTS: &[u32] = &[0xD8895B, 0x4C8EDA, 0xA8B5C8, 0x62A87C, 0x4CA3DD, 0xD96B9B];
+const TALL_GRADIENTS: &[(u32, u32)] = &[
+    (0x3D2E48, 0x16141A),
+    (0x4E5156, 0x1A1B1E),
+    (0x2D454B, 0x141C1E),
+];
 
 pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     let now = Instant::now();
     let wash = app.bridge.state.home_wash(now);
-    let wash_rgba = ((u32::from(wash.r)) << 24)
-        | ((u32::from(wash.g)) << 16)
-        | ((u32::from(wash.b)) << 8)
-        | u32::from(wash.a.min(64));
-
-    let hour = chrono::Local::now().hour();
-    let greet = greeting(hour);
-    let name = app.bridge.state.profile.name.trim().to_owned();
-    let headline = if name.is_empty() {
-        greet.to_owned()
+    let wash_top = if wash.a > 0 {
+        rgba(
+            ((u32::from(wash.r)) << 24)
+                | ((u32::from(wash.g)) << 16)
+                | ((u32::from(wash.b)) << 8)
+                | 0x66,
+        )
     } else {
-        format!("{greet}, {name}")
+        rgba(0x30424DFF)
     };
+
+    let local_now = chrono::Local::now();
+    let hour = local_now.hour();
+    let greet = greeting(hour);
+    let moment_title = localized_moment_title(local_now.weekday(), hour);
 
     let recent: Vec<_> = app
         .bridge
@@ -38,186 +51,796 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         .enumerate()
         .map(|(i, e)| (i, e.title().to_owned(), e.artwork().clone()))
         .collect();
+    let heard: Vec<_> = app.bridge.state.collection.heard.iter().take(12).cloned().collect();
     let mixes = app.bridge.state.mixes();
+    let because = app.bridge.state.because.clone();
     let recent_picks = app.bridge.state.recent_picks.clone();
     let picked_artists = app.bridge.state.picked_artists.clone();
     let picked_albums = app.bridge.state.picked_albums.clone();
     let fans_of = app.bridge.state.fans_of.clone();
     let more_of = app.bridge.state.more_of.clone();
+    let picks_loading = app.bridge.state.picks_coming.iter().any(|&c| c);
     let has_plays = !app.bridge.state.collection.plays.is_empty();
 
-    let mut page = div().flex().flex_col().gap_5();
-
-    // Header banner with subtle cover-derived ambient wash
-    let mut header = div()
+    // Full-bleed smooth cover-tinted wash header + 4-column Quick Access grid
+    let mut top_section = div()
+        .w_full()
+        .px_6()
+        .pt_5()
+        .pb_5()
+        .bg(linear_gradient(
+            180.0,
+            linear_color_stop(wash_top, 0.0),
+            linear_color_stop(rgb(BG_SURFACE), 1.0),
+        ))
         .flex()
-        .items_center()
-        .justify_between()
-        .p_4()
-        .rounded(px(PANEL_RADIUS))
-        .bg(if wash.a > 0 { rgba(wash_rgba) } else { rgba(0x181818ff) })
-        .child(div().text_2xl().font_family(DISPLAY_FONT).child(headline));
-    if has_plays {
-        header = header.child(button("replay", "Replay", cx));
-    }
-    page = page.child(header);
-
-    // Quick-access recent grid (2-column compact tiles)
-    if !recent.is_empty() {
-        let mut grid = div().flex().flex_wrap().gap_2();
-        for (index, title, artwork) in recent {
-            let art = app.cover(artwork.as_deref());
-            let open_id = format!("recent:{index}");
-            let play_id = format!("tile-play:recent:{index}");
-            grid = grid.child(
-                div()
-                    .w(px(240.))
-                    .h(px(56.))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .pr_2()
-                    .rounded(px(CONTROL_RADIUS))
-                    .overflow_hidden()
-                    .bg(rgb(BG_ELEVATED))
-                    .hover(|s| s.bg(rgb(BG_HOVER)))
-                    .child(
+        .flex_col()
+        .gap_4()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(div().text_size(px(30.)).font_weight(FontWeight::EXTRA_BOLD).child(greet))
+                .when(has_plays, |d| {
+                    d.child(
                         div()
-                            .id(SharedString::from(format!("quick-open:{index}")))
-                            .flex_1()
-                            .min_w_0()
+                            .id("home-replay")
+                            .px_3p5()
+                            .py_1p5()
+                            .rounded_full()
+                            .bg(rgba(0xFFFFFF1A))
+                            .hover(|s| s.bg(rgba(0xFFFFFF2A)))
+                            .cursor_pointer()
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |app, _, _, cx| {
-                                app.dispatch(UiAction::Clicked { id: open_id.clone() }, cx);
+                            .gap_1p5()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.dispatch(UiAction::Clicked { id: "replay".into() }, cx);
                             }))
-                            .child(cover(art, px(56.)))
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(title)),
+                            .child(glyph("replay", 13., TEXT_PRIMARY))
+                            .child("Replay"),
                     )
-                    .child(button(play_id, "▶", cx)),
-            );
+                }),
+        );
+
+    if !recent.is_empty() {
+        let mut grid = div().flex().flex_col().gap_2();
+        for chunk in recent.chunks(4) {
+            let mut row = div().w_full().flex().gap_2();
+            for (index, title, artwork) in chunk {
+                let art = app.cover(artwork.as_deref());
+                let open_id = format!("recent:{index}");
+                let hover_id = open_id.clone();
+                let play_id = format!("tile-play:recent:{index}");
+                let group_id: SharedString = format!("quick:{index}").into();
+                row = row.child(
+                    div()
+                        .id(SharedString::from(format!("quick-tile:{index}")))
+                        .group(group_id.clone())
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(52.))
+                        .flex()
+                        .items_center()
+                        .gap_2p5()
+                        .pr_2p5()
+                        .rounded(px(CONTROL_RADIUS))
+                        .overflow_hidden()
+                        .bg(rgba(encore::BACKGROUND_TINTED_BASE))
+                        .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)))
+                        .on_hover(cx.listener(move |app, entered: &bool, _, cx| {
+                            app.point_at(entered.then_some(hover_id.as_str()), cx);
+                        }))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("quick-open:{index}")))
+                                .flex_1()
+                                .min_w_0()
+                                .h_full()
+                                .flex()
+                                .items_center()
+                                .gap_2p5()
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.dispatch(UiAction::Clicked { id: open_id.clone() }, cx);
+                                }))
+                                .child(cover(art, px(52.)))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .truncate()
+                                        .child(title.clone()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("quick-play:{index}")))
+                                .size(px(34.))
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .bg(rgb(ACCENT))
+                                .hover(|s| s.bg(rgb(ACCENT_HOVER)))
+                                .shadow_lg()
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .opacity(0.)
+                                .group_hover(group_id, |s| s.opacity(1.))
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.dispatch(UiAction::Clicked { id: play_id.clone() }, cx);
+                                }))
+                                .child(glyph("play", 14., BG_CANVAS)),
+                        ),
+                );
+            }
+            for _ in chunk.len()..4 {
+                row = row.child(div().flex_1());
+            }
+            grid = grid.child(row);
         }
-        page = page.child(grid);
+        top_section = top_section.child(grid);
     }
 
-    // Made-for-you mixes shelf
-    if !mixes.is_empty() {
-        let mut shelf = div().flex().flex_wrap().gap_3();
-        for (index, mix) in mixes.iter().enumerate() {
-            let (title, subtitle) = match &mix.kind {
-                MixKind::Moment => (greet.to_owned(), format!("{} tracks", mix.tracks.len())),
-                MixKind::Artist(seed) => (format!("Mix · {}", seed.artist), seed.title.clone()),
-                MixKind::Repeat => ("On Repeat".to_owned(), format!("{} tracks", mix.tracks.len())),
+    let mut body = div().px_6().pb_8().flex().flex_col().gap_7();
+
+    // Featured "TU MOMENTO" hero banner with 2x2 collage art
+    if let Some((moment_idx, moment_mix)) = mixes
+        .iter()
+        .enumerate()
+        .find(|(_, m)| matches!(m.kind, MixKind::Moment))
+    {
+        let covers: Vec<_> = moment_mix
+            .covers()
+            .into_iter()
+            .take(4)
+            .filter_map(|u| app.cover(Some(u.as_str())))
+            .collect();
+        let art_widget = if covers.len() >= 4 {
+            div()
+                .size(px(116.))
+                .flex_shrink_0()
+                .rounded(px(CONTROL_RADIUS))
+                .overflow_hidden()
+                .shadow_xl()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .flex()
+                        .child(img(covers[0].clone()).size(px(58.)).object_fit(ObjectFit::Cover))
+                        .child(img(covers[1].clone()).size(px(58.)).object_fit(ObjectFit::Cover)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .child(img(covers[2].clone()).size(px(58.)).object_fit(ObjectFit::Cover))
+                        .child(img(covers[3].clone()).size(px(58.)).object_fit(ObjectFit::Cover)),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .rounded(px(CONTROL_RADIUS))
+                .overflow_hidden()
+                .shadow_xl()
+                .child(cover(covers.into_iter().next(), px(116.)))
+                .into_any_element()
+        };
+
+        let artists_line = moment_mix.artists(3).join(", ");
+        let open_id = format!("made:{moment_idx}");
+        let play_id = format!("tile-play:made:{moment_idx}");
+        body = body.child(
+            div()
+                .id("home-moment-banner")
+                .w_full()
+                .p_5()
+                .rounded(px(PANEL_RADIUS))
+                .bg(linear_gradient(
+                    90.0,
+                    linear_color_stop(rgb(0xE08E45), 0.0),
+                    linear_color_stop(rgb(0x7B4CE2), 1.0),
+                ))
+                .flex()
+                .items_center()
+                .gap_5()
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: open_id.clone() }, cx);
+                }))
+                .child(art_widget)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgba(0xFFFFFFCC))
+                                .child(text("desktop-moment").to_uppercase()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(28.))
+                                .font_weight(FontWeight::EXTRA_BOLD)
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .child(moment_title),
+                        )
+                        .when(!artists_line.is_empty(), |d| {
+                            d.child(
+                                div()
+                                    .text_sm()
+                                    .text_color(rgba(0xFFFFFFDD))
+                                    .truncate()
+                                    .child(artists_line),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .id("home-moment-play")
+                        .size(px(48.))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(rgb(TEXT_PRIMARY))
+                        .hover(|s| s.bg(rgb(0xEAEAEA)))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .shadow_xl()
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            cx.stop_propagation();
+                            app.dispatch(UiAction::Clicked { id: play_id.clone() }, cx);
+                        }))
+                        .child(glyph("play", 20., BG_CANVAS)),
+                ),
+        );
+    }
+
+    // Horizontal Carousel: "Hecho para vos / Tus mixes"
+    let card_mixes: Vec<_> = mixes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !matches!(m.kind, MixKind::Moment))
+        .collect();
+    if !card_mixes.is_empty() {
+        let mut cards = Vec::new();
+        for (slot, (index, mix)) in card_mixes.into_iter().enumerate() {
+            let (badge_title, card_title, subtitle) = match &mix.kind {
+                MixKind::Artist(seed) => (
+                    seed.artist.clone(),
+                    format!("Mix · {}", seed.artist),
+                    mix.artists(3).join(", "),
+                ),
+                MixKind::Repeat => (
+                    text("desktop-mix-repeat").to_owned(),
+                    text("desktop-mix-repeat").to_owned(),
+                    text("desktop-mix-repeat-detail").to_owned(),
+                ),
+                MixKind::Moment => continue,
             };
             let art = app.cover(mix.tracks.first().and_then(|t| t.artwork_url.as_deref()));
-            shelf = shelf.child(media_card(format!("made:{index}"), title, subtitle, art, false, cx));
+            let stripe = MIX_ACCENTS[slot % MIX_ACCENTS.len()];
+            let id = format!("made:{index}");
+            let action = id.clone();
+            let play_action = format!("tile-play:made:{index}");
+            let hover_key = format!("mix:{index}");
+            let hover_key_cb = hover_key.clone();
+            let hover = app.card_hover_progress(&hover_key, now);
+            let bg_alpha = (hover * 255.0).round() as u32;
+            let card_bg = rgba((encore::BACKGROUND_HIGHLIGHT << 8) | bg_alpha);
+            cards.push(
+                div()
+                    .id(SharedString::from(id))
+                    .w(px(184.))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .p_2p5()
+                    .rounded(px(encore::RADIUS_LG))
+                    .bg(card_bg)
+                    .cursor_pointer()
+                    .on_hover(cx.listener(move |app, entered: &bool, _, cx| {
+                        app.set_card_hover(&hover_key_cb, *entered, cx);
+                    }))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+                    }))
+                    .child(
+                        div()
+                            .relative()
+                            .size(px(164.))
+                            .rounded(px(CONTROL_RADIUS))
+                            .overflow_hidden()
+                            .shadow_md()
+                            .bg(rgb(BG_CONTROL))
+                            .children(art.map(|image| img(image).size_full().object_fit(ObjectFit::Cover)))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0()
+                                    .p_2p5()
+                                    .pb_3()
+                                    .bg(linear_gradient(
+                                        180.0,
+                                        linear_color_stop(rgba(0x00000000), 0.0),
+                                        linear_color_stop(rgba(0x000000D4), 1.0),
+                                    ))
+                                    .flex()
+                                    .items_end()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .flex()
+                                            .flex_col()
+                                            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(rgba(0xFFFFFFCC)).child("MIX"))
+                                            .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).truncate().child(badge_title)),
+                                    )
+                                    .child(
+                                        div()
+                                            .px_1p5()
+                                            .py_0p5()
+                                            .rounded(px(3.))
+                                            .bg(rgb(stripe))
+                                            .font_family(crate::theme::DISPLAY_FONT)
+                                            .text_xs()
+                                            .text_color(rgb(BG_CANVAS))
+                                            .child(format!("{:02}", slot + 1)),
+                                    ),
+                            )
+                            .child(div().absolute().left_0().right_0().bottom_0().h(px(4.)).bg(rgb(stripe)))
+                            .when(hover > 0.01, |d| {
+                                d.child(
+                                    div()
+                                        .id(SharedString::from(format!("mix-play:{index}")))
+                                        .absolute()
+                                        .right_2()
+                                        .bottom(px(6.0 + 8.0 * hover))
+                                        .size(px(46.))
+                                        .rounded_full()
+                                        .bg(rgb(ACCENT))
+                                        .hover(|s| s.bg(rgb(ACCENT_HOVER)))
+                                        .shadow_xl()
+                                        .opacity(hover)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_click(cx.listener(move |app, _, _, cx| {
+                                            cx.stop_propagation();
+                                            app.dispatch(UiAction::Clicked { id: play_action.clone() }, cx);
+                                        }))
+                                        .child(glyph("play", 18., BG_CANVAS)),
+                                )
+                            }),
+                    )
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(card_title))
+                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(subtitle))
+                    .into_any_element(),
+            );
         }
-        page = page
-            .child(section_heading(text("common-recommended")))
-            .child(shelf);
+        body = body.child(horizontal_shelf(
+            "shelf-mixes",
+            Some(text("desktop-made-for-you")),
+            text("desktop-your-mixes"),
+            cards,
+            app,
+            cx,
+        ));
     }
 
-    // Recent picks (tracks)
-    if !recent_picks.is_empty() {
-        let mut shelf = div().flex().flex_wrap().gap_3();
-        for (index, track) in recent_picks.iter().take(8).enumerate() {
-            let art = app.cover(track.artwork_url.as_deref());
-            shelf = shelf.child(media_card(
-                format!("today:{index}"),
-                track.title.clone(),
-                track.artist.clone(),
-                art,
-                false,
-                cx,
-            ));
+    // Horizontal Carousel: "Volver a escuchar" (recently played tracks)
+    if !heard.is_empty() {
+        let mut cards = Vec::new();
+        for (index, track) in heard.iter().enumerate() {
+            cards.push(
+                media_card(
+                    format!("heard:{index}"),
+                    track.title.clone(),
+                    track.artist.clone(),
+                    track.artwork_url.as_deref(),
+                    false,
+                    app,
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
-        page = page.child(section_heading("Quick picks")).child(shelf);
+        body = body.child(horizontal_shelf(
+            "shelf-heard",
+            None,
+            text("desktop-listen-again"),
+            cards,
+            app,
+            cx,
+        ));
     }
 
-    // Picked artists
+    // Horizontal Carousel: "Artistas para descubrir" (circular artist portraits matching Image#9)
     if !picked_artists.is_empty() {
-        let mut shelf = div().flex().flex_wrap().gap_3();
-        for (index, artist) in picked_artists.iter().take(8).enumerate() {
-            let art = app.cover(artist.artwork_url.as_deref());
-            shelf = shelf.child(media_card(
-                format!("home-artist:{index}"),
-                artist.name.clone(),
-                text("common-artists"),
-                art,
-                true,
-                cx,
-            ));
+        let mut cards = Vec::new();
+        for (index, artist) in picked_artists.iter().take(12).enumerate() {
+            cards.push(
+                media_card(
+                    format!("home-artist:{index}"),
+                    artist.name.clone(),
+                    text("common-artist"),
+                    artist.artwork_url.as_deref(),
+                    true,
+                    app,
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
-        page = page.child(section_heading(text("common-artists"))).child(shelf);
+        body = body.child(horizontal_shelf(
+            "shelf-artists",
+            None,
+            text("desktop-artists-to-discover"),
+            cards,
+            app,
+            cx,
+        ));
+    } else if picks_loading {
+        body = body.child(skeleton::home_shelf_skeleton("artists", 6, true));
     }
 
-    // Picked albums
+    // Horizontal Carousel: "Inspirado en lo que escuchaste hace poco / Recomendado para hoy"
+    if !recent_picks.is_empty() {
+        let mut cards = Vec::new();
+        for (index, track) in recent_picks.iter().take(12).enumerate() {
+            cards.push(
+                media_card(
+                    format!("today:{index}"),
+                    track.title.clone(),
+                    track.artist.clone(),
+                    track.artwork_url.as_deref(),
+                    false,
+                    app,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        body = body.child(horizontal_shelf(
+            "shelf-today",
+            Some(text("desktop-inspired-recent")),
+            text("desktop-recommended-today"),
+            cards,
+            app,
+            cx,
+        ));
+    } else if picks_loading {
+        body = body.child(skeleton::home_shelf_skeleton("today", 6, false));
+    }
+
+    // Tall 3-Column Spotify Full-Bleed Artwork Discovery Cards (matching Image#14 / f_025)
+    if !because.is_empty() {
+        let mut tall_row = div().w_full().flex().gap_4();
+        for (idx, (seed, tracks)) in because.into_iter().take(3).enumerate() {
+            if tracks.is_empty() {
+                continue;
+            }
+            let bg_url = tracks
+                .first()
+                .and_then(|t| t.artwork_url.as_deref())
+                .or(seed.artwork_url.as_deref());
+            let large_bg = bg_url.map(surco_engine::state::large_cover);
+            let bg_art = app.cover(large_bg.as_deref()).or_else(|| app.cover(bg_url));
+            let mini_art = app.cover(seed.artwork_url.as_deref());
+            let (top_c, bot_c) = TALL_GRADIENTS[idx % TALL_GRADIENTS.len()];
+            let artists_preview: Vec<String> = tracks
+                .iter()
+                .take(4)
+                .map(|t| t.artist.clone())
+                .collect();
+            let play_id = format!("because:{idx}:0");
+            let like_id = format!("do:like:because:{idx}:0");
+            let more_id = format!("more:because:{idx}:0");
+            tall_row = tall_row.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-made-for-you")))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("tall-discovery:{idx}")))
+                            .relative()
+                            .h(px(360.))
+                            .w_full()
+                            .rounded(px(PANEL_RADIUS))
+                            .overflow_hidden()
+                            .bg(linear_gradient(
+                                180.0,
+                                linear_color_stop(rgb(top_c), 0.0),
+                                linear_color_stop(rgb(bot_c), 1.0),
+                            ))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.dispatch(UiAction::Clicked { id: play_id.clone() }, cx);
+                            }))
+                            // Full-bleed background cover photo filling the card (Image#14)
+                            .when_some(bg_art, |d, photo| {
+                                d.child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .child(img(photo).size_full().object_fit(ObjectFit::Cover)),
+                                )
+                            })
+                            // Top dark gradient scrim for crisp header legibility
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(120.))
+                                    .bg(linear_gradient(
+                                        180.0,
+                                        linear_color_stop(rgba(0x000000C0), 0.0),
+                                        linear_color_stop(rgba(0x00000000), 1.0),
+                                    )),
+                            )
+                            // Bottom dark gradient scrim for artists & action controls
+                            .child(
+                                div()
+                                    .absolute()
+                                    .bottom_0()
+                                    .left_0()
+                                    .right_0()
+                                    .h(px(170.))
+                                    .bg(linear_gradient(
+                                        180.0,
+                                        linear_color_stop(rgba(0x00000000), 0.0),
+                                        linear_color_stop(rgba(0x000000E6), 1.0),
+                                    )),
+                            )
+                            // Content overlay
+                            .child(
+                                div()
+                                    .relative()
+                                    .size_full()
+                                    .p_4()
+                                    .flex()
+                                    .flex_col()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap_3()
+                                            .child(
+                                                div()
+                                                    .rounded(px(CONTROL_RADIUS))
+                                                    .overflow_hidden()
+                                                    .shadow_lg()
+                                                    .child(cover(mini_art, px(52.))),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .child(
+                                                        div()
+                                                            .text_lg()
+                                                            .font_weight(FontWeight::EXTRA_BOLD)
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .truncate()
+                                                            .child(format!("{} Radio", seed.title)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(rgba(0xFFFFFFCC))
+                                                            .child(format!("{} · Surco", text("common-playlist"))),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap_3()
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(rgba(0xFFFFFFDD))
+                                                    .child(artists_preview.join(", ")),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .child(
+                                                        div()
+                                                            .px_3()
+                                                            .py_1p5()
+                                                            .rounded_full()
+                                                            .bg(rgba(0x00000066))
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_1p5()
+                                                            .text_xs()
+                                                            .font_weight(FontWeight::SEMIBOLD)
+                                                            .text_color(rgb(TEXT_PRIMARY))
+                                                            .child(glyph("volume-high", 13., TEXT_PRIMARY))
+                                                            .child(text("common-play")),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap_2()
+                                                            .child(
+                                                                div()
+                                                                    .id(SharedString::from(format!("tall-more:{idx}")))
+                                                                    .size(px(32.))
+                                                                    .rounded_full()
+                                                                    .hover(|s| s.bg(rgba(0xFFFFFF22)))
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .on_mouse_down(
+                                                                        MouseButton::Left,
+                                                                        cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                                                                            cx.stop_propagation();
+                                                                            app.open_menu_at(more_id.clone(), ev.position, cx);
+                                                                        }),
+                                                                    )
+                                                                    .child(glyph("more", 16., TEXT_PRIMARY)),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .id(SharedString::from(format!("tall-like:{idx}")))
+                                                                    .size(px(32.))
+                                                                    .rounded_full()
+                                                                    .hover(|s| s.bg(rgba(0xFFFFFF22)))
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                                                        cx.stop_propagation();
+                                                                        app.dispatch(UiAction::Clicked { id: like_id.clone() }, cx);
+                                                                    }))
+                                                                    .child(glyph("add-circle", 18., TEXT_PRIMARY)),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .size(px(44.))
+                                                                    .rounded_full()
+                                                                    .bg(rgb(TEXT_PRIMARY))
+                                                                    .hover(|s| s.bg(rgb(0xEAEAEA)))
+                                                                    .shadow_xl()
+                                                                    .flex()
+                                                                    .items_center()
+                                                                    .justify_center()
+                                                                    .child(glyph("play", 18., BG_CANVAS)),
+                                                            ),
+                                                    ),
+                                            ),
+                                    ),
+                            ),
+                    ),
+            );
+        }
+        body = body.child(tall_row);
+    }
+
+    // Horizontal Carousel: "Discos para vos"
     if !picked_albums.is_empty() {
-        let mut shelf = div().flex().flex_wrap().gap_3();
-        for (index, album) in picked_albums.iter().take(8).enumerate() {
-            let art = app.cover(album.artwork_url.as_deref());
-            shelf = shelf.child(media_card(
-                format!("home-album:{index}"),
-                album.title.clone(),
-                album.artist.clone().unwrap_or_default(),
-                art,
-                false,
-                cx,
-            ));
-        }
-        page = page.child(section_heading(text("common-albums"))).child(shelf);
-    }
-
-    // More of top artist
-    if let Some((artist, albums)) = more_of {
-        if !albums.is_empty() {
-            let mut shelf = div().flex().flex_wrap().gap_3();
-            for (index, album) in albums.iter().take(6).enumerate() {
-                let art = app.cover(album.artwork_url.as_deref());
-                shelf = shelf.child(media_card(
-                    format!("more-of:{index}"),
+        let mut cards = Vec::new();
+        for (index, album) in picked_albums.iter().take(12).enumerate() {
+            cards.push(
+                media_card(
+                    format!("home-album:{index}"),
                     album.title.clone(),
                     album.artist.clone().unwrap_or_default(),
-                    art,
+                    album.artwork_url.as_deref(),
                     false,
+                    app,
                     cx,
-                ));
+                )
+                .into_any_element(),
+            );
+        }
+        body = body.child(horizontal_shelf(
+            "shelf-albums",
+            None,
+            text("desktop-albums-for-you"),
+            cards,
+            app,
+            cx,
+        ));
+    }
+
+    // Horizontal Carousel: "Más de <artista>"
+    if let Some((artist, albums)) = more_of {
+        if !albums.is_empty() {
+            let mut cards = Vec::new();
+            for (index, album) in albums.iter().take(10).enumerate() {
+                cards.push(
+                    media_card(
+                        format!("more-of:{index}"),
+                        album.title.clone(),
+                        album.artist.clone().unwrap_or_default(),
+                        album.artwork_url.as_deref(),
+                        false,
+                        app,
+                        cx,
+                    )
+                    .into_any_element(),
+                );
             }
-            page = page
-                .child(section_heading(format!("More from {}", artist.name)))
-                .child(shelf);
+            body = body.child(horizontal_shelf(
+                "shelf-more-of",
+                Some(text("desktop-more-of")),
+                artist.name,
+                cards,
+                app,
+                cx,
+            ));
         }
     }
 
-    // Fans of shelves
+    // Horizontal Carousels: "Para fans de <artista>"
     for (group_idx, (artist, albums)) in fans_of.into_iter().take(2).enumerate() {
         if albums.is_empty() {
             continue;
         }
-        let mut shelf = div().flex().flex_wrap().gap_3();
-        for (index, album) in albums.iter().take(6).enumerate() {
-            let art = app.cover(album.artwork_url.as_deref());
-            shelf = shelf.child(media_card(
-                format!("fans-of:{group_idx}:{index}"),
-                album.title.clone(),
-                album.artist.clone().unwrap_or_default(),
-                art,
-                false,
-                cx,
-            ));
+        let mut cards = Vec::new();
+        for (index, album) in albums.iter().take(10).enumerate() {
+            cards.push(
+                media_card(
+                    format!("fans-of:{group_idx}:{index}"),
+                    album.title.clone(),
+                    album.artist.clone().unwrap_or_default(),
+                    album.artwork_url.as_deref(),
+                    false,
+                    app,
+                    cx,
+                )
+                .into_any_element(),
+            );
         }
-        page = page
-            .child(section_heading(format!("For fans of {}", artist.name)))
-            .child(shelf);
+        body = body.child(horizontal_shelf(
+            if group_idx == 0 { "shelf-fans-0" } else { "shelf-fans-1" },
+            Some(text("desktop-for-fans-of")),
+            artist.name,
+            cards,
+            app,
+            cx,
+        ));
     }
 
     if app.bridge.state.collection.recent.is_empty()
         && app.bridge.state.recent_picks.is_empty()
         && app.bridge.state.picked_artists.is_empty()
+        && !picks_loading
     {
-        page = page.child(
+        body = body.child(
             div()
                 .flex()
                 .flex_col()
@@ -225,13 +848,171 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
                 .p_5()
                 .rounded(px(PANEL_RADIUS))
                 .bg(rgb(BG_ELEVATED))
-                .child(div().text_lg().font_weight(FontWeight::BOLD).text_color(rgb(ACCENT)).child("Start listening"))
-                .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child("Search for any song, artist, or album above — or import a playlist from Spotify, Apple Music, or YouTube Music."))
-                .child(div().flex().gap_2().pt_2()
-                    .child(button("browse", text("common-search"), cx))
-                    .child(button("import-open", text("common-import"), cx))),
+                .child(div().text_lg().font_weight(FontWeight::BOLD).child(text("desktop-home-empty")))
+                .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-home-empty-detail")))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .pt_2()
+                        .child(button("browse", text("desktop-browse"), cx))
+                        .child(button("import-open", text("common-import"), cx)),
+                ),
         );
     }
 
-    page
+    div().flex().flex_col().child(top_section).child(body)
+}
+
+/// Spotify-style single-row horizontal carousel with right-edge gradient fade and
+/// hover-revealed circular `<` / `>` scroll navigation buttons.
+fn horizontal_shelf(
+    id: &'static str,
+    eyebrow: Option<&'static str>,
+    title: impl Into<SharedString>,
+    cards: Vec<AnyElement>,
+    app: &mut SurcoApp,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    let handle = app.shelf_scroll(id);
+    let left_handle = handle.clone();
+    let right_handle = handle.clone();
+    let group_id: SharedString = format!("shelf-grp:{id}").into();
+
+    let offset_x = f32::from(handle.offset().x);
+    let max_x = f32::from(handle.max_offset().x);
+    let can_left = offset_x < -4.0;
+    let can_right = max_x > 4.0 && offset_x > -(max_x - 4.0);
+
+    let scroll_strip = div()
+        .id(SharedString::from(format!("shelf-scroll:{id}")))
+        .w_full()
+        .overflow_x_scroll()
+        .track_scroll(&handle)
+        .flex()
+        .flex_nowrap()
+        .gap_2()
+        .children(cards);
+
+    let left_fade = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .w(px(48.))
+        .bg(linear_gradient(
+            90.0,
+            linear_color_stop(rgb(BG_SURFACE), 0.0),
+            linear_color_stop(rgba(0x12121200), 1.0),
+        ));
+
+    let right_fade = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .w(px(56.))
+        .bg(linear_gradient(
+            90.0,
+            linear_color_stop(rgba(0x12121200), 0.0),
+            linear_color_stop(rgb(BG_SURFACE), 1.0),
+        ));
+
+    let left_btn = div()
+        .id(SharedString::from(format!("shelf-left:{id}")))
+        .absolute()
+        .left_2()
+        .top(px(76.))
+        .size(px(34.))
+        .rounded_full()
+        .bg(rgb(BG_ELEVATED))
+        .shadow_xl()
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .opacity(0.)
+        .group_hover(group_id.clone(), |s| s.opacity(1.))
+        .hover(|s| s.opacity(1.).bg(rgb(BG_HOVER)))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |_, _, _, cx| {
+            cx.stop_propagation();
+            let mut offset = left_handle.offset();
+            offset.x = (offset.x + px(540.)).min(px(0.));
+            left_handle.set_offset(offset);
+            cx.notify();
+        }))
+        .child(glyph("chevron-left", 16., TEXT_PRIMARY));
+
+    let right_btn = div()
+        .id(SharedString::from(format!("shelf-right:{id}")))
+        .absolute()
+        .right_2()
+        .top(px(76.))
+        .size(px(34.))
+        .rounded_full()
+        .bg(rgb(BG_ELEVATED))
+        .shadow_xl()
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .opacity(0.)
+        .group_hover(group_id.clone(), |s| s.opacity(1.))
+        .hover(|s| s.opacity(1.).bg(rgb(BG_HOVER)))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |_, _, _, cx| {
+            cx.stop_propagation();
+            let max = right_handle.max_offset().x;
+            let mut offset = right_handle.offset();
+            offset.x = (offset.x - px(540.)).max(-max);
+            right_handle.set_offset(offset);
+            cx.notify();
+        }))
+        .child(glyph("chevron-right", 16., TEXT_PRIMARY));
+
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(shelf_header(eyebrow, title))
+        .child(
+            div()
+                .group(group_id)
+                .relative()
+                .w_full()
+                .child(scroll_strip)
+                .when(can_left, |d| d.child(left_fade).child(left_btn))
+                .when(can_right, |d| d.child(right_fade).child(right_btn)),
+        )
+}
+
+fn shelf_header(eyebrow: Option<&'static str>, title: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_0p5()
+        .when_some(eyebrow, |d, label| {
+            d.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(label))
+        })
+        .child(div().text_xl().font_weight(FontWeight::BOLD).child(title.into()))
+}
+
+fn localized_moment_title(weekday: Weekday, hour: u32) -> String {
+    let day = match weekday {
+        Weekday::Mon => text("desktop-day-monday"),
+        Weekday::Tue => text("desktop-day-tuesday"),
+        Weekday::Wed => text("desktop-day-wednesday"),
+        Weekday::Thu => text("desktop-day-thursday"),
+        Weekday::Fri => text("desktop-day-friday"),
+        Weekday::Sat => text("desktop-day-saturday"),
+        Weekday::Sun => text("desktop-day-sunday"),
+    };
+    let part = match hour {
+        5..=11 => text("desktop-moment-morning"),
+        12..=18 => text("desktop-moment-afternoon"),
+        19..=23 => text("desktop-moment-evening"),
+        _ => text("desktop-moment-late"),
+    };
+    format!("Tu {day} {part}")
 }

@@ -1,6 +1,7 @@
 //! Surco's native GPUI desktop host.
 
 pub mod host;
+mod icons;
 mod theme;
 mod ui;
 pub mod video_surface;
@@ -15,7 +16,7 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let result = std::rc::Rc::new(std::cell::RefCell::new(Ok(())));
     let startup = result.clone();
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(icons::SurcoAssets)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
             gpui_kit::init(cx);

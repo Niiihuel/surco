@@ -43,6 +43,7 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
     ];
 
     let mut page = div()
+        .p_6()
         .flex()
         .flex_col()
         .gap_4()
@@ -51,7 +52,7 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(div().text_xl().font_family(DISPLAY_FONT).child(submitted))
+                .child(div().text_xl().font_weight(FontWeight::BOLD).child(submitted))
                 .child(
                     div().flex().gap_1().children(filters.into_iter().map(|(f, id, label)| {
                         let btn = button(id, label, cx);
@@ -61,7 +62,7 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
         );
 
     if searching {
-        return page.child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child("Searching…"));
+        return page.child(crate::ui::skeleton::search_results_skeleton());
     }
     if let Some(err) = error {
         return page.child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(err));
@@ -101,39 +102,38 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
 
     // Tracks list
     if matches!(filter, SearchFilter::All | SearchFilter::Tracks) && !found.tracks.is_empty() {
-        let mut list = div().flex().flex_col().gap_0p5();
+        let playing_now = app.bridge.state.player.playing;
+        let mut list = div().flex().flex_col();
         for (index, track) in found.tracks.iter().take(25).enumerate() {
             let art = app.cover(track.artwork_url.as_deref());
             let is_cur = is_current_track(&app.bridge.state, &track.id);
             let is_liked = app.bridge.state.is_liked(&track.id);
-            let is_saved = app.bridge.state.is_saved(&track.id);
             list = list.child(track_row(
                 format!("track:{index}"),
                 index,
                 track,
                 art,
                 is_cur,
+                playing_now,
                 is_liked,
-                is_saved,
                 true,
-                false,
                 cx,
             ));
         }
-        page = page.child(section_heading("Songs")).child(list);
+        page = page.child(section_heading(text("common-songs-heading"))).child(list);
     }
 
     // Artists shelf
     if matches!(filter, SearchFilter::All | SearchFilter::Artists) && !found.artists.is_empty() {
         let mut shelf = div().flex().flex_wrap().gap_3();
         for (index, artist) in found.artists.iter().take(10).enumerate() {
-            let art = app.cover(artist.artwork_url.as_deref());
             shelf = shelf.child(media_card(
                 format!("artist:{index}"),
                 artist.name.clone(),
                 text("common-artists"),
-                art,
+                artist.artwork_url.as_deref(),
                 true,
+                app,
                 cx,
             ));
         }
@@ -144,13 +144,13 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
     if matches!(filter, SearchFilter::All | SearchFilter::Albums) && !found.albums.is_empty() {
         let mut shelf = div().flex().flex_wrap().gap_3();
         for (index, album) in found.albums.iter().take(10).enumerate() {
-            let art = app.cover(album.artwork_url.as_deref());
             shelf = shelf.child(media_card(
                 format!("album:{index}"),
                 album.title.clone(),
                 album.artist.clone().unwrap_or_default(),
-                art,
+                album.artwork_url.as_deref(),
                 false,
+                app,
                 cx,
             ));
         }

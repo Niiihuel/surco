@@ -2,18 +2,30 @@ mod detail;
 mod home;
 mod search;
 
-use gpui_kit::{prelude::*, *};
+use std::time::Duration;
+
+use gpui_kit::{
+    component::{
+        menu::{ContextMenuExt, PopupMenuItem},
+        tooltip::Tooltip,
+    },
+    prelude::*,
+    *,
+};
 use surco_core::Track;
+use surco_engine::backend::Target;
+use surco_engine::i18n;
 use surco_engine::state::{Page, State};
 use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
+use crate::icons::{glyph, icon_btn};
 use crate::theme::{
-    ACCENT, BG_ELEVATED, BG_HOVER, CONTROL_RADIUS, DISPLAY_FONT, PANEL_RADIUS, TEXT_MUTED,
-    TEXT_PRIMARY, TEXT_SECONDARY,
+    encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_ELEVATED, BG_HOVER, BG_SURFACE, BORDER,
+    CONTROL_RADIUS, PANEL_RADIUS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 
-use super::{button, cover, format_time, text};
+use super::{button, cover, format_time, skeleton, text};
 
 pub(crate) fn render_page(
     app: &mut SurcoApp,
@@ -33,30 +45,33 @@ pub(crate) fn render_page(
         Page::Profile | Page::News | Page::Patches => {
             Some(detail::render_account_pages(app, window, cx))
         }
-        Page::Loading(_) => Some(
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .py_12()
-                .gap_2()
-                .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child("Loading…"))
-                .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child("Fetching catalog data")),
-        ),
+        Page::Loading(target) => {
+            let round = matches!(target, Target::Artist(_));
+            Some(skeleton::detail_page_skeleton(round))
+        }
         Page::Failed(_, message) => {
             let msg = message.clone();
             Some(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_3()
-                    .p_4()
-                    .rounded(px(PANEL_RADIUS))
-                    .bg(rgb(BG_ELEVATED))
-                    .child(div().text_xl().font_family(DISPLAY_FONT).child(text("common-error")))
-                    .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(msg))
-                    .child(div().flex().gap_2().child(button("back", text("common-back"), cx)).child(button("home", text("desktop-home"), cx))),
+                    .p_6()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_3()
+                            .p_5()
+                            .rounded(px(PANEL_RADIUS))
+                            .bg(rgb(BG_ELEVATED))
+                            .child(div().text_xl().font_weight(FontWeight::BOLD).child(text("desktop-open-failed")))
+                            .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(msg))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap_2()
+                                    .child(button("back", text("common-back"), cx))
+                                    .child(button("home", text("desktop-home"), cx)),
+                            ),
+                    ),
             )
         }
         _ => None,
@@ -72,36 +87,84 @@ pub(super) fn section_heading(title: impl Into<SharedString>) -> Div {
         .child(title.into())
 }
 
+/// Spotify-style media card with smooth 200ms hover glide (`.Fsmfu0OPeDuZT7x2AmOA`):
+/// card background smoothly crossfades to `#1F1F1F`, `#1ED760` 48px Play button glides UP 8px
+/// while fading in, and covers render Spotify's sweeping shimmer wave while downloading.
 pub(super) fn media_card(
     id: impl Into<SharedString>,
     title: impl Into<SharedString>,
     subtitle: impl Into<SharedString>,
-    art: Option<std::sync::Arc<Image>>,
+    artwork_url: Option<&str>,
     round_art: bool,
+    app: &mut SurcoApp,
     cx: &mut Context<SurcoApp>,
 ) -> Stateful<Div> {
     let id = id.into();
     let action = id.to_string();
+    let hover_key = format!("card:{action}");
+    let hover_key_cb = hover_key.clone();
+    let hover = app.card_hover_progress(&hover_key, std::time::Instant::now());
+    let art = app.cover(artwork_url);
+    let art_loading = art.is_none() && artwork_url.is_some_and(|u| app.bridge.state.cover_coming(u));
+
+    let bg_alpha = (hover * 255.0).round() as u32;
+    let card_bg = rgba((encore::BACKGROUND_HIGHLIGHT << 8) | bg_alpha);
+
     let art_box = div()
-        .size(px(136.))
+        .relative()
+        .size(px(156.))
         .overflow_hidden()
-        .bg(rgb(BG_HOVER))
+        .bg(rgb(BG_ELEVATED))
+        .shadow_md()
         .when(round_art, |d| d.rounded_full())
-        .when(!round_art, |d| d.rounded(px(CONTROL_RADIUS)))
-        .children(art.map(|image| img(image).size_full().object_fit(ObjectFit::Cover)));
+        .when(!round_art, |d| d.rounded(px(encore::RADIUS_LG)))
+        .child(if let Some(image) = art {
+            img(image).size_full().object_fit(ObjectFit::Cover).into_any_element()
+        } else if art_loading {
+            skeleton::shimmer_cover(format!("skel:card:{action}"), px(156.), round_art)
+                .into_any_element()
+        } else {
+            div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(glyph(if round_art { "profile" } else { "music" }, 40., TEXT_MUTED))
+                .into_any_element()
+        })
+        .when(hover > 0.01, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .right_2()
+                    .bottom(px(8.0 * hover))
+                    .size(px(encore::CONTROL_BASE))
+                    .rounded_full()
+                    .bg(rgb(ACCENT))
+                    .hover(|s| s.bg(rgb(ACCENT_HOVER)))
+                    .shadow_lg()
+                    .opacity(hover)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(glyph("play", 18., BG_CANVAS)),
+            )
+        });
 
     div()
         .id(id)
-        .w(px(160.))
+        .w(px(176.))
         .flex_shrink_0()
         .flex()
         .flex_col()
         .gap_2()
-        .p_3()
-        .rounded(px(PANEL_RADIUS))
-        .bg(rgb(BG_ELEVATED))
-        .hover(|s| s.bg(rgb(BG_HOVER)))
+        .p_2p5()
+        .rounded(px(encore::RADIUS_LG))
+        .bg(card_bg)
         .cursor_pointer()
+        .on_hover(cx.listener(move |app, entered: &bool, _, cx| {
+            app.set_card_hover(&hover_key_cb, *entered, cx);
+        }))
         .on_click(cx.listener(move |app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
         }))
@@ -122,57 +185,283 @@ pub(super) fn media_card(
         )
 }
 
+/// Spotify-style full-bleed tinted Hero Header (Artist / Album / Playlist / Mix / Liked / Downloads).
+pub(super) fn hero_header(
+    tint: Option<surco_engine::Color>,
+    eyebrow: impl Into<SharedString>,
+    title: impl Into<SharedString>,
+    meta: impl Into<SharedString>,
+    art: Option<std::sync::Arc<Image>>,
+    round_art: bool,
+    fallback_icon: Option<&'static str>,
+) -> Div {
+    let top_color = tint.map_or(rgba(0x3B3E44CC), |c| {
+        rgba(
+            ((u32::from(c.r)) << 24)
+                | ((u32::from(c.g)) << 16)
+                | ((u32::from(c.b)) << 8)
+                | 0x99,
+        )
+    });
+
+    let art_tile = div()
+        .size(px(192.))
+        .flex_shrink_0()
+        .overflow_hidden()
+        .shadow_2xl()
+        .bg(rgb(encore::BACKGROUND_ELEVATED_HIGHLIGHT))
+        .when(round_art, |d| d.rounded_full())
+        .when(!round_art, |d| d.rounded(px(encore::RADIUS_BASE)))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(if let Some(image) = art {
+            img(image).size_full().object_fit(ObjectFit::Cover).into_any_element()
+        } else if let Some(icon) = fallback_icon {
+            glyph(icon, 52., TEXT_PRIMARY).into_any_element()
+        } else {
+            glyph("music", 52., TEXT_SECONDARY).into_any_element()
+        });
+
+    div()
+        .w_full()
+        .px_6()
+        .pt_8()
+        .pb_6()
+        .bg(linear_gradient(
+            180.0,
+            linear_color_stop(top_color, 0.0),
+            linear_color_stop(rgb(BG_SURFACE), 1.0),
+        ))
+        .flex()
+        .items_end()
+        .gap_6()
+        .child(art_tile)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .child(eyebrow.into()),
+                )
+                .child(
+                    div()
+                        .text_size(px(46.))
+                        .line_height(px(52.))
+                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .truncate()
+                        .child(title.into()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child(meta.into()),
+                ),
+        )
+}
+
+/// Spotify 56px circular bright-accent (`#1ED760`) Play/Pause CTA button.
+pub(super) fn hero_play_button(
+    id: &'static str,
+    playing_here: bool,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
+    let tip: SharedString = if playing_here {
+        text("common-pause").into()
+    } else {
+        text("common-play").into()
+    };
+    div()
+        .id(id)
+        .size(px(encore::CONTROL_LG))
+        .flex_shrink_0()
+        .rounded_full()
+        .bg(rgb(ACCENT))
+        .hover(|s| s.bg(rgb(ACCENT_HOVER)))
+        .active(|s| s.bg(rgb(encore::BRIGHT_ACCENT_PRESS)))
+        .shadow_lg()
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: id.into() }, cx);
+        }))
+        .child(glyph(
+            if playing_here { "pause" } else { "play" },
+            22.,
+            BG_CANVAS,
+        ))
+}
+
+/// Spotify Tracklist column header row (`# | Título | Álbum | ⏱`).
+pub(super) fn tracklist_header(show_album: bool) -> Div {
+    div()
+        .w_full()
+        .px_4()
+        .pb_2()
+        .mb_2()
+        .border_b_1()
+        .border_color(rgb(BORDER))
+        .flex()
+        .items_center()
+        .gap_4()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(TEXT_SECONDARY))
+        .child(div().w(px(28.)).text_center().child("#"))
+        .child(div().flex_1().min_w_0().child(text("common-title")))
+        .when(show_album, |d| {
+            d.child(div().w(px(210.)).child(text("common-album")))
+        })
+        // Spacer matching the hover like-circle column
+        .child(div().w(px(32.)))
+        .child(
+            div()
+                .w(px(48.))
+                .flex()
+                .justify_end()
+                .child(glyph("clock", 15., TEXT_SECONDARY)),
+        )
+        // Spacer matching the hover more (...) column
+        .child(div().w(px(32.)))
+}
+
+/// Spotify Encore Tracklist Row (`.OJ5cWLDrUtmvvt79mGNM`):
+/// - 56px height, 4px radius, `#FFFFFF1A` hover background
+/// - Index swaps to crisp white Play icon on row hover
+/// - Active playing track title & index highlight in Encore `#1ED760`
+/// - Right side shows clean duration at rest; Like circle & `···` context menu reveal smoothly on row hover!
 pub(super) fn track_row(
     row_id: String,
     index: usize,
     track: &Track,
     art: Option<std::sync::Arc<Image>>,
     is_current: bool,
+    is_playing: bool,
     is_liked: bool,
-    is_saved: bool,
     show_album: bool,
-    allow_remove: bool,
     cx: &mut Context<SurcoApp>,
-) -> Div {
+) -> impl IntoElement {
+    let group_id: SharedString = format!("tr:{row_id}").into();
     let click_id = row_id.clone();
     let like_id = format!("do:like:{row_id}");
-    let queue_id = format!("do:queue:{row_id}");
-    let save_id = if is_saved {
-        format!("do:unsave:{row_id}")
+    let more_id = format!("more:{row_id}");
+    let ctx_row_id = row_id.clone();
+    let has_album = track.album_id.is_some();
+    let app_entity = cx.entity().clone();
+
+    let title_color = if is_current {
+        rgb(encore::TEXT_BRIGHT_ACCENT)
     } else {
-        format!("do:save:{row_id}")
+        rgb(TEXT_PRIMARY)
     };
-    let remove_id = format!("do:remove:{row_id}");
-
-    let title_color = if is_current { rgb(ACCENT) } else { rgb(TEXT_PRIMARY) };
     let duration = track_duration(track.duration_ms);
+    let like_tip = if is_liked {
+        text("desktop-remove-like")
+    } else {
+        text("common-like")
+    };
+    let more_tip: SharedString = text("common-song-options").into();
 
-    div()
+    let more_btn = div()
+        .id(SharedString::from(format!("more-btn:{row_id}")))
+        .size(px(28.))
+        .rounded_full()
         .flex()
         .items_center()
-        .gap_3()
-        .px_2()
-        .py_1p5()
-        .rounded(px(CONTROL_RADIUS))
+        .justify_center()
+        .cursor_pointer()
         .hover(|s| s.bg(rgb(BG_HOVER)))
+        .tooltip(move |window, cx| Tooltip::new(more_tip.clone()).build(window, cx))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |app, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                app.open_menu_at(more_id.clone(), event.position, cx);
+            }),
+        )
+        .child(glyph("more", 16., TEXT_SECONDARY));
+
+    let row_el = div()
+        .id(SharedString::from(format!("track-row-ctx:{row_id}")))
+        .group(group_id.clone())
+        .h(px(encore::ROW_HEIGHT))
+        .w_full()
+        .px_4()
+        .rounded(px(CONTROL_RADIUS))
+        .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
+        .flex()
+        .items_center()
+        .gap_4()
         .child(
             div()
                 .id(SharedString::from(format!("row-play:{row_id}")))
                 .flex_1()
                 .min_w_0()
+                .h_full()
                 .flex()
                 .items_center()
-                .gap_3()
+                .gap_4()
                 .cursor_pointer()
                 .on_click(cx.listener(move |app, _, _, cx| {
                     app.dispatch(UiAction::Clicked { id: click_id.clone() }, cx);
                 }))
                 .child(
                     div()
-                        .w(px(24.))
-                        .text_xs()
-                        .text_color(if is_current { rgb(ACCENT) } else { rgb(TEXT_MUTED) })
-                        .child(if is_current { "▶".to_owned() } else { format!("{}", index + 1) }),
+                        .relative()
+                        .w(px(28.))
+                        .h(px(28.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .opacity(1.)
+                                .group_hover(group_id.clone(), |s| s.opacity(0.))
+                                .child(if is_current && is_playing {
+                                    playing_bars(&row_id).into_any_element()
+                                } else {
+                                    div()
+                                        .text_sm()
+                                        .text_color(if is_current {
+                                            rgb(encore::TEXT_BRIGHT_ACCENT)
+                                        } else {
+                                            rgb(TEXT_SECONDARY)
+                                        })
+                                        .child(format!("{}", index + 1))
+                                        .into_any_element()
+                                }),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .opacity(0.)
+                                .group_hover(group_id.clone(), |s| s.opacity(1.))
+                                .child(glyph(
+                                    if is_current && is_playing { "pause" } else { "play" },
+                                    14.,
+                                    TEXT_PRIMARY,
+                                )),
+                        ),
                 )
                 .child(cover(art, px(40.)))
                 .child(
@@ -181,15 +470,31 @@ pub(super) fn track_row(
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(title_color).truncate().child(track.title.clone()))
-                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist.clone())),
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(title_color)
+                                .truncate()
+                                .child(track.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .group_hover(group_id.clone(), |s| s.text_color(rgb(TEXT_PRIMARY)))
+                                .truncate()
+                                .child(track.artist.clone()),
+                        ),
                 )
                 .when(show_album, |d| {
                     d.child(
                         div()
-                            .w(px(160.))
+                            .w(px(210.))
                             .text_xs()
                             .text_color(rgb(TEXT_SECONDARY))
+                            .group_hover(group_id.clone(), |s| s.text_color(rgb(TEXT_PRIMARY)))
                             .truncate()
                             .child(track.album.clone().unwrap_or_default()),
                     )
@@ -197,22 +502,141 @@ pub(super) fn track_row(
         )
         .child(
             div()
+                .w(px(32.))
                 .flex()
-                .items_center()
-                .gap_1()
-                .child(button(like_id, if is_liked { "♥" } else { "♡" }, cx))
-                .child(button(queue_id, "+", cx))
-                .child(button(save_id, if is_saved { "✓" } else { "↓" }, cx))
-                .when(allow_remove, |d| d.child(button(remove_id, "×", cx)))
-                .child(
-                    div()
-                        .w(px(44.))
-                        .text_right()
-                        .text_xs()
-                        .text_color(rgb(TEXT_MUTED))
-                        .child(duration),
-                ),
+                .justify_center()
+                .opacity(if is_liked { 1. } else { 0. })
+                .group_hover(group_id.clone(), |s| s.opacity(1.))
+                .child(icon_btn(
+                    like_id,
+                    if is_liked { "added-circle" } else { "add-circle" },
+                    like_tip,
+                    16.,
+                    28.,
+                    is_liked,
+                    false,
+                    cx,
+                )),
         )
+        .child(
+            div()
+                .w(px(48.))
+                .text_right()
+                .text_xs()
+                .text_color(rgb(TEXT_MUTED))
+                .child(duration),
+        )
+        .child(
+            div()
+                .w(px(32.))
+                .flex()
+                .justify_center()
+                .opacity(0.)
+                .group_hover(group_id, |s| s.opacity(1.))
+                .child(more_btn),
+        );
+
+    row_el.context_menu(move |menu, window, cx| {
+        let (saved, liked, in_playlist, playlists) = {
+            let app = app_entity.read(cx);
+            let s = &app.bridge.state;
+            let tr = s.track_at(&ctx_row_id);
+            let saved = tr.is_some_and(|t| s.is_saved(&t.id));
+            let liked = tr.is_some_and(|t| s.is_liked(&t.id));
+            let in_pl = matches!(s.page, Page::Playlist(_));
+            let pls: Vec<(u64, String)> = s
+                .collection
+                .playlists
+                .iter()
+                .map(|p| (p.id, p.name.clone()))
+                .collect();
+            (saved, liked, in_pl, pls)
+        };
+
+        let make_item = |label: &'static str, action_id: String| {
+            let entity = app_entity.clone();
+            PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                let id = action_id.clone();
+                entity.update(cx, |app, cx| app.dispatch(UiAction::Clicked { id }, cx));
+            })
+        };
+
+        let row_ref = ctx_row_id.clone();
+        let sub_entity = app_entity.clone();
+        let mut menu = menu
+            .item(make_item(text("desktop-add-to-queue"), format!("do:queue:{ctx_row_id}")))
+            .item(make_item(text("desktop-play-next"), format!("do:next:{ctx_row_id}")))
+            .separator()
+            .item(make_item(
+                if liked { text("desktop-remove-like") } else { text("common-like") },
+                format!("do:like:{ctx_row_id}"),
+            ))
+            .item(make_item(
+                if saved { text("desktop-remove-download") } else { text("desktop-download-offline") },
+                if saved { format!("do:unsave:{ctx_row_id}") } else { format!("do:save:{ctx_row_id}") },
+            ))
+            .submenu(text("desktop-add-to"), window, cx, move |sub, _, _| {
+                let entity_new = sub_entity.clone();
+                let new_id = format!("do:add-new:{row_ref}");
+                let mut sub = sub.item(PopupMenuItem::new(text("desktop-add-to-new-playlist")).on_click(
+                    move |_, _, cx| {
+                        let id = new_id.clone();
+                        entity_new.update(cx, |app, cx| app.dispatch(UiAction::Clicked { id }, cx));
+                    },
+                ));
+                if !playlists.is_empty() {
+                    sub = sub.separator();
+                    for (pl_id, pl_name) in &playlists {
+                        let entity_pl = sub_entity.clone();
+                        let act_id = format!("do:add-{pl_id}:{row_ref}");
+                        sub = sub.item(PopupMenuItem::new(pl_name.clone()).on_click(
+                            move |_, _, cx| {
+                                let id = act_id.clone();
+                                entity_pl.update(cx, |app, cx| app.dispatch(UiAction::Clicked { id }, cx));
+                            },
+                        ));
+                    }
+                }
+                sub
+            })
+            .separator()
+            .item(make_item(text("desktop-go-to-artist"), format!("do:artist:{ctx_row_id}")));
+
+        if has_album {
+            menu = menu.item(make_item(text("desktop-go-to-album"), format!("do:album:{ctx_row_id}")));
+        }
+        menu = menu.item(make_item(text("common-share-song"), format!("do:share:{ctx_row_id}")));
+        if in_playlist {
+            menu = menu.separator().item(make_item(
+                text("desktop-remove-from-playlist"),
+                format!("do:remove:{ctx_row_id}"),
+            ));
+        }
+        menu
+    })
+}
+
+/// Animated 3-bar Spotify playing indicator in Encore `#1ED760`.
+fn playing_bars(row_id: &str) -> Div {
+    let bars = [(0, 480u64, 4.0f32, 13.0f32), (1, 620, 6.0, 14.0), (2, 540, 3.0, 11.0)];
+    div()
+        .h(px(14.))
+        .flex()
+        .items_end()
+        .gap(px(2.))
+        .children(bars.into_iter().map(|(i, ms, min_h, max_h)| {
+            div()
+                .w(px(3.))
+                .rounded_full()
+                .bg(rgb(encore::TEXT_BRIGHT_ACCENT))
+                .with_animation(
+                    SharedString::from(format!("eq-bar:{row_id}:{i}")),
+                    Animation::new(Duration::from_millis(ms))
+                        .repeat()
+                        .with_easing(pulsating_between(min_h, max_h)),
+                    |el, h| el.h(px(h)),
+                )
+        }))
 }
 
 pub(super) fn track_duration(duration_ms: u64) -> String {
@@ -220,6 +644,35 @@ pub(super) fn track_duration(duration_ms: u64) -> String {
         "—".to_owned()
     } else {
         format_time(duration_ms as f64 / 1000.0)
+    }
+}
+
+pub(super) fn tracks_meta(tracks: &[Track]) -> String {
+    let count = tracks.len();
+    let total_secs: u64 = tracks.iter().map(|t| t.duration_ms / 1000).sum();
+    let mins = total_secs / 60;
+    let count_str = match i18n::current() {
+        i18n::Language::Spanish => {
+            if count == 1 {
+                "1 canción".to_owned()
+            } else {
+                format!("{count} canciones")
+            }
+        }
+        i18n::Language::English => {
+            if count == 1 {
+                "1 song".to_owned()
+            } else {
+                format!("{count} songs")
+            }
+        }
+    };
+    if mins >= 60 {
+        format!("{count_str} · {} h {} min", mins / 60, mins % 60)
+    } else if mins > 0 {
+        format!("{count_str} · {mins} min")
+    } else {
+        count_str
     }
 }
 

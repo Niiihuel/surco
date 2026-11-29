@@ -1,0 +1,224 @@
+//! Embedded Surco SVG icon asset source and crisp vector icon helpers with anchored GPUI tooltips.
+
+use std::borrow::Cow;
+
+use gpui_kit::{
+    component::{
+        button::{Button, ButtonVariants},
+        Disableable, Icon, Placement, Sizable,
+    },
+    prelude::*,
+    *,
+};
+use surco_engine::UiAction;
+
+use crate::host::SurcoApp;
+use crate::theme::{TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY};
+
+const PLAY_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2.5v11l9.5-5.5Z"/></svg>"#;
+const PAUSE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><rect x="3.5" y="2.5" width="3.25" height="11" rx="0.75"/><rect x="9.25" y="2.5" width="3.25" height="11" rx="0.75"/></svg>"#;
+const HEART_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M8 13.75 2.4 8.4A3.6 3.6 0 0 1 7.5 3.3L8 3.85l.5-.55a3.6 3.6 0 0 1 5.1 5.1Z"/></svg>"#;
+const HEART_FILL_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 14 2.15 8.4A3.75 3.75 0 0 1 7.45 3.1L8 3.7l.55-.6a3.75 3.75 0 0 1 5.3 5.3Z"/></svg>"#;
+const MUSIC_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12V3.5l7-1.25V10.5"/><circle cx="4.25" cy="12" r="1.75"/><circle cx="11.25" cy="10.5" r="1.75"/></svg>"#;
+const SORT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h7.5M2.5 12h4.5"/></svg>"#;
+const CLOCK_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>"#;
+const MORE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.35"/><circle cx="8" cy="8" r="1.35"/><circle cx="13" cy="8" r="1.35"/></svg>"#;
+
+/// Serves Surco's bundled vector glyphs under `surco/<name>.svg` and falls back to GPUI Kit assets.
+pub struct SurcoAssets;
+
+fn embedded(path: &str) -> Option<&'static [u8]> {
+    let name = path.strip_prefix("surco/")?;
+    Some(match name {
+        "add-circle.svg" => include_bytes!("../assets/icons/glyph/add-circle.svg"),
+        "added-circle.svg" => include_bytes!("../assets/icons/glyph/added-circle.svg"),
+        "backward.svg" => include_bytes!("../assets/icons/glyph/backward.svg"),
+        "bell-fill.svg" => include_bytes!("../assets/icons/glyph/bell-fill.svg"),
+        "bell.svg" => include_bytes!("../assets/icons/glyph/bell.svg"),
+        "browse-fill.svg" => include_bytes!("../assets/icons/glyph/browse-fill.svg"),
+        "browse.svg" => include_bytes!("../assets/icons/glyph/browse.svg"),
+        "chevron-left.svg" => include_bytes!("../assets/icons/glyph/chevron-left.svg"),
+        "chevron-right.svg" => include_bytes!("../assets/icons/glyph/chevron-right.svg"),
+        "clock.svg" => CLOCK_SVG,
+        "close.svg" => include_bytes!("../assets/icons/glyph/close.svg"),
+        "connect-device.svg" => include_bytes!("../assets/icons/glyph/connect-device.svg"),
+        "display.svg" => include_bytes!("../assets/icons/glyph/display.svg"),
+        "download-circle.svg" => include_bytes!("../assets/icons/glyph/download-circle.svg"),
+        "download.svg" => include_bytes!("../assets/icons/glyph/download.svg"),
+        "downloaded.svg" => include_bytes!("../assets/icons/glyph/downloaded.svg"),
+        "equalizer.svg" => include_bytes!("../assets/icons/glyph/equalizer.svg"),
+        "forward.svg" => include_bytes!("../assets/icons/glyph/forward.svg"),
+        "fullscreen.svg" => include_bytes!("../assets/icons/glyph/fullscreen.svg"),
+        "handoff.svg" => include_bytes!("../assets/icons/glyph/handoff.svg"),
+        "heart.svg" => HEART_SVG,
+        "heart-fill.svg" => HEART_FILL_SVG,
+        "home-fill.svg" => include_bytes!("../assets/icons/glyph/home-fill.svg"),
+        "home.svg" => include_bytes!("../assets/icons/glyph/home.svg"),
+        "info.svg" => include_bytes!("../assets/icons/glyph/info.svg"),
+        "library.svg" => include_bytes!("../assets/icons/glyph/library.svg"),
+        "listen.svg" => include_bytes!("../assets/icons/glyph/listen.svg"),
+        "microphone.svg" => include_bytes!("../assets/icons/glyph/microphone.svg"),
+        "moon.svg" => include_bytes!("../assets/icons/glyph/moon.svg"),
+        "more.svg" => MORE_SVG,
+        "music.svg" => MUSIC_SVG,
+        "next.svg" => include_bytes!("../assets/icons/glyph/next.svg"),
+        "now-playing-view.svg" => include_bytes!("../assets/icons/glyph/now-playing-view.svg"),
+        "panel-right.svg" => include_bytes!("../assets/icons/glyph/panel-right.svg"),
+        "pause.svg" => PAUSE_SVG,
+        "pencil.svg" => include_bytes!("../assets/icons/glyph/pencil.svg"),
+        "picture.svg" => include_bytes!("../assets/icons/glyph/picture.svg"),
+        "play.svg" => PLAY_SVG,
+        "plus.svg" => include_bytes!("../assets/icons/glyph/plus.svg"),
+        "previous.svg" => include_bytes!("../assets/icons/glyph/previous.svg"),
+        "profile.svg" => include_bytes!("../assets/icons/glyph/profile.svg"),
+        "queue.svg" => include_bytes!("../assets/icons/glyph/queue.svg"),
+        "repeat-one.svg" => include_bytes!("../assets/icons/glyph/repeat-one.svg"),
+        "repeat.svg" => include_bytes!("../assets/icons/glyph/repeat.svg"),
+        "replay.svg" => include_bytes!("../assets/icons/glyph/replay.svg"),
+        "search.svg" => include_bytes!("../assets/icons/glyph/search.svg"),
+        "settings.svg" => include_bytes!("../assets/icons/glyph/settings.svg"),
+        "share-2.svg" => include_bytes!("../assets/icons/share-2.svg"),
+        "shuffle-smart.svg" => include_bytes!("../assets/icons/glyph/shuffle-smart.svg"),
+        "shuffle.svg" => include_bytes!("../assets/icons/glyph/shuffle.svg"),
+        "sort.svg" => SORT_SVG,
+        "together.svg" => include_bytes!("../assets/icons/glyph/together.svg"),
+        "video.svg" => include_bytes!("../assets/icons/glyph/video.svg"),
+        "volume-high.svg" => include_bytes!("../assets/icons/glyph/volume-high.svg"),
+        "volume-low.svg" => include_bytes!("../assets/icons/glyph/volume-low.svg"),
+        "volume-off.svg" => include_bytes!("../assets/icons/glyph/volume-off.svg"),
+        _ => return None,
+    })
+}
+
+impl AssetSource for SurcoAssets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(bytes) = embedded(path) {
+            return Ok(Some(Cow::Borrowed(bytes)));
+        }
+        gpui_kit::assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        gpui_kit::assets::Assets.list(path)
+    }
+}
+
+pub(crate) fn glyph(name: &'static str, size: f32, color: u32) -> Svg {
+    svg()
+        .path(format!("surco/{name}.svg"))
+        .size(px(size))
+        .flex_shrink_0()
+        .text_color(rgb(color))
+}
+
+pub(crate) fn icon_btn(
+    id: impl Into<SharedString>,
+    icon_name: &'static str,
+    tip: impl Into<SharedString>,
+    icon_size: f32,
+    box_size: f32,
+    active: bool,
+    disabled: bool,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    icon_btn_at(id, icon_name, tip, Placement::Top, icon_size, box_size, active, disabled, cx)
+}
+
+/// Anchored circular icon button using GPUI Component's `Button` so tooltips center
+/// cleanly above or below the button's exact bounding box (never drifting to the side).
+pub(crate) fn icon_btn_at(
+    id: impl Into<SharedString>,
+    icon_name: &'static str,
+    tip: impl Into<SharedString>,
+    placement: Placement,
+    icon_size: f32,
+    box_size: f32,
+    active: bool,
+    disabled: bool,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    let id = id.into();
+    let action = id.to_string();
+    let color = if disabled {
+        TEXT_MUTED
+    } else if active && icon_name == "added-circle" {
+        crate::theme::ACCENT
+    } else if active {
+        TEXT_PRIMARY
+    } else {
+        TEXT_SECONDARY
+    };
+
+    let icon = Icon::empty()
+        .path(format!("surco/{icon_name}.svg"))
+        .size(px(icon_size))
+        .text_color(rgb(color));
+
+    let btn = Button::new(id)
+        .ghost()
+        .small()
+        .rounded(px(9999.))
+        .w(px(box_size))
+        .h(px(box_size))
+        .p_0()
+        .icon(icon)
+        .disabled(disabled)
+        .tooltip(tip)
+        .tooltip_placement(placement)
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+        }));
+
+    div()
+        .relative()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .child(btn)
+        .when(active && !disabled && placement == Placement::Top, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .bottom(px(1.))
+                    .size(px(3.5))
+                    .rounded_full()
+                    .bg(rgb(crate::theme::ACCENT)),
+            )
+        })
+}
+
+pub(crate) fn with_tooltip(el: Stateful<Div>, tip: impl Into<SharedString>) -> Stateful<Div> {
+    let tip = tip.into();
+    el.tooltip(move |window, cx| {
+        gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SurcoAssets;
+    use gpui_kit::AssetSource;
+
+    #[test]
+    fn all_chrome_icons_resolve_to_valid_svgs() {
+        let used = [
+            "chevron-left", "chevron-right", "home", "home-fill", "search", "close",
+            "browse", "browse-fill", "listen", "bell", "bell-fill", "library", "plus",
+            "handoff", "sort", "download", "heart-fill", "music", "add-circle",
+            "added-circle", "shuffle", "shuffle-smart", "previous", "play", "pause",
+            "next", "repeat", "repeat-one", "now-playing-view", "microphone", "queue",
+            "connect-device", "equalizer", "volume-high", "volume-low", "volume-off",
+            "fullscreen", "video", "clock", "more",
+        ];
+        for name in used {
+            let bytes = SurcoAssets
+                .load(&format!("surco/{name}.svg"))
+                .expect("asset load")
+                .unwrap_or_else(|| panic!("missing icon: {name}"));
+            let text = std::str::from_utf8(&bytes).expect("utf8 svg");
+            assert!(text.contains("<svg"), "icon {name} is not an SVG");
+        }
+    }
+}
