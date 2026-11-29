@@ -90,10 +90,58 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
     })
 }
 
+// Accept the extracted, monochrome path-only wrapper, not arbitrary SVG content.
+fn encore_glyph(bytes: &[u8]) -> Option<()> {
+    let svg = std::str::from_utf8(bytes).ok()?.trim();
+    let (root, paths) = svg.strip_suffix("</svg>")?.split_once('>')?;
+    if ![16, 24].into_iter().any(|n| {
+        root == format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{n}" height="{n}" viewBox="0 0 {n} {n}" fill="currentColor""#
+        )
+    }) {
+        return None;
+    }
+    let mut rest = paths.trim_start();
+    if rest.is_empty() {
+        return None;
+    }
+    while !rest.is_empty() {
+        let (data, tail) = rest.strip_prefix(r#"<path d=""#)?.split_once('"')?;
+        if !data.starts_with(['M', 'm'])
+            || !data.bytes().any(|b| b.is_ascii_digit())
+            || !data.bytes().all(|b| {
+                b.is_ascii_digit() || b.is_ascii_whitespace() || b"MmZzLlHhVvCcSsQqTtAaEe.,+-".contains(&b)
+            })
+        {
+            return None;
+        }
+        rest = tail.strip_prefix("/>")?.trim_start();
+    }
+    Some(())
+}
+
+fn local_glyph(path: &str) -> Option<Vec<u8>> {
+    let name = path.strip_prefix("surco/")?;
+    // DOM labels corroborate these roles in the captured Web Player.
+    if !matches!(
+        name,
+        "browse.svg" | "chevron-left.svg" | "chevron-right.svg" | "close.svg"
+            | "home-fill.svg" | "plus.svg" | "search.svg"
+    ) {
+        return None;
+    }
+    let bytes = crate::theme::read_local_encore(name, 16 * 1024)?;
+    encore_glyph(&bytes)?;
+    Some(bytes)
+}
+
 impl AssetSource for SurcoAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         if let Some(bytes) = embedded(path) {
-            return Ok(Some(Cow::Borrowed(bytes)));
+            return Ok(Some(match local_glyph(path) {
+                Some(local) => Cow::Owned(local),
+                None => Cow::Borrowed(bytes),
+            }));
         }
         gpui_kit::assets::Assets.load(path)
     }
@@ -200,6 +248,70 @@ pub(crate) fn with_tooltip(el: Stateful<Div>, tip: impl Into<SharedString>) -> S
 mod tests {
     use super::SurcoAssets;
     use gpui_kit::AssetSource;
+
+    #[test]
+    fn encore_keeps_unconfirmed_equalizer_and_connect_on_builtins() {
+        for (name, shape) in [("equalizer", "M3 1.5v13"), ("connect-device", "x=\"7.25\"")] {
+            let bytes = SurcoAssets
+                .load(&format!("surco/{name}.svg"))
+                .unwrap()
+                .unwrap();
+            assert!(std::str::from_utf8(&bytes).unwrap().contains(shape), "{name}");
+        }
+    }
+
+    #[test]
+    fn encore_local_overlay_uses_only_allowed_valid_glyphs() {
+        const FIXTURE: &str = concat!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" ",
+            "viewBox=\"0 0 16 16\" fill=\"currentColor\"><path d=\"M2 2h12v12H2z\"/></svg>"
+        );
+        const ENV: &str = "SURCO_ENCORE_ASSETS";
+        const PROBE: &str = "SURCO_ENCORE_TEST_PROBE";
+        let load = |name| {
+            SurcoAssets
+                .load(&format!("surco/{name}.svg"))
+                .unwrap()
+                .unwrap()
+        };
+        if std::env::var_os(PROBE).is_some() {
+            assert_eq!(&*load("search"), FIXTURE.as_bytes());
+            for name in ["home-fill", "equalizer", "close"] {
+                assert!(matches!(load(name), std::borrow::Cow::Borrowed(_)), "{name}");
+            }
+            assert!(!matches!(
+                SurcoAssets.load("surco/../search.svg"), Ok(Some(_))
+            ));
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let unsupported = FIXTURE.replace(
+            r#"<path d="M2 2h12v12H2z"/>"#,
+            r#"<image href="https://invalid.example/image.png"/>"#,
+        );
+        for (name, bytes) in [
+            ("search", FIXTURE),
+            ("home-fill", &unsupported),
+            ("equalizer", FIXTURE),
+        ] {
+            std::fs::write(tmp.path().join(format!("{name}.svg")), bytes).unwrap();
+        }
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "icons::tests::encore_local_overlay_uses_only_allowed_valid_glyphs",
+            ])
+            .env(ENV, tmp.path())
+            .env(PROBE, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 
     #[test]
     fn all_chrome_icons_resolve_to_valid_svgs() {

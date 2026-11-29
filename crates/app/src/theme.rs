@@ -1,8 +1,11 @@
 //! Spotify Encore Dark Theme tokens translated directly to GPUI.
-//! Extracted via REA (`capture-browser-scenario`, Evidence `ev_f2a4771b...`,
-//! `web-player.3c8775f0.css`) from Spotify Web Player's `.encore-dark-theme`.
+//! From the Spotify Web Player CSS associated with REA capture `ev_ccf05e3…`.
 
 use std::borrow::Cow;
+use std::fs::{self, File};
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use gpui_kit::{
@@ -52,6 +55,21 @@ pub mod encore {
     pub const RADIUS_XL: f32 = 8.0;
     pub const RADIUS_2XL: f32 = 16.0;
 
+    pub const RADIUS_ROUNDED: f32 = 9999.0;
+
+    // --encore-spacing-*: tighter-5 through looser-6, in logical pixels.
+    pub const SPACING_PX: [f32; 12] = [2., 4., 6., 8., 12., 16., 20., 24., 32., 40., 48., 64.];
+    pub const SPACING_LARGE_PX: [f32; 12] = [2., 4., 6., 8., 12., 16., 24., 32., 48., 64., 96., 128.];
+
+    // --encore-text-size-*: smaller-3 through larger-5 (CSS rem, not device pixels).
+    pub const TEXT_SCALE_REM: [f32; 10] = [0.5625, 0.6875, 0.8125, 1., 1.125, 1.25, 1.5, 2., 2.5, 3.];
+    pub const TEXT_SCALE_LARGE_REM: [f32; 10] = [0.625, 0.75, 0.875, 1., 1.25, 1.5, 2., 3., 4., 6.];
+
+    // --encore-overlay-box-shadow, as GPUI logical pixels and packed RGBA.
+    pub const OVERLAY_SHADOW_Y: f32 = 4.0;
+    pub const OVERLAY_SHADOW_BLUR: f32 = 12.0;
+    pub const OVERLAY_SHADOW_COLOR: u32 = 0x0000004D;
+
     // --encore-control-size-* & layout heights
     pub const CONTROL_SM: f32 = 32.0;
     pub const CONTROL_BASE: f32 = 48.0;
@@ -62,10 +80,15 @@ pub mod encore {
     pub const CONTEXT_MENU_BG: u32 = 0x282828;
 
     // --encore-shortest-* / --encore-short-* motion durations
+    pub const MOTION_SHORTEST_1: Duration = Duration::from_millis(50);
+    pub const MOTION_SHORTEST_2: Duration = Duration::from_millis(100);
     pub const MOTION_FAST: Duration = Duration::from_millis(150);
     pub const MOTION_BASE: Duration = Duration::from_millis(200);
     pub const MOTION_ENTER: Duration = Duration::from_millis(250);
     pub const MOTION_SLOW: Duration = Duration::from_millis(300);
+    pub const MOTION_PRODUCTIVE: [f32; 4] = [0.3, 0., 0., 1.];
+    pub const MOTION_DECELERATE: [f32; 4] = [0., 0., 0.2, 1.];
+    pub const MOTION_ACCELERATE: [f32; 4] = [0.8, 0., 1., 1.];
 }
 
 pub const BG_CANVAS: u32 = encore::BACKGROUND_PRESS;
@@ -82,8 +105,54 @@ pub const TEXT_MUTED: u32 = encore::ESSENTIAL_SUBDUED;
 pub const BORDER: u32 = encore::DECORATIVE_SUBDUED;
 pub const PANEL_RADIUS: f32 = encore::RADIUS_XL;
 pub const CONTROL_RADIUS: f32 = encore::RADIUS_BASE;
-pub const UI_FONT: &str = "Figtree";
-pub const DISPLAY_FONT: &str = "Dela Gothic One";
+pub const UI_FONT: FontFamily = FontFamily(&UI_FAMILY, "Figtree");
+pub const DISPLAY_FONT: FontFamily = FontFamily(&DISPLAY_FAMILY, "Dela Gothic One");
+static UI_FAMILY: OnceLock<&'static str> = OnceLock::new();
+static DISPLAY_FAMILY: OnceLock<&'static str> = OnceLock::new();
+
+/// Resolves the current font role for GPUI's `font_family` style builder.
+#[derive(Clone, Copy)]
+pub struct FontFamily(&'static OnceLock<&'static str>, &'static str);
+
+impl From<FontFamily> for gpui_kit::SharedString {
+    fn from(role: FontFamily) -> Self {
+        role.0.get().copied().unwrap_or(role.1).into()
+    }
+}
+
+/// The local overlay is explicit and read-only; never consult the checkout or network.
+pub(crate) fn read_local_encore(name: &str, limit: u64) -> Option<Vec<u8>> {
+    let root = PathBuf::from(std::env::var_os("SURCO_ENCORE_ASSETS")?);
+    if !root.is_absolute() {
+        return None;
+    }
+    let path = root.join(name);
+    let metadata = fs::symlink_metadata(&path).ok()?;
+    if !metadata.is_file() || metadata.len() > limit {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    File::open(path)
+        .ok()?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    ((bytes.len() as u64) <= limit).then_some(bytes)
+}
+
+fn load_encore_fonts(cx: &App, names: &[&str]) -> bool {
+    let fonts = names
+        .iter()
+        .map(|name| {
+            let bytes = read_local_encore(name, 1024 * 1024)?;
+            // Spotify Mix UI/Title are converted sfnt fonts, not WOFF2 containers.
+            bytes
+                .starts_with(b"\x00\x01\x00\x00")
+                .then_some(Cow::Owned(bytes))
+        })
+        .collect::<Option<Vec<_>>>();
+    fonts.is_some_and(|fonts| cx.text_system().add_fonts(fonts).is_ok())
+}
 
 pub fn install(cx: &mut App) -> Result<()> {
     let fonts: [&[u8]; 4] = [
@@ -94,6 +163,20 @@ pub fn install(cx: &mut App) -> Result<()> {
     ];
     cx.text_system()
         .add_fonts(fonts.into_iter().map(Cow::Borrowed).collect())?;
+    UI_FAMILY.get_or_init(|| {
+        if load_encore_fonts(cx, &["SpotifyMixUI-Regular.ttf", "SpotifyMixUI-Bold.ttf"]) {
+            "Spotify Mix UI"
+        } else {
+            UI_FONT.1
+        }
+    });
+    DISPLAY_FAMILY.get_or_init(|| {
+        if load_encore_fonts(cx, &["SpotifyMixUITitle-Bold.ttf", "SpotifyMixUITitle-Extrabold.ttf"]) {
+            "Spotify Mix UI Title"
+        } else {
+            DISPLAY_FONT.1
+        }
+    });
     Theme::change(ThemeMode::Dark, None, cx);
     Theme::update(cx, |theme| {
         theme.font_family = UI_FONT.into();
