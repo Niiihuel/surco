@@ -12,7 +12,7 @@ use gpui_kit::{
         input::{InputEvent, InputState},
         slider::SliderState,
     },
-    AppContext, Context, Entity, Focusable, Image, ImageFormat, IntoElement, KeyDownEvent, Render,
+    AppContext, Context, Entity, Focusable, Image, ImageFormat, IntoElement, Keystroke, Render,
     Subscription, Task, Window,
 };
 use surco_engine::{
@@ -242,8 +242,29 @@ impl SurcoApp {
         let search = crate::ui::search_input(window, cx);
         let seek = crate::ui::slider(0.0, cx);
         let volume = crate::ui::slider(bridge.state.volume, cx);
+        let search_focus = search.focus_handle(cx);
+        let owner = cx.weak_entity();
+        let window_id = window.window_handle().window_id();
+        // The element dispatch path may be empty without focus. Reserve the search
+        // chords globally; otherwise let focused widgets process keystrokes first.
+        let shortcuts = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle().window_id() != window_id
+                || !crate::ui::is_search_shortcut(&event.keystroke)
+            {
+                return;
+            }
+            if matches!(
+                owner.update(cx, |app, cx| app.handle_key_down(&event.keystroke, window, cx)),
+                Ok(true)
+            ) {
+                cx.stop_propagation();
+            }
+        });
         let subscriptions = vec![
+            shortcuts,
             crate::ui::subscribe_search(&search, cx),
+            cx.on_focus_in(&search_focus, window, |_, _, cx| cx.notify()),
+            cx.on_focus_out(&search_focus, window, |_, _, _, cx| cx.notify()),
             crate::ui::subscribe_slider(&seek, "seek", cx),
             crate::ui::subscribe_slider(&volume, "volume", cx),
         ];
@@ -375,17 +396,16 @@ impl SurcoApp {
 
     pub(crate) fn handle_key_down(
         &mut self,
-        event: &KeyDownEvent,
+        ks: &Keystroke,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let ks = &event.keystroke;
+    ) -> bool {
         let mods = &ks.modifiers;
 
         // Ctrl+K / Ctrl+L focuses the global search bar from anywhere.
-        if (mods.control || mods.platform) && (ks.key == "k" || ks.key == "l") {
+        if crate::ui::is_search_shortcut(ks) {
             self.search.focus_handle(cx).focus(window, cx);
-            return;
+            return true;
         }
 
         // Escape dismisses topmost overlay, menu, or cinema mode.
@@ -420,18 +440,23 @@ impl SurcoApp {
             };
             if let Some(id) = dismiss {
                 self.dispatch(UiAction::Clicked { id: id.into() }, cx);
+                return true;
+            } else if s.query.is_empty() && self.search.focus_handle(cx).is_focused(window) {
+                window.blur(cx);
+                cx.notify();
+                return true;
             }
-            return;
+            return false;
         }
 
         // Alt+Left / Alt+Right browser-style history navigation.
         if mods.alt && ks.key == "left" && self.bridge.state.can_go_back() {
             self.dispatch(UiAction::Clicked { id: "back".into() }, cx);
-            return;
+            return true;
         }
         if mods.alt && ks.key == "right" && self.bridge.state.can_go_forward() {
             self.dispatch(UiAction::Clicked { id: "forward".into() }, cx);
-            return;
+            return true;
         }
 
         // Ctrl+Left/Right skips tracks; Ctrl+Up/Down adjusts volume.
@@ -439,11 +464,11 @@ impl SurcoApp {
             match ks.key.as_str() {
                 "left" => {
                     self.dispatch(UiAction::Clicked { id: "previous".into() }, cx);
-                    return;
+                    return true;
                 }
                 "right" => {
                     self.dispatch(UiAction::Clicked { id: "next".into() }, cx);
-                    return;
+                    return true;
                 }
                 "up" => {
                     let next = (self.bridge.state.volume + 0.05).clamp(0.0, 1.0);
@@ -455,7 +480,7 @@ impl SurcoApp {
                         },
                         cx,
                     );
-                    return;
+                    return true;
                 }
                 "down" => {
                     let next = (self.bridge.state.volume - 0.05).clamp(0.0, 1.0);
@@ -467,7 +492,7 @@ impl SurcoApp {
                         },
                         cx,
                     );
-                    return;
+                    return true;
                 }
                 _ => {}
             }
@@ -478,7 +503,9 @@ impl SurcoApp {
             || self.inputs.values().any(|i| i.focus_handle(cx).is_focused(window));
         if !any_input_focused && ks.key == "space" && !mods.control && !mods.alt && !mods.platform {
             self.dispatch(UiAction::Clicked { id: "play-pause".into() }, cx);
+            return true;
         }
+        false
     }
 
     fn send(&self, commands: Vec<Command>) {

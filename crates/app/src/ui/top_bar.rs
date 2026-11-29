@@ -1,7 +1,9 @@
 use gpui_kit::{
     component::{
+        button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
-        Placement,
+        menu::{DropdownMenu, PopupMenuItem},
+        Icon, Placement, Sizable,
     },
     prelude::*,
     *,
@@ -16,6 +18,29 @@ use crate::theme::{
 };
 
 use super::text;
+
+mod recent;
+
+pub(crate) fn is_search_shortcut(key: &Keystroke) -> bool {
+    (key.modifiers.control || key.modifiers.platform) && matches!(key.key.as_str(), "k" | "l")
+}
+
+#[cfg(test)]
+mod shortcut_tests {
+    use super::is_search_shortcut;
+    use gpui_kit::Keystroke;
+
+    #[test]
+    fn window_path_only_intercepts_search_chords() {
+        let intercepts = |key| is_search_shortcut(&Keystroke::parse(key).unwrap());
+        for key in ["ctrl-l", "ctrl-k", "cmd-l", "cmd-k"] {
+            assert!(intercepts(key), "{key} should reach search at the window level");
+        }
+        for key in ["alt-left", "alt-right", "space", "escape", "ctrl-left", "l", "k"] {
+            assert!(!intercepts(key), "{key} should stay on the normal element path");
+        }
+    }
+}
 
 pub(crate) fn search_input(window: &mut Window, cx: &mut Context<SurcoApp>) -> Entity<InputState> {
     cx.new(|cx| InputState::new(window, cx).placeholder(text("common-search-placeholder")))
@@ -37,7 +62,25 @@ pub(crate) fn subscribe_search(
     })
 }
 
-pub(super) fn render(app: &mut SurcoApp, window: &Window, cx: &mut Context<SurcoApp>) -> Div {
+fn search_keycaps() -> Div {
+    div().flex().flex_shrink_0().gap_1().children(["Ctrl", "L"].map(|key| {
+        div()
+            .rounded(px(3.))
+            .border_1()
+            .border_color(rgb(TEXT_MUTED))
+            .px_1()
+            .text_xs()
+            .text_color(rgb(TEXT_SECONDARY))
+            .child(key)
+    }))
+}
+
+pub(super) fn render(
+    app: &mut SurcoApp,
+    window: &Window,
+    unobstructed: bool,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let can_back = app.bridge.state.can_go_back();
     let can_forward = app.bridge.state.can_go_forward();
     let at_home = app.bridge.state.at_home() && matches!(app.bridge.state.page, Page::Search);
@@ -45,7 +88,16 @@ pub(super) fn render(app: &mut SurcoApp, window: &Window, cx: &mut Context<Surco
     let at_recognize = matches!(app.bridge.state.page, Page::Recognize);
     let at_news = matches!(app.bridge.state.page, Page::News);
     let has_query = !app.bridge.state.query.is_empty();
-    let search_focused = app.search.focus_handle(cx).is_focused(window);
+    let search_focus = app.search.focus_handle(cx);
+    let search_focused = search_focus.is_focused(window);
+    let search_icon_focus = search_focus.clone();
+    let viewport = window.viewport_size();
+    let recent = recent::render(
+        app,
+        search_focused && unobstructed,
+        (viewport.height - px(112.)).clamp(px(0.), px(344.)),
+        cx,
+    );
     let news_count = app.bridge.state.news_count();
     let initial = app.bridge.state.profile.initial();
     let avatar_key = app.bridge.state.profile.picture.clone();
@@ -57,12 +109,36 @@ pub(super) fn render(app: &mut SurcoApp, window: &Window, cx: &mut Context<Surco
         .then_some(app.bridge.state.import_progress)
         .flatten();
 
+    let owner = cx.weak_entity();
+    let menu = Button::new("top-bar-menu")
+        .ghost()
+        .small()
+        .rounded_full()
+        .size(px(32.))
+        .p_0()
+        .icon(Icon::empty().path("surco/more.svg").size(px(16.)).text_color(rgb(TEXT_SECONDARY)))
+        .tooltip("Surco")
+        .tooltip_placement(Placement::Bottom)
+        .dropdown_menu(move |menu, _, _| {
+            [("settings", "common-settings"), ("import-open", "common-import")]
+                .into_iter()
+                .fold(menu, |menu, (id, label)| {
+                    let owner = owner.clone();
+                    menu.item(PopupMenuItem::new(text(label)).on_click(move |_, _, cx| {
+                        let _ = owner.update(cx, |app, cx| {
+                            app.dispatch(UiAction::Clicked { id: id.into() }, cx);
+                        });
+                    }))
+                })
+        });
+
     let left = div()
         .w(px(140.))
         .flex_shrink_0()
         .flex()
         .items_center()
         .gap_1()
+        .child(menu)
         .child(icon_btn_at("back", "chevron-left", text("common-back"), Placement::Bottom, 16., 32., false, !can_back, cx))
         .child(icon_btn_at("forward", "chevron-right", text("desktop-forward"), Placement::Bottom, 16., 32., false, !can_forward, cx));
 
@@ -95,9 +171,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &Window, cx: &mut Context<Surco
     // - Hover: bg #2a2a2a, subtle 1px #ffffff1a border
     // - Focus: bg #2a2a2a, crisp 2px #ffffff border
     let search_pill = div()
-        .group("global-search-pill")
-        .flex_1()
-        .max_w(px(474.))
+        .w_full()
         .h(px(encore::CONTROL_BASE))
         .rounded_full()
         .bg(if search_focused {
@@ -118,17 +192,25 @@ pub(super) fn render(app: &mut SurcoApp, window: &Window, cx: &mut Context<Surco
         .flex()
         .items_center()
         .gap_2p5()
-        .child(glyph(
-            "search",
-            20.,
-            if search_focused { TEXT_PRIMARY } else { TEXT_SECONDARY },
-        ))
+        .child(
+            div()
+                .id("focus-global-search")
+                .flex_shrink_0()
+                .cursor_text()
+                .on_click(move |_, window, cx| search_icon_focus.focus(window, cx))
+                .child(glyph(
+                    "search",
+                    20.,
+                    if search_focused { TEXT_PRIMARY } else { TEXT_SECONDARY },
+                )),
+        )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .child(Input::new(&app.search).appearance(false)),
         )
+        .when(!has_query && viewport.width >= px(820.), |d| d.child(search_keycaps()))
         .when(has_query, |d| {
             d.child(icon_btn_at(
                 "search-clear",
@@ -153,18 +235,30 @@ pub(super) fn render(app: &mut SurcoApp, window: &Window, cx: &mut Context<Surco
             at_browse,
             false,
             cx,
-        ))
-        .child(icon_btn_at(
-            "recognize",
-            "listen",
-            text("common-search"),
-            Placement::Bottom,
-            17.,
-            30.,
-            at_recognize,
-            false,
-            cx,
         ));
+
+    // Anchor the panel to the pill's actual flex width. Only the outer wrapper participates
+    // in top-bar layout, while the inner bounds include both the pill and dropdown for dismissal.
+    let search = div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .max_w(px(474.))
+        .h(px(encore::CONTROL_BASE))
+        .child(div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .child(search_pill)
+            .when_some(recent, |d, panel| {
+                d.on_mouse_down_out(move |_, window, cx| {
+                    if search_focus.is_focused(window) {
+                        window.blur(cx);
+                    }
+                })
+                .child(deferred(div().pt_1().child(panel)))
+            }));
 
     let center = div()
         .flex_1()
@@ -174,7 +268,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &Window, cx: &mut Context<Surco
         .justify_center()
         .gap_2()
         .child(home_circle)
-        .child(search_pill);
+        .child(search);
 
     let bell = div()
         .relative()
@@ -205,7 +299,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &Window, cx: &mut Context<Surco
     let avatar = crate::icons::with_tooltip(
         div()
             .id("account")
-            .size(px(40.))
+            .size(px(encore::CONTROL_BASE))
             .rounded_full()
             .bg(rgb(encore::BACKGROUND_ELEVATED_BASE))
             .hover(|s| s.bg(rgb(BG_HOVER)))
@@ -218,7 +312,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &Window, cx: &mut Context<Surco
             }))
             .child(
                 div()
-                    .size(px(30.))
+                    .size(px(32.))
                     .rounded_full()
                     .overflow_hidden()
                     .bg(rgb(ACCENT_AVATAR))
@@ -266,6 +360,17 @@ pub(super) fn render(app: &mut SurcoApp, window: &Window, cx: &mut Context<Surco
             )
         })
         .child(bell)
+        .child(icon_btn_at(
+            "recognize",
+            "listen",
+            text("common-search"),
+            Placement::Bottom,
+            17.,
+            30.,
+            at_recognize,
+            false,
+            cx,
+        ))
         .child(avatar);
 
     div()

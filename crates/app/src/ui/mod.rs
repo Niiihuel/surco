@@ -19,7 +19,7 @@ use surco_engine::{i18n, Point as EnginePoint, UiAction};
 
 use crate::{host::SurcoApp, theme::*};
 
-pub(crate) use top_bar::{search_input, subscribe_search};
+pub(crate) use top_bar::{is_search_shortcut, search_input, subscribe_search};
 pub(crate) use transport::{slider, subscribe_slider};
 
 pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
@@ -36,7 +36,7 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             .text_color(rgb(TEXT_PRIMARY))
             .font_family(UI_FONT)
             .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
-                app.handle_key_down(event, window, cx);
+                app.handle_key_down(&event.keystroke, window, cx);
             }))
             .child(cinema::render(app, window, cx))
             .children(modals::render_overlay(app, window, cx));
@@ -50,6 +50,7 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
 
     let right_panel = right_panel::render(app, width, window, cx);
     let has_right = right_panel.is_some();
+    let overlay = modals::render_overlay(app, window, cx);
 
     div()
         .id("surco-root")
@@ -62,7 +63,7 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .text_color(rgb(TEXT_PRIMARY))
         .font_family(UI_FONT)
         .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
-            app.handle_key_down(event, window, cx);
+            app.handle_key_down(&event.keystroke, window, cx);
         }))
         .on_mouse_move(cx.listener(|app, event: &MouseMoveEvent, _, cx| {
             if event.dragging() {
@@ -91,7 +92,7 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 );
             }),
         )
-        .child(top_bar::render(app, window, cx))
+        .child(top_bar::render(app, window, overlay.is_none(), cx))
         .child(
             div()
                 .flex()
@@ -106,7 +107,7 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         )
         .child(transport::render(app, window, cx))
         .children(toast_banner(app, cx))
-        .children(modals::render_overlay(app, window, cx))
+        .children(overlay)
 }
 
 fn resize_handle(id: &'static str, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
