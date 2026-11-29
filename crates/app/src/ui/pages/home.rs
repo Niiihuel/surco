@@ -506,7 +506,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         for (index, artist) in picked_artists.iter().take(12).enumerate() {
             cards.push(
                 media_card(
-                    format!("home-artist:{index}"),
+                    format!("pick-artist:{index}"),
                     artist.name.clone(),
                     text("common-artist"),
                     artist.artwork_url.as_deref(),
@@ -792,7 +792,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         for (index, album) in picked_albums.iter().take(12).enumerate() {
             cards.push(
                 media_card(
-                    format!("home-album:{index}"),
+                    format!("pick-album:{index}"),
                     album.title.clone(),
                     album.artist.clone().unwrap_or_default(),
                     album.artwork_url.as_deref(),
@@ -820,7 +820,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
             for (index, album) in albums.iter().take(10).enumerate() {
                 cards.push(
                     media_card(
-                        format!("more-of:{index}"),
+                        format!("more-album:{index}"),
                         album.title.clone(),
                         album.artist.clone().unwrap_or_default(),
                         album.artwork_url.as_deref(),
@@ -851,7 +851,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         for (index, album) in albums.iter().take(10).enumerate() {
             cards.push(
                 media_card(
-                    format!("fans-of:{group_idx}:{index}"),
+                    format!("fans-{group_idx}-album:{index}"),
                     album.title.clone(),
                     album.artist.clone().unwrap_or_default(),
                     album.artwork_url.as_deref(),

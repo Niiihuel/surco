@@ -26,6 +26,10 @@ use surco_engine::{
 };
 use tokio::sync::{mpsc::UnboundedSender, watch};
 
+mod card_hover;
+
+use card_hover::CardHoverTransition;
+
 const SAVE_DELAY: Duration = Duration::from_millis(750);
 const PLAYBACK_TICK: Duration = Duration::from_millis(200);
 const ANIMATION_TICK: Duration = Duration::from_millis(16);
@@ -191,7 +195,8 @@ pub(crate) struct SurcoApp {
     pub(crate) video: crate::video_surface::VideoSurface,
     pub(crate) menu_anchor: Option<gpui_kit::Point<gpui_kit::Pixels>>,
     shelf_scrolls: HashMap<String, gpui_kit::ScrollHandle>,
-    hover_transitions: HashMap<String, surco_engine::motion::ScalarTransition>,
+    hover_transitions: HashMap<String, CardHoverTransition>,
+    hover_animating: bool,
     inputs: HashMap<String, Entity<InputState>>,
     artwork: ArtworkCache,
     commands: UnboundedSender<Command>,
@@ -277,6 +282,7 @@ impl SurcoApp {
             menu_anchor: None,
             shelf_scrolls: HashMap::new(),
             hover_transitions: HashMap::new(),
+            hover_animating: false,
             inputs: HashMap::new(),
             artwork: ArtworkCache::default(),
             commands,
@@ -355,7 +361,7 @@ impl SurcoApp {
         let entry = self
             .hover_transitions
             .entry(id.to_owned())
-            .or_insert_with(|| surco_engine::motion::ScalarTransition::new(0.0, now));
+            .or_insert_with(|| CardHoverTransition::new(0.0, now));
         if (entry.target() - target).abs() > 0.01 {
             entry.retarget_with_motion(target, now, crate::theme::encore::MOTION_BASE, instant);
             let _ = self.wake.try_send(());
@@ -387,7 +393,14 @@ impl SurcoApp {
     }
 
     pub(crate) fn dispatch(&mut self, action: UiAction, cx: &mut Context<Self>) {
+        let reduced_before = self.bridge.state.settings.reduce_motion;
         let commands = self.bridge.dispatch(&action);
+        if !reduced_before && self.bridge.state.settings.reduce_motion {
+            let now = Instant::now();
+            for transition in self.hover_transitions.values_mut() {
+                transition.retarget_with_motion(transition.target(), now, Duration::ZERO, true);
+            }
+        }
         self.send(commands);
         self.handle_side_effects(cx);
         let _ = self.wake.try_send(());
@@ -579,9 +592,10 @@ impl SurcoApp {
         self.hover_transitions
             .retain(|_, tr| tr.is_active(now) || tr.value(now) > 0.001);
         let hover_animating = self.hover_transitions.values().any(|tr| tr.is_active(now));
+        let hover_settled = std::mem::replace(&mut self.hover_animating, hover_animating) && !hover_animating;
         let animating = self.bridge.state.is_sliding(now) || self.bridge.state.ambient() || hover_animating;
         self.flush(false);
-        if changed || video_changed || animating || self.bridge.state.player.playing {
+        if changed || video_changed || animating || hover_settled || self.bridge.state.player.playing {
             cx.notify();
         }
 
@@ -619,5 +633,46 @@ impl Drop for SurcoApp {
 impl Render for SurcoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::ui::render(self, window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::encore::MOTION_BASE;
+
+    #[test]
+    fn card_hover_uses_css_time_easing_and_reverses_without_jumping() {
+        let start = Instant::now();
+        let mut hover = CardHoverTransition::new(0.0, start);
+        hover.retarget_with_motion(1.0, start, MOTION_BASE, false);
+        assert_eq!(hover.value(start), 0.0);
+        for (ms, expected) in [(50, 0.534077), (100, 0.870363), (150, 0.974958)] {
+            let now = start + Duration::from_millis(ms);
+            assert!(hover.is_active(now));
+            let actual = hover.value(now);
+            assert!((actual - expected).abs() < 1e-5, "at {ms}ms: {actual} != {expected}");
+        }
+        assert_eq!(hover.value(start + MOTION_BASE), 1.0);
+        assert!(!hover.is_active(start + MOTION_BASE));
+
+        let reverse = start + MOTION_BASE / 2;
+        let before = hover.value(reverse);
+        hover.retarget_with_motion(0.0, reverse, MOTION_BASE, false);
+        assert_eq!(hover.value(reverse), before);
+        assert!(hover.value(reverse + MOTION_BASE / 2) < before);
+        assert_eq!(hover.value(reverse + MOTION_BASE), 0.0);
+        assert!(!hover.is_active(reverse + MOTION_BASE));
+    }
+
+    #[test]
+    fn card_hover_reduced_motion_snaps_both_ways() {
+        let now = Instant::now();
+        let mut hover = CardHoverTransition::new(0.0, now);
+        for target in [1.0, 0.0] {
+            hover.retarget_with_motion(target, now, MOTION_BASE, true);
+            assert_eq!(hover.value(now), target);
+            assert!(!hover.is_active(now));
+        }
     }
 }

@@ -86,6 +86,19 @@ pub(super) fn section_heading(title: impl Into<SharedString>) -> Div {
         .child(title.into())
 }
 
+fn card_play_action(action: &str) -> Option<String> {
+    let (route, index) = action.split_once(':')?;
+    index.parse::<usize>().ok()?;
+    // Only expose Play where the engine's tile-play route can actually start playback.
+    let playable = matches!(
+        route,
+        "artist" | "album" | "page-album" | "page-single" | "kept" | "news"
+            | "pick-artist" | "pick-album" | "more-album" | "heard" | "today"
+    ) || route.strip_prefix("fans-").and_then(|rest| rest.strip_suffix("-album"))
+        .is_some_and(|shelf| shelf.parse::<usize>().is_ok());
+    playable.then(|| format!("tile-play:{action}"))
+}
+
 /// Spotify-style media card with smooth 200ms hover glide (`.Fsmfu0OPeDuZT7x2AmOA`):
 /// card background smoothly crossfades to `#1F1F1F`, `#1ED760` 48px Play button glides UP 8px
 /// while fading in, and covers render Spotify's sweeping shimmer wave while downloading.
@@ -103,6 +116,7 @@ pub(super) fn media_card(
     let hover_key = format!("card:{action}");
     let hover_key_cb = hover_key.clone();
     let hover = app.card_hover_progress(&hover_key, std::time::Instant::now());
+    let play_action = card_play_action(&action).filter(|_| hover > 0.01);
     let art = app.cover(artwork_url);
     let art_loading = art.is_none() && artwork_url.is_some_and(|u| app.bridge.state.cover_coming(u));
 
@@ -131,24 +145,29 @@ pub(super) fn media_card(
                 .child(glyph(if round_art { "profile" } else { "music" }, 40., TEXT_MUTED))
                 .into_any_element()
         })
-        .when(hover > 0.01, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .right_2()
-                    .bottom(px(8.0 * hover))
-                    .size(px(encore::CONTROL_BASE))
-                    .rounded_full()
-                    .bg(rgb(ACCENT))
-                    .hover(|s| s.bg(rgb(ACCENT_HOVER)))
-                    .shadow_lg()
-                    .opacity(hover)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(glyph("play", 18., BG_CANVAS)),
-            )
-        });
+        .children(play_action.map(|play_action| {
+            div()
+                .id("media-card-play")
+                .absolute()
+                .right_2()
+                .bottom(px(8.0 * hover))
+                .size(px(encore::CONTROL_BASE))
+                .rounded_full()
+                .bg(rgb(ACCENT))
+                .hover(|s| s.bg(rgb(ACCENT_HOVER)))
+                .shadow_lg()
+                .opacity(hover)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    cx.stop_propagation();
+                    app.dispatch(UiAction::Clicked { id: play_action.clone() }, cx);
+                }))
+                .child(glyph("play", 18., BG_CANVAS))
+        }));
 
     div()
         .id(id)
@@ -170,8 +189,12 @@ pub(super) fn media_card(
         .child(art_box)
         .child(
             div()
+                .id("media-card-title")
+                .self_start()
+                .max_w_full()
                 .text_sm()
                 .font_weight(FontWeight::SEMIBOLD)
+                .hover(|s| s.underline())
                 .truncate()
                 .child(title.into()),
         )
@@ -607,7 +630,66 @@ pub(super) fn is_current_track(state: &State, track_id: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::track_duration;
+    use super::{card_play_action, track_duration};
+    use surco_core::{Album, AlbumRef, Track};
+    use surco_engine::{
+        backend::{Command, Content, Event, Target},
+        state::{Page, State},
+        UiAction,
+    };
+
+    #[test]
+    fn card_hover_play_fetches_and_plays_without_opening_the_tile() {
+        let mut state = State::default();
+        state.found.albums.push(AlbumRef {
+            id: "release".into(),
+            title: "Release".into(),
+            artist: None,
+            year: String::new(),
+            artwork_url: None,
+        });
+        let album = Album {
+            id: "release".into(),
+            title: "Release".into(),
+            artist: "Artist".into(),
+            artist_id: None,
+            year: String::new(),
+            artwork_url: None,
+            tracks: vec![Track {
+                id: "song".into(),
+                title: "Song".into(),
+                artist: "Artist".into(),
+                artist_id: None,
+                album: None,
+                album_id: None,
+                artwork_url: None,
+                duration_ms: 1000,
+            }],
+        };
+        let before = state.page.clone();
+        let target = Target::Album("release".into());
+        let opened = || Event::Opened {
+            target: target.clone(),
+            result: Ok(Content::Album(album.clone())),
+        };
+
+        let play_id = card_play_action("album:0").expect("album cards have a Play route");
+        assert_eq!(state.update(&UiAction::Clicked { id: play_id }), vec![Command::Open(target.clone())]);
+        assert_eq!(state.page, before);
+        assert_eq!(state.apply(opened()), vec![Command::PlayList { tracks: album.tracks.clone(), index: 0 }]);
+        assert_eq!(state.page, before);
+
+        let tile_id = "album:0".into();
+        assert_eq!(state.update(&UiAction::Clicked { id: tile_id }), vec![Command::Open(target.clone())]);
+        assert_eq!(state.page, Page::Loading(target.clone()));
+        assert!(!state.apply(opened()).iter().any(|cmd| matches!(cmd, Command::PlayList { .. })));
+        assert!(matches!(state.page, Page::Album(ref opened) if opened.id == album.id));
+    }
+
+    #[test]
+    fn card_hover_collection_playlist_has_no_unsupported_play_action() {
+        assert_eq!(card_play_action("playlist:0"), None);
+    }
 
     #[test]
     fn formats_track_duration_and_zero_placeholder() {
