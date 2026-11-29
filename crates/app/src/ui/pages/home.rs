@@ -25,16 +25,10 @@ const TALL_GRADIENTS: &[(u32, u32)] = &[
 pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     let now = Instant::now();
     let wash = app.bridge.state.home_wash(now);
-    let wash_top = if wash.a > 0 {
-        rgba(
-            ((u32::from(wash.r)) << 24)
-                | ((u32::from(wash.g)) << 16)
-                | ((u32::from(wash.b)) << 8)
-                | 0x66,
-        )
-    } else {
-        rgba(0x30424DFF)
-    };
+    // Preserve the engine's animated alpha, including the transition back to
+    // the default wash when a Quick Access cover has no extracted tint.
+    let wash_top = rgba(u32::from_be_bytes([wash.r, wash.g, wash.b, wash.a]));
+    let wash_bottom = rgb(BG_SURFACE);
 
     let local_now = chrono::Local::now();
     let hour = local_now.hour();
@@ -70,8 +64,8 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         .pb_5()
         .bg(linear_gradient(
             180.0,
-            linear_color_stop(wash_top, 0.0),
-            linear_color_stop(rgb(BG_SURFACE), 1.0),
+            linear_color_stop(rgb(0x30424D).blend(wash_top), 0.0),
+            linear_color_stop(wash_bottom, 1.0),
         ))
         .flex()
         .flex_col()
@@ -428,7 +422,15 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
                                 )
                             }),
                     )
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).truncate().child(card_title))
+                    .child(
+                        div()
+                            .id("mix-title")
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .hover(|s| s.underline())
+                            .truncate()
+                            .child(card_title),
+                    )
                     .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(subtitle))
                     .into_any_element(),
             );
@@ -528,8 +530,8 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         body = body.child(skeleton::home_shelf_skeleton("today", 6, false));
     }
 
-    // Tall 3-Column Spotify Full-Bleed Artwork Discovery Cards (matching Image#14 / f_025)
-    if !because.is_empty() {
+    // Full-bleed editorial radios share one section heading.
+    if because.iter().take(3).any(|(_, tracks)| !tracks.is_empty()) {
         let mut tall_row = div().w_full().flex().gap_4();
         for (idx, (seed, tracks)) in because.into_iter().take(3).enumerate() {
             if tracks.is_empty() {
@@ -557,8 +559,6 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-made-for-you")))
                     .child(
                         div()
                             .id(SharedString::from(format!("tall-discovery:{idx}")))
@@ -645,6 +645,8 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
                                                             .text_lg()
                                                             .font_weight(FontWeight::EXTRA_BOLD)
                                                             .text_color(rgb(TEXT_PRIMARY))
+                                                            .id("editorial-radio-title")
+                                                            .hover(|s| s.underline())
                                                             .truncate()
                                                             .child(format!("{} Radio", seed.title)),
                                                     )
@@ -746,7 +748,14 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
                     ),
             );
         }
-        body = body.child(tall_row);
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(shelf_header(None, text("desktop-made-for-you")))
+                .child(tall_row),
+        );
     }
 
     // Horizontal Carousel: "Discos para vos"
@@ -864,6 +873,32 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     div().flex().flex_col().child(top_section).child(body)
 }
 
+fn shelf_edges(offset: Pixels, max: Pixels) -> (bool, bool) {
+    // Pixel ordering distinguishes signed zero; geometrically ±0 are the same edge.
+    let max = f32::from(max).max(0.0);
+    let offset = f32::from(offset).clamp(-max, 0.0);
+    (offset < 0.0, offset > -max)
+}
+
+#[cfg(test)]
+mod shelf_tests {
+    use super::{px, shelf_edges};
+
+    #[test]
+    fn shelf_arrows_follow_the_measured_overflow() {
+        assert_eq!(shelf_edges(px(0.), px(100.)), (false, true));
+        assert_eq!(shelf_edges(px(-0.), px(100.)), (false, true));
+        assert_eq!(shelf_edges(px(-50.), px(100.)), (true, true));
+        assert_eq!(shelf_edges(px(-100.), px(100.)), (true, false));
+        assert_eq!(shelf_edges(px(0.), px(0.)), (false, false));
+        assert_eq!(shelf_edges(px(0.), px(2.)), (false, true));
+        // Resizing can make a previously valid offset lie past the new end.
+        assert_eq!(shelf_edges(px(-100.), px(2.)), (true, false));
+        assert_eq!(shelf_edges(px(-100.), px(0.)), (false, false));
+        assert_eq!(shelf_edges(px(-1.), px(100.)), (true, true));
+    }
+}
+
 /// Spotify-style single-row horizontal carousel with right-edge gradient fade and
 /// hover-revealed circular `<` / `>` scroll navigation buttons.
 fn horizontal_shelf(
@@ -875,14 +910,27 @@ fn horizontal_shelf(
     cx: &mut Context<SurcoApp>,
 ) -> Div {
     let handle = app.shelf_scroll(id);
-    let left_handle = handle.clone();
-    let right_handle = handle.clone();
     let group_id: SharedString = format!("shelf-grp:{id}").into();
 
-    let offset_x = f32::from(handle.offset().x);
-    let max_x = f32::from(handle.max_offset().x);
-    let can_left = offset_x < -4.0;
-    let can_right = max_x > 4.0 && offset_x > -(max_x - 4.0);
+    let edges = shelf_edges(handle.offset().x, handle.max_offset().x);
+    let view = cx.entity().downgrade();
+    // The strip updates its handle in prepaint, after Home renders. Observe
+    // it after the strip so layout changes don't depend on an unrelated redraw.
+    let after_layout = canvas(
+        {
+            let handle = handle.clone();
+            move |_, window, _| {
+                if edges != shelf_edges(handle.offset().x, handle.max_offset().x) {
+                    window.on_next_frame(move |_, cx| {
+                        let _ = view.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .size_0();
 
     let scroll_strip = div()
         .id(SharedString::from(format!("shelf-scroll:{id}")))
@@ -894,83 +942,6 @@ fn horizontal_shelf(
         .gap_2()
         .children(cards);
 
-    let left_fade = div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .left_0()
-        .w(px(48.))
-        .bg(linear_gradient(
-            90.0,
-            linear_color_stop(rgb(BG_SURFACE), 0.0),
-            linear_color_stop(rgba(0x12121200), 1.0),
-        ));
-
-    let right_fade = div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .right_0()
-        .w(px(56.))
-        .bg(linear_gradient(
-            90.0,
-            linear_color_stop(rgba(0x12121200), 0.0),
-            linear_color_stop(rgb(BG_SURFACE), 1.0),
-        ));
-
-    let left_btn = div()
-        .id(SharedString::from(format!("shelf-left:{id}")))
-        .absolute()
-        .left_2()
-        .top(px(76.))
-        .size(px(34.))
-        .rounded_full()
-        .bg(rgb(BG_ELEVATED))
-        .shadow_xl()
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .justify_center()
-        .opacity(0.)
-        .group_hover(group_id.clone(), |s| s.opacity(1.))
-        .hover(|s| s.opacity(1.).bg(rgb(BG_HOVER)))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |_, _, _, cx| {
-            cx.stop_propagation();
-            let mut offset = left_handle.offset();
-            offset.x = (offset.x + px(540.)).min(px(0.));
-            left_handle.set_offset(offset);
-            cx.notify();
-        }))
-        .child(glyph("chevron-left", 16., TEXT_PRIMARY));
-
-    let right_btn = div()
-        .id(SharedString::from(format!("shelf-right:{id}")))
-        .absolute()
-        .right_2()
-        .top(px(76.))
-        .size(px(34.))
-        .rounded_full()
-        .bg(rgb(BG_ELEVATED))
-        .shadow_xl()
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .justify_center()
-        .opacity(0.)
-        .group_hover(group_id.clone(), |s| s.opacity(1.))
-        .hover(|s| s.opacity(1.).bg(rgb(BG_HOVER)))
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .on_click(cx.listener(move |_, _, _, cx| {
-            cx.stop_propagation();
-            let max = right_handle.max_offset().x;
-            let mut offset = right_handle.offset();
-            offset.x = (offset.x - px(540.)).max(-max);
-            right_handle.set_offset(offset);
-            cx.notify();
-        }))
-        .child(glyph("chevron-right", 16., TEXT_PRIMARY));
-
     div()
         .flex()
         .flex_col()
@@ -978,12 +949,74 @@ fn horizontal_shelf(
         .child(shelf_header(eyebrow, title))
         .child(
             div()
-                .group(group_id)
+                .id(id)
+                .group(group_id.clone())
                 .relative()
                 .w_full()
                 .child(scroll_strip)
-                .when(can_left, |d| d.child(left_fade).child(left_btn))
-                .when(can_right, |d| d.child(right_fade).child(right_btn)),
+                .child(after_layout)
+                .when(edges.0, |d| {
+                    d.child(shelf_arrow(id, group_id.clone(), &handle, false, cx))
+                })
+                .when(edges.1, |d| {
+                    d.child(shelf_arrow(id, group_id, &handle, true, cx))
+                }),
+        )
+}
+
+fn shelf_arrow(
+    id: &str,
+    hover_group: SharedString,
+    handle: &ScrollHandle,
+    right: bool,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    let (direction, icon, angle) = if right {
+        ("right", "chevron-right", 270.0)
+    } else {
+        ("left", "chevron-left", 90.0)
+    };
+    let handle = handle.clone();
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .when(right, |d| d.right_0())
+        .when(!right, |d| d.left_0())
+        .w(px(52.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .invisible()
+        .group_hover(hover_group, |s| s.visible())
+        .bg(linear_gradient(
+            angle,
+            linear_color_stop(rgb(BG_SURFACE), 0.0),
+            linear_color_stop(rgba(BG_SURFACE << 8), 1.0),
+        ))
+        .child(
+            div()
+                .id(SharedString::from(format!("shelf-{direction}:{id}")))
+                .size(px(34.))
+                .rounded_full()
+                .bg(rgb(BG_ELEVATED))
+                .hover(|s| s.bg(rgb(BG_HOVER)))
+                .shadow_xl()
+                .cursor_pointer()
+                .flex()
+                .items_center()
+                .justify_center()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.stop_propagation();
+                    let mut offset = handle.offset();
+                    let width = handle.bounds().size.width;
+                    let step = if right { -width } else { width };
+                    offset.x = (offset.x + step).clamp(-handle.max_offset().x, px(0.));
+                    handle.set_offset(offset);
+                    cx.notify();
+                }))
+                .child(glyph(icon, 16., TEXT_PRIMARY)),
         )
 }
 
