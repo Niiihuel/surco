@@ -62,7 +62,7 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
         );
 
     if searching {
-        return page.child(crate::ui::skeleton::search_results_skeleton());
+        return page.child(crate::ui::skeleton::search_results_skeleton(app.bridge.state.motion));
     }
     if let Some(err) = error {
         return page.child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(err));

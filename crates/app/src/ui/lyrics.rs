@@ -91,7 +91,7 @@ pub(crate) fn render(
         );
 
     let body = match lyrics_state {
-        None | Some((_, Lyrics::Loading)) => super::skeleton::lyrics_skeleton(),
+        None | Some((_, Lyrics::Loading)) => super::skeleton::lyrics_skeleton(app.bridge.state.motion),
         Some((_, Lyrics::Missing)) => div()
             .py_8()
             .text_sm()

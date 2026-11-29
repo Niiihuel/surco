@@ -526,7 +526,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
             cx,
         ));
     } else if show_artists && (artists_loading || (selected == Category::All && picks_loading)) {
-        body = body.child(skeleton::home_shelf_skeleton("artists", 6, true));
+        body = body.child(skeleton::home_shelf_skeleton("artists", 6, true, app.bridge.state.motion));
     }
 
     // Horizontal Carousel: "Inspirado en lo que escuchaste hace poco / Recomendado para hoy"
@@ -555,7 +555,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
             cx,
         ));
     } else if show_music && (tracks_loading || (selected == Category::All && picks_loading)) {
-        body = body.child(skeleton::home_shelf_skeleton("today", 6, false));
+        body = body.child(skeleton::home_shelf_skeleton("today", 6, false, app.bridge.state.motion));
     }
 
     // Full-bleed editorial radios share one section heading.

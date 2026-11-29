@@ -46,7 +46,7 @@ pub(crate) fn render_page(
         }
         Page::Loading(target) => {
             let round = matches!(target, Target::Artist(_));
-            Some(skeleton::detail_page_skeleton(round))
+            Some(skeleton::detail_page_skeleton(round, app.bridge.state.motion))
         }
         Page::Failed(_, message) => {
             let msg = message.clone();
@@ -120,7 +120,7 @@ pub(super) fn media_card(
         .child(if let Some(image) = art {
             img(image).size_full().object_fit(ObjectFit::Cover).into_any_element()
         } else if art_loading {
-            skeleton::shimmer_cover(format!("skel:card:{action}"), px(156.), round_art)
+            skeleton::shimmer_cover(format!("skel:card:{action}"), px(156.), round_art, app.bridge.state.motion)
                 .into_any_element()
         } else {
             div()

@@ -371,7 +371,7 @@ fn render_now_playing_body(
             } else if image.is_some() {
                 cover(image, px(tall)).w_full().into_any_element()
             } else {
-                super::skeleton::shimmer_box("skel:panel-video", relative(1.0).into(), px(tall), 0.0)
+                super::skeleton::shimmer_box("skel:panel-video", relative(1.0).into(), px(tall), 0.0, app.bridge.state.motion)
                     .into_any_element()
             })
             .child(
