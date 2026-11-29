@@ -6,7 +6,6 @@ use std::time::Duration;
 
 use gpui_kit::{
     component::{
-        menu::{ContextMenuExt, PopupMenuItem},
         tooltip::Tooltip,
     },
     prelude::*,
@@ -357,9 +356,7 @@ pub(super) fn track_row(
     let click_id = row_id.clone();
     let like_id = format!("do:like:{row_id}");
     let more_id = format!("more:{row_id}");
-    let ctx_row_id = row_id.clone();
-    let has_album = track.album_id.is_some();
-    let app_entity = cx.entity().clone();
+    let context_id = more_id.clone();
 
     let title_color = if is_current {
         rgb(encore::TEXT_BRIGHT_ACCENT)
@@ -393,8 +390,15 @@ pub(super) fn track_row(
         )
         .child(glyph("more", 16., TEXT_SECONDARY));
 
-    let row_el = div()
+    div()
         .id(SharedString::from(format!("track-row-ctx:{row_id}")))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |app, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                app.open_menu_at(context_id.clone(), event.position, cx);
+            }),
+        )
         .group(group_id.clone())
         .h(px(encore::ROW_HEIGHT))
         .w_full()
@@ -534,86 +538,7 @@ pub(super) fn track_row(
                 .opacity(0.)
                 .group_hover(group_id, |s| s.opacity(1.))
                 .child(more_btn),
-        );
-
-    row_el.context_menu(move |menu, window, cx| {
-        let (saved, liked, in_playlist, playlists) = {
-            let app = app_entity.read(cx);
-            let s = &app.bridge.state;
-            let tr = s.track_at(&ctx_row_id);
-            let saved = tr.is_some_and(|t| s.is_saved(&t.id));
-            let liked = tr.is_some_and(|t| s.is_liked(&t.id));
-            let in_pl = matches!(s.page, Page::Playlist(_));
-            let pls: Vec<(u64, String)> = s
-                .collection
-                .playlists
-                .iter()
-                .map(|p| (p.id, p.name.clone()))
-                .collect();
-            (saved, liked, in_pl, pls)
-        };
-
-        let make_item = |label: &'static str, action_id: String| {
-            let entity = app_entity.clone();
-            PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                let id = action_id.clone();
-                entity.update(cx, |app, cx| app.dispatch(UiAction::Clicked { id }, cx));
-            })
-        };
-
-        let row_ref = ctx_row_id.clone();
-        let sub_entity = app_entity.clone();
-        let mut menu = menu
-            .item(make_item(text("desktop-add-to-queue"), format!("do:queue:{ctx_row_id}")))
-            .item(make_item(text("desktop-play-next"), format!("do:next:{ctx_row_id}")))
-            .separator()
-            .item(make_item(
-                if liked { text("desktop-remove-like") } else { text("common-like") },
-                format!("do:like:{ctx_row_id}"),
-            ))
-            .item(make_item(
-                if saved { text("desktop-remove-download") } else { text("desktop-download-offline") },
-                if saved { format!("do:unsave:{ctx_row_id}") } else { format!("do:save:{ctx_row_id}") },
-            ))
-            .submenu(text("desktop-add-to"), window, cx, move |sub, _, _| {
-                let entity_new = sub_entity.clone();
-                let new_id = format!("do:add-new:{row_ref}");
-                let mut sub = sub.item(PopupMenuItem::new(text("desktop-add-to-new-playlist")).on_click(
-                    move |_, _, cx| {
-                        let id = new_id.clone();
-                        entity_new.update(cx, |app, cx| app.dispatch(UiAction::Clicked { id }, cx));
-                    },
-                ));
-                if !playlists.is_empty() {
-                    sub = sub.separator();
-                    for (pl_id, pl_name) in &playlists {
-                        let entity_pl = sub_entity.clone();
-                        let act_id = format!("do:add-{pl_id}:{row_ref}");
-                        sub = sub.item(PopupMenuItem::new(pl_name.clone()).on_click(
-                            move |_, _, cx| {
-                                let id = act_id.clone();
-                                entity_pl.update(cx, |app, cx| app.dispatch(UiAction::Clicked { id }, cx));
-                            },
-                        ));
-                    }
-                }
-                sub
-            })
-            .separator()
-            .item(make_item(text("desktop-go-to-artist"), format!("do:artist:{ctx_row_id}")));
-
-        if has_album {
-            menu = menu.item(make_item(text("desktop-go-to-album"), format!("do:album:{ctx_row_id}")));
-        }
-        menu = menu.item(make_item(text("common-share-song"), format!("do:share:{ctx_row_id}")));
-        if in_playlist {
-            menu = menu.separator().item(make_item(
-                text("desktop-remove-from-playlist"),
-                format!("do:remove:{ctx_row_id}"),
-            ));
-        }
-        menu
-    })
+        )
 }
 
 /// Animated 3-bar Spotify playing indicator in Encore `#1ED760`.

@@ -1,6 +1,151 @@
-use surco_engine::{state::{Confirm, Draft, Handoff, State, EQUALIZER_DB}, UiAction};
+use surco_engine::{
+    backend::Command,
+    player::SleepAfter,
+    state::{Confirm, Draft, Handoff, Page, Playlist, State, EQUALIZER_DB},
+    UiAction,
+};
 
-use super::{active_overlay, equalizer::gain_fraction, Overlay};
+use super::{
+    active_overlay,
+    equalizer::gain_fraction,
+    sleep_options,
+    track_menu::{
+        can_remove_from_playlist, flyout_actions, flyout_left, matching_playlists, track_menu_position, FlyoutAction,
+    },
+    Overlay,
+};
+
+#[test]
+fn desktop_track_menu_uses_pointer_and_fits_actual_height_near_viewport_edges() {
+    let position = |anchor, height| track_menu_position(900., 600., anchor, 256., height);
+    assert_eq!(position(Some((300., 100.)), 328.), (300., 100.));
+    // A clamped menu leaves the same 4px gutter on both axes.
+    assert_eq!(position(Some((898., 598.)), 328.), (640., 268.));
+    assert_eq!(position(Some((898., 598.)), 408.), (640., 188.));
+    assert_eq!(position(Some((0., 0.)), 328.), (4., 4.));
+    assert_eq!(track_menu_position(180., 140., None, 172., 132.), (4., 4.));
+}
+
+#[test]
+fn desktop_playlist_flyout_fits_next_to_menu_or_uses_in_place_view() {
+    assert_eq!(flyout_left(100., 256., 900.), Some(356.));
+    assert_eq!(flyout_left(640., 256., 900.), Some(384.));
+    assert_eq!(flyout_left(100., 256., 480.), None);
+}
+
+#[test]
+fn desktop_playlist_flyout_filters_all_playlists_without_reordering() {
+    let playlists: Vec<_> = (0..9)
+        .map(|id| Playlist {
+            id,
+            name: match id {
+                1 => "Mi Música de Noche".into(),
+                8 => "Más música".into(),
+                _ => format!("Playlist {id}"),
+            },
+            collaborative: false,
+            tracks: Vec::new(),
+            picture: None,
+        })
+        .collect();
+    let ids = |query| matching_playlists(&playlists, query).map(|p| p.id).collect::<Vec<_>>();
+    assert_eq!(ids(""), (0..9).collect::<Vec<_>>());
+    assert_eq!(ids("  MÚSICA  "), [1, 8]);
+    assert!(ids("morning").is_empty());
+}
+
+fn playlist_state(page: Page, row: &str) -> State {
+    let track = surco_core::Track {
+        id: "test-track".into(),
+        title: "Test track".into(),
+        artist: "Artist".into(),
+        artist_id: None,
+        album: None,
+        album_id: None,
+        artwork_url: None,
+        duration_ms: 0,
+    };
+    let mut state = State::default();
+    state.collection.playlists.push(Playlist {
+        id: 1,
+        name: "Playlist".into(),
+        collaborative: false,
+        tracks: vec![track],
+        picture: None,
+    });
+    state.page = page;
+    state.menu = Some(row.into());
+    state
+}
+
+fn select_flyout_action(state: &mut State, action: FlyoutAction, row: &str) -> Vec<Command> {
+    flyout_actions(action, row).into_iter()
+        .flat_map(|id| state.update(&UiAction::Clicked { id }))
+        .collect()
+}
+
+#[test]
+fn desktop_track_menu_offers_remove_only_for_a_real_playlist_page_row() {
+    let state = playlist_state(Page::Playlist(1), "page-track:0");
+    assert!(can_remove_from_playlist(&state, "page-track:0"));
+    for row in ["current", "track:0", "upcoming:0", "recent-search:0", "page-track:no", "page-track:1"] {
+        assert!(!can_remove_from_playlist(&state, row), "{row}");
+    }
+    assert!(!can_remove_from_playlist(&playlist_state(Page::Search, "page-track:0"), "page-track:0"));
+}
+
+#[test]
+fn desktop_track_sleep_flyout_closes_menu_and_runs_each_toolbar_timer_action() {
+    let options = [
+        ("sleep:15", Some(SleepAfter::Minutes(15))),
+        ("sleep:30", Some(SleepAfter::Minutes(30))),
+        ("sleep:60", Some(SleepAfter::Minutes(60))),
+        ("sleep:end", Some(SleepAfter::EndOfSong)),
+        ("sleep:off", None),
+    ];
+    assert_eq!(sleep_options().map(|(id, _)| id), options.map(|(id, _)| id));
+    for (id, after) in options {
+        let row = "page-track:0";
+        let mut state = playlist_state(Page::Playlist(1), row);
+        let commands = select_flyout_action(&mut state, FlyoutAction::Sleep(id), row);
+        assert_eq!(active_overlay(&state), None);
+        assert!(matches!(commands.as_slice(), [Command::Sleep(actual)] if *actual == after));
+        assert_eq!(state.collection.playlists[0].tracks.len(), 1);
+    }
+}
+
+#[test]
+fn desktop_toolbar_sleep_still_opens_and_selects_a_timer() {
+    let mut state = State::default();
+    assert!(state.update(&UiAction::Clicked { id: "sleep".into() }).is_empty());
+    assert_eq!(active_overlay(&state), Some(Overlay::Sleep));
+    let (id, _) = sleep_options()[0];
+    let commands = state.update(&UiAction::Clicked { id: id.into() });
+    assert!(matches!(commands.as_slice(), [Command::Sleep(Some(SleepAfter::Minutes(15)))]));
+    assert_eq!(active_overlay(&state), None);
+}
+
+#[test]
+fn desktop_track_share_flyout_can_copy_link_directly_or_keep_the_share_dialog() {
+    let row = "page-track:0";
+    let mut state = playlist_state(Page::Playlist(1), row);
+    assert!(select_flyout_action(&mut state, FlyoutAction::CopyLink, row).is_empty());
+    assert_eq!(active_overlay(&state), None);
+    assert_eq!(state.copy.take().as_deref(), Some("https://music.youtube.com/watch?v=test-track"));
+    assert!(state.sharing.is_none());
+
+    state.menu = Some(row.into());
+    assert!(select_flyout_action(&mut state, FlyoutAction::ShareDialog, row).is_empty());
+    assert_eq!(active_overlay(&state), Some(Overlay::Share));
+    assert!(!state.copied);
+    assert_eq!(state.sharing.as_ref(), state.track_at(row));
+    let commands = state.update(&UiAction::Clicked { id: "share-card".into() });
+    assert!(matches!(commands.as_slice(), [Command::PlayList { tracks, index: 0 }] if tracks == &state.collection.playlists[0].tracks));
+    state.update(&UiAction::Clicked { id: "share-copy".into() });
+    assert_eq!(state.copy.take().as_deref(), Some("https://music.youtube.com/watch?v=test-track"));
+    state.update(&UiAction::Clicked { id: "share-close".into() });
+    assert_eq!(active_overlay(&state), None);
+}
 
 #[test]
 fn desktop_overlay_prefers_confirmation_and_keeps_background_import_hidden() {

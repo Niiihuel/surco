@@ -122,9 +122,8 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
         return Some(render_sleep_popover(app, cx));
     }
 
-    // Cursor-anchored Spotify context menu for Track Options (`···` button)
     if overlay == Overlay::TrackMenu {
-        return Some(track_menu::render_track_menu_popover(app, window, cx));
+        return Some(track_menu::render(app, window, cx));
     }
 
     let dismiss_id: Option<&'static str> = match overlay {
@@ -331,14 +330,17 @@ fn render_output_popover(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
         )
 }
 
-fn render_sleep_popover(_app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
-    let options = [
+fn sleep_options() -> [(&'static str, &'static str); 5] {
+    [
         ("sleep:15", "15 min"),
         ("sleep:30", "30 min"),
         ("sleep:60", "60 min"),
         ("sleep:end", text("desktop-sleep-end")),
         ("sleep:off", text("desktop-sleep-off")),
-    ];
+    ]
+}
+
+fn render_sleep_popover(_app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
     let mut list = div()
         .id("sleep-popover")
         .absolute()
@@ -367,7 +369,7 @@ fn render_sleep_popover(_app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
                 .text_color(rgb(TEXT_SECONDARY))
                 .child(text("desktop-sleep")),
         );
-    for (id, label) in options {
+    for (id, label) in sleep_options() {
         list = list.child(localized_menu_item(id.to_owned(), label, cx));
     }
     let popover = list.with_animation(
