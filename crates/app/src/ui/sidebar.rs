@@ -1,4 +1,9 @@
-use std::time::Instant;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::{Arc, OnceLock},
+    time::Instant,
+};
 
 use gpui_kit::{
     component::{
@@ -16,10 +21,9 @@ use surco_engine::{
 };
 
 use crate::host::SurcoApp;
-use crate::icons::{glyph, icon_btn, with_tooltip};
+use crate::icons::{glyph, with_tooltip};
 use crate::theme::{
-    encore, BG_CANVAS, BG_CONTROL, BG_ELEVATED, BG_HOVER, CONTROL_RADIUS, TEXT_PRIMARY,
-    TEXT_SECONDARY,
+    encore, BG_CANVAS, BG_CONTROL, BG_ELEVATED, BG_HOVER, CONTROL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 
 use super::{pane, text};
@@ -89,110 +93,69 @@ pub(super) fn render(
             .child(div().min_h_0().flex_1().w_full().overflow_y_scrollbar().child(rail_items));
     }
 
+    let wide = app.bridge.state.library_wide;
     let filter = app.bridge.state.filter;
     let searching = app.bridge.state.library_searching;
-    let search_text = app.bridge.state.library_search.clone();
     let sort = app.bridge.state.settings.library_sort;
     let view = app.bridge.state.settings.library_view;
     let menu_open = app.bridge.state.library_menu;
-    let search_field = searching.then(|| {
-        app.text_input("library-query", &search_text, text("desktop-search-library"), window, cx)
-    });
-
-    let filters = [
-        (Filter::All, "filter:all", text("common-all")),
-        (Filter::Lists, "filter:lists", text("desktop-playlists")),
-        (Filter::Artists, "filter:artists", text("common-artists")),
-        (Filter::Albums, "filter:albums", text("common-albums")),
+    let collection = &app.bridge.state.collection;
+    let categories = [
+        (Filter::Lists, "filter:lists", text("desktop-playlists"), !collection.playlists.is_empty()),
+        (Filter::Artists, "filter:artists", text("common-artists"), collection.kept.iter().any(|e| matches!(e, Entry::Artist(_)))),
+        (Filter::Albums, "filter:albums", text("common-albums"), collection.kept.iter().any(|e| matches!(e, Entry::Album(_)))),
     ];
+    let shown_import = !app.bridge.state.settings.import_dismissed;
 
-    let (art_size, columns) = layout(view);
-    let mut cards = items(&app.bridge.state, false).into_iter().map(|item| {
-        let thumb = (art_size > 0.).then(|| thumbnail(app, &item, art_size));
-        expanded_row(item, thumb, columns > 1, cx)
-    });
-    let mut rows = div().flex().flex_col().gap(px(if columns > 1 { 4. } else { 0. }));
-    while let Some(card) = cards.next() {
-        rows = rows.child(if columns == 1 {
-            div().child(card)
-        } else {
-            div().flex().gap_1().child(card).child(
-                cards.next().map_or_else(|| div().flex_1().into_any_element(), IntoElement::into_any_element),
-            )
-        });
+    let mut chips = div().flex().flex_wrap().items_center().gap_2().min_w_0();
+    if filter != Filter::All {
+        chips = chips.child(clear_filters(cx));
+    }
+    for (value, id, label, has_items) in categories {
+        if has_items || filter == value {
+            chips = chips.child(pill_chip(id, label, filter == value, cx));
+        }
     }
 
-    pane()
-        .w(px(rail_width))
-        .flex_shrink_0()
-        .child(
-            div()
-                .h(px(64.))
-                .px_4()
-                .flex()
-                .items_center()
-                .gap_2()
-                .child(library_toggle(cx))
-                .child(create_button(cx)),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap_2()
-                .px_4()
-                .pb_2()
-                .children(filters.into_iter().map(|(f, id, label)| {
-                    pill_chip(id, label, filter == f, cx)
-                })),
-        )
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .px_4()
-                .pb_2()
-                .child(icon_btn("library-search", "search", text("desktop-search-library"), 16., 32., searching, false, cx))
-                .child(sort_view(sort, view, menu_open, cx)),
-        )
-        .when_some(search_field, |d, input| {
-            d.child(
-                div().px_4().pb_2().child(
-                    div()
-                        .px_2p5()
-                        .py_1()
-                        .rounded(px(CONTROL_RADIUS))
-                        .bg(rgb(BG_ELEVATED))
-                        .child(Input::new(&input).appearance(false)),
-                ),
-            )
-        })
-        .child(div().min_h_0().flex_1().px_2().overflow_y_scrollbar().child(rows))
-}
+    let (art_size, columns) = layout(view);
+    let shape = match view {
+        _ if wide => Shape::WideTile,
+        LibraryView::Compact | LibraryView::List => Shape::Row,
+        LibraryView::CompactGrid => Shape::CompactTile,
+        LibraryView::Grid => Shape::Tile,
+    };
+    let art_size = if wide { 150. } else { art_size };
+    let mut cards = items(&app.bridge.state, false).into_iter().map(|item| {
+        let thumb = (art_size > 0.).then(|| thumbnail(app, &item, art_size));
+        expanded_row(item, thumb, shape, cx)
+    });
+    let rows = if wide {
+        div().flex().flex_wrap().gap_6().px_4().children(cards)
+    } else {
+        let mut rows = div().flex().flex_col().gap(px(if columns > 1 { 4. } else { 0. }));
+        while let Some(card) = cards.next() {
+            rows = rows.child(if columns == 1 {
+                div().child(card)
+            } else {
+                div().flex().gap_1().child(card).child(
+                    cards.next().map_or_else(|| div().flex_1().into_any_element(), IntoElement::into_any_element),
+                )
+            });
+        }
+        rows
+    };
 
-fn library_toggle(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
-    div()
-        .id("toggle-library-open")
-        .group("library-toggle")
-        .min_w_0()
-        .flex_1()
+    let search = search_field(app, wide, window, cx);
+    let sort_trigger = sort_view(sort, view, menu_open, !(searching || wide), cx);
+    let import = shown_import.then(|| import_card(wide, cx));
+
+    let header = div()
+        .h(px(64.))
+        .px_4()
         .flex()
         .items_center()
-        .gap_3()
-        .cursor_pointer()
-        .on_click(cx.listener(|app, _, _, cx| {
-            if app.bridge.state.library_menu {
-                app.dispatch(UiAction::Clicked { id: "library-menu-close".into() }, cx);
-            }
-            app.dispatch(UiAction::Clicked { id: "toggle-library-open".into() }, cx);
-        }))
-        .child(
-            div().size(px(32.)).flex_shrink_0().flex().items_center().justify_center().child(
-                glyph("library", 16., TEXT_SECONDARY)
-                    .group_hover("library-toggle", |s| s.text_color(rgb(TEXT_PRIMARY))),
-            ),
-        )
+        .gap_2()
+        .when(!wide, |d| d.child(ghost_btn("toggle-library-open", "library-collapse", text("desktop-library-collapse"), cx)))
         .child(
             div()
                 .min_w_0()
@@ -203,6 +166,71 @@ fn library_toggle(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
                 .truncate()
                 .child(text("common-library")),
         )
+        .when(wide, |d| d.child(create_pill(cx)))
+        .when(!wide, |d| d.child(create_button(cx)))
+        .child(if wide {
+            ghost_btn("library-expand", "minimize", text("desktop-library-collapse"), cx)
+        } else {
+            ghost_btn("library-expand", "library-expand", text("desktop-library-expand"), cx)
+        });
+
+    // Wide: chips, search and sort share one row. Normal: chips, then the search and sort row.
+    let (chip_row, search_row) = if wide {
+        let row = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_4()
+            .pb_2()
+            .child(chips)
+            .child(div().flex_1())
+            .child(search)
+            .child(sort_trigger);
+        (row, None)
+    } else {
+        let row = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_4()
+            .pb_2()
+            .child(search)
+            .child(sort_trigger);
+        (div().px_4().pb_2().child(chips), Some(row))
+    };
+    pane()
+        .when(wide, |d| d.flex_1().min_w_0())
+        .when(!wide, |d| d.w(px(rail_width)).flex_shrink_0())
+        .child(header)
+        .child(chip_row)
+        .children(import)
+        .children(search_row)
+        .child(div().min_h_0().flex_1().px_2().overflow_y_scrollbar().child(rows))
+}
+
+/// Spotify's 32px ghost icon button. An open sort menu closes before the action runs.
+fn ghost_btn(id: &'static str, icon: &'static str, tip: &'static str, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    with_tooltip(
+        div()
+            .id(id)
+            .group(id)
+            .size(px(32.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .cursor_pointer()
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if app.bridge.state.library_menu {
+                    app.dispatch(UiAction::Clicked { id: "library-menu-close".into() }, cx);
+                }
+                app.dispatch(UiAction::Clicked { id: id.into() }, cx);
+            }))
+            .child(glyph(icon, 16., TEXT_SECONDARY).group_hover(id, |s| s.text_color(rgb(TEXT_PRIMARY)))),
+        tip,
+    )
 }
 
 fn create_button(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
@@ -227,6 +255,48 @@ fn create_button(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
     )
 }
 
+/// The wide library's "+ Crear" pill.
+fn create_pill(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    div()
+        .id("playlist-new")
+        .h(px(32.))
+        .px_4()
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap_2()
+        .rounded_full()
+        .bg(rgb(BG_ELEVATED))
+        .text_color(rgb(TEXT_PRIMARY))
+        .hover(|s| s.bg(rgb(BG_HOVER)))
+        .cursor_pointer()
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: "playlist-new".into() }, cx);
+        }))
+        .child(glyph("plus", 16., TEXT_PRIMARY))
+        .child(div().text_sm().font_weight(FontWeight::BOLD).child(text("desktop-create")))
+}
+
+fn clear_filters(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    with_tooltip(
+        div()
+            .id("filter:all")
+            .size(px(32.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .bg(rgba(encore::BACKGROUND_TINTED_BASE))
+            .cursor_pointer()
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: "filter:all".into() }, cx);
+            }))
+            .child(glyph("close", 16., TEXT_PRIMARY)),
+        text("desktop-clear-filters"),
+    )
+}
+
 fn pill_chip(
     id: &'static str,
     label: &'static str,
@@ -236,7 +306,7 @@ fn pill_chip(
     div()
         .id(id)
         .px_3()
-        .min_h(px(32.))
+        .h(px(32.))
         .flex()
         .items_center()
         .rounded_full()
@@ -252,18 +322,178 @@ fn pill_chip(
         .child(label)
 }
 
-fn sort_view(sort: Sort, view: LibraryView, open: bool, cx: &mut Context<SurcoApp>) -> Div {
-    let sorts = [
-        (Sort::Added, "library-sort:added", "desktop-sort-added"),
-        (Sort::Alphabetical, "library-sort:alphabetical", "desktop-sort-alphabetical"),
-        (Sort::Creator, "library-sort:creator", "common-creator"),
-    ];
-    let views = [
-        (LibraryView::Compact, "library-view:compact", "desktop-view-compact"),
-        (LibraryView::List, "library-view:list", "desktop-view-list"),
-        (LibraryView::Grid, "library-view:grid", "desktop-view-grid"),
-    ];
-    let label = sorts.iter().find(|(value, ..)| *value == sort).unwrap().2;
+/// Spotify's "Create your first playlist" style card; Surco's icon sits clipped at its corner.
+fn import_card(wide: bool, cx: &mut Context<SurcoApp>) -> Div {
+    static APP_ICON: OnceLock<Arc<Image>> = OnceLock::new();
+    let icon = APP_ICON
+        .get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../../assets/icon-rounded.png").to_vec())))
+        .clone();
+    div()
+        .relative()
+        .overflow_hidden()
+        .flex_shrink_0()
+        .mx_4()
+        .mb_4()
+        .min_h(px(118.))
+        .when(wide, |d| d.max_w(px(448.)))
+        .p_4()
+        .rounded(px(16.))
+        .bg(linear_gradient(
+            135.,
+            linear_color_stop(rgb(0x6B2C91), 0.),
+            linear_color_stop(rgb(0x1E2A5A), 1.),
+        ))
+        .child(
+            div()
+                .id("import-dismiss")
+                .absolute()
+                .top_3()
+                .right_3()
+                .size(px(16.))
+                .cursor_pointer()
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: "import-dismiss".into() }, cx);
+                }))
+                .child(glyph("close", 16., TEXT_PRIMARY)),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .pr_6()
+                .text_base()
+                .text_color(rgb(TEXT_PRIMARY))
+                .child(div().font_weight(FontWeight::BOLD).child(text("desktop-import-card-title")))
+                .child(text("desktop-import-card-detail")),
+        )
+        .child(
+            div()
+                .id("import-open")
+                .mt_4()
+                .h(px(32.))
+                .px_4()
+                .flex()
+                .items_center()
+                .rounded_full()
+                .bg(rgb(TEXT_PRIMARY))
+                .text_base()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(BG_CANVAS))
+                .cursor_pointer()
+                .hover(|s| s.bg(rgb(0xEAEAEA)))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: "import-open".into() }, cx);
+                }))
+                .child(text("desktop-import-card-cta")),
+        )
+        .child(
+            img(icon)
+                .absolute()
+                .right(px(-8.))
+                .bottom(px(-12.))
+                .size(px(64.))
+                .rounded(px(8.)),
+        )
+}
+
+/// Drives the search field's width between its magnifier and its open field (200ms, ease-out).
+#[derive(Default)]
+struct SearchTween {
+    searching: Cell<bool>,
+    since: Cell<Option<Instant>>,
+    blur: RefCell<Option<Subscription>>,
+    // Set by the click that opens the field; the field's input is focused on the render that shows it.
+    focus_pending: Cell<bool>,
+}
+
+fn search_field(app: &mut SurcoApp, wide: bool, window: &mut Window, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    let searching = app.bridge.state.library_searching;
+    let motion = app.bridge.state.motion;
+    let query = app.bridge.state.library_search.clone();
+    let input = app.text_input("library-query", &query, text("desktop-search-library"), window, cx);
+    let tween = window
+        .use_keyed_state("library-search-tween", cx, |_, _| Rc::new(SearchTween::default()))
+        .read(cx)
+        .clone();
+    if tween.searching.get() != searching {
+        tween.searching.set(searching);
+        tween.since.set(Some(Instant::now()));
+    }
+    let focus = input.read(cx).focus_handle(cx);
+    if searching && tween.focus_pending.replace(false) {
+        focus.focus(window, cx);
+    }
+    if tween.blur.borrow().is_none() {
+        let subscription = cx.on_focus_out(&focus, window, |app, _, _, cx| {
+            if app.bridge.state.library_searching && app.input_value("library-query", cx).is_empty() {
+                app.dispatch(UiAction::Clicked { id: "library-search".into() }, cx);
+            }
+        });
+        *tween.blur.borrow_mut() = Some(subscription);
+    }
+    let t = match tween.since.get() {
+        Some(start) if motion => (start.elapsed().as_secs_f32() / encore::MOTION_BASE.as_secs_f32()).min(1.),
+        _ => 1.,
+    };
+    if t < 1. {
+        window.request_animation_frame();
+    }
+    let eased = 1. - (1. - t).powi(3);
+    let open = match (wide, searching) {
+        (true, _) => 1.,
+        (false, true) => eased,
+        (false, false) => 1. - eased,
+    };
+
+    let mut bar = div()
+        .id("library-search")
+        .group("library-search")
+        .relative()
+        .h(px(32.))
+        .w(px(32. + 156. * open))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .rounded(px(CONTROL_RADIUS));
+    if searching || wide {
+        bar = bar.bg(rgb(BG_HOVER));
+    } else {
+        let pending = tween.clone();
+        bar = bar.cursor_pointer().on_click(cx.listener(move |app, _, _, cx| {
+            pending.focus_pending.set(true);
+            app.dispatch(UiAction::Clicked { id: "library-search".into() }, cx);
+        }));
+    }
+    bar = bar.child(
+        div()
+            .pl(px(8.))
+            .flex_shrink_0()
+            .child(glyph("search", 16., if searching || wide { TEXT_PRIMARY } else { TEXT_SECONDARY })),
+    );
+    if searching || wide || t < 1. {
+        bar = bar.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .pl_2()
+                .pr_2()
+                .text_sm()
+                .child(Input::new(&input).appearance(false)),
+        );
+    }
+    bar
+}
+
+/// The sort trigger: the current sort's name (hidden while searching) and the current view's icon.
+fn sort_view(sort: Sort, view: LibraryView, open: bool, label_shown: bool, cx: &mut Context<SurcoApp>) -> Div {
+    let icon = match view {
+        LibraryView::Compact => "view-compact-list",
+        LibraryView::List => "sort",
+        LibraryView::CompactGrid => "view-compact-grid",
+        LibraryView::Grid => "view-grid",
+    };
     let trigger = div()
         .id("library-sort")
         .group("library-sort")
@@ -278,24 +508,42 @@ fn sort_view(sort: Sort, view: LibraryView, open: bool, cx: &mut Context<SurcoAp
         .on_click(cx.listener(|app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: "library-sort".into() }, cx);
         }))
-        .child(text(label))
-        .child(glyph("sort", 16., TEXT_SECONDARY).group_hover("library-sort", |s| s.text_color(rgb(TEXT_PRIMARY))));
+        .when(label_shown, |d| d.child(sort.label()))
+        .child(glyph(icon, 16., TEXT_SECONDARY).group_hover("library-sort", |s| s.text_color(rgb(TEXT_PRIMARY))));
     if !open {
         return div().child(trigger);
     }
-    let heading = |label| div().px_3().py_1().text_xs().text_color(rgb(TEXT_SECONDARY)).child(text(label));
+    let heading = |label| {
+        div()
+            .px_3()
+            .pt_3()
+            .pb_2()
+            .text_sm()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(TEXT_SECONDARY))
+            .child(text(label))
+    };
     let panel = div()
         .occlude()
-        .w(px(206.))
+        .min_w(px(204.))
         .p_1()
         .rounded(px(4.))
         .bg(rgb(encore::CONTEXT_MENU_BG))
-        .shadow_lg()
+        .shadow(menu_shadow())
         .child(heading("desktop-sort-by"))
-        .children(sorts.map(|(value, id, label)| setting_row(id, label, value == sort, cx)))
+        .children(Sort::ALL.map(|value| {
+            setting_row(format!("library-sort:{}", value.slug()), value.label(), value == sort, cx)
+        }))
         .child(div().my_1().h(px(1.)).bg(rgba(0xFFFFFF1A)))
         .child(heading("desktop-view-as"))
-        .children(views.map(|(value, id, label)| setting_row(id, label, value == view, cx)));
+        .child(
+            div()
+                .flex()
+                .p_1()
+                .rounded(px(4.))
+                .bg(rgba(0xFFFFFF0D))
+                .children(LibraryView::ALL.map(|value| view_cell(value, value == view, cx))),
+        );
 
     // The absolute wrapper includes the toggle in its click-away bounds; defer the
     // popover so it stays above the scrollable library content without shifting it.
@@ -315,27 +563,77 @@ fn sort_view(sort: Sort, view: LibraryView, open: bool, cx: &mut Context<SurcoAp
     )
 }
 
-fn setting_row(id: &'static str, label: &'static str, selected: bool, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+fn menu_shadow() -> Vec<BoxShadow> {
+    let shadow = |y, blur, alpha: u32| BoxShadow {
+        color: rgba(alpha).into(),
+        offset: point(px(0.), px(y)),
+        blur_radius: px(blur),
+        spread_radius: px(0.),
+        inset: false,
+    };
+    vec![shadow(16., 24., 0x0000004D), shadow(6., 8., 0x00000033)]
+}
+
+fn setting_row(id: String, label: &'static str, selected: bool, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    let action = id.clone();
+    let green = encore::TEXT_BRIGHT_ACCENT;
     div()
-        .id(id)
+        .id(SharedString::from(id))
         .flex()
         .items_center()
         .justify_between()
         .h(px(40.))
         .px_3()
+        .gap_4()
         .rounded(px(2.))
-        .text_sm()
-        .text_color(rgb(if selected { encore::TEXT_BRIGHT_ACCENT } else { TEXT_PRIMARY }))
+        .text_base()
+        .text_color(rgb(if selected { green } else { TEXT_PRIMARY }))
         .hover(|s| s.bg(rgba(0xFFFFFF1A)))
         .cursor_pointer()
-        .on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: id.into() }, cx)))
-        .child(text(label))
-        .when(selected, |d| d.child(glyph("check", 14., encore::TEXT_BRIGHT_ACCENT)))
+        .on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)))
+        .child(div().flex_1().child(label))
+        .when(selected, |d| d.child(glyph("check", 16., green).flex_shrink_0()))
 }
 
-fn expanded_row(item: Item, thumb: Option<Div>, grid: bool, cx: &mut Context<SurcoApp>) -> impl IntoElement {
-    // Compact rows have no thumbnail and no subtitle, so their pin sits beside the title.
-    let subtitled = thumb.is_some();
+/// One of the four view choices in the popover's row.
+fn view_cell(value: LibraryView, selected: bool, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    let action = format!("library-view:{}", value.slug());
+    let icon = match value {
+        LibraryView::Compact => "view-compact-list",
+        LibraryView::List => "sort",
+        LibraryView::CompactGrid => "view-compact-grid",
+        LibraryView::Grid => "view-grid",
+    };
+    with_tooltip(
+        div()
+            .id(SharedString::from(action.clone()))
+            .flex_1()
+            .h(px(40.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(4.))
+            .when(selected, |d| d.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
+            .cursor_pointer()
+            .on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)))
+            .child(glyph(icon, 16., if selected { encore::TEXT_BRIGHT_ACCENT } else { TEXT_SECONDARY })),
+        value.label(),
+    )
+}
+
+/// How a library item is drawn: a row, or a tile in one of the grids.
+#[derive(Clone, Copy, PartialEq)]
+enum Shape {
+    Row,
+    CompactTile,
+    Tile,
+    WideTile,
+}
+
+fn expanded_row(item: Item, thumb: Option<Div>, shape: Shape, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+    // Compact rows and compact tiles have no subtitle, so their pin sits beside the title.
+    let tile = shape != Shape::Row;
+    let subtitled = thumb.is_some() && shape != Shape::CompactTile;
     let active = item.active;
     let title = div()
         .min_w_0()
@@ -343,7 +641,15 @@ fn expanded_row(item: Item, thumb: Option<Div>, grid: bool, cx: &mut Context<Sur
         .items_center()
         .gap_1()
         .when(!subtitled && item.pinned, |d| d.child(pin_indicator()))
-        .child(div().min_w_0().text_base().text_color(rgb(TEXT_PRIMARY)).truncate().child(item.title.clone()));
+        .child(
+            div()
+                .min_w_0()
+                .text_color(rgb(TEXT_PRIMARY))
+                .truncate()
+                .when(shape == Shape::CompactTile, |d| d.text_sm())
+                .when(shape != Shape::CompactTile, |d| d.text_base())
+                .child(item.title.clone()),
+        );
     let label = div()
         .min_w_0()
         .flex_1()
@@ -367,16 +673,16 @@ fn expanded_row(item: Item, thumb: Option<Div>, grid: bool, cx: &mut Context<Sur
         .flex()
         .min_w_0()
         .rounded(px(6.))
-        .when(grid, |d| d.flex_1().flex_col().items_center().gap_1p5().p_1p5().rounded(px(CONTROL_RADIUS)))
-        .when(!grid, |d| d.w_full().items_center().gap_3().p_2().min_h(px(64.)))
+        .when(tile, |d| d.flex_1().flex_col().items_center().gap_1p5().p_1p5().rounded(px(CONTROL_RADIUS)))
+        .when(shape == Shape::WideTile, |d| d.flex_none().w(px(162.)))
+        .when(!tile, |d| d.w_full().items_center().gap_3().p_2().min_h(px(64.)))
         .when(active, |d| d.bg(rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)))
         .hover(move |s| s.bg(rgba(if active { encore::BACKGROUND_TINTED_HIGHLIGHT } else { encore::BACKGROUND_TINTED_BASE })))
         .cursor_pointer()
         .children(thumb)
-        .child(label.when(grid, |d| d.w_full()));
+        .child(label.when(tile, |d| d.w_full()));
     interactive(row, item, false, cx)
 }
-
 fn pin_indicator() -> Div {
     let green = rgb(encore::TEXT_BRIGHT_ACCENT);
     div().w(px(12.)).h(px(14.)).flex_shrink_0().flex().flex_col().items_center().justify_center()

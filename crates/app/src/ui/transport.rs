@@ -9,10 +9,10 @@ use gpui_kit::{
     *,
 };
 use surco_core::Repeat;
-use surco_engine::{state::Page, UiAction};
+use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
-use crate::icons::{glyph, icon_btn};
+use crate::icons::glyph;
 use crate::theme::{encore, ACCENT, BG_CANVAS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY};
 
 use super::{cover, format_time, text};
@@ -83,7 +83,7 @@ fn spotify_slider(
                                 .w_full()
                                 .h(px(4.))
                                 .rounded_full()
-                                .bg(rgb(0x4D4D4D))
+                                .bg(rgba(0xFFFFFF4D))
                                 .child(
                                     div()
                                         .absolute()
@@ -109,7 +109,13 @@ fn spotify_slider(
                                                 .size(px(12.))
                                                 .rounded_full()
                                                 .bg(rgb(TEXT_PRIMARY))
-                                                .shadow_sm()
+                                                .shadow(vec![BoxShadow {
+                                                    color: rgba(0x00000080).into(),
+                                                    offset: point(px(0.), px(2.)),
+                                                    blur_radius: px(4.),
+                                                    spread_radius: px(0.),
+                                                    inset: false,
+                                                }])
                                                 .opacity(0.)
                                                 .group_hover(group_name, |s| s.opacity(1.))
                                         }),
@@ -119,26 +125,54 @@ fn spotify_slider(
         )
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Spotify player-bar button: 32px box, 16px Spotify glyph at 70% white, white on hover,
+/// green when `active`, with an optional 4px green dot under the glyph.
 fn transport_icon(
     id: &'static str,
     icon: &'static str,
     tip: impl Into<SharedString>,
-    icon_size: f32,
-    size: f32,
     active: bool,
     disabled: bool,
+    dot: bool,
     cx: &mut Context<SurcoApp>,
 ) -> Stateful<Div> {
+    let tint = if disabled {
+        rgb(TEXT_MUTED)
+    } else if active {
+        rgb(ACCENT)
+    } else {
+        rgba(0xFFFFFFB3)
+    };
+    let action = id.to_string();
+    let group: SharedString = format!("transport-icon:{id}").into();
     div()
         .id((ElementId::from("transport-control"), id))
+        .group(group.clone())
+        .relative()
         .flex_shrink_0()
-        .rounded_full()
+        .size(px(32.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .tooltip(crate::icons::spotify_tip(tip.into()))
         .when(!disabled, |d| {
-            d.hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
-                .active(|s| s.bg(rgba(encore::BACKGROUND_TINTED_PRESS)))
+            d.cursor_pointer().on_click(cx.listener(move |app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+            }))
         })
-        .child(icon_btn(id, icon, tip, icon_size, size, active, disabled, cx))
+        // An svg does not inherit text colour, so the glyph carries its own tint and hover colour.
+        // Hover only at rest: an active control keeps its green.
+        .child(
+            svg()
+                .path(format!("surco/{icon}.svg"))
+                .size(px(16.))
+                .flex_shrink_0()
+                .text_color(tint)
+                .when(!disabled && !active, |s| s.group_hover(group, |s| s.text_color(rgb(TEXT_PRIMARY)))),
+        )
+        .when(dot && active && !disabled, |d| {
+            d.child(div().absolute().bottom_0().left(px(14.)).size(px(4.)).rounded_full().bg(rgb(ACCENT)))
+        })
 }
 
 pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
@@ -164,8 +198,6 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     let queue_open = state.panel_open && state.queue_open;
     let now_playing_open = state.panel_open && !state.queue_open && !state.activity_open;
     let device_open = state.device_open;
-    let sleep_open = state.sleep_open || state.player.sleep.is_some();
-    let eq_open = state.equalizer_open || matches!(state.page, Page::Equalizer);
 
     for (slider, value) in [(&app.seek, progress), (&app.volume, volume)] {
         if (slider.read(cx).value().start() - value).abs() >= 0.001 {
@@ -175,23 +207,23 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
 
     let art = app.cover(track.as_ref().and_then(|t| t.artwork_url.as_deref()));
 
-    // Left: 56px track cover, title/artist, and inline add/like circle button
+    // Left (30%, min 180): 56px cover, title/artist, then the add/liked button after 8px.
     let like_tip = if liked {
         text("desktop-remove-like")
     } else {
         text("common-like")
     };
     let left = div()
-        .w_1_3()
-        .min_w_0()
+        .w(relative(0.3))
+        .min_w(px(180.))
         .flex()
         .items_center()
-        .gap_3()
         .when_some(track.clone(), |d, t| {
             let title_action = if t.album_id.is_some() { "now-album" } else { "now-artist" };
             d.child(
                 div()
                     .id("transport-cover")
+                    .mr_3()
                     .cursor_pointer()
                     .on_click(cx.listener(move |app, _, _, cx| {
                         app.dispatch(UiAction::Clicked { id: title_action.into() }, cx);
@@ -210,7 +242,6 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                                 .id("transport-title")
                                 .cursor_pointer()
                                 .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(TEXT_PRIMARY))
                                 .hover(|s| s.underline())
                                 .truncate()
@@ -233,19 +264,21 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                                 .child(t.artist),
                         ),
                 )
-                .child(transport_icon(
-                    "like",
-                    if liked { "added-circle" } else { "add-circle" },
-                    like_tip,
-                    16.,
-                    32.,
-                    liked,
-                    false,
-                    cx,
-                ))
+                .child(
+                    transport_icon(
+                        "like",
+                        if liked { "added-circle" } else { "add-circle" },
+                        like_tip,
+                        liked,
+                        false,
+                        false,
+                        cx,
+                    )
+                    .ml_2(),
+                )
         });
 
-    // Center: shuffle, prev, 32px white circular play/pause, next, repeat + Spotify progress bar
+    // Centre (40%, max 722): transport buttons, then the progress bar 8px below.
     let play_tip: SharedString = if playing {
         text("common-pause").into()
     } else {
@@ -260,7 +293,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .flex()
         .items_center()
         .justify_center()
-        .tooltip(crate::icons::spotify_tip(play_tip.clone().into()))
+        .tooltip(crate::icons::spotify_tip(play_tip.clone()))
         .when(has_track, |d| {
             d.cursor_pointer()
                 .hover(|s| s.bg(rgb(encore::TEXT_BASE)).shadow_sm())
@@ -287,44 +320,44 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     };
 
     let center = div()
-        .flex_1()
+        .w(relative(0.4))
+        .max_w(px(722.))
         .min_w_0()
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
-        .gap_1()
+        .gap_2()
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap_4()
-                .child(transport_icon("shuffle", shuffle_icon, shuffle_tip, 16., 32., shuffle, false, cx))
-                .child(transport_icon("previous", "previous", text("desktop-previous"), 16., 32., false, !has_track, cx))
+                .gap_2()
+                .child(transport_icon("shuffle", shuffle_icon, shuffle_tip, shuffle, false, true, cx))
+                .child(transport_icon("previous", "previous", text("desktop-previous"), false, !has_track, false, cx))
                 .child(play_circle)
-                .child(transport_icon("next", "next", text("desktop-next"), 16., 32., false, !has_track, cx))
-                .child(transport_icon("repeat", repeat_icon, text("desktop-repeat"), 16., 32., repeat != Repeat::Off, false, cx)),
+                .child(transport_icon("next", "next", text("desktop-next"), false, !has_track, false, cx))
+                .child(transport_icon("repeat", repeat_icon, text("desktop-repeat"), repeat != Repeat::Off, false, true, cx)),
         )
         .child(
             div()
                 .w_full()
-                .max_w(px(560.))
                 .flex()
                 .items_center()
                 .gap_2()
                 .text_xs()
-                .text_color(rgb(TEXT_MUTED))
+                .text_color(rgb(TEXT_SECONDARY))
                 .child(
                     div()
-                        .w(px(36.))
+                        .min_w(px(40.))
                         .text_right()
                         .child(format_time(f64::from(progress) * duration)),
                 )
                 .child(spotify_slider("seek-bar", &app.seek, progress, !has_track || duration <= 0., cx))
-                .child(div().w(px(36.)).child(format_time(duration))),
+                .child(div().min_w(px(40.)).child(format_time(duration))),
         );
 
-    // Right: vector icon controls + Spotify volume bar + Cinema
+    // Right (30%, min 180): Spotify order, volume slider 93px, fullscreen last.
     let volume_icon = if volume <= 0.001 {
         "volume-off"
     } else if volume < 0.5 {
@@ -334,53 +367,42 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     };
 
     let right = div()
-        .w_1_3()
+        .w(relative(0.3))
+        .min_w(px(180.))
         .flex()
         .items_center()
         .justify_end()
-        .gap_1()
+        .gap_2()
         .child(transport_icon(
             "now-playing-view",
             "now-playing-view",
             text("desktop-now-playing-view"),
-            16.,
-            30.,
             now_playing_open,
             false,
+            true,
             cx,
         ))
-        .child(transport_icon("lyrics", "microphone", text("desktop-lyrics"), 16., 30., lyrics_open, false, cx))
-        .child(transport_icon("queue", "queue", text("desktop-queue"), 16., 30., queue_open, false, cx))
-        .child(transport_icon(
-            "device",
-            "connect-device",
-            text("desktop-connect-device"),
-            16.,
-            30.,
-            device_open,
-            false,
-            cx,
-        ))
-        .child(transport_icon("equalizer", "equalizer", text("common-equalizer"), 16., 30., eq_open, false, cx))
-        .child(transport_icon("sleep", "moon", text("desktop-sleep"), 15., 30., sleep_open, false, cx))
-        .child(transport_icon("mute", volume_icon, text("native-volume"), 16., 30., false, false, cx))
+        .child(transport_icon("lyrics", "microphone", text("desktop-lyrics"), lyrics_open, false, false, cx))
+        .child(transport_icon("queue", "queue", text("desktop-queue"), queue_open, false, false, cx))
+        .child(transport_icon("device", "connect-device", text("desktop-connect-device"), device_open, false, false, cx))
+        .child(transport_icon("mute", volume_icon, text("native-volume"), false, false, false, cx))
         .child(
             div()
-                .w(px(92.))
-                .mr_1()
+                .w(px(93.))
                 .flex()
                 .items_center()
                 .child(spotify_slider("volume-bar", &app.volume, volume, false, cx)),
         )
-        .child(transport_icon("cinema", "fullscreen", "Cinema", 15., 30., false, !has_track, cx));
+        .child(transport_icon("cinema", "fullscreen", "Cinema", false, !has_track, false, cx));
 
     div()
-        .h(px(encore::NOW_PLAYING_BAR_HEIGHT))
+        .h(px(encore::NOW_PLAYING_BAR_HEIGHT + 16.))
         .flex_shrink_0()
         .flex()
         .items_center()
-        .px_4()
-        .gap_3()
+        .px_2()
+        .pt_2()
+        .pb_2()
         .child(left)
         .child(center)
         .child(right)

@@ -497,12 +497,37 @@ pub struct Settings {
 /// The order the library lists what is not pinned in.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Sort {
-    /// As it was kept, the newest first.
+    /// When each was last opened or played, the latest first; never opened, as it was kept.
     #[default]
+    Recents,
+    /// As it was kept, the newest first.
     Added,
     Alphabetical,
     /// By whose it is.
     Creator,
+}
+
+impl Sort {
+    /// Spotify's order in its menu.
+    pub const ALL: [Sort; 4] = [Sort::Recents, Sort::Added, Sort::Alphabetical, Sort::Creator];
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            Sort::Recents => "recents",
+            Sort::Added => "added",
+            Sort::Alphabetical => "alphabetical",
+            Sort::Creator => "creator",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        crate::i18n::fixed(match self {
+            Sort::Recents => t!("desktop-sort-recents"),
+            Sort::Added => t!("state-sort-added"),
+            Sort::Alphabetical => t!("state-sort-alphabetical"),
+            Sort::Creator => t!("common-creator"),
+        })
+    }
 }
 
 /// How the library lists what it holds: a line each, a row with its picture, or tiles.
@@ -511,16 +536,31 @@ pub enum LibraryView {
     Compact,
     #[default]
     List,
+    CompactGrid,
     Grid,
 }
 
-impl Sort {
+impl LibraryView {
+    /// Spotify's order in its menu.
+    pub const ALL: [LibraryView; 4] = [LibraryView::Compact, LibraryView::List, LibraryView::CompactGrid, LibraryView::Grid];
+
+    pub fn slug(self) -> &'static str {
+        match self {
+            LibraryView::Compact => "compact",
+            LibraryView::List => "list",
+            LibraryView::CompactGrid => "compact-grid",
+            LibraryView::Grid => "grid",
+        }
+    }
+
     pub fn label(self) -> &'static str {
-        crate::i18n::fixed(match self {
-            Sort::Added => t!("state-sort-added"),
-            Sort::Alphabetical => t!("state-sort-alphabetical"),
-            Sort::Creator => t!("common-creator"),
-        })
+        match self {
+            LibraryView::Compact => Label("desktop-view-compact"),
+            LibraryView::List => Label("desktop-view-list"),
+            LibraryView::CompactGrid => Label("desktop-view-compact-grid"),
+            LibraryView::Grid => Label("desktop-view-grid"),
+        }
+        .text()
     }
 }
 
@@ -646,7 +686,7 @@ pub const CROSSFADE_MAX: f32 = 12.0;
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { autoplay: true, reduce_motion: false, crossfade: 0.0, quality: Quality::High, clips: true, npv_on_play: true, library_sort: Sort::Added, library_view: LibraryView::List, mono: false, normalize: true, import_dismissed: false, language: None, translate_lyrics: false, welcomed: false, onboarded: false, sponsorblock: crate::sponsorblock::DEFAULT, skip_silence: false, loudness: Loudness::Normal, track_notifications: false, close_minimizes: false, autostart: Autostart::Off }
+        Self { autoplay: true, reduce_motion: false, crossfade: 0.0, quality: Quality::High, clips: true, npv_on_play: true, library_sort: Sort::Recents,library_view: LibraryView::List, mono: false, normalize: true, import_dismissed: false, language: None, translate_lyrics: false, welcomed: false, onboarded: false, sponsorblock: crate::sponsorblock::DEFAULT, skip_silence: false, loudness: Loudness::Normal, track_notifications: false, close_minimizes: false, autostart: Autostart::Off }
     }
 }
 
@@ -1090,6 +1130,8 @@ pub struct State {
     pub panel_scrolled: bool,
     /// Whether the library shows, and how far open it is drawn, from 0 to 1, on its way there.
     pub library_open: bool,
+    /// The library is expanded to fill the window's width. Not kept between sessions.
+    pub library_wide: bool,
     pub library_slide: ScalarTransition,
     /// Whether the right panel shows, and whether it shows the queue instead of what plays.
     pub panel_open: bool,
@@ -1629,6 +1671,7 @@ impl Default for State {
             library_search_slide: ScalarTransition::new(0.0, Instant::now()),
             focus: None,
             library_open: true,
+            library_wide: false,
             library_slide: ScalarTransition::new(1.0, Instant::now()),
             panel_open: true,
             panel_slide: ScalarTransition::new(1.0, Instant::now()),
@@ -2151,6 +2194,8 @@ impl State {
         (self.page_sort, self.sort_open) = (None, false);
         self.track_window = None;
         self.page_stuck = false;
+        // Opening anything from the library shrinks it back, as Spotify does.
+        self.library_wide = false;
         let leaving = std::mem::replace(&mut self.page, page);
         if !matches!(leaving, Page::Loading(_) | Page::Failed(..)) {
             self.history.push(leaving);
@@ -2928,6 +2973,8 @@ impl State {
             }
             // As a browser's: back keeps the page left for forward, which a new page forgets.
             "back" => {
+                // Moving through history leaves the wide library, as opening a page does.
+                self.library_wide = false;
                 if let Some(page) = self.history.pop() {
                     let left = std::mem::replace(&mut self.page, page);
                     if !matches!(left, Page::Loading(_) | Page::Failed(..)) {
@@ -2937,6 +2984,7 @@ impl State {
                 Vec::new()
             }
             "forward" => {
+                self.library_wide = false;
                 if let Some(page) = self.ahead.pop() {
                     let left = std::mem::replace(&mut self.page, page);
                     self.history.push(left);
@@ -3119,11 +3167,14 @@ impl State {
                 commands
             }
             "toggle-library" | "toggle-library-open" | "setting:library-panel" => {
+                // Closing the library, or folding it back, leaves the expanded width.
+                self.library_wide = false;
                 self.open_side(Side::Left, !self.library_open);
                 Vec::new()
             }
             "home" => {
                 self.mobile_search = false;
+                self.library_wide = false;
                 self.page = Page::Search;
                 self.history.clear();
                 self.ahead.clear();
@@ -3855,12 +3906,21 @@ impl State {
                     "sort:added" => self.settings.library_sort = Sort::Added,
                     "sort:alphabetical" => self.settings.library_sort = Sort::Alphabetical,
                     "sort:creator" => self.settings.library_sort = Sort::Creator,
+                    "sort:recents" => self.settings.library_sort = Sort::Recents,
                     "view:compact" => self.settings.library_view = LibraryView::Compact,
                     "view:list" => self.settings.library_view = LibraryView::List,
+                    "view:compact-grid" => self.settings.library_view = LibraryView::CompactGrid,
                     "view:grid" => self.settings.library_view = LibraryView::Grid,
                     _ => {}
                 }
                 self.library_menu = false;
+                Vec::new()
+            }
+            "library-expand" => {
+                self.library_wide = !self.library_wide;
+                if self.library_wide && !self.library_open {
+                    self.open_side(Side::Left, true);
+                }
                 Vec::new()
             }
             // The magnifier opens the library's search; shut, it forgets what was typed.
@@ -5431,6 +5491,25 @@ mod tests {
     }
 
     #[test]
+    fn library_expands_to_wide_and_folds_back_on_navigation() {
+        let mut state = State::default();
+        click(&mut state, "toggle-library");
+        assert!(!state.library_open);
+        click(&mut state, "library-expand");
+        assert!(state.library_wide && state.library_open, "expanding opens a shut library");
+        click(&mut state, "library-expand");
+        assert!(!state.library_wide && state.library_open, "expand toggles");
+        click(&mut state, "library-expand");
+        click(&mut state, "toggle-library-open");
+        assert!(!state.library_wide && !state.library_open, "closing the library folds it back");
+        click(&mut state, "toggle-library-open");
+        click(&mut state, "library-expand");
+        click(&mut state, "news");
+        assert_eq!(state.page, Page::News);
+        assert!(!state.library_wide && state.library_open, "navigating folds it back");
+    }
+
+    #[test]
     fn an_account_from_another_device_takes_the_place_of_what_is_here_in_each_part_chosen() {
         let list = |id: u64, name: &str, tracks: Vec<Track>| Playlist { id, name: name.into(), collaborative: false, picture: None, tracks };
         let mut there = State::default();
@@ -5804,6 +5883,10 @@ mod tests {
         assert!(state.settings.library_sort == Sort::Alphabetical && !state.library_menu, "choosing shuts the menu");
         click(&mut state, "library-view:grid");
         assert_eq!(state.settings.library_view, LibraryView::Grid);
+        click(&mut state, "library-view:compact-grid");
+        assert_eq!(state.settings.library_view, LibraryView::CompactGrid);
+        click(&mut state, "library-sort:recents");
+        assert_eq!(state.settings.library_sort, Sort::Recents);
         click(&mut state, "library-search");
         assert!(state.library_searching && state.focus.as_deref() == Some("library-query"));
         state.update(&UiAction::InputChanged { id: "library-query".into(), value: "lu".into() });

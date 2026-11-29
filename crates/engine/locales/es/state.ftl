@@ -1,7 +1,7 @@
 # state: what the app's state, the import and the window frame say.
 
-state-sort-added = Agregados
-state-sort-alphabetical = A–Z
+state-sort-added = Agregados recientemente
+state-sort-alphabetical = Alfabético
 state-quality-low = Baja
 state-quality-normal = Normal
 state-quality-high = Alta

@@ -975,7 +975,20 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                         ),
                 )
                 .children(prev_stepper)
-                .children(next_stepper);
+                .children(next_stepper)
+                // GPUI clips Cover-fitted images rectangularly, so the photo's rounded bottom corners
+                // show square; this 8px surface-coloured ring re-rounds the card's corners.
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(-8.))
+                        .left(px(-8.))
+                        .right(px(-8.))
+                        .bottom(px(-8.))
+                        .rounded(px(PANEL_RADIUS + 8.))
+                        .border(px(8.))
+                        .border_color(rgb(BG_SURFACE)),
+                );
 
             tall_cards.push(
                 div()

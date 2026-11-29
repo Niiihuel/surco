@@ -210,9 +210,9 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
                     text("desktop-sort-by"),
                     select(
                         "library-sort",
-                        [(Sort::Added, "added"), (Sort::Alphabetical, "alphabetical"), (Sort::Creator, "creator")]
+                        Sort::ALL
                             .into_iter()
-                            .map(|(sort, id)| (format!("library-sort:{id}"), sort.label().into(), settings.library_sort == sort))
+                            .map(|sort| (format!("library-sort:{}", sort.slug()), sort.label().into(), settings.library_sort == sort))
                             .collect(),
                         cx,
                     ),
@@ -222,9 +222,9 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
                     text("desktop-view-as"),
                     select(
                         "library-view",
-                        [(LibraryView::Compact, "compact"), (LibraryView::List, "list"), (LibraryView::Grid, "grid")]
+                        LibraryView::ALL
                             .into_iter()
-                            .map(|(view, id)| (format!("library-view:{id}"), text(&format!("desktop-view-{id}")).into(), settings.library_view == view))
+                            .map(|view| (format!("library-view:{}", view.slug()), view.label().into(), settings.library_view == view))
                             .collect(),
                         cx,
                     ),

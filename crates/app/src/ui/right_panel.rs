@@ -1104,67 +1104,57 @@ fn render_queue_panel(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         .child(div().min_h_0().flex_1().overflow_y_scrollbar().child(body))
 }
 
-/// Listen-together activity, in the buddy-feed layout: the room's people, what they play, and its chat.
+/// Listen-together activity, in Spotify's "Listening activity" layout: the room's people, what they
+/// play, and its chat. The body unrolls from the top when the panel opens.
 fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+    let reduce_motion = app.bridge.state.settings.reduce_motion;
     let room = app.bridge.state.room.clone();
-    let (invite, invite_tip) = if room.is_some() {
-        ("room-invite", "common-together-invite")
-    } else {
-        ("room-host", "common-together-host")
-    };
     let header = div()
-        .h(px(PANEL_HEADER_H))
-        .px_4()
+        .h(px(64.))
+        .pl_4()
+        .pr_2()
         .flex()
         .items_center()
         .justify_between()
-        .child(div().text_base().font_weight(FontWeight::BOLD).child(text("common-together")))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap_1()
-                .child(icon_btn_at(invite, "share-2", text(invite_tip), Placement::Bottom, 16., 32., false, false, cx))
-                // Shut from its own header, as the queue is: the same as the bar's toggle, but
-                // not the bar's element id, which this button would share.
-                .child(icon_btn_at("toggle-panel", "panel-right", text("desktop-hide-panel"), Placement::Bottom, 16., 30., false, false, cx)),
-        );
+        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(text("common-together")))
+        // Shut from its own header, as the queue is: the same as the bar's toggle, but
+        // not the bar's element id, which this button would share.
+        .child(icon_btn_at("toggle-panel", "close", text("desktop-hide-panel"), Placement::Bottom, 16., 32., false, false, cx));
 
     let mut body = div().flex().flex_col();
     match room {
         None => {
             let code = app.bridge.state.room_code.clone();
             let code_input = room_input(app, "room-code", &code, "common-code", window, cx);
-            body = body
-                .child(
-                    div()
-                        .p_4()
-                        .flex()
-                        .flex_col()
-                        .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).child(text("common-together-detail")))
-                        .child(
-                            div()
-                                .mt_4()
-                                .flex()
-                                .flex_col()
-                                .child(placeholder_row(1.0))
-                                .child(placeholder_row(0.6))
-                                .child(placeholder_row(0.3)),
-                        )
-                        .child(div().mt_6().child(pill("activity-host", "room-host", text("common-together-host-go"), true, true, cx)))
-                        .child(
-                            div()
-                                .mt_6()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(div().flex_1().min_w_0().h(px(40.)).px_3().rounded(px(4.)).bg(rgba(0xFFFFFF1A)).flex().items_center().child(code_input))
-                                .child(pill("activity-join", "room-join", text("common-together-join-go"), false, !code.is_empty(), cx)),
-                        )
-                        .when_some(app.bridge.state.room_error.clone(), |d, error| {
-                            d.child(div().mt_3().text_sm().text_color(rgb(encore::TEXT_NEGATIVE)).child(error))
-                        }),
-                );
+            body = body.child(
+                div()
+                    .p_4()
+                    .flex()
+                    .flex_col()
+                    .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).child(text("common-together-detail")))
+                    .child(
+                        div()
+                            .mt_4()
+                            .flex()
+                            .flex_col()
+                            .child(placeholder_row(1.0))
+                            .child(placeholder_row(0.6))
+                            .child(placeholder_row(0.3)),
+                    )
+                    .child(div().mt_6().child(pill("activity-host", "room-host", text("common-together-host-go"), true, true, cx)))
+                    .child(
+                        div()
+                            .mt_6()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(div().flex_1().min_w_0().h(px(40.)).px_3().rounded(px(4.)).bg(rgba(0xFFFFFF1A)).flex().items_center().child(code_input))
+                            .child(pill("activity-join", "room-join", text("common-together-join-go"), false, !code.is_empty(), cx)),
+                    )
+                    .when_some(app.bridge.state.room_error.clone(), |d, error| {
+                        d.child(div().mt_3().text_sm().text_color(rgb(encore::TEXT_NEGATIVE)).child(error))
+                    }),
+            );
         }
         Some(room) => {
             let status = match room.phase {
@@ -1183,13 +1173,14 @@ fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Conte
                     div()
                         .px_4()
                         .py_2()
+                        .rounded(px(6.))
                         .flex()
                         .items_center()
                         .gap_3()
                         .hover(|s| s.bg(rgba(0xFFFFFF1A)))
                         .child(
                             div()
-                                .size(px(40.))
+                                .size(px(48.))
                                 .flex_shrink_0()
                                 .rounded_full()
                                 .bg(rgb(ACCENT_AVATAR))
@@ -1214,17 +1205,28 @@ fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Conte
                                         .items_center()
                                         .gap_2()
                                         .min_w_0()
-                                        .child(div().flex_1().min_w_0().text_sm().font_weight(FontWeight::BOLD).text_color(rgb(0xFFFFFF)).truncate().child(member.name.clone()))
-                                        .when(member.host, |d| d.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(text("common-together-host-tag")))),
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_base()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(rgb(TEXT_PRIMARY))
+                                                .truncate()
+                                                .child(member.name.clone()),
+                                        )
+                                        .when(member.host, |d| {
+                                            d.child(div().flex_shrink_0().text_sm().text_color(rgb(TEXT_SECONDARY)).child(text("common-together-host-tag")))
+                                        }),
                                 )
-                                .child(div().text_xs().text_color(rgba(0xFFFFFFB3)).truncate().child(playing.clone()))
+                                .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(playing.clone()))
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap_1()
-                                        .child(glyph("friends", 12., TEXT_SECONDARY))
-                                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(room.code.clone())),
+                                        .gap_1p5()
+                                        .child(glyph("music", 16., TEXT_SECONDARY))
+                                        .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(room.code.clone())),
                                 ),
                         ),
                 );
@@ -1269,19 +1271,38 @@ fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Conte
                         .py_4()
                         .flex()
                         .flex_wrap()
+                        .items_center()
                         .gap_2()
+                        .child(icon_btn_at("room-invite", "share-2", text("common-together-invite"), Placement::Bottom, 16., 32., false, false, cx))
                         .child(pill("activity-copy", "room-copy", text("common-together-copy"), false, true, cx))
                         .child(pill("activity-leave", "room-leave", text("common-together-leave"), false, true, cx)),
                 );
         }
     }
 
+    // Spotify's reveal: the body grows from zero height while it fades in, anchored at the top.
+    // The cap grows to the window height, so the unroll is visible before the body is laid out.
+    // The height cap is lifted once the reveal lands, so a long body is never clipped.
+    let reveal_h = f32::from(window.viewport_size().height);
+    let reveal = div().flex().flex_col().overflow_hidden().child(body);
+    let reveal = if reduce_motion {
+        reveal.into_any_element()
+    } else {
+        reveal
+            .with_animation(
+                "activity-reveal",
+                Animation::new(Duration::from_millis(400)).with_easing(gpui_kit::base::animation::cubic_bezier(0.4, 0., 0.6, 1.)),
+                move |el, t| el.opacity(t).when(t < 1., |el| el.max_h(px(t * reveal_h))),
+            )
+            .into_any_element()
+    };
+
     div()
         .size_full()
         .flex()
         .flex_col()
         .child(header)
-        .child(div().min_h_0().flex_1().overflow_y_scrollbar().child(body))
+        .child(div().min_h_0().flex_1().overflow_y_scrollbar().child(reveal))
 }
 
 /// A Spotify pill: white with black text for the lead action, outlined for the rest. Its element

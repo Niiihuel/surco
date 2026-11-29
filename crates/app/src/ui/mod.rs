@@ -51,6 +51,8 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     let right_panel = right_panel::render(app, width, window, cx);
     let has_right = right_panel.is_some();
     let overlay = modals::render_overlay(app, window, cx);
+    // The expanded library takes the centre's place; its handle and the centre go away.
+    let wide = app.bridge.state.library_wide;
 
     div()
         .id("surco-root")
@@ -100,8 +102,8 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 .min_h_0()
                 .px_2()
                 .child(sidebar::render(app, width, window, cx))
-                .child(resize_handle("resize:left", cx))
-                .child(center::render(app, window, cx))
+                .children((!wide).then(|| resize_handle("resize:left", cx)))
+                .children((!wide).then(|| center::render(app, window, cx)))
                 .when(has_right, |d| d.child(resize_handle("resize:right", cx)))
                 .children(right_panel),
         )

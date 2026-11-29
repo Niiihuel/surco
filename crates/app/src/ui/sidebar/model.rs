@@ -92,9 +92,12 @@ pub(super) fn items(state: &State, rail: bool) -> Vec<Item> {
     rows.sort_by_cached_key(|item| {
         let rank = collection.pinned.iter().position(|key| key == &item.key);
         let title = || item.title.to_lowercase();
+        // Never opened sorts to the end, where the stable sort keeps them in Added order.
+        let opened = || collection.recent.iter().position(|entry| entry_key(entry) == item.key).unwrap_or(usize::MAX);
         let secondary = match state.settings.library_sort {
-            Sort::Alphabetical => (title(), String::new()),
-            Sort::Creator => (item.creator.to_lowercase(), title()),
+            Sort::Recents => (opened(), String::new(), String::new()),
+            Sort::Alphabetical => (0, title(), String::new()),
+            Sort::Creator => (0, item.creator.to_lowercase(), title()),
             // The collections are already newest first; there are no cross-collection timestamps.
             Sort::Added => Default::default(),
         };
@@ -110,6 +113,37 @@ pub(super) fn layout(view: LibraryView) -> (f32, usize) {
     match view {
         LibraryView::Compact => (0., 1),
         LibraryView::List => (48., 1),
+        LibraryView::CompactGrid => (72., 2),
         LibraryView::Grid => (96., 2),
+    }
+}
+
+/// The key `items` gives the kept row of a recently opened entry.
+fn entry_key(entry: &Entry) -> String {
+    match entry {
+        Entry::Album(album) => format!("album:{}", album.id),
+        Entry::Artist(artist) => format!("artist:{}", artist.id),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use surco_core::AlbumRef;
+    use surco_engine::state::{Entry, Sort, State};
+
+    use super::items;
+
+    fn album(id: &str) -> Entry {
+        Entry::Album(AlbumRef { id: id.into(), title: id.into(), artist: None, year: String::new(), artwork_url: None })
+    }
+
+    #[test]
+    fn recents_put_the_latest_opened_first_and_never_opened_in_added_order() {
+        let mut state = State::default();
+        state.settings.library_sort = Sort::Recents;
+        state.collection.kept = vec![album("a"), album("b"), album("c")];
+        state.collection.recent = vec![album("b"), album("a")];
+        let keys: Vec<String> = items(&state, false).into_iter().map(|row| row.key).collect();
+        assert_eq!(keys, ["album:b", "album:a", "downloads", "liked", "album:c"]);
     }
 }

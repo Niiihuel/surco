@@ -1,7 +1,7 @@
 # state: what the app's state, the import and the window frame say.
 
 state-sort-added = Recently added
-state-sort-alphabetical = A–Z
+state-sort-alphabetical = Alphabetical
 state-quality-low = Low
 state-quality-normal = Normal
 state-quality-high = High
