@@ -14,10 +14,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # The commit of limn the app is built against: limn moves on its own, and a build of
-  # the app must not change under it. This is limn's main with a picture whose foot dissolves
-  # and corners kept inside a rounded clip.
-  LIMN_REF: 1cab09c1af96533116b91debf547c4f5d72e3122
 
 jobs:
   build:
@@ -33,36 +29,20 @@ jobs:
           - { name: macOS, os: macos-26 }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          path: surco
-
-      # limn is used by path and sits beside the app as `lienzo`.
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          repository: Niiihuel/limn
-          ref: ${{ env.LIMN_REF }}
-          path: lienzo
 
       - name: System libraries
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev pkg-config
+          sudo apt-get install -y libasound2-dev libxkbcommon-dev libwayland-dev libfontconfig1-dev libxcb-shape0-dev libxcb-xfixes0-dev pkg-config
 
       - name: Rust
         run: rustup toolchain install stable --profile minimal && rustup default stable
 
       - name: Build
-        working-directory: surco
         run: cargo build --workspace --locked
 
       # The tests touch no window and no sound card; once is enough.
       - name: Test
         if: runner.os == 'Linux'
-        working-directory: surco
         run: cargo test --workspace --locked
-
-      - name: Check iOS packaging and signing scripts
-        if: runner.os == 'Linux'
-        working-directory: surco
-        run: python3 -m unittest discover -s scripts -p 'test_*.py'

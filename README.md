@@ -1,8 +1,8 @@
 # Surco
 
-A native music player for the desktop, written entirely in Rust. The interface is drawn
-with [limn](https://github.com/Niiihuel/limn); there is no web view. *Surco* is the
-groove of a record: where the needle travels.
+A native music player for the desktop, written entirely in Rust. The desktop interface is
+built with [GPUI](https://www.gpui.rs/) (`gpui-kit` / `gpui-component`); there is no web view.
+*Surco* is the groove of a record: where the needle travels.
 
 ![The home page: mixes and picks made from what is played](docs/screenshots/home.jpg)
 
@@ -35,29 +35,23 @@ plays it; a playlist is shared as a link that carries it whole.
 | ![A playlist and a song's menu](docs/screenshots/playlist.jpg) | ![Search results as they are typed](docs/screenshots/search.jpg) |
 | ![The local profile](docs/screenshots/profile.jpg) | ![Moving the account to another device](docs/screenshots/handoff.jpg) |
 
-## Phone and TV
+## Mobile
 
-The phone (Android and iPhone) and Android TV have layouts of their own, after
-[BitChord](https://github.com/kushagrasinghx/BitChord)'s look: floating bars and a one-screen
-player on the phone; on the TV, shelves that lift under the remote's focus, a player whose
-transport steps away, and Settings as grouped lists. A television is given the account by
-the phone that reads its QR. Apple TV plays from the iPhone through AirPlay. The measures
-are in [the phone and TV look](docs/bitchord-look.md); `--mobile` and `--tv` preview the
-layouts on a desktop.
+Mobile (iOS and Android) is being rebuilt as native apps over the UI-agnostic `surco-engine`
+crate via FFI (Phase 2). Desktop GPUI is the active target in this workspace.
 
 ## Crates
 
 | Crate | What it is |
 |---|---|
-| `crates/app` | The window: state, views and the worker that talks to the network and the engine. |
+| `crates/app` | Native GPUI desktop interface: host bridge, theme, pages, lyrics, video surface, cinema and dialogs. |
+| `crates/engine` | UI-agnostic orchestration: playback state machine, backend worker, offline library, sync, i18n, video frame scheduling and atomic file storage. |
 | `crates/core` | `Track`, the play queue, lyrics and the picks of the home page. No I/O. |
 | `crates/youtube` | YouTube Music as a catalog and as a source of audio and video streams. |
 | `crates/audio` | Decode, two-deck output with gapless and crossfade, equaliser. |
 | `crates/video` | Reads a fragmented MP4 and decodes its H.264 pictures. |
 
 ## Build
-
-limn is used by path and must sit next to this repository as `../lienzo`.
 
 ```sh
 cargo run -p surco
@@ -70,20 +64,8 @@ On NixOS, through the shell that brings the system libraries:
 nix-shell shell.nix --run "cargo run -p surco"
 ```
 
-On other Linux systems the build needs the development packages of ALSA, and at run time
-Wayland or X11 with libxkbcommon. `--search <text>`, `--play <n>` and
-`--screenshot <file.png> --after <ms>` drive the window from the command line, for
-checking a build without touching it.
-
-## iOS
-
-The iOS target keeps the engine and interface in Rust with limn. `cargo run -p surco -- --mobile`
-previews the phone layout on a desktop. The **iOS** GitHub Actions workflow builds an
-iPhone simulator app and an unsigned device app; the simulator run saves a screenshot.
-Anyone can put it on their own iPhone from a fork, with or without a Mac or a paid Apple
-account: see [Build Surco for your iPhone](docs/ios-build-yourself.md). The project's own
-TestFlight setup is in [the TestFlight guide](docs/testflight.md), and the remaining
-hardware checks in [the iOS validation notes](docs/ios.md).
+On other Linux systems the build needs the development packages of ALSA, fontconfig,
+libxkbcommon, Wayland and XCB.
 
 ## Releases
 
@@ -102,9 +84,7 @@ later.
 
 `crates/audio` is adapted from [noFAYZ/zuno](https://github.com/noFAYZ/zuno)
 (Apache-2.0, see `LICENSES/Apache-2.0.txt`); each adapted file names its origin and what
-changed.
-`vendor/eframe` is [eframe](https://github.com/emilk/egui) 0.37.0 (MIT or Apache-2.0, used
-under Apache-2.0) with one line changed, marked `Surco:`: on iOS its surface spans the screen. The icons under `crates/app/assets/icons` are from Lucide (ISC, see
+changed. The desktop interface uses GPUI (`gpui-kit` / `gpui-component`). The icons under `crates/app/assets/icons` are from Lucide (ISC, see
 `LICENSES/ISC-lucide.txt`). The interface is set in
 [Figtree](https://github.com/erikdkennedy/figtree) (SIL Open Font License 1.1, see
 `LICENSES/OFL-1.1-figtree.txt`), and Replay's headlines in
