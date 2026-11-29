@@ -1,14 +1,14 @@
-use std::time::Instant;
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Instant};
 
 use chrono::{Datelike, Timelike, Weekday};
-use gpui_kit::{prelude::*, *};
+use gpui_kit::{component::scroll::ScrollableElement, prelude::*, *};
 use surco_engine::state::{greeting, MixKind};
 use surco_engine::{i18n, UiAction};
 
 use crate::host::SurcoApp;
 use crate::icons::glyph;
 use crate::theme::{
-    encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_CONTROL, BG_ELEVATED, BG_HOVER, BG_SURFACE,
+    encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_CONTROL, BG_ELEVATED, BG_SURFACE,
     CONTROL_RADIUS, PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::ui::{button, cover, skeleton, text};
@@ -25,13 +25,18 @@ const TALL_GRADIENTS: &[(u32, u32)] = &[
     (0x2D454B, 0x141C1E),
 ];
 
-pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
+pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
     let now = Instant::now();
     let wash = app.bridge.state.home_wash(now);
     // Preserve the engine's animated alpha, including the transition back to
     // the default wash when a Quick Access cover has no extracted tint.
     let wash_top = rgba(u32::from_be_bytes([wash.r, wash.g, wash.b, wash.a]));
+    let sticky_bg = rgb(0x30424D).blend(wash_top);
     let wash_bottom = rgb(BG_SURFACE);
+    let stuck_state = window.use_keyed_state("home-sticky-pills", cx, |_, _| Rc::new(Cell::new(false)));
+    let stuck = stuck_state.read(cx).clone();
+    let pills_bottom = Rc::new(Cell::new(None::<Pixels>));
+    let reduce_motion = app.bridge.state.settings.reduce_motion;
 
     let local_now = chrono::Local::now();
     let hour = local_now.hour();
@@ -126,7 +131,22 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
                     )
                 }),
         )
-        .child(category_pills(&available, selected, cx));
+        .child({
+            let pills_bottom = pills_bottom.clone();
+            div()
+                .relative()
+                .child(category_pills(&available, selected, "home-pill", cx))
+                .child(
+                    canvas(
+                        move |bounds, _, _| pills_bottom.set(Some(bounds.bottom())),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .size_0(),
+                )
+        });
 
     if !recent.is_empty() {
         let mut grid = div().flex().flex_col().gap_2();
@@ -465,8 +485,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         }
         body = body.child(horizontal_shelf(
             "shelf-mixes",
-            Some(text("desktop-made-for-you")),
-            text("desktop-your-mixes"),
+            ShelfHeader::plain(Some(text("desktop-made-for-you")), text("desktop-your-mixes")),
             cards,
             app,
             cx,
@@ -492,8 +511,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         }
         body = body.child(horizontal_shelf(
             "shelf-heard",
-            None,
-            text("desktop-listen-again"),
+            ShelfHeader::plain(None, text("desktop-listen-again")),
             cards,
             app,
             cx,
@@ -519,8 +537,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         }
         body = body.child(horizontal_shelf(
             "shelf-artists",
-            None,
-            text("desktop-artists-to-discover"),
+            ShelfHeader::plain(None, text("desktop-artists-to-discover")),
             cards,
             app,
             cx,
@@ -548,8 +565,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         }
         body = body.child(horizontal_shelf(
             "shelf-today",
-            Some(text("desktop-inspired-recent")),
-            text("desktop-recommended-today"),
+            ShelfHeader::plain(Some(text("desktop-inspired-recent")), text("desktop-recommended-today")),
             cards,
             app,
             cx,
@@ -864,8 +880,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         if !tall_cards.is_empty() {
             body = body.child(horizontal_shelf(
                 "shelf-editorial",
-                None,
-                text("desktop-made-for-you"),
+                ShelfHeader::plain(None, text("desktop-made-for-you")),
                 tall_cards,
                 app,
                 cx,
@@ -892,17 +907,17 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         }
         body = body.child(horizontal_shelf(
             "shelf-albums",
-            None,
-            text("desktop-albums-for-you"),
+            ShelfHeader::plain(None, text("desktop-albums-for-you")),
             cards,
             app,
             cx,
         ));
     }
 
-    // Horizontal Carousel: "Más de <artista>"
+    // Horizontal Carousel: "Más de <artista>" with circular artist portrait & clickable header (`Image #8`)
     if let Some((artist, albums)) = more_of.filter(|_| show_music) {
         if !albums.is_empty() {
+            let artist_art = app.cover(artist.artwork_url.as_deref());
             let mut cards = Vec::new();
             for (index, album) in albums.iter().take(10).enumerate() {
                 cards.push(
@@ -920,8 +935,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
             }
             body = body.child(horizontal_shelf(
                 "shelf-more-of",
-                Some(text("desktop-more-of")),
-                artist.name,
+                ShelfHeader::artist(text("desktop-more-of"), artist.name, "more-artist", artist_art),
                 cards,
                 app,
                 cx,
@@ -929,11 +943,12 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         }
     }
 
-    // Horizontal Carousels: "Para fans de <artista>"
+    // Horizontal Carousels: "Para fans de <artista>" with circular artist portrait & clickable header (`Image #8`)
     for (group_idx, (artist, albums)) in fans_of.into_iter().take(if show_music { 2 } else { 0 }).enumerate() {
         if albums.is_empty() {
             continue;
         }
+        let artist_art = app.cover(artist.artwork_url.as_deref());
         let mut cards = Vec::new();
         for (index, album) in albums.iter().take(10).enumerate() {
             cards.push(
@@ -951,8 +966,12 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         }
         body = body.child(horizontal_shelf(
             if group_idx == 0 { "shelf-fans-0" } else { "shelf-fans-1" },
-            Some(text("desktop-for-fans-of")),
-            artist.name,
+            ShelfHeader::artist(
+                text("desktop-for-fans-of"),
+                artist.name,
+                if group_idx == 0 { "fans-0" } else { "fans-1" },
+                artist_art,
+            ),
             cards,
             app,
             cx,
@@ -986,14 +1005,77 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         );
     }
 
-    div().flex().flex_col().child(top_section).child(body)
+    let content = div().flex().flex_col().child(top_section).child(body);
+    let observe = canvas(
+        move |bounds, window, _| {
+            if let Some(bottom) = pills_bottom.get() {
+                let next = bottom <= bounds.top();
+                if stuck.replace(next) != next {
+                    window.on_next_frame(|window, _| window.refresh());
+                    window.request_animation_frame();
+                }
+            }
+        },
+        |_, (), _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_0();
+
+    let sticky_bar = stuck_state.read(cx).get().then(|| {
+        let bar = div()
+            .id("home-sticky-header")
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(64.))
+            .px_6()
+            .bg(sticky_bg)
+            .flex()
+            .items_center()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .child(category_pills(&available, selected, "home-sticky-pill", cx));
+        if reduce_motion {
+            bar.into_any_element()
+        } else {
+            bar.with_animation(
+                "home-sticky-fade",
+                Animation::new(encore::MOTION_FAST).with_easing(ease_in_out),
+                |el, opacity| el.opacity(opacity),
+            )
+            .into_any_element()
+        }
+    });
+
+    div()
+        .relative()
+        .size_full()
+        .overflow_hidden()
+        .child(
+            div()
+                .id("home-stage")
+                .size_full()
+                .overflow_y_scrollbar()
+                .child(content),
+        )
+        // Read the marker only after the scroll viewport applies its offset.
+        .child(observe)
+        .children(sticky_bar)
 }
 
-fn category_pills(available: &Available, selected: Category, cx: &mut Context<SurcoApp>) -> Div {
+fn category_pills(
+    available: &Available,
+    selected: Category,
+    id_prefix: &'static str,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     div().flex().flex_wrap().gap_2().children(available.categories().map(|category| {
         let active = selected == category;
         div()
-            .id(category.id())
+            .id(SharedString::from(format!("{id_prefix}:{}", category.id())))
             .h(px(32.))
             .px_3()
             .flex()
@@ -1016,6 +1098,28 @@ fn category_pills(available: &Available, selected: Category, cx: &mut Context<Su
     }))
 }
 
+struct ShelfHeader {
+    eyebrow: Option<&'static str>,
+    title: SharedString,
+    action: Option<&'static str>,
+    avatar: Option<Arc<Image>>,
+}
+
+impl ShelfHeader {
+    fn plain(eyebrow: Option<&'static str>, title: impl Into<SharedString>) -> Self {
+        Self { eyebrow, title: title.into(), action: None, avatar: None }
+    }
+
+    fn artist(
+        eyebrow: &'static str,
+        title: impl Into<SharedString>,
+        action: &'static str,
+        avatar: Option<Arc<Image>>,
+    ) -> Self {
+        Self { eyebrow: Some(eyebrow), title: title.into(), action: Some(action), avatar }
+    }
+}
+
 fn shelf_edges(offset: Pixels, max: Pixels) -> (bool, bool) {
     // Pixel ordering distinguishes signed zero; geometrically ±0 are the same edge.
     let max = f32::from(max).max(0.0);
@@ -1023,16 +1127,15 @@ fn shelf_edges(offset: Pixels, max: Pixels) -> (bool, bool) {
     (offset < 0.0, offset > -max)
 }
 
-/// Spotify-style single-row horizontal carousel with right-edge gradient fade and
-/// hover-revealed circular `<` / `>` scroll navigation buttons.
+/// Single-row carousel with optional artist header, edge fades, and smooth arrow scrolling.
 fn horizontal_shelf(
     id: &'static str,
-    eyebrow: Option<&'static str>,
-    title: impl Into<SharedString>,
+    header: ShelfHeader,
     cards: Vec<AnyElement>,
     app: &mut SurcoApp,
     cx: &mut Context<SurcoApp>,
 ) -> Div {
+    let header_el = shelf_header(id, header, cx);
     let handle = app.shelf_scroll(id);
     let group_id: SharedString = format!("shelf-grp:{id}").into();
 
@@ -1070,7 +1173,7 @@ fn horizontal_shelf(
         .flex()
         .flex_col()
         .gap_2()
-        .child(shelf_header(eyebrow, title))
+        .child(header_el)
         .child(
             div()
                 .id(id)
@@ -1089,7 +1192,7 @@ fn horizontal_shelf(
 }
 
 fn shelf_arrow(
-    id: &str,
+    id: &'static str,
     hover_group: SharedString,
     handle: &ScrollHandle,
     right: bool,
@@ -1121,38 +1224,91 @@ fn shelf_arrow(
         .child(
             div()
                 .id(SharedString::from(format!("shelf-{direction}:{id}")))
-                .size(px(34.))
+                .size(px(32.))
                 .rounded_full()
-                .bg(rgb(BG_ELEVATED))
-                .hover(|s| s.bg(rgb(BG_HOVER)))
+                .bg(rgba(0x000000B8))
+                .hover(|s| s.bg(rgba(0x000000E8)))
                 .shadow_xl()
                 .cursor_pointer()
                 .flex()
                 .items_center()
                 .justify_center()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |_, _, _, cx| {
+                .on_click(cx.listener(move |app, _, _, cx| {
                     cx.stop_propagation();
-                    let mut offset = handle.offset();
-                    let width = handle.bounds().size.width;
-                    let step = if right { -width } else { width };
-                    offset.x = (offset.x + step).clamp(-handle.max_offset().x, px(0.));
-                    handle.set_offset(offset);
-                    cx.notify();
+                    let current_x = f32::from(handle.offset().x);
+                    let width = f32::from(handle.bounds().size.width).max(320.0);
+                    let step = if right { -(width * 0.85) } else { width * 0.85 };
+                    app.animate_shelf_scroll(id, current_x + step, cx);
                 }))
                 .child(glyph(icon, 16., TEXT_PRIMARY)),
         )
 }
 
-fn shelf_header(eyebrow: Option<&'static str>, title: impl Into<SharedString>) -> Div {
+fn shelf_header(id: &'static str, header: ShelfHeader, cx: &mut Context<SurcoApp>) -> Div {
+    let title_el = if let Some(action) = header.action {
+        div()
+            .id(SharedString::from(format!("shelf-title-link:{id}")))
+            .text_2xl()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(TEXT_PRIMARY))
+            .cursor_pointer()
+            .hover(|s| s.underline())
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: action.into() }, cx);
+            }))
+            .child(header.title)
+            .into_any_element()
+    } else {
+        div()
+            .text_xl()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(TEXT_PRIMARY))
+            .child(header.title)
+            .into_any_element()
+    };
+
     div()
         .flex()
-        .flex_col()
-        .gap_0p5()
-        .when_some(eyebrow, |d, label| {
-            d.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(label))
+        .items_center()
+        .gap_3()
+        .when(header.action.is_some(), |d| {
+            let action = header.action.unwrap();
+            d.child(
+                div()
+                    .id(SharedString::from(format!("shelf-artist-avatar:{id}")))
+                    .size(px(48.))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(rgb(BG_ELEVATED))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: action.into() }, cx);
+                    }))
+                    .child(if let Some(photo) = header.avatar {
+                        img(photo).size_full().object_fit(ObjectFit::Cover).into_any_element()
+                    } else {
+                        div()
+                            .size_full()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(glyph("profile", 20., TEXT_SECONDARY))
+                            .into_any_element()
+                    }),
+            )
         })
-        .child(div().text_xl().font_weight(FontWeight::BOLD).child(title.into()))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_0p5()
+                .when_some(header.eyebrow, |d, label| {
+                    d.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(label))
+                })
+                .child(title_el),
+        )
 }
 
 fn localized_moment_title(weekday: Weekday, hour: u32) -> String {

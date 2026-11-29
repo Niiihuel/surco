@@ -9,7 +9,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> impl IntoElement {
-    let detail = matches!(
+    let owns_scroll = matches!(
         app.bridge.state.page,
         Page::Artist(_)
             | Page::Album(_)
@@ -18,7 +18,7 @@ pub(super) fn render(
             | Page::Liked
             | Page::Downloads
             | Page::Playlist(_)
-    );
+    ) || (matches!(app.bridge.state.page, Page::Search) && app.bridge.state.at_home());
     let full_bleed = matches!(app.bridge.state.page, Page::Search | Page::Profile);
     let content = if matches!(app.bridge.state.page, Page::Lyrics) {
         super::lyrics::render(app, window, cx)
@@ -31,8 +31,8 @@ pub(super) fn render(
     };
 
     let stage = pane().flex_1().min_w_0();
-    if detail {
-        // Detail chrome owns the scroll viewport so its header can stay above it.
+    if owns_scroll {
+        // Home and detail pages own their scroll viewport so sticky headers stay above it.
         return stage.child(content);
     }
     stage.child(

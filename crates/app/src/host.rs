@@ -195,6 +195,7 @@ pub(crate) struct SurcoApp {
     pub(crate) video: crate::video_surface::VideoSurface,
     pub(crate) menu_anchor: Option<gpui_kit::Point<gpui_kit::Pixels>>,
     shelf_scrolls: HashMap<String, gpui_kit::ScrollHandle>,
+    shelf_scroll_anims: HashMap<String, CardHoverTransition>,
     hover_transitions: HashMap<String, CardHoverTransition>,
     hover_animating: bool,
     inputs: HashMap<String, Entity<InputState>>,
@@ -281,6 +282,7 @@ impl SurcoApp {
             video: crate::video_surface::VideoSurface::default(),
             menu_anchor: None,
             shelf_scrolls: HashMap::new(),
+            shelf_scroll_anims: HashMap::new(),
             hover_transitions: HashMap::new(),
             hover_animating: false,
             inputs: HashMap::new(),
@@ -352,6 +354,48 @@ impl SurcoApp {
             .clone()
     }
 
+    /// Smoothly glides a horizontal shelf carousel to `target_x` using Encore's
+    /// `cubic-bezier(.3,0,0,1)` curve over 300ms (or snaps immediately when reduced motion is on).
+    pub(crate) fn animate_shelf_scroll(
+        &mut self,
+        id: &str,
+        target_x: f32,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = self.shelf_scroll(id);
+        let max_x = f32::from(handle.max_offset().x).max(0.0);
+        let clamped = target_x.clamp(-max_x, 0.0);
+        let mut offset = handle.offset();
+        let current = f32::from(offset.x);
+        if self.bridge.state.settings.reduce_motion || (clamped - current).abs() < 0.5 {
+            self.shelf_scroll_anims.remove(id);
+            offset.x = gpui_kit::px(clamped);
+            handle.set_offset(offset);
+            cx.notify();
+            return;
+        }
+        let now = Instant::now();
+        let entry = self
+            .shelf_scroll_anims
+            .entry(id.to_owned())
+            .or_insert_with(|| CardHoverTransition::new(current, now));
+        entry.retarget_with_motion(clamped, now, crate::theme::encore::MOTION_SLOW, false);
+        let _ = self.wake.try_send(());
+        cx.notify();
+    }
+
+    fn step_shelf_scrolls(&mut self, now: Instant, instant: bool) {
+        self.shelf_scroll_anims.retain(|id, tr| {
+            let Some(handle) = self.shelf_scrolls.get(id) else {
+                return false;
+            };
+            let mut offset = handle.offset();
+            offset.x = gpui_kit::px(if instant { tr.target() } else { tr.value(now) });
+            handle.set_offset(offset);
+            !instant && tr.is_active(now)
+        });
+    }
+
     /// Drives smooth 200ms Spotify hover glide transitions (`.Fsmfu0OPeDuZT7x2AmOA`) when
     /// moving the pointer between cards so entering/leaving cards animate simultaneously.
     pub(crate) fn set_card_hover(&mut self, id: &str, hovered: bool, cx: &mut Context<Self>) {
@@ -400,6 +444,7 @@ impl SurcoApp {
             for transition in self.hover_transitions.values_mut() {
                 transition.retarget_with_motion(transition.target(), now, Duration::ZERO, true);
             }
+            self.step_shelf_scrolls(now, true);
         }
         self.send(commands);
         self.handle_side_effects(cx);
@@ -588,14 +633,27 @@ impl SurcoApp {
         }
         let wake = self.wake_handle();
         let video_changed = self.video.sync(&self.bridge.state, &wake);
+        // Draw the final offset too, even if no animation needs another tick.
+        let stepped_scrolls = !self.shelf_scroll_anims.is_empty();
+        self.step_shelf_scrolls(now, false);
+        let scroll_animating = !self.shelf_scroll_anims.is_empty();
         // Prune settled 0.0 hover transitions so the map stays tiny.
         self.hover_transitions
             .retain(|_, tr| tr.is_active(now) || tr.value(now) > 0.001);
         let hover_animating = self.hover_transitions.values().any(|tr| tr.is_active(now));
         let hover_settled = std::mem::replace(&mut self.hover_animating, hover_animating) && !hover_animating;
-        let animating = self.bridge.state.is_sliding(now) || self.bridge.state.ambient() || hover_animating;
+        let animating = self.bridge.state.is_sliding(now)
+            || self.bridge.state.ambient()
+            || hover_animating
+            || scroll_animating;
         self.flush(false);
-        if changed || video_changed || animating || hover_settled || self.bridge.state.player.playing {
+        if changed
+            || video_changed
+            || animating
+            || hover_settled
+            || stepped_scrolls
+            || self.bridge.state.player.playing
+        {
             cx.notify();
         }
 

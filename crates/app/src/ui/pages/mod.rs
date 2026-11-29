@@ -32,7 +32,7 @@ pub(crate) fn render_page(
     cx: &mut Context<SurcoApp>,
 ) -> Option<Div> {
     match &app.bridge.state.page {
-        Page::Search if app.bridge.state.at_home() => Some(home::render(app, cx)),
+        Page::Search if app.bridge.state.at_home() => Some(home::render(app, window, cx)),
         Page::Search => Some(search::render_search(app, cx)),
         Page::Browse => Some(search::render_browse(app, cx)),
         Page::Artist(_) | Page::Album(_) | Page::Song(_) | Page::Mix(_) => {
