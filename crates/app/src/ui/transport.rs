@@ -238,8 +238,8 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                     "like",
                     if liked { "added-circle" } else { "add-circle" },
                     like_tip,
-                    18.,
-                    30.,
+                    16.,
+                    32.,
                     liked,
                     false,
                     cx,
@@ -272,7 +272,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         })
         .child(glyph(
             if playing { "pause" } else { "play" },
-            15.,
+            16.,
             BG_CANVAS,
         ));
 
@@ -299,7 +299,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             div()
                 .flex()
                 .items_center()
-                .gap_2p5()
+                .gap_4()
                 .child(transport_icon("shuffle", shuffle_icon, shuffle_tip, 16., 32., shuffle, false, cx))
                 .child(transport_icon("previous", "previous", text("desktop-previous"), 16., 32., false, !has_track, cx))
                 .child(play_circle)

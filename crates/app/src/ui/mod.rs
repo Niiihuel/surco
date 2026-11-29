@@ -249,6 +249,54 @@ pub(crate) fn pane() -> Div {
         .bg(rgb(BG_SURFACE))
 }
 
+/// Animated Spotify Encore secondary pill button (`Follow` / `Following`),
+/// matching `.e-101111-legacy-button-secondary` (`1px solid #7c7c7c` -> `#ffffff`,
+/// smooth ~4% hover expansion over Encore timing, active press dim).
+pub(crate) fn follow_pill(
+    id: &'static str,
+    action_id: &'static str,
+    followed: bool,
+    app: &SurcoApp,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
+    let hover = app.card_hover_progress(id, std::time::Instant::now());
+    let motion = app.bridge.state.motion;
+    let expand = if motion { hover } else { 0.0 };
+    let border_rgb = if followed || hover > 0.5 {
+        TEXT_PRIMARY
+    } else {
+        encore::ESSENTIAL_SUBDUED
+    };
+    let label = if followed {
+        text("common-following")
+    } else {
+        text("common-follow")
+    };
+    div()
+        .id(id)
+        .h(px(32. + 1.5 * expand))
+        .px(px(15. + 2.0 * expand))
+        .rounded_full()
+        .border_1()
+        .border_color(rgb(border_rgb))
+        .hover(|s| s.border_color(rgb(TEXT_PRIMARY)))
+        .active(|s| s.opacity(0.72).border_color(rgb(TEXT_SECONDARY)))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_xs()
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(TEXT_PRIMARY))
+        .on_hover(cx.listener(move |app, entered: &bool, _, cx| {
+            app.set_card_hover(id, *entered, cx);
+        }))
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: action_id.into() }, cx);
+        }))
+        .child(label)
+}
+
 pub(crate) fn cover(image: Option<std::sync::Arc<Image>>, size: Pixels) -> Div {
     div()
         .size(size)

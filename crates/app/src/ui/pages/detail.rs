@@ -52,23 +52,7 @@ pub(super) fn render_catalog(
                 .gap_4()
                 .child(hero_play_button(artist::play_action(playing_here), playing_here, cx))
                 .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., 40., shuffle, false, cx))
-                .child(
-                    div()
-                        .id("keep")
-                        .px_4()
-                        .py_1p5()
-                        .rounded_full()
-                        .border_1()
-                        .border_color(if kept { rgb(TEXT_PRIMARY) } else { rgb(0x727272) })
-                        .hover(|s| s.border_color(rgb(TEXT_PRIMARY)))
-                        .cursor_pointer()
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.dispatch(surco_engine::UiAction::Clicked { id: "keep".into() }, cx);
-                        }))
-                        .child(if kept { text("common-following") } else { text("common-follow") }),
-                )
+                .child(crate::ui::follow_pill("artist-follow-pill", "keep", kept, app, cx))
                 .children(menu::trigger(&app.bridge.state, cx));
 
             let mut body = div().px_6().pb_6().flex().flex_col().gap_6();

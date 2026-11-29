@@ -141,7 +141,7 @@ pub(super) fn render(
             if at_home { "home-fill" } else { "home" },
             text("desktop-home"),
             Placement::Bottom,
-            20.,
+            24.,
             encore::CONTROL_BASE,
             at_home,
             false,
@@ -183,7 +183,7 @@ pub(super) fn render(
                 .on_click(move |_, window, cx| search_icon_focus.focus(window, cx))
                 .child(glyph(
                     "search",
-                    20.,
+                    24.,
                     if search_focused { TEXT_PRIMARY } else { TEXT_SECONDARY },
                 )),
         )
@@ -207,14 +207,14 @@ pub(super) fn render(
                 cx,
             ))
         })
-        .child(div().w(px(1.)).h(px(24.)).bg(rgb(TEXT_MUTED)))
+        .child(div().w(px(1.)).h(px(24.)).bg(rgba(0xFFFFFF29)))
         .child(icon_btn_at(
             "browse",
             if at_browse { "browse-fill" } else { "browse" },
             text("desktop-browse"),
             Placement::Bottom,
-            19.,
-            32.,
+            24.,
+            36.,
             at_browse,
             false,
             cx,
@@ -260,8 +260,8 @@ pub(super) fn render(
             if at_news { "bell-fill" } else { "bell" },
             text("desktop-news"),
             Placement::Bottom,
-            17.,
-            34.,
+            16.,
+            32.,
             at_news,
             false,
             cx,

@@ -60,7 +60,7 @@ pub(super) fn render(
                 "library",
                 text("desktop-show-library"),
                 gpui_kit::component::Placement::Right,
-                20.,
+                24.,
                 40.,
                 false,
                 false,

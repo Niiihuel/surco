@@ -445,7 +445,7 @@ fn render_now_playing_body(
                         .cursor_pointer()
                         .text_sm()
                         .text_color(rgb(TEXT_SECONDARY))
-                        .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                        .hover(|s| s.underline().text_color(rgb(TEXT_PRIMARY)))
                         .truncate()
                         .when(!is_peek, |d| {
                             d.on_click(cx.listener(|app, _, _, cx| {
@@ -472,13 +472,43 @@ fn render_now_playing_body(
                 if liked { "added-circle" } else { "add-circle" },
                 if liked { text("desktop-remove-like") } else { text("common-like") },
                 Placement::Top,
-                19.,
+                16.,
                 LIKE_SIZE,
                 liked,
                 false,
                 cx,
             ))
         });
+
+    let clips_on = app.bridge.state.settings.clips;
+    let switch_pill = (!is_peek).then(|| {
+        let (icon_name, label) = if has_video {
+            ("picture", text("desktop-show-cover"))
+        } else {
+            ("video", text("desktop-show-video"))
+        };
+        div()
+            .id("panel-switch-video")
+            .px_3()
+            .h(px(30.))
+            .rounded_full()
+            .bg(rgba(0x000000A8))
+            .hover(|s| s.bg(rgba(0x000000D9)))
+            .border_1()
+            .border_color(rgba(0xFFFFFF1F))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .text_xs()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(TEXT_PRIMARY))
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: "cover-clips".into() }, cx);
+            }))
+            .child(glyph(icon_name, 14., TEXT_PRIMARY))
+            .child(label)
+    });
 
     let media = if has_video {
         // Full-bleed tall video from top of panel under floating header with top/bottom scrims
@@ -517,7 +547,7 @@ fn render_now_playing_body(
                     .bottom_0()
                     .left_0()
                     .right_0()
-                    .h(px(width * 0.52))
+                    .h(px(width * 0.56))
                     .bg(linear_gradient(
                         180.0,
                         linear_color_stop(rgba(0x12121200), 0.0),
@@ -531,28 +561,40 @@ fn render_now_playing_body(
                     .left_0()
                     .right_0()
                     .p(px(MEDIA_INSET))
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_2p5()
+                    .children(switch_pill)
                     .child(title_block),
             )
     } else {
-        // Square cover under floating header with 16px inset (exact `view.rs:3982-3985`)
+        // Cover view with floating Switch-to-video pill matching Spotify's right panel (`Image #5`)
         div()
             .pt(px(PANEL_HEADER_H))
             .px(px(MEDIA_INSET))
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3p5()
             .child(
                 div()
                     .id(if is_peek { "peek-cover" } else { "panel-cover" })
+                    .relative()
                     .cursor_pointer()
-                    .rounded(px(encore::RADIUS_LG))
+                    .rounded(px(PANEL_RADIUS))
                     .overflow_hidden()
+                    .shadow_lg()
                     .when(!is_peek, |d| {
                         d.on_click(cx.listener(|app, _, _, cx| {
                             app.dispatch(UiAction::Clicked { id: "now-album".into() }, cx);
                         }))
                     })
-                    .child(cover(image, px(side))),
+                    .child(cover(image, px(side)))
+                    .when(!clips_on, |d| {
+                        d.when_some(switch_pill, |d, pill| {
+                            d.child(div().absolute().left_3().bottom_3().child(pill))
+                        })
+                    }),
             )
             .child(title_block)
             .children(format.map(|fmt| div().text_xs().text_color(rgb(TEXT_MUTED)).child(fmt)))
@@ -804,6 +846,7 @@ fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>)
                             .cursor_pointer()
                             .text_base()
                             .font_weight(FontWeight::BOLD)
+                            .hover(|s| s.underline())
                             .truncate()
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.dispatch(UiAction::Clicked { id: "about-artist".into() }, cx);
@@ -822,27 +865,13 @@ fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>)
                                     .text_color(rgb(TEXT_SECONDARY))
                                     .child(artist.subscribers.unwrap_or_default()),
                             )
-                            .child(
-                                div()
-                                    .id("about-follow")
-                                    .px_3p5()
-                                    .py_1()
-                                    .rounded_full()
-                                    .border_1()
-                                    .border_color(if followed { rgb(TEXT_PRIMARY) } else { rgb(0x727272) })
-                                    .hover(|s| s.border_color(rgb(TEXT_PRIMARY)))
-                                    .cursor_pointer()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        app.dispatch(UiAction::Clicked { id: "about-follow".into() }, cx);
-                                    }))
-                                    .child(if followed {
-                                        text("common-following")
-                                    } else {
-                                        text("common-follow")
-                                    }),
-                            ),
+                            .child(crate::ui::follow_pill(
+                                "about-follow-pill",
+                                "about-follow",
+                                followed,
+                                app,
+                                cx,
+                            )),
                     )
                     .children(quoted.map(|q| div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(q))),
             ),
@@ -879,7 +908,7 @@ fn next_up_card(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
                             .text_xs()
                             .font_weight(FontWeight::BOLD)
                             .text_color(rgb(TEXT_SECONDARY))
-                            .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                            .hover(|s| s.underline().text_color(rgb(TEXT_PRIMARY)))
                             .on_click(cx.listener(|app, _, _, cx| {
                                 app.dispatch(UiAction::Clicked { id: "next-queue".into() }, cx);
                             }))
