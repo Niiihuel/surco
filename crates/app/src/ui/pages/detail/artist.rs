@@ -32,6 +32,16 @@ impl Discography {
     }
 }
 
+pub(super) const POPULAR_COLLAPSED: usize = 5;
+
+pub(super) fn popular_visible_count(total: usize, expanded: bool) -> usize {
+    if expanded {
+        total
+    } else {
+        total.min(POPULAR_COLLAPSED)
+    }
+}
+
 pub(super) fn play_action(playing_here: bool) -> &'static str {
     if playing_here { "play-pause" } else { "page-play" }
 }
@@ -61,11 +71,47 @@ pub(super) fn discography(
         cx,
         |_, _| Discography::default(),
     );
+    let show_all_state = window.use_keyed_state(
+        SharedString::from(format!("artist-discography-all:{}", artist.id)),
+        cx,
+        |_, _| false,
+    );
     let active = *state.read(cx);
-    let (heading, popular, singles) = match i18n::current() {
-        i18n::Language::English => ("Discography", "Popular releases", "Singles"),
-        i18n::Language::Spanish => ("Discografía", "Lanzamientos populares", "Sencillos"),
+    let show_all = *show_all_state.read(cx);
+    let (heading, popular, singles, show_all_label) = match i18n::current() {
+        i18n::Language::English => (
+            "Discography",
+            "Popular releases",
+            "Singles",
+            if show_all { "Show less" } else { "Show all" },
+        ),
+        i18n::Language::Spanish => (
+            "Discografía",
+            "Lanzamientos populares",
+            "Sencillos",
+            if show_all { "Mostrar menos" } else { "Mostrar todo" },
+        ),
     };
+    let toggle_all = show_all_state.clone();
+    let header_row = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(section_heading(heading))
+        .child(
+            div()
+                .id("artist-discography-show-all")
+                .cursor_pointer()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(TEXT_SECONDARY))
+                .hover(|s| s.underline().text_color(rgb(TEXT_PRIMARY)))
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    toggle_all.update(cx, |open, _| *open = !*open);
+                    cx.notify();
+                }))
+                .child(show_all_label),
+        );
     let filters = div().flex().flex_wrap().gap_2().children([
         (Discography::Popular, "artist-filter-popular", popular),
         (Discography::Albums, "artist-filter-albums", text("common-albums")),
@@ -75,11 +121,11 @@ pub(super) fn discography(
         let selected = active == filter;
         div()
             .id(id)
-            .px_3()
-            .py_2()
+            .px_3p5()
+            .py_1p5()
             .rounded_full()
             .cursor_pointer()
-            .text_sm()
+            .text_xs()
             .font_weight(FontWeight::MEDIUM)
             .bg(rgb(if selected { TEXT_PRIMARY } else { BG_CONTROL }))
             .text_color(rgb(if selected { encore::BACKGROUND_PRESS } else { TEXT_PRIMARY }))
@@ -90,38 +136,130 @@ pub(super) fn discography(
             }))
             .child(label)
     }));
-    let mut releases = active.releases(artist).peekable();
-    let shelf = if releases.peek().is_some() {
-        release_shelf(releases, app, cx)
+    let releases: Vec<_> = active.releases(artist).map(|(a, r)| (a, r.clone())).collect();
+    let shelf = if releases.is_empty() {
+        div()
+            .py_4()
+            .text_sm()
+            .text_color(rgb(TEXT_SECONDARY))
+            .child(text("desktop-nothing-yet"))
+            .into_any_element()
+    } else if show_all {
+        release_shelf(releases.into_iter(), app, cx).into_any_element()
     } else {
-        div().py_4().text_sm().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-nothing-yet"))
+        div()
+            .id(SharedString::from(format!("artist-discog-strip:{}", artist.id)))
+            .w_full()
+            .overflow_x_scroll()
+            .flex()
+            .flex_nowrap()
+            .gap_3()
+            .children(releases.into_iter().map(|(action, album)| {
+                let subtitle = if album.year.is_empty() {
+                    album.artist.clone().unwrap_or_default()
+                } else {
+                    album.year.clone()
+                };
+                media_card(action, album.title, subtitle, album.artwork_url.as_deref(), false, app, cx)
+            }))
+            .into_any_element()
     };
-    Some(div().flex().flex_col().gap_3().child(section_heading(heading)).child(filters).child(shelf))
+    Some(div().flex().flex_col().gap_3().child(header_row).child(filters).child(shelf))
 }
 
-pub(super) fn about_card(state: &State, art: Option<Arc<Image>>) -> Option<Div> {
+pub(super) fn about_card(
+    state: &State,
+    artist_id: &str,
+    subscribers: Option<&str>,
+    art: Option<Arc<Image>>,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Option<Div> {
     let description = biography(state)?.to_owned();
-    Some(div().flex().flex_col().gap_3()
-        .child(section_heading(text("desktop-about")))
-        .child(div()
-            .relative()
-            .w_full()
-            .max_w(px(760.))
-            .min_h(px(240.))
-            .overflow_hidden()
-            .rounded(px(encore::RADIUS_LG))
-            .bg(rgb(BG_ELEVATED))
+    let expanded_state = window.use_keyed_state(
+        SharedString::from(format!("artist-about-expanded:{artist_id}")),
+        cx,
+        |_, _| false,
+    );
+    let expanded = *expanded_state.read(cx);
+    let preview = if expanded {
+        description.clone()
+    } else {
+        match description.char_indices().nth(260) {
+            Some((end, _)) => format!(
+                "{}…",
+                description[..end]
+                    .rsplit_once(char::is_whitespace)
+                    .map_or(&description[..end], |(kept, _)| kept)
+            ),
+            None => description.clone(),
+        }
+    };
+    let toggle = expanded_state.clone();
+    let subscribers_line = subscribers
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    Some(
+        div()
             .flex()
-            .items_end()
-            .when_some(art, |card, art| card
-                .child(img(art).absolute().inset_0().size_full().object_fit(ObjectFit::Cover))
-                .child(div().absolute().inset_0().bg(linear_gradient(
-                    180.,
-                    linear_color_stop(rgba(0x00000099), 0.),
-                    linear_color_stop(rgba(0x000000EE), 1.),
-                )))
-            )
-            .child(div().relative().p_6().text_color(rgb(TEXT_PRIMARY)).child(description))))
+            .flex_col()
+            .gap_3()
+            .child(section_heading(text("desktop-about")))
+            .child(
+                div()
+                    .id(SharedString::from(format!("artist-about-card:{artist_id}")))
+                    .relative()
+                    .w_full()
+                    .max_w(px(760.))
+                    .min_h(px(340.))
+                    .overflow_hidden()
+                    .rounded(px(encore::RADIUS_XL))
+                    .bg(rgb(BG_ELEVATED))
+                    .cursor_pointer()
+                    .flex()
+                    .items_end()
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        toggle.update(cx, |open, _| *open = !*open);
+                        cx.notify();
+                    }))
+                    .when_some(art, |card, art| {
+                        card.child(
+                            img(art)
+                                .absolute()
+                                .inset_0()
+                                .size_full()
+                                .object_fit(ObjectFit::Cover),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .right_0()
+                                .bottom_0()
+                                .h(px(260.))
+                                .bg(linear_gradient(
+                                    180.,
+                                    linear_color_stop(rgba(0x00000000), 0.),
+                                    linear_color_stop(rgba(0x000000EC), 1.),
+                                )),
+                        )
+                    })
+                    .child(
+                        div()
+                            .relative()
+                            .p_6()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .when_some(subscribers_line, |d, sub| {
+                                d.child(div().text_base().font_weight(FontWeight::BOLD).child(sub))
+                            })
+                            .child(div().text_sm().line_height(px(21.)).text_color(rgba(0xFFFFFFE6)).child(preview)),
+                    ),
+            ),
+    )
 }
 
 pub(super) fn fans_shelf(artist: &Artist, app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
@@ -157,7 +295,14 @@ mod tests {
     use surco_core::{AlbumRef, Artist, ArtistRef, Track};
     use surco_engine::{backend::{Command, Target}, state::{Page, State}, UiAction};
 
-    use super::{biography, fan_releases, play_action, Discography};
+    use super::{biography, fan_releases, play_action, popular_visible_count, Discography};
+
+    #[test]
+    fn popular_song_limit_shows_top_five_until_expanded() {
+        assert_eq!(popular_visible_count(3, false), 3);
+        assert_eq!(popular_visible_count(10, false), 5);
+        assert_eq!(popular_visible_count(10, true), 10);
+    }
 
     fn artist_ref(id: &str) -> ArtistRef {
         ArtistRef { id: id.into(), name: "Artist".into(), subscribers: None, artwork_url: None }

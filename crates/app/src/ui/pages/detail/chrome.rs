@@ -10,7 +10,7 @@ use surco_engine::{Color, UiAction};
 use crate::{
     host::SurcoApp,
     icons::glyph,
-    theme::{encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_SURFACE, TEXT_PRIMARY},
+    theme::{encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_SURFACE, DISPLAY_FONT, TEXT_PRIMARY},
     ui::text,
 };
 
@@ -51,7 +51,7 @@ pub(super) fn artist_hero(
     div()
         .relative()
         .w_full()
-        .h(px(320.))
+        .h(px(360.))
         .overflow_hidden()
         .bg(rgb(encore::BACKGROUND_ELEVATED_HIGHLIGHT))
         .when_some(art, |d, image| {
@@ -63,11 +63,20 @@ pub(super) fn artist_hero(
                     .object_fit(ObjectFit::Cover),
             )
         })
-        .child(div().absolute().inset_0().bg(linear_gradient(
-            180.,
-            linear_color_stop(rgba(0x00000022), 0.),
-            linear_color_stop(wash, 1.),
-        )))
+        // Keep the top half of the artist portrait vivid; darken smoothly into the wash below.
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(230.))
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(rgba(0x00000000), 0.),
+                    linear_color_stop(wash, 1.),
+                )),
+        )
         .child(
             div()
                 .absolute()
@@ -79,18 +88,23 @@ pub(super) fn artist_hero(
                 .gap_2()
                 .text_color(rgb(TEXT_PRIMARY))
                 .child(
-                    div().text_xs().font_weight(FontWeight::BOLD).child(text("common-artist")),
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgba(0xFFFFFFE6))
+                        .child(text("common-artist")),
                 )
                 .child(
                     div()
-                        .text_size(px(64.))
-                        .line_height(px(72.))
+                        .font_family(DISPLAY_FONT)
+                        .text_size(px(80.))
+                        .line_height(px(86.))
                         .font_weight(FontWeight::EXTRA_BOLD)
                         .truncate()
                         .child(title),
                 )
                 .when_some(subscribers.filter(|value| !value.trim().is_empty()), |d, value| {
-                    d.child(div().text_sm().child(value))
+                    d.child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(rgba(0xFFFFFFE6)).child(value))
                 }),
         )
 }

@@ -71,10 +71,17 @@ pub(super) fn render_catalog(
                 )
                 .children(menu::trigger(&app.bridge.state, cx));
 
-            let mut body = div().px_6().pb_6().flex().flex_col().gap_5();
+            let mut body = div().px_6().pb_6().flex().flex_col().gap_6();
             if !artist.songs.is_empty() {
+                let expanded_state = window.use_keyed_state(
+                    SharedString::from(format!("artist-popular-expanded:{}", artist.id)),
+                    cx,
+                    |_, _| false,
+                );
+                let expanded = *expanded_state.read(cx);
+                let shown_count = artist::popular_visible_count(artist.songs.len(), expanded);
                 let mut rows = div().flex().flex_col();
-                for (index, track) in artist.songs.iter().enumerate() {
+                for (index, track) in artist.songs.iter().take(shown_count).enumerate() {
                     let t_art = app.cover(track.artwork_url.as_deref());
                     let cur = is_current_track(&app.bridge.state, &track.id);
                     let liked = app.bridge.state.is_liked(&track.id);
@@ -86,19 +93,64 @@ pub(super) fn render_catalog(
                         cur,
                         playing_now,
                         liked,
-                        true,
+                        false,
                         cx,
                     ));
                 }
-                body = body
-                    .child(section_heading(text("common-songs-heading")))
-                    .child(tracklist_header(true))
+                let (popular_heading, toggle_label) = match surco_engine::i18n::current() {
+                    surco_engine::i18n::Language::English => (
+                        "Popular",
+                        if expanded { "Show less" } else { "See more" },
+                    ),
+                    surco_engine::i18n::Language::Spanish => (
+                        "Populares",
+                        if expanded { "Ver menos" } else { "Ver más" },
+                    ),
+                };
+                let mut popular_section = div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xl()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .child(popular_heading),
+                    )
                     .child(rows);
+                if artist.songs.len() > artist::POPULAR_COLLAPSED {
+                    let toggle_state = expanded_state.clone();
+                    popular_section = popular_section.child(
+                        div().pt_1().px_4().child(
+                            div()
+                                .id("artist-popular-toggle")
+                                .cursor_pointer()
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                                .on_click(cx.listener(move |_, _, _, cx| {
+                                    toggle_state.update(cx, |open, _| *open = !*open);
+                                    cx.notify();
+                                }))
+                                .child(toggle_label),
+                        ),
+                    );
+                }
+                body = body.child(popular_section);
             }
 
             body = body
                 .children(artist::discography(&artist, app, window, cx))
-                .children(artist::about_card(&app.bridge.state, art.clone()))
+                .children(artist::about_card(
+                    &app.bridge.state,
+                    &artist.id,
+                    artist.subscribers.as_deref(),
+                    art.clone(),
+                    window,
+                    cx,
+                ))
                 .children(artist::fans_shelf(&artist, app, cx));
 
             let action_bar = chrome.track_action_bar(action_bar);
