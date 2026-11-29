@@ -154,9 +154,9 @@ pub(super) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Di
             let click = flyout.clone();
             menu_row(id, icon, TEXT_SECONDARY, kind.label())
                 .child(div().ml_auto().flex_shrink_0().child(glyph(
-                    if points_left { "chevron-left" } else { "chevron-right" },
-                    12.,
-                    TEXT_SECONDARY,
+                    if points_left { "chevron-left" } else { "caret-right" },
+                    11.,
+                    TEXT_PRIMARY,
                 )))
                 .when(open == Some(kind), |el| el.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
                 .on_hover(cx.listener(move |_, entered: &bool, window, cx| {
@@ -175,12 +175,59 @@ pub(super) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Di
                     }
                 }))
         };
+        let liked_row = div()
+            .id(SharedString::from(format!("do:like:{row}")))
+            .w_full()
+            .h(px(ROW))
+            .flex_shrink_0()
+            .px_3()
+            .rounded(px(encore::RADIUS_SM))
+            .hover(|el| el.bg(rgba(encore::BACKGROUND_TINTED_BASE)).text_color(rgb(TEXT_PRIMARY)))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap_3()
+            .text_sm()
+            .text_color(rgba(0xFFFFFFE6))
+            .on_hover(cx.listener({
+                let flyout = flyout.clone();
+                move |_, entered: &bool, _, cx| {
+                    if *entered {
+                        set_open(&flyout, None, 0., cx);
+                    }
+                }
+            }))
+            .on_click(cx.listener({
+                let id = format!("do:like:{row}");
+                move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: id.clone() }, cx)
+            }))
+            .child(if liked {
+                div().flex_shrink_0().child(glyph("added-circle", 16., ACCENT))
+            } else {
+                div()
+                    .size(px(16.))
+                    .flex_shrink_0()
+                    .rounded(px(2.))
+                    .bg(linear_gradient(
+                        135.0,
+                        linear_color_stop(rgb(0x450AF5), 0.0),
+                        linear_color_stop(rgb(0xC4EFD9), 1.0),
+                    ))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(glyph("heart-fill", 9., TEXT_PRIMARY))
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(if liked { text("desktop-remove-like") } else { text("common-like") }),
+            );
         let rows = column().gap_0()
             .child(trigger(Flyout::Playlist, "track-add-to-playlist", "plus", cx))
-            .child(action("like", if liked { "added-circle" } else { "heart-fill" },
-                if liked { ACCENT } else { 0x9B8CFF },
-                if liked { text("desktop-remove-like") } else { text("common-like") }, cx))
-            .child(action("queue", "queue", TEXT_SECONDARY, text("desktop-add-to-queue"), cx))
+            .child(liked_row)
+            .child(action("queue", "queue-add", TEXT_SECONDARY, text("desktop-add-to-queue"), cx))
             .child(action("next", "next", TEXT_SECONDARY, text("desktop-play-next"), cx))
             .child(separator())
             .child(action(if saved { "unsave" } else { "save" },
@@ -188,9 +235,9 @@ pub(super) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Di
                 if saved { ACCENT } else { TEXT_SECONDARY },
                 if saved { text("desktop-remove-download") } else { text("desktop-download-offline") }, cx))
             .child(action("artist", "profile", TEXT_SECONDARY, text("desktop-go-to-artist"), cx))
-            .when(has_album, |el| el.child(action("album", "music", TEXT_SECONDARY, text("desktop-go-to-album"), cx)))
+            .when(has_album, |el| el.child(action("album", "disc", TEXT_SECONDARY, text("desktop-go-to-album"), cx)))
             .child(separator())
-            .child(trigger(Flyout::Sleep, "track-sleep-timer", "clock", cx))
+            .child(trigger(Flyout::Sleep, "track-sleep-timer", "sleep-timer", cx))
             .child(trigger(Flyout::Share, "track-share", "share-2", cx))
             .when(in_playlist, |el| el.child(separator()).child(action("remove", "close", TEXT_SECONDARY,
                 text("desktop-remove-from-playlist"), cx)));
@@ -252,7 +299,28 @@ fn playlist_rows(
     let list_height = (ROW * state.collection.playlists.len().min(VISIBLE_PLAYLISTS) as f32)
         .min((available_height - fixed_height).max(0.));
     let mut rows = rows
-        .child(div().h(px(ROW)).flex_shrink_0().child(Input::new(&search)))
+        .child(
+            div()
+                .h(px(ROW))
+                .px_1()
+                .py_1()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(32.))
+                        .px_2p5()
+                        .rounded(px(encore::RADIUS_BASE))
+                        .bg(rgba(encore::BACKGROUND_TINTED_BASE))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(glyph("search", 16., TEXT_SECONDARY))
+                        .child(div().flex_1().min_w_0().child(Input::new(&search).appearance(false))),
+                ),
+        )
         .child(action_row(format!("do:add-new:{row}"), "plus", TEXT_SECONDARY, text("desktop-new-playlist"), cx));
     if list_height > 0. {
         rows = rows.child(separator()).child(

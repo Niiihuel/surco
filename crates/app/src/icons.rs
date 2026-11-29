@@ -23,6 +23,9 @@ const MUSIC_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" 
 const SORT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h7.5M2.5 12h4.5"/></svg>"#;
 const CLOCK_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>"#;
 const MORE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.35"/><circle cx="8" cy="8" r="1.35"/><circle cx="13" cy="8" r="1.35"/></svg>"#;
+const CARET_RIGHT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M5 14l6-6-6-6z"/></svg>"#;
+const DISC_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2"/></svg>"#;
+const QUEUE_ADD_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 13h12M2 9h12M8 5h6M4 2v6M1 5h6"/></svg>"#;
 
 /// Serves Surco's bundled vector glyphs under `surco/<name>.svg` and falls back to GPUI Kit assets.
 pub struct SurcoAssets;
@@ -37,11 +40,13 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "bell.svg" => include_bytes!("../assets/icons/glyph/bell.svg"),
         "browse-fill.svg" => include_bytes!("../assets/icons/glyph/browse-fill.svg"),
         "browse.svg" => include_bytes!("../assets/icons/glyph/browse.svg"),
+        "caret-right.svg" => CARET_RIGHT_SVG,
         "chevron-left.svg" => include_bytes!("../assets/icons/glyph/chevron-left.svg"),
         "chevron-right.svg" => include_bytes!("../assets/icons/glyph/chevron-right.svg"),
         "clock.svg" => CLOCK_SVG,
         "close.svg" => include_bytes!("../assets/icons/glyph/close.svg"),
         "connect-device.svg" => include_bytes!("../assets/icons/glyph/connect-device.svg"),
+        "disc.svg" => DISC_SVG,
         "display.svg" => include_bytes!("../assets/icons/glyph/display.svg"),
         "download-circle.svg" => include_bytes!("../assets/icons/glyph/download-circle.svg"),
         "download.svg" => include_bytes!("../assets/icons/glyph/download.svg"),
@@ -71,6 +76,7 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "plus.svg" => include_bytes!("../assets/icons/glyph/plus.svg"),
         "previous.svg" => include_bytes!("../assets/icons/glyph/previous.svg"),
         "profile.svg" => include_bytes!("../assets/icons/glyph/profile.svg"),
+        "queue-add.svg" => QUEUE_ADD_SVG,
         "queue.svg" => include_bytes!("../assets/icons/glyph/queue.svg"),
         "repeat-one.svg" => include_bytes!("../assets/icons/glyph/repeat-one.svg"),
         "repeat.svg" => include_bytes!("../assets/icons/glyph/repeat.svg"),
@@ -80,6 +86,7 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "share-2.svg" => include_bytes!("../assets/icons/share-2.svg"),
         "shuffle-smart.svg" => include_bytes!("../assets/icons/glyph/shuffle-smart.svg"),
         "shuffle.svg" => include_bytes!("../assets/icons/glyph/shuffle.svg"),
+        "sleep-timer.svg" => CLOCK_SVG,
         "sort.svg" => SORT_SVG,
         "together.svg" => include_bytes!("../assets/icons/glyph/together.svg"),
         "video.svg" => include_bytes!("../assets/icons/glyph/video.svg"),
