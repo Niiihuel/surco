@@ -1,7 +1,7 @@
-use std::{collections::VecDeque, io, path::PathBuf, sync::{mpsc::Receiver, Arc}, time::{Duration, Instant}};
+use std::{collections::{HashMap, VecDeque}, io, path::PathBuf, sync::{mpsc::Receiver, Arc}, time::{Duration, Instant}};
 
 use futures::future::{select, Either};
-use gpui_kit::{component::{input::InputState, slider::SliderState}, Context, Entity, Image, ImageFormat, IntoElement, Render, Subscription, Task, Window};
+use gpui_kit::{component::{input::{InputEvent, InputState}, slider::SliderState}, AppContext, Context, Entity, Image, ImageFormat, IntoElement, Render, Subscription, Task, Window};
 use surco_engine::{
     backend::{self, Command, Event},
     i18n::{self, Language},
@@ -9,7 +9,7 @@ use surco_engine::{
     scrobble::Accounts,
     state::{Collection, Profile, Session, Settings, State},
     storage::{restore_state, save_state, FileStorage},
-    RasterImage, RasterImageFormat, UiAction,
+    RasterImage, RasterImageFormat, UiAction, Wake,
 };
 use tokio::sync::{mpsc::UnboundedSender, watch};
 
@@ -155,6 +155,8 @@ pub(crate) struct SurcoApp {
     pub(crate) search: Entity<InputState>,
     pub(crate) seek: Entity<SliderState>,
     pub(crate) volume: Entity<SliderState>,
+    pub(crate) video: crate::video_surface::VideoSurface,
+    inputs: HashMap<String, Entity<InputState>>,
     artwork: ArtworkCache,
     commands: UnboundedSender<Command>,
     events: Receiver<Event>,
@@ -199,7 +201,50 @@ impl SurcoApp {
             crate::ui::subscribe_slider(&seek, "seek", cx),
             crate::ui::subscribe_slider(&volume, "volume", cx),
         ];
-        Self { bridge, search, seek, volume, artwork: ArtworkCache::default(), commands, events, player, wake, _subscriptions: subscriptions, _pump: pump }
+        Self { bridge, search, seek, volume, video: crate::video_surface::VideoSurface::default(), inputs: HashMap::new(), artwork: ArtworkCache::default(), commands, events, player, wake, _subscriptions: subscriptions, _pump: pump }
+    }
+
+    pub(crate) fn wake_handle(&self) -> Wake {
+        let signal = self.wake.clone();
+        Arc::new(move || { let _ = signal.try_send(()); })
+    }
+
+    pub(crate) fn text_input(
+        &mut self,
+        id: &str,
+        value: &str,
+        placeholder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<InputState> {
+        let entity = if let Some(existing) = self.inputs.get(id) {
+            existing.clone()
+        } else {
+            let placeholder = placeholder.to_owned();
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
+            let action_id = id.to_owned();
+            let sub = cx.subscribe(&input, move |app, input, event: &InputEvent, cx| {
+                let value = input.read(cx).value().to_string();
+                let action = match event {
+                    InputEvent::Change => UiAction::InputChanged { id: action_id.clone(), value },
+                    InputEvent::PressEnter { .. } => UiAction::Submitted { id: action_id.clone(), value },
+                    _ => return,
+                };
+                app.dispatch(action, cx);
+            });
+            self._subscriptions.push(sub);
+            self.inputs.insert(id.to_owned(), input.clone());
+            input
+        };
+        if entity.read(cx).value().as_ref() != value {
+            let val = value.to_owned();
+            entity.update(cx, |input, cx| input.set_value(val, window, cx));
+        }
+        entity
+    }
+
+    pub(crate) fn image_for(&mut self, raster: &RasterImage) -> Arc<Image> {
+        self.artwork.get(raster)
     }
 
     pub(crate) fn dispatch(&mut self, action: UiAction, cx: &mut Context<Self>) {
@@ -237,8 +282,13 @@ impl SurcoApp {
         if changed {
             self.bridge.mark_dirty(now);
         }
+        let wake = self.wake_handle();
+        let video_changed = self.video.sync(&self.bridge.state, &wake);
+        if let Some(text) = self.bridge.state.copy.take() {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        }
         self.flush(false);
-        if changed || self.bridge.state.player.playing {
+        if changed || video_changed || self.bridge.state.player.playing {
             cx.notify();
         }
         let state = &self.bridge.state;

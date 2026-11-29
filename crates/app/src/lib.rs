@@ -3,6 +3,7 @@
 pub mod host;
 mod theme;
 mod ui;
+pub mod video_surface;
 
 pub use surco_engine;
 

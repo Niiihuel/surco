@@ -4,9 +4,21 @@ use surco_engine::state::{Page, State};
 use crate::{host::SurcoApp, theme::{DISPLAY_FONT, TEXT_SECONDARY}};
 use super::{button, pane, text};
 
-pub(super) fn render(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> impl IntoElement {
-    let state = &app.bridge.state;
-    let content = match &state.page {
+pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+    let content = if matches!(app.bridge.state.page, Page::Lyrics) {
+        super::lyrics::render(app, window, cx)
+    } else if let Some(page) = super::modals::render_page(app, window, cx) {
+        page
+    } else if let Some(page) = super::pages::render_page(app, window, cx) {
+        page
+    } else {
+        fallback_page(&app.bridge.state, cx)
+    };
+    pane().flex_1().min_w_0().child(div().id("center-stage").size_full().overflow_y_scroll().p_4().child(content))
+}
+
+fn fallback_page(state: &State, cx: &mut Context<SurcoApp>) -> Div {
+    match &state.page {
         Page::Search if state.at_home() => home(state, cx),
         Page::Search => search(state, cx),
         Page::Downloads => tracks(state, text("common-downloads"), cx),
@@ -30,8 +42,7 @@ pub(super) fn render(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> impl IntoEle
         Page::Replay => heading("Replay"),
         Page::Recognize => heading("Track recognition"),
         Page::Together => heading("Listening together"),
-    };
-    pane().flex_1().min_w_0().child(div().id("center-stage").size_full().overflow_y_scroll().p_4().child(content))
+    }
 }
 
 fn heading(title: impl Into<SharedString>) -> Div {
