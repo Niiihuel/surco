@@ -189,7 +189,16 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .items_center()
         .gap_3()
         .when_some(track.clone(), |d, t| {
-            d.child(cover(art, px(56.)))
+            let title_action = if t.album_id.is_some() { "now-album" } else { "now-artist" };
+            d.child(
+                div()
+                    .id("transport-cover")
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: title_action.into() }, cx);
+                    }))
+                    .child(cover(art, px(56.))),
+            )
                 .child(
                     div()
                         .min_w_0()
@@ -199,17 +208,29 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                         .gap_0p5()
                         .child(
                             div()
+                                .id("transport-title")
+                                .cursor_pointer()
                                 .text_sm()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(rgb(TEXT_PRIMARY))
+                                .hover(|s| s.underline())
                                 .truncate()
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    app.dispatch(UiAction::Clicked { id: title_action.into() }, cx);
+                                }))
                                 .child(t.title),
                         )
                         .child(
                             div()
+                                .id("transport-artist")
+                                .cursor_pointer()
                                 .text_xs()
                                 .text_color(rgb(TEXT_SECONDARY))
+                                .hover(|s| s.underline().text_color(rgb(TEXT_PRIMARY)))
                                 .truncate()
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.dispatch(UiAction::Clicked { id: "now-artist".into() }, cx);
+                                }))
                                 .child(t.artist),
                         ),
                 )

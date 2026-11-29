@@ -507,14 +507,23 @@ pub(super) fn track_row(
                                 .truncate()
                                 .child(track.title.clone()),
                         )
-                        .child(
+                        .child({
+                            let artist_action = format!("do:artist:{row_id}");
                             div()
+                                .id(SharedString::from(format!("row-artist:{row_id}")))
                                 .text_xs()
                                 .text_color(rgb(TEXT_SECONDARY))
                                 .group_hover(group_id.clone(), |s| s.text_color(rgb(TEXT_PRIMARY)))
+                                .hover(|s| s.underline())
+                                .cursor_pointer()
                                 .truncate()
-                                .child(track.artist.clone()),
-                        ),
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.dispatch(UiAction::Clicked { id: artist_action.clone() }, cx);
+                                }))
+                                .child(track.artist.clone())
+                        }),
                 )
                 .when(show_album, |d| {
                     d.child(

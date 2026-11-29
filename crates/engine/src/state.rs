@@ -2051,6 +2051,12 @@ impl State {
         if row == "current" {
             return self.current();
         }
+        if let Some(rest) = row.strip_prefix("because:") {
+            let (radio, slot) = rest.split_once(':')?;
+            let (seed, tracks) = self.because.get(radio.parse::<usize>().ok()?)?;
+            let slot = slot.parse::<usize>().ok()?;
+            return if slot == 0 { Some(seed) } else { tracks.get(slot - 1) };
+        }
         let (list, index) = row.split_once(':')?;
         let index = index.parse::<usize>().ok()?;
         match list {
@@ -2539,6 +2545,19 @@ impl State {
         }
         if let Some(index) = indexed("page-track:") {
             return self.play_page(index);
+        }
+        if let Some(rest) = id.strip_prefix("because:") {
+            if let Some((radio, slot)) = rest.split_once(':') {
+                if let (Ok(radio), Ok(slot)) = (radio.parse::<usize>(), slot.parse::<usize>()) {
+                    if let Some((seed, tracks)) = self.because.get(radio) {
+                        let list: Vec<Track> = std::iter::once(seed).chain(tracks).cloned().collect();
+                        if slot < list.len() {
+                            return vec![Command::PlayList { tracks: list, index: slot }];
+                        }
+                    }
+                }
+            }
+            return Vec::new();
         }
         let target = self.target_of(id);
         if let Some(target) = target {
@@ -6137,5 +6156,32 @@ mod tests {
         crate::i18n::set(Language::English);
         assert_eq!((greeting(7), String::from(Quality::ALL[0].2)), ("Good morning", "Low".to_owned()));
         crate::i18n::set(Language::Spanish);
+    }
+
+    #[test]
+    fn because_radio_rows_support_playback_like_queue_and_artist_navigation() {
+        let mut state = State::default();
+        let mut seed = track("seed");
+        seed.artist = "Harry Styles".into();
+        let mut rec = track("rec");
+        rec.artist = "Arctic Monkeys".into();
+        rec.artist_id = Some("am-id".into());
+        state.because = vec![(seed.clone(), vec![rec.clone()])];
+
+        assert_eq!(state.track_at("because:0:0"), Some(&seed));
+        assert_eq!(state.track_at("because:0:1"), Some(&rec));
+        assert_eq!(state.track_at("because:0:2"), None);
+
+        assert_eq!(
+            click(&mut state, "because:0:0"),
+            vec![Command::PlayList { tracks: vec![seed.clone(), rec.clone()], index: 0 }]
+        );
+        assert_eq!(click(&mut state, "do:queue:because:0:0"), vec![Command::Enqueue(seed.clone())]);
+        click(&mut state, "do:like:because:0:0");
+        assert!(state.is_liked(&seed.id));
+        assert_eq!(
+            click(&mut state, "do:artist:because:0:1"),
+            vec![Command::Open(Target::Artist("am-id".into()))]
+        );
     }
 }
