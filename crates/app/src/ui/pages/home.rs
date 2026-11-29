@@ -3,7 +3,7 @@ use std::time::Instant;
 use chrono::{Datelike, Timelike, Weekday};
 use gpui_kit::{prelude::*, *};
 use surco_engine::state::{greeting, MixKind};
-use surco_engine::UiAction;
+use surco_engine::{i18n, UiAction};
 
 use crate::host::SurcoApp;
 use crate::icons::glyph;
@@ -14,6 +14,9 @@ use crate::theme::{
 use crate::ui::{button, cover, skeleton, text};
 
 use super::media_card;
+
+mod filters;
+use filters::{Available, Category};
 
 const MIX_ACCENTS: &[u32] = &[0xD8895B, 0x4C8EDA, 0xA8B5C8, 0x62A87C, 0x4CA3DD, 0xD96B9B];
 const TALL_GRADIENTS: &[(u32, u32)] = &[
@@ -43,7 +46,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         .iter()
         .take(8)
         .enumerate()
-        .map(|(i, e)| (i, e.title().to_owned(), e.artwork().clone()))
+        .map(|(i, e)| (i, Category::for_entry(e), e.title().to_owned(), e.artwork().clone()))
         .collect();
     let heard: Vec<_> = app.bridge.state.collection.heard.iter().take(12).cloned().collect();
     let mixes = app.bridge.state.mixes();
@@ -53,8 +56,32 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     let picked_albums = app.bridge.state.picked_albums.clone();
     let fans_of = app.bridge.state.fans_of.clone();
     let more_of = app.bridge.state.more_of.clone();
-    let picks_loading = app.bridge.state.picks_coming.iter().any(|&c| c);
+    let [tracks_loading, artists_loading, albums_loading] = app.bridge.state.picks_coming;
+    let picks_loading = tracks_loading || artists_loading || albums_loading;
     let has_plays = !app.bridge.state.collection.plays.is_empty();
+    let editorial_available = because.iter().take(3).any(|(_, tracks)| !tracks.is_empty());
+    let available = Available {
+        music: !heard.is_empty()
+            || !recent_picks.is_empty()
+            || !picked_albums.is_empty()
+            || more_of.as_ref().is_some_and(|(_, albums)| !albums.is_empty())
+            || fans_of.iter().take(2).any(|(_, albums)| !albums.is_empty())
+            || recent.iter().any(|(_, category, _, _)| *category == Category::Music),
+        mixes: !mixes.is_empty() || editorial_available,
+        artists: !picked_artists.is_empty()
+            || recent.iter().any(|(_, category, _, _)| *category == Category::Artists),
+    };
+    let requested = cx.try_global::<Category>().copied().unwrap_or_default();
+    let selected = available.selection(requested);
+    // Keep the original recent indices: the engine resolves both navigation
+    // and cover tints against the unfiltered collection.
+    let recent: Vec<_> = recent
+        .into_iter()
+        .filter(|(_, category, _, _)| selected.includes(*category))
+        .collect();
+    let show_mixes = selected.includes(Category::Mixes);
+    let show_music = selected.includes(Category::Music);
+    let show_artists = selected.includes(Category::Artists);
 
     // Full-bleed smooth cover-tinted wash header + 4-column Quick Access grid
     let mut top_section = div()
@@ -98,13 +125,14 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
                             .child("Replay"),
                     )
                 }),
-        );
+        )
+        .child(category_pills(&available, selected, cx));
 
     if !recent.is_empty() {
         let mut grid = div().flex().flex_col().gap_2();
         for chunk in recent.chunks(4) {
             let mut row = div().w_full().flex().gap_2();
-            for (index, title, artwork) in chunk {
+            for (index, _, title, artwork) in chunk {
                 let art = app.cover(artwork.as_deref());
                 let open_id = format!("recent:{index}");
                 let hover_id = open_id.clone();
@@ -186,7 +214,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     if let Some((moment_idx, moment_mix)) = mixes
         .iter()
         .enumerate()
-        .find(|(_, m)| matches!(m.kind, MixKind::Moment))
+        .find(|(_, m)| show_mixes && matches!(m.kind, MixKind::Moment))
     {
         let covers: Vec<_> = moment_mix
             .covers()
@@ -306,7 +334,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         .enumerate()
         .filter(|(_, m)| !matches!(m.kind, MixKind::Moment))
         .collect();
-    if !card_mixes.is_empty() {
+    if show_mixes && !card_mixes.is_empty() {
         let mut cards = Vec::new();
         for (slot, (index, mix)) in card_mixes.into_iter().enumerate() {
             let (badge_title, card_title, subtitle) = match &mix.kind {
@@ -446,7 +474,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     }
 
     // Horizontal Carousel: "Volver a escuchar" (recently played tracks)
-    if !heard.is_empty() {
+    if show_music && !heard.is_empty() {
         let mut cards = Vec::new();
         for (index, track) in heard.iter().enumerate() {
             cards.push(
@@ -473,7 +501,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     }
 
     // Horizontal Carousel: "Artistas para descubrir" (circular artist portraits matching Image#9)
-    if !picked_artists.is_empty() {
+    if show_artists && !picked_artists.is_empty() {
         let mut cards = Vec::new();
         for (index, artist) in picked_artists.iter().take(12).enumerate() {
             cards.push(
@@ -497,12 +525,12 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
             app,
             cx,
         ));
-    } else if picks_loading {
+    } else if show_artists && (artists_loading || (selected == Category::All && picks_loading)) {
         body = body.child(skeleton::home_shelf_skeleton("artists", 6, true));
     }
 
     // Horizontal Carousel: "Inspirado en lo que escuchaste hace poco / Recomendado para hoy"
-    if !recent_picks.is_empty() {
+    if show_music && !recent_picks.is_empty() {
         let mut cards = Vec::new();
         for (index, track) in recent_picks.iter().take(12).enumerate() {
             cards.push(
@@ -526,12 +554,12 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
             app,
             cx,
         ));
-    } else if picks_loading {
+    } else if show_music && (tracks_loading || (selected == Category::All && picks_loading)) {
         body = body.child(skeleton::home_shelf_skeleton("today", 6, false));
     }
 
     // Full-bleed editorial radios share one section heading.
-    if because.iter().take(3).any(|(_, tracks)| !tracks.is_empty()) {
+    if show_mixes && editorial_available {
         let mut tall_row = div().w_full().flex().gap_4();
         for (idx, (seed, tracks)) in because.into_iter().take(3).enumerate() {
             if tracks.is_empty() {
@@ -759,7 +787,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     }
 
     // Horizontal Carousel: "Discos para vos"
-    if !picked_albums.is_empty() {
+    if show_music && !picked_albums.is_empty() {
         let mut cards = Vec::new();
         for (index, album) in picked_albums.iter().take(12).enumerate() {
             cards.push(
@@ -786,7 +814,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     }
 
     // Horizontal Carousel: "Más de <artista>"
-    if let Some((artist, albums)) = more_of {
+    if let Some((artist, albums)) = more_of.filter(|_| show_music) {
         if !albums.is_empty() {
             let mut cards = Vec::new();
             for (index, album) in albums.iter().take(10).enumerate() {
@@ -815,7 +843,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     }
 
     // Horizontal Carousels: "Para fans de <artista>"
-    for (group_idx, (artist, albums)) in fans_of.into_iter().take(2).enumerate() {
+    for (group_idx, (artist, albums)) in fans_of.into_iter().take(if show_music { 2 } else { 0 }).enumerate() {
         if albums.is_empty() {
             continue;
         }
@@ -844,7 +872,8 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         ));
     }
 
-    if app.bridge.state.collection.recent.is_empty()
+    if selected == Category::All
+        && app.bridge.state.collection.recent.is_empty()
         && app.bridge.state.recent_picks.is_empty()
         && app.bridge.state.picked_artists.is_empty()
         && !picks_loading
@@ -873,30 +902,38 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     div().flex().flex_col().child(top_section).child(body)
 }
 
+fn category_pills(available: &Available, selected: Category, cx: &mut Context<SurcoApp>) -> Div {
+    div().flex().flex_wrap().gap_2().children(available.categories().map(|category| {
+        let active = selected == category;
+        div()
+            .id(category.id())
+            .h(px(32.))
+            .px_3()
+            .flex()
+            .items_center()
+            .rounded_full()
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .cursor_pointer()
+            .bg(if active { rgb(TEXT_PRIMARY) } else { rgba(encore::BACKGROUND_TINTED_BASE) })
+            .text_color(if active { rgb(BG_CANVAS) } else { rgb(TEXT_PRIMARY) })
+            .hover(|s| s.bg(if active { rgb(0xEAEAEA) } else { rgba(encore::BACKGROUND_TINTED_HIGHLIGHT) }))
+            .on_click(cx.listener(move |app, _, _, cx| {
+                if cx.try_global::<Category>().copied().unwrap_or_default() != category {
+                    cx.set_global(category);
+                    app.point_at(None, cx);
+                    cx.notify();
+                }
+            }))
+            .child(category.label(i18n::current()))
+    }))
+}
+
 fn shelf_edges(offset: Pixels, max: Pixels) -> (bool, bool) {
     // Pixel ordering distinguishes signed zero; geometrically ±0 are the same edge.
     let max = f32::from(max).max(0.0);
     let offset = f32::from(offset).clamp(-max, 0.0);
     (offset < 0.0, offset > -max)
-}
-
-#[cfg(test)]
-mod shelf_tests {
-    use super::{px, shelf_edges};
-
-    #[test]
-    fn shelf_arrows_follow_the_measured_overflow() {
-        assert_eq!(shelf_edges(px(0.), px(100.)), (false, true));
-        assert_eq!(shelf_edges(px(-0.), px(100.)), (false, true));
-        assert_eq!(shelf_edges(px(-50.), px(100.)), (true, true));
-        assert_eq!(shelf_edges(px(-100.), px(100.)), (true, false));
-        assert_eq!(shelf_edges(px(0.), px(0.)), (false, false));
-        assert_eq!(shelf_edges(px(0.), px(2.)), (false, true));
-        // Resizing can make a previously valid offset lie past the new end.
-        assert_eq!(shelf_edges(px(-100.), px(2.)), (true, false));
-        assert_eq!(shelf_edges(px(-100.), px(0.)), (false, false));
-        assert_eq!(shelf_edges(px(-1.), px(100.)), (true, true));
-    }
 }
 
 /// Spotify-style single-row horizontal carousel with right-edge gradient fade and
@@ -1048,4 +1085,23 @@ fn localized_moment_title(weekday: Weekday, hour: u32) -> String {
         _ => text("desktop-moment-late"),
     };
     format!("Tu {day} {part}")
+}
+
+#[cfg(test)]
+mod shelf_tests {
+    use super::{px, shelf_edges};
+
+    #[test]
+    fn shelf_arrows_follow_the_measured_overflow() {
+        assert_eq!(shelf_edges(px(0.), px(100.)), (false, true));
+        assert_eq!(shelf_edges(px(-0.), px(100.)), (false, true));
+        assert_eq!(shelf_edges(px(-50.), px(100.)), (true, true));
+        assert_eq!(shelf_edges(px(-100.), px(100.)), (true, false));
+        assert_eq!(shelf_edges(px(0.), px(0.)), (false, false));
+        assert_eq!(shelf_edges(px(0.), px(2.)), (false, true));
+        // Resizing can make a previously valid offset lie past the new end.
+        assert_eq!(shelf_edges(px(-100.), px(2.)), (true, false));
+        assert_eq!(shelf_edges(px(-100.), px(0.)), (false, false));
+        assert_eq!(shelf_edges(px(-1.), px(100.)), (true, true));
+    }
 }
