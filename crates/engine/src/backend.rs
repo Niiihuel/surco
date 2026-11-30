@@ -1417,7 +1417,7 @@ pub fn register_with_windows(data: &std::path::Path) {
     let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let icon = data.join("notifications.png");
     // Without its mark a notification still says whose it is.
-    let _ = std::fs::write(&icon, include_bytes!("../assets/icon-rounded.png"));
+    let _ = std::fs::write(&icon, include_bytes!("../../app/assets/icon-rounded.png"));
     let key = wide(&format!(r"Software\Classes\AppUserModelId\{APP_USER_MODEL_ID}"));
     let mut handle: HKEY = std::ptr::null_mut();
     // SAFETY: every string is NUL-terminated UTF-16 that outlives the call, and the key is
