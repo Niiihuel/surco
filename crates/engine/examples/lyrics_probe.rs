@@ -24,6 +24,7 @@ async fn main() -> surco_youtube::Result<()> {
         artist: args.get(2).cloned().unwrap_or_else(|| "Cigarettes After Sex".into()),
         duration_ms: args.get(3).and_then(|value| value.parse().ok()).unwrap_or(215000),
         artist_id: None, album: None, album_id: None, artwork_url: None,
+        explicit: false,
     };
     match lyrics::Provider::default().fetch(&youtube, &track).await {
         Ok(Some(lyrics::Found::Synced(lines))) => println!("synced lines={} first_at_ms={}", lines.len(), lines[0].at_ms),

@@ -100,6 +100,8 @@ desktop-news-empty-detail = Seguí a tus artistas favoritos y acá te avisamos c
 
 ## Sharing
 desktop-copy-link = Copiar enlace
+desktop-copy-artist-link = Copiar enlace del artista
+desktop-artist-radio = Ir a la radio del artista
 desktop-share-detail = El enlace la abre en YouTube Music; pegado en el buscador de Surco, se abre acá.
 desktop-share = Compartir
 
@@ -199,6 +201,7 @@ desktop-download-offline = Descargar para escuchar sin conexión
 desktop-open-failed = No se pudo abrir
 desktop-song-tap = Tocá la tapa para escucharla.
 desktop-duration = Duración
+desktop-columns = Columnas
 desktop-search-failed = No se pudo buscar
 desktop-see-downloads = Ver descargas
 desktop-try-other-words = Probá con otras palabras.
@@ -290,6 +293,8 @@ desktop-show-cover = Ver la tapa
 desktop-show-video = Ver el video
 desktop-exit-fullscreen = Salir de pantalla completa (Esc)
 desktop-song-video = Video de la canción
+desktop-song-audio = Cambiar a audio
+desktop-exit-cinema = Salir del modo cine
 desktop-fullscreen = Pantalla completa
 desktop-up-next = Lo que viene
 desktop-queue-detail = La cola, en su orden real
@@ -313,6 +318,9 @@ desktop-previous = Anterior
 desktop-next = Siguiente
 desktop-repeat = Repetir
 desktop-lyrics = Letra
+desktop-lyrics-expand = Ampliar reproductor
+desktop-lyrics-restore = Mostrar paneles laterales
+desktop-lyrics-resume = Volver a la línea actual
 desktop-queue = Cola
 desktop-mute = Silenciar
 desktop-unmute = Activar sonido
@@ -342,12 +350,29 @@ desktop-top-artists = Artistas más escuchados
 desktop-top-tracks = Canciones más escuchadas
 desktop-your-playlists = Tus playlists
 desktop-profile-details = Detalles del perfil
-desktop-profile-details-detail = El nombre de tu cuenta. Queda en este equipo.
+desktop-profile-details-detail = Tu nombre y tu foto quedan en esta computadora.
 desktop-profile-name = Nombre
 desktop-profile-edit = Cambiar el nombre
 desktop-choose-photo = Elegir foto
 desktop-remove-photo = Quitar foto
 desktop-add-to-playlist = Agregar a una playlist
+desktop-profile-top-artists = Artistas más escuchados este mes
+desktop-profile-top-tracks = Canciones más escuchadas este mes
+desktop-profile-public-playlists = Playlists públicas
+desktop-profile-following-section = Siguiendo
+desktop-profile-by = De { $name }
+desktop-profile-public-count = { $count ->
+    [one] 1 playlist pública
+   *[other] { $count } playlists públicas
+}
+desktop-profile-following-count = { $count ->
+    [one] 1 seguido
+   *[other] { $count } seguidos
+}
+desktop-profile-edit-menu = Editar perfil
+desktop-replay = Replay
+desktop-profile-name-placeholder = Agregá un nombre visible
+desktop-profile-name-required = El nombre visible es obligatorio.
 
 ## Handing the account over
 desktop-handoff = Pasar a otro dispositivo
@@ -411,3 +436,91 @@ desktop-library-collapse = Comprimir Tu biblioteca
 desktop-library-expand = Expandir Tu biblioteca
 desktop-clear-filters = Eliminar filtros
 desktop-import-card-cta = Importar biblioteca
+
+## Library: create menu, playlist and folder actions, dialogs
+desktop-lib-playlist-name = Mi playlist n.º { $number }
+desktop-lib-mixed-name = Mi playlist mixta n.º { $number }
+desktop-lib-folder-new = Carpeta nueva
+desktop-lib-create-playlist = Playlist
+desktop-lib-create-playlist-detail = Creá una playlist con canciones o episodios
+desktop-lib-create-mixed = Playlist mixta
+desktop-lib-create-mixed-detail = Mezclá canciones con transiciones suaves
+desktop-lib-beta = Beta
+desktop-lib-create-blend = Blend
+desktop-lib-create-blend-detail = Combiná los gustos de tus amigos en una playlist
+desktop-lib-create-folder = Carpeta
+desktop-lib-create-folder-detail = Organizá tus playlists
+desktop-lib-add-queue = Agregar a la fila
+desktop-lib-add-profile = Agregar al perfil
+desktop-lib-remove-profile = Quitar del perfil
+desktop-lib-edit-details = Editar detalles
+desktop-lib-delete = Eliminar
+desktop-lib-download = Descargar
+desktop-lib-remove-download = Quitar descarga
+desktop-lib-create-playlist-action = Crear playlist
+desktop-lib-create-folder-action = Crear carpeta
+desktop-lib-make-private = Hacer privada
+desktop-lib-make-public = Hacer pública
+desktop-lib-invite = Invitar colaboradores
+desktop-lib-exclude-taste = Excluir de tu perfil de gustos
+desktop-lib-include-taste = Incluir en tu perfil de gustos
+desktop-lib-move-folder = Mover a carpeta
+desktop-lib-find-folder = Buscar una carpeta
+desktop-lib-add-other = Agregar a otra playlist
+desktop-lib-pin = Fijar playlist
+desktop-lib-unpin = Dejar de fijar playlist
+desktop-lib-share = Compartir
+desktop-lib-copy-link = Copiar link de la playlist
+desktop-lib-delete-title = ¿Quieres eliminar de Tu biblioteca?
+desktop-lib-delete-body = Se eliminará { $name } de Tu biblioteca.
+desktop-lib-cancel = Cancelar
+desktop-lib-name = Nombre
+desktop-lib-name-placeholder = Agregá un nombre
+desktop-lib-description = Descripción
+desktop-lib-description-placeholder = Agregá una descripción opcional
+desktop-lib-save = Guardar
+desktop-lib-name-required = El nombre de la playlist es obligatorio.
+desktop-lib-description-breaks = No se admiten saltos de línea en la descripción.
+desktop-lib-change-photo = Cambiar foto
+desktop-lib-remove-photo = Quitar foto
+desktop-lib-folder = Carpeta
+desktop-lib-folder-subtitle = Carpeta • { $count ->
+    [one] 1 playlist
+   *[other] { $count } playlists
+}
+desktop-lib-remove-folder = Quitar de la carpeta
+desktop-lib-find-playlist = Buscar una playlist
+desktop-lib-rename = Cambiar nombre
+## Playlist page
+desktop-playlist-public = Playlist pública
+desktop-playlist-private = Playlist privada
+desktop-playlist-songs = { $count ->
+    [one] 1 canción
+   *[other] { $count } canciones
+}
+desktop-playlist-time = { $hours } h { $minutes } min
+desktop-playlist-minutes = { $minutes } min
+desktop-playlist-meta = { $songs }, { $time }
+desktop-playlist-details = Nombre y detalles
+desktop-sort-custom = Orden personalizado
+desktop-date-added = Fecha de incorporación
+desktop-added-days-ago = { $days ->
+    [one] hace 1 día
+   *[other] hace { $days } días
+}
+desktop-added-date = { $day } { $month } { $year }
+desktop-find-title = Busquemos algo para tu playlist
+desktop-find-placeholder = Buscá canciones o episodios
+desktop-month-1 = enero
+desktop-month-2 = febrero
+desktop-month-3 = marzo
+desktop-month-4 = abril
+desktop-month-5 = mayo
+desktop-month-6 = junio
+desktop-month-7 = julio
+desktop-month-8 = agosto
+desktop-month-9 = septiembre
+desktop-month-10 = octubre
+desktop-month-11 = noviembre
+desktop-month-12 = diciembre
+desktop-related-videos = Videos musicales relacionados

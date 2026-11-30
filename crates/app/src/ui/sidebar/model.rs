@@ -1,4 +1,4 @@
-use surco_engine::{backend::Target, state::{Entry, Filter, LibraryView, Page, Sort, State}};
+use surco_engine::{backend::Target, state::{Entry, Filter, LibraryView, Page, Playlist, Sort, State}};
 
 use super::{entry_subtitle, kept_row_active, playlist_subtitle, text};
 
@@ -48,14 +48,11 @@ pub(super) fn items(state: &State, rail: bool) -> Vec<Item> {
         rows.push(local("liked", "common-liked-songs", collection.liked.len(), Page::Liked, "heart-fill"));
         rows.swap(0, 1);
     }
+    // Playlists in a folder are listed under the folder, so the root lists only the others.
     if rail || matches!(state.filter, Filter::All | Filter::Lists) {
-        rows.extend(collection.playlists.iter().enumerate().map(|(index, playlist)| {
-            let mut item = Item::local(
-                playlist.name.clone(), playlist.tracks.len(), format!("playlist:{}", playlist.id),
-                format!("playlist:{index}"), state.page == Page::Playlist(playlist.id), "music",
-            );
-            item.artwork = playlist.cover().cloned();
-            item
+        rows.extend(state.root_playlists().into_iter().map(|playlist| {
+            let index = collection.playlists.iter().position(|held| held.id == playlist.id).unwrap_or(0);
+            playlist_item(state, playlist, index)
         }));
     }
     if !rail {
@@ -107,6 +104,17 @@ pub(super) fn items(state: &State, rail: bool) -> Vec<Item> {
         row.pinned = collection.pinned.contains(&row.key);
     }
     rows
+}
+
+/// A playlist's row, which opens `playlist:{index}` in the collection.
+pub(super) fn playlist_item(state: &State, playlist: &Playlist, index: usize) -> Item {
+    let mut item = Item::local(
+        playlist.name.clone(), playlist.tracks.len(), format!("playlist:{}", playlist.id),
+        format!("playlist:{index}"), state.page == Page::Playlist(playlist.id), "music",
+    );
+    item.artwork = playlist.cover().cloned();
+    item.pinned = state.collection.pinned.contains(&item.key);
+    item
 }
 
 pub(super) fn layout(view: LibraryView) -> (f32, usize) {

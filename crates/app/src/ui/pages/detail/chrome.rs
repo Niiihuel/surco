@@ -1,17 +1,13 @@
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Instant};
 
-use gpui_kit::{
-    component::scroll::ScrollableElement,
-    prelude::*,
-    *,
-};
+use gpui_kit::{prelude::*, *};
 use surco_engine::{Color, UiAction};
 
 use crate::{
     host::SurcoApp,
     icons::glyph,
-    theme::{encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_SURFACE, DISPLAY_FONT, TEXT_PRIMARY},
-    ui::text,
+    theme::{encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_SURFACE, DISPLAY_FONT, PANEL_RADIUS, TEXT_PRIMARY},
+    ui::{page_scrollbar, smooth_wheel, text},
 };
 
 fn passed_action_bar(action_bottom: Pixels, viewport_top: Pixels) -> bool {
@@ -26,10 +22,6 @@ fn sticky_play_action(playing_here: bool) -> &'static str {
     }
 }
 
-fn fade_sticky_header(reduce_motion: bool) -> bool {
-    !reduce_motion
-}
-
 fn tinted_surface(tint: Option<Color>) -> Rgba {
     tint.map_or_else(
         || rgb(encore::BACKGROUND_HIGHLIGHT),
@@ -41,42 +33,88 @@ fn tinted_surface(tint: Option<Color>) -> Rgba {
     )
 }
 
+const ARTIST_HERO_HEIGHT: f32 = 344.;
+
+fn smoothstep(t: f32) -> f32 {
+    let t = t.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+/// Photo alpha under the tint: fully washed by the halfway point of the scroll range.
+fn hero_photo_fade(scrolled: Pixels, height: Pixels) -> f32 {
+    let distance = (height - px(encore::TOP_BAR_HEIGHT)).max(px(1.));
+    smoothstep((scrolled / (distance * 0.5)).clamp(0., 1.))
+}
+
+/// Tint alpha covering the title block: zero until 45% of the range, fully opaque by 90%.
+fn title_cover(scrolled: Pixels, height: Pixels) -> f32 {
+    let distance = (height - px(encore::TOP_BAR_HEIGHT)).max(px(1.));
+    let start = distance * 0.45;
+    smoothstep(((scrolled - start) / start).clamp(0., 1.))
+}
+
 pub(super) fn artist_hero(
     title: String,
     subscribers: Option<String>,
     art: Option<Arc<Image>>,
     tint: Option<Color>,
+    reduce_motion: bool,
 ) -> Div {
     let wash = tinted_surface(tint);
+    let top_corners = Corners { top_left: px(PANEL_RADIUS), top_right: px(PANEL_RADIUS), ..Corners::default() };
     div()
         .relative()
         .w_full()
-        .h(px(360.))
+        .h(px(ARTIST_HERO_HEIGHT))
+        .flex_shrink_0()
+        .rounded_t(px(PANEL_RADIUS))
         .overflow_hidden()
-        .bg(rgb(encore::BACKGROUND_ELEVATED_HIGHLIGHT))
+        .bg(wash)
         .when_some(art, |d, image| {
             d.child(
                 img(image)
                     .absolute()
                     .inset_0()
                     .size_full()
+                    .rounded_t(px(PANEL_RADIUS))
                     .object_fit(ObjectFit::Cover),
             )
-        })
-        // Keep the top half of the artist portrait vivid; darken smoothly into the wash below.
-        .child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(px(230.))
-                .bg(linear_gradient(
+            .child(
+                div().absolute().inset_0().rounded_t(px(PANEL_RADIUS)).bg(linear_gradient(
                     180.,
-                    linear_color_stop(rgba(0x00000000), 0.),
-                    linear_color_stop(wash, 1.),
+                    linear_color_stop(rgba(0x00000005), 0.),
+                    linear_color_stop(rgba(0x00000085), 1.),
                 )),
-        )
+            )
+            .when(!reduce_motion, |d| {
+                d.child(canvas(
+                    |bounds, window, _| {
+                        hero_photo_fade(window.content_mask().bounds.top() - bounds.top(), bounds.size.height)
+                    },
+                    move |bounds, fade, window, _| {
+                        if fade > 0. {
+                            window.paint_quad(quad(
+                                bounds, top_corners, wash.opacity(fade), 0.,
+                                transparent_black(), BorderStyle::default(),
+                            ));
+                        }
+                    },
+                ).absolute().inset_0())
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(96.))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(wash.opacity(0.), 0.),
+                        linear_color_stop(wash, 1.),
+                    )),
+            )
+        })
         .child(
             div()
                 .absolute()
@@ -107,6 +145,22 @@ pub(super) fn artist_hero(
                     d.child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(rgba(0xFFFFFFE6)).child(value))
                 }),
         )
+        // Last child: the tint is painted over the title, so it fades out as the text would.
+        .when(!reduce_motion, |d| {
+            d.child(canvas(
+                |bounds, window, _| {
+                    title_cover(window.content_mask().bounds.top() - bounds.top(), bounds.size.height)
+                },
+                move |bounds, cover, window, _| {
+                    if cover > 0. {
+                        window.paint_quad(quad(
+                            bounds, top_corners, wash.opacity(cover), 0.,
+                            transparent_black(), BorderStyle::default(),
+                        ));
+                    }
+                },
+            ).absolute().inset_0())
+        })
 }
 
 /// Replace the list hero's terminal canvas color with the exact first stop of the wash below.
@@ -134,21 +188,84 @@ pub(super) fn detail_wash(action_bar: Div, body: Div, tint: Option<Color>) -> Di
         .child(body)
 }
 
-pub(super) struct DetailChrome {
+/// Spotify's sticky table head is 36px tall.
+const TABLE_HEAD_HEIGHT: f32 = 36.;
+
+/// The head sticks under the page header while the table runs past it.
+fn table_stuck(table_top: Pixels, table_bottom: Pixels, viewport_top: Pixels) -> bool {
+    let header_bottom = viewport_top + px(encore::TOP_BAR_HEIGHT);
+    table_top <= header_bottom && table_bottom >= header_bottom + px(TABLE_HEAD_HEIGHT)
+}
+
+pub(in crate::ui::pages) struct DetailChrome {
     id: SharedString,
     action_bottom: Rc<Cell<Option<Pixels>>>,
-    stuck: Rc<Cell<bool>>,
+    /// Stuck flag plus the instant it last flipped, which drives the header fade.
+    stuck: Rc<Cell<(bool, Instant)>>,
+    scroll: ScrollHandle,
+    /// Whether a track table's head is stuck under the page header, as measured last frame.
+    table_stuck: Rc<Cell<bool>>,
+    /// The stuck copy of a table head, drawn above the content and below the page header.
+    sticky: Option<AnyElement>,
 }
 
 impl DetailChrome {
     pub(super) fn new(id: String, window: &mut Window, cx: &mut Context<SurcoApp>) -> Self {
         let id = SharedString::from(id);
-        let state = window.use_keyed_state(id.clone(), cx, |_, _| Rc::new(Cell::new(false)));
+        let state = window.use_keyed_state(id.clone(), cx, |_, _| Rc::new(Cell::new((false, Instant::now()))));
+        let scroll = window.use_keyed_state(SharedString::from(format!("{id}-scroll")), cx, |_, _| ScrollHandle::default());
+        let table = window.use_keyed_state(SharedString::from(format!("{id}-table")), cx, |_, _| Rc::new(Cell::new(false)));
         Self {
             id,
             action_bottom: Rc::new(Cell::new(None)),
             stuck: state.read(cx).clone(),
+            scroll: scroll.read(cx).clone(),
+            table_stuck: table.read(cx).clone(),
+            sticky: None,
         }
+    }
+
+    /// The table, measured at paint time: while its head is stuck, `sticky_row` draws the copy.
+    pub(super) fn track_table(&self, table: Div) -> Div {
+        let stuck = self.table_stuck.clone();
+        table.relative().child(
+            canvas(
+                move |bounds, window, _| {
+                    let now = table_stuck(bounds.top(), bounds.bottom(), window.content_mask().bounds.top());
+                    if stuck.get() != now {
+                        stuck.set(now);
+                        window.on_next_frame(|window, _| window.refresh());
+                        window.request_animation_frame();
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
+    }
+
+    /// Sets the head of the table as the copy to draw while it is stuck: `row` at the table's
+    /// `inset`, under the page header.
+    pub(super) fn sticky_row(&mut self, row: Div, inset: f32) {
+        self.sticky = self.table_stuck.get().then(|| {
+            div()
+                .absolute()
+                .top(px(encore::TOP_BAR_HEIGHT))
+                .left_0()
+                .right_0()
+                .px(px(inset))
+                .bg(rgb(0x1F1F1F))
+                .shadow(vec![BoxShadow {
+                    color: rgb(0x181818).into(),
+                    offset: point(px(0.), px(-1.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(0.),
+                    inset: false,
+                }])
+                .child(row)
+                .into_any_element()
+        });
     }
 
     pub(super) fn track_action_bar(&self, bar: Div) -> Div {
@@ -166,15 +283,28 @@ impl DetailChrome {
     }
 
     pub(super) fn render(
-        self,
+        mut self,
         content: Div,
         title: String,
         tint: Option<Color>,
         playing_here: bool,
         reduce_motion: bool,
+        window: &mut Window,
         cx: &mut Context<SurcoApp>,
     ) -> Div {
-        let header = self.stuck.get().then(|| {
+        // Spotify motion: 0.3s, cubic-bezier(.3,0,0,1) approximated by an ease-out cubic.
+        let (stuck, flipped_at) = self.stuck.get();
+        let eased = if reduce_motion {
+            1.
+        } else {
+            let t = (flipped_at.elapsed().as_secs_f32() / 0.3).min(1.);
+            if t < 1. {
+                window.request_animation_frame();
+            }
+            1. - (1. - t).powi(3)
+        };
+        let opacity = if stuck { eased } else { 1. - eased };
+        let header = (opacity > 0.).then(|| {
             let action = sticky_play_action(playing_here);
             let label = if playing_here {
                 text("common-pause")
@@ -205,6 +335,7 @@ impl DetailChrome {
                 .left_0()
                 .right_0()
                 .h(px(encore::TOP_BAR_HEIGHT))
+                .rounded_t(px(PANEL_RADIUS))
                 .px_6()
                 .bg(tinted_surface(tint))
                 .flex()
@@ -214,30 +345,49 @@ impl DetailChrome {
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                 .child(button)
                 .child(
-                    div().min_w_0().text_lg().font_weight(FontWeight::BOLD).truncate().child(title),
+                    div()
+                        .min_w_0()
+                        .text_size(px(24.))
+                        .line_height(px(28.))
+                        .font_weight(FontWeight::BOLD)
+                        .truncate()
+                        .child(title),
                 );
-            if fade_sticky_header(reduce_motion) {
-                header.with_animation(
-                    "sticky-page-fade",
-                    Animation::new(encore::MOTION_FAST).with_easing(ease_in_out),
-                    |header, progress| header.opacity(progress),
-                ).into_any_element()
-            } else {
-                header.into_any_element()
-            }
+            header.opacity(opacity).into_any_element()
         });
 
+        let scroll = div()
+            .id(self.id.clone())
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .child(content.w_full().min_w_0());
+        let wheel = (!reduce_motion).then(|| smooth_wheel(self.id.clone(), self.scroll.clone(), window, cx));
         div()
             .relative()
             .size_full()
-            .child(div().id(self.id).size_full().child(content).overflow_y_scrollbar())
+            // A click on the page, off the rows, lets the selected row go.
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, _, _, cx| {
+                    if app.bridge.state.selected_row.is_some() {
+                        app.dispatch(UiAction::Clicked { id: "deselect".into() }, cx);
+                    }
+                }),
+            )
+            // The glide sets the offset before the scroll view and its scrollbar prepaint.
+            .children(wheel)
+            .child(scroll)
+            .child(page_scrollbar(format!("{}-bar", self.id), &self.scroll))
+            .children(self.sticky.take())
             .child(
                 // Read after the scrollable child has applied its current offset to the marker.
                 canvas(
                     move |bounds, window, _| {
                         if let Some(bottom) = self.action_bottom.get() {
                             let stuck = passed_action_bar(bottom, bounds.top());
-                            if self.stuck.replace(stuck) != stuck {
+                            if self.stuck.get().0 != stuck {
+                                self.stuck.set((stuck, Instant::now()));
                                 window.on_next_frame(|window, _| window.refresh());
                                 window.request_animation_frame();
                             }
@@ -258,7 +408,33 @@ impl DetailChrome {
 mod tests {
     use gpui_kit::px;
 
-    use super::{fade_sticky_header, passed_action_bar, sticky_play_action};
+    use super::{hero_photo_fade, passed_action_bar, sticky_play_action, title_cover};
+
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    #[test]
+    fn artist_photo_fades_fully_into_the_tint_by_half_the_scroll_range() {
+        // Hero 344px, header 64px, so the scroll range is 280px and half of it is 140px.
+        let fade_at = |scrolled| hero_photo_fade(px(scrolled), px(344.));
+        assert_eq!(fade_at(-20.), 0.);
+        assert_eq!(fade_at(0.), 0.);
+        assert!(near(fade_at(70.), 0.5));
+        assert_eq!(fade_at(140.), 1.);
+        assert_eq!(fade_at(344.), 1.);
+    }
+
+    #[test]
+    fn artist_title_is_covered_only_after_the_first_45_percent_of_the_scroll() {
+        // Range 280px: covering starts at 126px and is complete at 252px (90%).
+        let cover_at = |scrolled| title_cover(px(scrolled), px(344.));
+        assert_eq!(cover_at(0.), 0.);
+        assert!(near(cover_at(126.), 0.));
+        assert!(near(cover_at(189.), 0.5));
+        assert!(near(cover_at(252.), 1.));
+        assert_eq!(cover_at(344.), 1.);
+    }
 
     #[test]
     fn sticky_header_replaces_action_bar_only_when_it_leaves_the_viewport() {
@@ -266,12 +442,6 @@ mod tests {
         assert!(passed_action_bar(px(80.), px(80.)));
         assert!(passed_action_bar(px(79.), px(80.)));
         assert!(!passed_action_bar(px(81.), px(80.)));
-    }
-
-    #[test]
-    fn sticky_header_only_animates_when_motion_is_allowed() {
-        assert!(fade_sticky_header(false));
-        assert!(!fade_sticky_header(true));
     }
 
     #[test]
@@ -292,6 +462,7 @@ mod tests {
             album_id: None,
             artwork_url: None,
             duration_ms: 0,
+            explicit: false,
         };
         let mut state = State::default();
         state.page = Page::Song(track.clone());

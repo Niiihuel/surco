@@ -149,7 +149,7 @@ mod tests {
     }
 
     fn track(id: &str, artist: &str) -> Track {
-        Track { id: id.into(), title: id.into(), artist: artist.into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 0 }
+        Track { id: id.into(), title: id.into(), artist: artist.into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 0, explicit: false }
     }
 
     fn ids(tracks: &[Track]) -> Vec<&str> {

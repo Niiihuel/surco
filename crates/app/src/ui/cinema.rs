@@ -3,44 +3,52 @@
 
 use std::time::Instant;
 
-use gpui_kit::{component::Selectable, prelude::*, *};
-use surco_core::Repeat;
+use gpui_kit::{prelude::*, *};
+use surco_core::{lyrics::active, Repeat};
 use surco_engine::state::large_cover;
 
 use crate::host::SurcoApp;
-use crate::theme::{
-    ACCENT, BG_CANVAS, BG_ELEVATED, DISPLAY_FONT, PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY,
+use crate::{
+    icons::icon_btn,
+    theme::{BG_CANVAS, DISPLAY_FONT, PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY},
 };
 
-use super::{button, cover, format_time, primary_button, text};
+use super::{button, cover, format_time, lyrics::line_content, text, transport::spotify_slider};
 
-pub(crate) fn render(
-    app: &mut SurcoApp,
-    _window: &mut Window,
-    cx: &mut Context<SurcoApp>,
-) -> Div {
+pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
     let track = app.bridge.state.current().cloned();
     let playing = app.bridge.state.player.playing;
     let duration = app.bridge.state.player.duration;
-    let position = app.bridge.state.playhead_ms(Instant::now()) as f64 / 1000.0;
-    let progress = if duration > 0.0 {
-        (position / duration).clamp(0.0, 1.0) as f32
-    } else {
-        0.0
-    };
+    let playhead = app.bridge.state.playhead_ms(Instant::now());
+    let progress = app.bridge.state.progress();
+    let rendition = app.bridge.state.cinema_rendition;
     let shuffle = app.bridge.state.player.shuffle;
     let repeat = app.bridge.state.player.repeat;
     let clips_on = app.bridge.state.settings.clips;
+    let reduce = app.bridge.state.settings.reduce_motion;
     let liked = track
         .as_ref()
         .is_some_and(|t| app.bridge.state.is_liked(&t.id));
 
-    let active_lyric = app.bridge.state.active_line().and_then(|idx| {
-        let lines = app.bridge.state.lines();
-        let cur = lines.get(idx).map(|l| l.text.clone())?;
-        let next = lines.get(idx + 1).map(|l| l.text.clone());
-        Some((cur, next))
-    });
+    let lines = app.bridge.state.lines();
+    let active_lyric = active(lines, playhead)
+        .filter(|_| app.bridge.state.cinema_lyrics_aligned())
+        .map(|index| {
+            line_content(
+                &lines[index],
+                playhead,
+                20.0,
+                true,
+                playing && !reduce,
+                0.0,
+                1.0,
+                window,
+            )
+        });
+    if (app.seek.read(cx).value().start() - progress).abs() >= 0.001 {
+        app.seek
+            .update(cx, |slider, cx| slider.set_value(progress, window, cx));
+    }
 
     let video_frame = app.video.frame();
     let backdrop = app.video.backdrop();
@@ -65,14 +73,18 @@ pub(crate) fn render(
                 .flex_col()
                 .min_w_0()
                 .child(
-                    div()
-                        .text_lg()
-                        .font_family(DISPLAY_FONT)
-                        .truncate()
-                        .child(track.as_ref().map_or_else(|| "Surco Cinema".to_owned(), |t| t.title.clone())),
+                    div().text_lg().font_family(DISPLAY_FONT).truncate().child(
+                        track
+                            .as_ref()
+                            .map_or_else(|| "Surco Cinema".to_owned(), |t| t.title.clone()),
+                    ),
                 )
                 .children(track.as_ref().map(|t| {
-                    div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(t.artist.clone())
+                    div()
+                        .text_sm()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .truncate()
+                        .child(t.artist.clone())
                 })),
         )
         .child(
@@ -80,45 +92,61 @@ pub(crate) fn render(
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(button("cover-clips", if clips_on { "Video ●" } else { "Video" }, cx).selected(clips_on))
-                .child(button("cinema", "Exit Cinema", cx)),
+                .when(!rendition, |d| {
+                    d.child(icon_btn(
+                        "cover-clips",
+                        if clips_on { "picture" } else { "video" },
+                        text(if clips_on {
+                            "desktop-show-cover"
+                        } else {
+                            "desktop-show-video"
+                        }),
+                        16.0,
+                        32.0,
+                        false,
+                        reduce,
+                        cx,
+                    ))
+                })
+                .child(if rendition {
+                    button("song-audio", text("desktop-song-audio"), cx)
+                } else {
+                    button("cinema", text("desktop-exit-cinema"), cx)
+                }),
         );
 
+    let viewport = window.viewport_size();
+    let available_height = (f32::from(viewport.height) - 206.0).max(120.0);
+    let stage_width = (f32::from(viewport.width) - 48.0).min(available_height * 16.0 / 9.0);
     let stage = if let Some(frame) = video_frame {
         div()
-            .w(px(860.))
-            .h(px(484.))
+            .w(px(stage_width))
+            .aspect_ratio(16.0 / 9.0)
             .max_w_full()
             .rounded(px(PANEL_RADIUS))
             .overflow_hidden()
             .bg(rgb(BG_CANVAS))
             .shadow_lg()
-            .child(img(frame).size_full().object_fit(ObjectFit::Contain))
+            .child(img(frame).size_full().rounded(px(PANEL_RADIUS)).object_fit(ObjectFit::Contain))
     } else {
         div()
             .rounded(px(PANEL_RADIUS))
             .overflow_hidden()
             .shadow_lg()
-            .child(cover(artwork, px(360.)))
+            .child(cover(artwork, px(available_height.min(360.0))))
     };
 
-    let lyric_caption = active_lyric.map(|(cur, next)| {
+    let lyric_caption = active_lyric.map(|current| {
         div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_1()
+            .w_full()
             .px_6()
-            .child(
-                div()
-                    .text_xl()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(TEXT_PRIMARY))
-                    .child(if cur.is_empty() { "♪".to_owned() } else { cur }),
-            )
-            .children(next.filter(|s| !s.is_empty()).map(|line| {
-                div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(line)
-            }))
+            .flex()
+            .justify_center()
+            .text_center()
+            .text_xl()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(TEXT_PRIMARY))
+            .child(current)
     });
 
     let transport = div()
@@ -138,16 +166,14 @@ pub(crate) fn render(
                 .gap_2()
                 .text_xs()
                 .text_color(rgb(TEXT_SECONDARY))
-                .child(format_time(position))
-                .child(
-                    div()
-                        .flex_1()
-                        .h(px(5.))
-                        .rounded_full()
-                        .overflow_hidden()
-                        .bg(rgb(BG_ELEVATED))
-                        .child(div().h_full().bg(rgb(ACCENT)).w(relative(progress))),
-                )
+                .child(format_time(f64::from(progress) * duration))
+                .child(spotify_slider(
+                    "cinema-seek",
+                    &app.seek,
+                    progress,
+                    duration <= 0.0,
+                    cx,
+                ))
                 .child(format_time(duration)),
         )
         .child(
@@ -155,12 +181,82 @@ pub(crate) fn render(
                 .flex()
                 .items_center()
                 .gap_3()
-                .child(button("shuffle", "⇄", cx).selected(shuffle))
-                .child(button("previous", "⏮", cx))
-                .child(primary_button("play-pause", if playing { text("common-pause") } else { text("common-play") }, cx))
-                .child(button("next", "⏭", cx))
-                .child(button("repeat", "↻", cx).selected(repeat != Repeat::Off))
-                .child(button("like", if liked { "♥" } else { "♡" }, cx)),
+                .child(icon_btn(
+                    "shuffle",
+                    "shuffle",
+                    text(if shuffle {
+                        "desktop-shuffle-off"
+                    } else {
+                        "desktop-shuffle-on"
+                    }),
+                    16.0,
+                    32.0,
+                    shuffle,
+                    false,
+                    cx,
+                ))
+                .child(icon_btn(
+                    "previous",
+                    "previous",
+                    text("desktop-previous"),
+                    16.0,
+                    32.0,
+                    false,
+                    false,
+                    cx,
+                ))
+                .child(icon_btn(
+                    "play-pause",
+                    if playing { "pause" } else { "play" },
+                    text(if playing {
+                        "common-pause"
+                    } else {
+                        "common-play"
+                    }),
+                    20.0,
+                    40.0,
+                    true,
+                    track.is_none(),
+                    cx,
+                ))
+                .child(icon_btn(
+                    "next",
+                    "next",
+                    text("desktop-next"),
+                    16.0,
+                    32.0,
+                    false,
+                    false,
+                    cx,
+                ))
+                .child(icon_btn(
+                    "repeat",
+                    if repeat == Repeat::One {
+                        "repeat-one"
+                    } else {
+                        "repeat"
+                    },
+                    text("desktop-repeat"),
+                    16.0,
+                    32.0,
+                    repeat != Repeat::Off,
+                    false,
+                    cx,
+                ))
+                .child(icon_btn(
+                    "like",
+                    if liked { "added-circle" } else { "add-circle" },
+                    text(if liked {
+                        "desktop-remove-like"
+                    } else {
+                        "common-like"
+                    }),
+                    16.0,
+                    32.0,
+                    liked,
+                    track.is_none(),
+                    cx,
+                )),
         );
 
     div()
@@ -195,9 +291,15 @@ pub(crate) fn render(
                         .flex_col()
                         .items_center()
                         .justify_center()
-                        .gap_4()
                         .child(stage)
-                        .children(lyric_caption),
+                        .child(
+                            div()
+                                .w_full()
+                                .h(px(58.0))
+                                .overflow_hidden()
+                                .pt_2()
+                                .children(lyric_caption),
+                        ),
                 )
                 .child(transport),
         )

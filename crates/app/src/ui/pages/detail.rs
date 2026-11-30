@@ -1,9 +1,14 @@
 mod artist;
 mod chrome;
 mod menu;
+mod playlist;
 
-use gpui_kit::{component::input::Input, prelude::*, *};
+use gpui_kit::{
+    prelude::*,
+    *,
+};
 use surco_engine::i18n;
+use surco_core::ArtistRef;
 use surco_engine::state::{large_cover, Entry, MixKind, Page};
 use surco_engine::UiAction;
 
@@ -11,20 +16,22 @@ use crate::host::SurcoApp;
 use crate::icons::{glyph, icon_btn};
 use crate::ui::modals::{localization_args, localized};
 use crate::theme::{
-    encore, BG_CONTROL, BG_ELEVATED, BG_HOVER, CONTROL_RADIUS, DISPLAY_FONT, PANEL_RADIUS,
+    BG_ELEVATED, BG_SURFACE, DISPLAY_FONT, PANEL_RADIUS,
     TEXT_PRIMARY, TEXT_SECONDARY,
 };
-use crate::ui::{button, cover, primary_button, text};
+use crate::ui::{button, cover, text};
 
 use chrome::{artist_hero, detail_wash, list_hero, DetailChrome};
 
+pub(in crate::ui::pages) use playlist::{track_table, Table};
+
 use super::{
-    hero_header, hero_play_button, is_current_track, media_card, section_heading, track_row,
-    tracklist_header, tracks_meta,
+    hero_header, hero_play_button, is_current_track, media_card, section_heading, tracks_meta,
 };
 
 pub(super) fn render_catalog(
     app: &mut SurcoApp,
+    width: f32,
     window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> Div {
@@ -54,7 +61,7 @@ pub(super) fn render_catalog(
                 .items_center()
                 .gap_4()
                 .child(hero_play_button(artist::play_action(playing_here), playing_here, cx))
-                .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., 40., shuffle, false, cx))
+                .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 28., 44., shuffle, false, cx))
                 .child(crate::ui::follow_pill("artist-follow-pill", "keep", kept, app, cx))
                 .children(menu::trigger(&app.bridge.state, cx));
 
@@ -67,23 +74,9 @@ pub(super) fn render_catalog(
                 );
                 let expanded = *expanded_state.read(cx);
                 let shown_count = artist::popular_visible_count(artist.songs.len(), expanded);
-                let mut rows = div().flex().flex_col();
-                for (index, track) in artist.songs.iter().take(shown_count).enumerate() {
-                    let t_art = app.cover(track.artwork_url.as_deref());
-                    let cur = is_current_track(&app.bridge.state, &track.id);
-                    let liked = app.bridge.state.is_liked(&track.id);
-                    rows = rows.child(track_row(
-                        format!("page-track:{index}"),
-                        index,
-                        track,
-                        t_art,
-                        cur,
-                        playing_now,
-                        liked,
-                        false,
-                        cx,
-                    ));
-                }
+                let rows_data: Vec<(usize, surco_core::Track)> = artist.songs.iter().take(shown_count).cloned().enumerate().collect();
+                let table = Table { row: "page-track", cover: true, index: true, header: false, sortable: false, albums: false, playlist: None };
+                let rows = track_table(app, None, &rows_data, table, 0., width - 48., cx);
                 let (popular_heading, toggle_label) = match surco_engine::i18n::current() {
                     surco_engine::i18n::Language::English => (
                         "Popular",
@@ -130,6 +123,7 @@ pub(super) fn render_catalog(
 
             body = body
                 .children(artist::discography(&artist, app, cx))
+                .children(artist::videos_shelf(&artist, app, cx))
                 .children(artist::about_card(
                     &app.bridge.state,
                     &artist.id,
@@ -138,18 +132,19 @@ pub(super) fn render_catalog(
                     window,
                     cx,
                 ))
+                .children(artist::related_shelf(&artist, app, cx))
                 .children(artist::fans_shelf(&artist, app, cx));
 
             let action_bar = chrome.track_action_bar(action_bar);
             let content = div()
                 .flex()
                 .flex_col()
-                .child(artist_hero(artist.name.clone(), artist.subscribers, art, tint))
+                .child(artist_hero(artist.name.clone(), artist.subscribers, art, tint, reduce_motion))
                 .child(detail_wash(action_bar, body, tint));
-            chrome.render(content, artist.name, tint, playing_here, reduce_motion, cx)
+            chrome.render(content, artist.name, tint, playing_here, reduce_motion, window, cx)
         }
         Page::Album(album) => {
-            let chrome = DetailChrome::new(format!("detail:album:{}", album.id), window, cx);
+            let mut chrome = DetailChrome::new(format!("detail:album:{}", album.id), window, cx);
             let art = app
                 .cover(album.artwork_url.as_deref().map(large_cover).as_deref())
                 .or_else(|| app.cover(album.artwork_url.as_deref()));
@@ -193,32 +188,18 @@ pub(super) fn render_catalog(
                 ))
                 .children(menu::trigger(&app.bridge.state, cx));
 
-            let mut rows = div().flex().flex_col();
-            for (index, track) in album.tracks.iter().enumerate() {
-                let t_art = app.cover(track.artwork_url.as_deref());
-                let cur = is_current_track(&app.bridge.state, &track.id);
-                let liked = app.bridge.state.is_liked(&track.id);
-                rows = rows.child(track_row(
-                    format!("page-track:{index}"),
-                    index,
-                    track,
-                    t_art,
-                    cur,
-                    playing_now,
-                    liked,
-                    false,
-                    cx,
-                ));
-            }
-
-            let hero = hero_header(None, text("common-album").to_uppercase(), album.title.clone(), meta, art, false, Some("music"));
-            let body = div().px_6().pb_6().flex().flex_col().child(tracklist_header(false)).child(rows);
+            let rows_data: Vec<(usize, surco_core::Track)> = album.tracks.iter().cloned().enumerate().collect();
+            let table = Table { row: "page-track", cover: false, index: true, header: true, sortable: false, albums: false, playlist: None };
+            // Inside the page body's 24px gutter, so the sticky head lines up with the rows.
+            let tracks = track_table(app, Some(&mut chrome), &rows_data, table, 24., width, cx);
+            let hero = hero_header(width, None, text("common-album").to_uppercase(), album.title.clone(), meta, art, false, Some("music"));
+            let body = div().px_6().pb_6().flex().flex_col().child(tracks);
             let content = div()
                 .flex()
                 .flex_col()
                 .child(list_hero(hero, tint))
                 .child(detail_wash(chrome.track_action_bar(action_bar), body, tint));
-            chrome.render(content, album.title, tint, playing_here, reduce_motion, cx)
+            chrome.render(content, album.title, tint, playing_here, reduce_motion, window, cx)
         }
         Page::Song(track) => {
             let chrome = DetailChrome::new(format!("detail:song:{}", track.id), window, cx);
@@ -271,6 +252,7 @@ pub(super) fn render_catalog(
                 .flex()
                 .flex_col()
                 .child(hero_header(
+                    width,
                     tint,
                     text("common-song").to_uppercase(),
                     track.title.clone(),
@@ -280,10 +262,10 @@ pub(super) fn render_catalog(
                     Some("music"),
                 ))
                 .child(chrome.track_action_bar(action_bar));
-            chrome.render(content, track.title, tint, cur && playing_now, reduce_motion, cx)
+            chrome.render(content, track.title, tint, cur && playing_now, reduce_motion, window, cx)
         }
         Page::Mix(mix) => {
-            let chrome = DetailChrome::new(format!("detail:mix:{}", mix.key()), window, cx);
+            let mut chrome = DetailChrome::new(format!("detail:mix:{}", mix.key()), window, cx);
             let (eyebrow, title) = match &mix.kind {
                 MixKind::Moment => (text("desktop-moment").to_uppercase(), text("desktop-moment").to_owned()),
                 MixKind::Artist(seed) => (text("desktop-made-for-you").to_uppercase(), format!("Mix · {}", seed.artist)),
@@ -308,32 +290,18 @@ pub(super) fn render_catalog(
                 .child(hero_play_button("page-play", playing_here, cx))
                 .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., 40., shuffle, false, cx));
 
-            let mut rows = div().flex().flex_col();
-            for (index, track) in mix.tracks.iter().enumerate() {
-                let t_art = app.cover(track.artwork_url.as_deref());
-                let cur = is_current_track(&app.bridge.state, &track.id);
-                let liked = app.bridge.state.is_liked(&track.id);
-                rows = rows.child(track_row(
-                    format!("page-track:{index}"),
-                    index,
-                    track,
-                    t_art,
-                    cur,
-                    playing_now,
-                    liked,
-                    true,
-                    cx,
-                ));
-            }
-
-            let hero = hero_header(None, eyebrow, title.clone(), meta, art, false, Some("music"));
-            let body = div().px_6().pb_6().flex().flex_col().child(tracklist_header(true)).child(rows);
+            let rows_data: Vec<(usize, surco_core::Track)> = mix.tracks.iter().cloned().enumerate().collect();
+            let table = Table { row: "page-track", cover: true, index: true, header: true, sortable: false, albums: true, playlist: None };
+            // Inside the page body's 24px gutter, so the sticky head lines up with the rows.
+            let tracks = track_table(app, Some(&mut chrome), &rows_data, table, 24., width, cx);
+            let hero = hero_header(width, None, eyebrow, title.clone(), meta, art, false, Some("music"));
+            let body = div().px_6().pb_6().flex().flex_col().child(tracks);
             let content = div()
                 .flex()
                 .flex_col()
                 .child(list_hero(hero, tint))
                 .child(detail_wash(chrome.track_action_bar(action_bar), body, tint));
-            chrome.render(content, title, tint, playing_here, reduce_motion, cx)
+            chrome.render(content, title, tint, playing_here, reduce_motion, window, cx)
         }
         _ => div(),
     }
@@ -341,28 +309,26 @@ pub(super) fn render_catalog(
 
 pub(super) fn render_collection(
     app: &mut SurcoApp,
+    width: f32,
     window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> Div {
     let page = app.bridge.state.page.clone();
     if matches!(page, Page::Library) {
-        return render_library_overview(app, cx);
+        return render_library_overview(app, window, cx);
+    }
+    if let Page::Playlist(id) = page {
+        return playlist::render(app, id, width, window, cx);
     }
 
     let id = match &page {
         Page::Liked => "detail:liked".to_owned(),
         Page::Downloads => "detail:downloads".to_owned(),
-        Page::Playlist(id) => format!("detail:playlist:{id}"),
         _ => return div(),
     };
-    let chrome = DetailChrome::new(id, window, cx);
+    let mut chrome = DetailChrome::new(id, window, cx);
     let reduce_motion = app.bridge.state.settings.reduce_motion;
     let playing_now = app.bridge.state.player.playing;
-    let shuffle = app.bridge.state.player.shuffle;
-    let playlist_id = match page {
-        Page::Playlist(id) => Some(id),
-        _ => None,
-    };
     let (eyebrow, title, picture_key, fallback_icon, default_tint) = match &page {
         Page::Liked => (
             text("desktop-playlist-eyebrow"),
@@ -378,18 +344,7 @@ pub(super) fn render_collection(
             Some("download"),
             Some(surco_engine::Color::rgb(26, 94, 62)),
         ),
-        Page::Playlist(id) => {
-            let pl = app.bridge.state.collection.playlist(*id);
-            (
-                text("desktop-playlist-eyebrow"),
-                pl.map(|p| p.name.clone())
-                    .unwrap_or_else(|| text("common-playlist").to_owned()),
-                pl.and_then(|p| p.picture.clone().or_else(|| p.cover().cloned())),
-                Some("music"),
-                None,
-            )
-        }
-        _ => ("", String::new(), None, None, None),
+        _ => ("", String::new(), None::<String>, None, None),
     };
 
     let rows_data: Vec<(usize, surco_core::Track)> = app
@@ -410,100 +365,12 @@ pub(super) fn render_collection(
         .cover(art_url.map(large_cover).as_deref())
         .or_else(|| app.cover(art_url));
     let tint = default_tint.or_else(|| art_url.and_then(|u| app.bridge.state.tints.get(u)).copied());
-    let downloaded = app.bridge.state.page_downloaded().unwrap_or(false);
-    let page_searching = app.bridge.state.page_searching;
-    let page_search = app.bridge.state.page_search.clone();
-    let search_input = page_searching.then(|| {
-        app.text_input("page-query", &page_search, text("desktop-search-page"), window, cx)
-    });
-    let active_sort = app.bridge.state.page_sort.as_ref().map(|s| s.key.clone());
+    let compact = width < 680.;
+    let inset = if compact { 16. } else { 24. };
+    let actions = playlist::BarActions { download: "page-download".into(), invite: None, dated: false };
+    let action_bar = playlist::bar(app, &actions, playing_here, width, window, cx);
 
-    let mut action_left = div()
-        .flex()
-        .items_center()
-        .gap_4()
-        .child(hero_play_button("page-play", playing_here, cx))
-        .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., 40., shuffle, false, cx))
-        .child(icon_btn(
-            "page-download",
-            if downloaded { "downloaded" } else { "download-circle" },
-            if downloaded { text("desktop-remove-download") } else { text("desktop-download-offline") },
-            22.,
-            40.,
-            downloaded,
-            false,
-            cx,
-        ));
-
-    if playlist_id.is_some() {
-        action_left = action_left
-            .child(icon_btn("playlist-picture", "picture", text("desktop-profile-picture"), 20., 36., false, false, cx))
-            .child(icon_btn("playlist-share", "handoff", text("desktop-share"), 18., 36., false, false, cx))
-            .child(icon_btn("playlist-delete", "close", text("common-delete"), 18., 36., false, false, cx))
-            .children(menu::trigger(&app.bridge.state, cx));
-    }
-
-    let sorts = [
-        ("own", text("desktop-sort-list-order")),
-        ("title", text("common-title")),
-        ("artist", text("common-artist")),
-        ("album", text("common-album")),
-        ("duration", text("desktop-duration")),
-    ];
-
-    let action_right = div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .when_some(search_input, |d, input| {
-            d.child(
-                div()
-                    .w(px(200.))
-                    .px_2p5()
-                    .py_1()
-                    .rounded(px(CONTROL_RADIUS))
-                    .bg(rgb(BG_ELEVATED))
-                    .child(Input::new(&input).appearance(false)),
-            )
-        })
-        .child(icon_btn("page-search", "search", text("desktop-search-page"), 16., 32., page_searching, false, cx))
-        .children(sorts.into_iter().map(|(key, label)| {
-            let is_active = match &active_sort {
-                None => key == "own",
-                Some(k) => k == key,
-            };
-            div()
-                .id(SharedString::from(format!("page-sort:{key}")))
-                .px_2p5()
-                .py_1()
-                .rounded_full()
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .cursor_pointer()
-                .bg(if is_active { rgb(TEXT_PRIMARY) } else { rgb(BG_CONTROL) })
-                .text_color(if is_active { rgb(encore::BACKGROUND_PRESS) } else { rgb(TEXT_SECONDARY) })
-                .hover(|s| s.bg(if is_active { rgb(0xEAEAEA) } else { rgb(BG_HOVER) }))
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(
-                        surco_engine::UiAction::Clicked { id: format!("page-sort:{key}") },
-                        cx,
-                    );
-                }))
-                .child(label)
-        }));
-
-    let action_bar = div()
-        .px_6()
-        .py_4()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .child(action_left)
-        .child(action_right);
-
-    let mut body = div().px_6().pb_6().flex().flex_col().gap_3();
-
+    let mut body = div().px(px(inset)).pb_6().flex().flex_col();
     if rows_data.is_empty() {
         body = body.child(
             div()
@@ -513,79 +380,20 @@ pub(super) fn render_collection(
                 .child(text("desktop-nothing-yet")),
         );
     } else {
-        let mut list = div().flex().flex_col();
-        for (orig_index, track) in &rows_data {
-            let t_art = app.cover(track.artwork_url.as_deref());
-            let cur = is_current_track(&app.bridge.state, &track.id);
-            let liked = app.bridge.state.is_liked(&track.id);
-            list = list.child(track_row(
-                format!("page-track:{orig_index}"),
-                *orig_index,
-                track,
-                t_art,
-                cur,
-                playing_now,
-                liked,
-                true,
-                cx,
-            ));
-        }
-        body = body.child(tracklist_header(true)).child(list);
+        let table = Table { row: "page-track", cover: true, index: true, header: true, sortable: true, albums: true, playlist: None };
+        body = body.child(track_table(app, Some(&mut chrome), &rows_data, table, inset, width, cx));
     }
 
-    if playlist_id.is_some() {
-        let suggestions: Vec<surco_core::Track> =
-            app.bridge.state.suggestions().into_iter().cloned().collect();
-        if !suggestions.is_empty() {
-            let mut sug = div().flex().flex_col().gap_1();
-            for (index, track) in suggestions.iter().take(10).enumerate() {
-                let t_art = app.cover(track.artwork_url.as_deref());
-                sug = sug.child(
-                    div()
-                        .h(px(52.))
-                        .px_3()
-                        .rounded(px(CONTROL_RADIUS))
-                        .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(cover(t_art, px(40.)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(track.title.clone()))
-                                .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist.clone())),
-                        )
-                        .child(button(format!("suggested-add:{index}"), text("common-recommended-add"), cx)),
-                );
-            }
-            body = body
-                .child(
-                    div()
-                        .pt_4()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(section_heading(text("common-recommended")))
-                        .child(button("suggested", text("common-recommended-refresh"), cx)),
-                )
-                .child(sug);
-        }
-    }
-
-    let hero = hero_header(None, eyebrow, title.clone(), tracks_meta(&tracks_only), header_art, false, fallback_icon);
+    let hero = hero_header(width, None, eyebrow, title.clone(), tracks_meta(&tracks_only), header_art, false, fallback_icon);
     let content = div()
         .flex()
         .flex_col()
         .child(list_hero(hero, tint))
         .child(detail_wash(chrome.track_action_bar(action_bar), body, tint));
-    chrome.render(content, title, tint, playing_here, reduce_motion, cx)
+    chrome.render(content, title, tint, playing_here, reduce_motion, window, cx)
 }
 
-fn render_library_overview(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
+fn render_library_overview(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
     let playlists = app.bridge.state.collection.playlists.clone();
     let kept = app.bridge.state.collection.kept.clone();
     let mut shelf = div().flex().flex_wrap().gap_3();
@@ -628,7 +436,12 @@ fn render_library_overview(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Di
                 .gap_2()
                 .child(button("liked", text("common-liked-songs"), cx))
                 .child(button("downloads", text("common-downloads"), cx))
-                .child(button("playlist-new", text("common-create-playlist"), cx))
+                .child(crate::ui::sidebar::create_anchor(
+                    "create-trigger:page",
+                    button("create-menu", text("common-create-playlist"), cx),
+                    window,
+                    cx,
+                ))
                 .child(button("import-open", text("common-import"), cx)),
         )
         .child(shelf)
@@ -636,14 +449,13 @@ fn render_library_overview(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Di
 
 pub(super) fn render_account_pages(
     app: &mut SurcoApp,
+    width: f32,
     window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> Div {
-    let playing_now = app.bridge.state.player.playing;
     match &app.bridge.state.page {
         Page::Profile => {
             let profile = app.bridge.state.profile.clone();
-            let draft = app.bridge.state.profile_draft.clone();
             let art = app.cover(profile.picture.as_deref());
             let tint = profile
                 .picture
@@ -652,74 +464,103 @@ pub(super) fn render_account_pages(
                 .copied();
             let top_tracks = app.bridge.state.top_tracks();
             let summary = app.bridge.state.replay();
+            let playlists = app.bridge.state.collection.playlists.clone();
+            let following: Vec<(usize, ArtistRef)> = app
+                .bridge
+                .state
+                .collection
+                .artists()
+                .map(|(index, artist)| (index, artist.clone()))
+                .collect();
+            let avatar = if f32::from(window.viewport_size().width) < 1280. { 192. } else { 232. };
+            let stats = profile_stats(playlists.len(), following.len());
 
-            let mut body = div().px_6().pb_6().flex().flex_col().gap_4().child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_2()
-                    .child(if let Some(name_draft) = draft {
-                        let input = app.text_input("profile-name", &name_draft, text("desktop-profile-name"), window, cx);
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().w(px(220.)).child(Input::new(&input)))
-                            .child(primary_button("profile-save", text("desktop-save"), cx))
-                            .child(button("profile-cancel", text("common-cancel"), cx))
-                    } else {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(button("profile-edit", text("desktop-profile-details"), cx))
-                            .child(button("profile-picture", text("desktop-profile-picture"), cx))
-                            .when(profile.picture.is_some(), |d| {
-                                d.child(button("profile-picture-remove", text("common-remove"), cx))
-                            })
-                            .child(button("replay", format!("Replay · {} min", summary.minutes), cx))
-                            .child(button("account-handoff", text("desktop-handoff"), cx))
-                    }),
-            );
+            let mut body = div().px_6().pb_10().flex().flex_col().gap_10();
 
-            if !top_tracks.is_empty() {
-                let mut rows = div().flex().flex_col();
-                for (index, track) in top_tracks.iter().take(10).enumerate() {
-                    let t_art = app.cover(track.artwork_url.as_deref());
-                    let cur = is_current_track(&app.bridge.state, &track.id);
-                    let liked = app.bridge.state.is_liked(&track.id);
-                    rows = rows.child(track_row(
-                        format!("top-track:{index}"),
-                        index,
-                        track,
-                        t_art,
-                        cur,
-                        playing_now,
-                        liked,
+            if !summary.top_artists.is_empty() {
+                let mut shelf = div().flex().flex_wrap().gap_3();
+                for (index, ranked) in summary.top_artists.iter().enumerate() {
+                    shelf = shelf.child(media_card(
+                        format!("replay-artist:{index}"),
+                        ranked.track.artist.clone(),
+                        text("common-artist"),
+                        ranked.track.artwork_url.as_deref(),
                         true,
+                        app,
                         cx,
                     ));
                 }
-                body = body
-                    .child(section_heading(text("common-songs-heading")))
-                    .child(tracklist_header(true))
-                    .child(rows);
+                body = body.child(profile_heading("desktop-profile-top-artists", true)).child(shelf);
             }
+
+            if !top_tracks.is_empty() {
+                let rows_data: Vec<(usize, surco_core::Track)> = top_tracks.iter().take(4).cloned().enumerate().collect();
+                let table = Table { row: "top-track", cover: true, index: true, header: true, sortable: false, albums: true, playlist: None };
+                body = body.child(profile_heading("desktop-profile-top-tracks", true)).child(track_table(app, None, &rows_data, table, 0., width - 48., cx));
+            }
+
+            if !playlists.is_empty() {
+                let mut shelf = div().flex().flex_wrap().gap_3();
+                for (index, playlist) in playlists.iter().enumerate() {
+                    let art_url = playlist
+                        .picture
+                        .as_deref()
+                        .or_else(|| playlist.cover().map(String::as_str));
+                    shelf = shelf.child(media_card(
+                        format!("playlist:{index}"),
+                        playlist.name.clone(),
+                        localized!("desktop-profile-by", name = profile.shown()),
+                        art_url,
+                        false,
+                        app,
+                        cx,
+                    ));
+                }
+                body = body.child(profile_heading("desktop-profile-public-playlists", false)).child(shelf);
+            }
+
+            if !following.is_empty() {
+                let mut shelf = div().flex().flex_wrap().gap_3();
+                for (index, artist) in following.iter() {
+                    shelf = shelf.child(media_card(
+                        format!("kept:{index}"),
+                        artist.name.clone(),
+                        text("common-artist"),
+                        artist.artwork_url.as_deref(),
+                        true,
+                        app,
+                        cx,
+                    ));
+                }
+                body = body.child(profile_heading("desktop-profile-following-section", false)).child(shelf);
+            }
+
+            // Spotify's 232px band behind the action bar: the picture's tint fading into the page.
+            let band = div()
+                .relative()
+                .flex()
+                .flex_col()
+                .child(div().absolute().top_0().left_0().right_0().h(px(232.)).bg(linear_gradient(
+                    180.,
+                    linear_color_stop(wash(tint, 0x00000099), 0.),
+                    linear_color_stop(rgb(BG_SURFACE), 1.),
+                )))
+                .child(
+                    div()
+                        .px_6()
+                        .py_6()
+                        .flex()
+                        .items_center()
+                        .gap_6()
+                        .children(menu::trigger(&app.bridge.state, cx)),
+                )
+                .child(body);
 
             div()
                 .flex()
                 .flex_col()
-                .child(hero_header(
-                    tint,
-                    text("desktop-profile").to_uppercase(),
-                    profile.shown().to_owned(),
-                    format!("{} min · Replay", summary.minutes),
-                    art,
-                    true,
-                    Some("profile"),
-                ))
-                .child(body)
+                .child(profile_hero(&profile, tint, art, avatar, stats, cx))
+                .child(band)
         }
         Page::News => {
             let news = app.bridge.state.collection.news.clone();
@@ -980,4 +821,134 @@ pub(super) fn render_account_pages(
         }
         _ => div(),
     }
+}
+
+/// The tint of a picture's wash, or the fallback colour while it has none.
+fn wash(tint: Option<surco_engine::Color>, fallback: u32) -> Rgba {
+    tint.map_or(rgba(fallback), |c| {
+        rgba(((u32::from(c.r)) << 24) | ((u32::from(c.g)) << 16) | ((u32::from(c.b)) << 8) | 0x99)
+    })
+}
+
+/// The counts the hero lists under the name; a count of none is left out.
+fn profile_stats(playlists: usize, following: usize) -> Vec<String> {
+    let mut stats = Vec::new();
+    if playlists > 0 {
+        stats.push(localized!("desktop-profile-public-count", count = playlists));
+    }
+    if following > 0 {
+        stats.push(localized!("desktop-profile-following-count", count = following));
+    }
+    stats
+}
+
+/// A section's title, with the note that it is only visible to this user where it is private.
+fn profile_heading(key: &'static str, only_you: bool) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(section_heading(text(key)))
+        .when(only_you, |d| {
+            d.child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-profile-only-you")))
+        })
+}
+
+/// The profile's hero: its picture (opens the details), its name and its counts.
+fn profile_hero(
+    profile: &surco_engine::state::Profile,
+    tint: Option<surco_engine::Color>,
+    art: Option<std::sync::Arc<Image>>,
+    avatar: f32,
+    stats: Vec<String>,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    let face = div()
+        .id("profile-avatar")
+        .group("profile-avatar")
+        .relative()
+        .size(px(avatar))
+        .flex_shrink_0()
+        .mr_6()
+        .rounded_full()
+        .overflow_hidden()
+        .bg(rgb(0x333333))
+        .shadow_2xl()
+        .cursor_pointer()
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: "profile-edit".into() }, cx);
+        }))
+        .child(match art {
+            Some(image) => img(image).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+            None => div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(glyph("profile", avatar * 0.4, TEXT_SECONDARY))
+                .into_any_element(),
+        })
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_full()
+                .bg(rgba(0x000000B3))
+                .opacity(0.)
+                .group_hover("profile-avatar", |s| s.opacity(1.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(glyph("pencil", 40., 0xFFFFFF))
+                .child(div().text_sm().text_color(rgb(0xFFFFFF)).child(text("desktop-choose-photo"))),
+        );
+
+    let mut meta = div().flex().flex_wrap().items_center().text_sm().text_color(rgb(TEXT_PRIMARY));
+    for (index, stat) in stats.into_iter().enumerate() {
+        if index > 0 {
+            meta = meta.child(div().mx_1().child("•"));
+        }
+        meta = meta.child(stat);
+    }
+
+    let info = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().text_sm().text_color(rgb(TEXT_PRIMARY)).child(text("desktop-profile")))
+        .child(
+            div()
+                .id("profile-name-title")
+                .cursor_pointer()
+                .text_size(px(46.))
+                .line_height(px(52.))
+                .font_weight(FontWeight::EXTRA_BOLD)
+                .text_color(rgb(TEXT_PRIMARY))
+                .truncate()
+                .hover(|s| s.underline())
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: "profile-edit".into() }, cx);
+                }))
+                .child(profile.shown().to_owned()),
+        )
+        .child(meta);
+
+    div()
+        .w_full()
+        .px_6()
+        .pt_8()
+        .pb_6()
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(wash(tint, 0x3B3E44CC), 0.),
+            linear_color_stop(rgb(BG_SURFACE), 1.),
+        ))
+        .flex()
+        .items_end()
+        .child(face)
+        .child(info)
 }

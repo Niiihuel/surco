@@ -16,32 +16,33 @@ use surco_engine::state::{Page, State};
 use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
-use crate::icons::{glyph, icon_btn};
+use crate::icons::glyph;
 use crate::theme::{
-    encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_ELEVATED, BG_HOVER, BG_SURFACE, BORDER,
-    CONTROL_RADIUS, PANEL_RADIUS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_ELEVATED, BG_SURFACE,
+    PANEL_RADIUS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 
-use super::{button, cover, format_time, skeleton, text};
+use super::{button, format_time, skeleton, text};
 
 pub(crate) fn render_page(
     app: &mut SurcoApp,
+    width: f32,
     window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> Option<Div> {
     match &app.bridge.state.page {
-        Page::Search if app.bridge.state.at_home() => Some(home::render(app, window, cx)),
-        Page::Search => Some(search::render_search(app, cx)),
+        Page::Search if app.bridge.state.at_home() => Some(home::render(app, width, window, cx)),
+        Page::Search => Some(search::render_search(app, window, cx)),
         Page::Browse => Some(search::render_browse(app, cx)),
-        Page::Section(section) => Some(section::render(section.clone(), app, cx)),
+        Page::Section(section) => Some(section::render(section.clone(), app, window, cx)),
         Page::Artist(_) | Page::Album(_) | Page::Song(_) | Page::Mix(_) => {
-            Some(detail::render_catalog(app, window, cx))
+            Some(detail::render_catalog(app, width, window, cx))
         }
         Page::Liked | Page::Downloads | Page::Playlist(_) | Page::Library => {
-            Some(detail::render_collection(app, window, cx))
+            Some(detail::render_collection(app, width, window, cx))
         }
         Page::Profile | Page::News | Page::Patches => {
-            Some(detail::render_account_pages(app, window, cx))
+            Some(detail::render_account_pages(app, width, window, cx))
         }
         Page::Loading(target) => {
             let round = matches!(target, Target::Artist(_));
@@ -78,7 +79,8 @@ pub(crate) fn render_page(
 
 pub(super) fn section_heading(title: impl Into<SharedString>) -> Div {
     div()
-        .text_lg()
+        .text_size(px(24.))
+        .line_height(px(28.))
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(TEXT_PRIMARY))
         .pt_2()
@@ -211,6 +213,7 @@ pub(super) fn media_card(
 
 /// Spotify-style full-bleed tinted Hero Header (Artist / Album / Playlist / Mix / Liked / Downloads).
 pub(super) fn hero_header(
+    width: f32,
     tint: Option<surco_engine::Color>,
     eyebrow: impl Into<SharedString>,
     title: impl Into<SharedString>,
@@ -219,6 +222,7 @@ pub(super) fn hero_header(
     round_art: bool,
     fallback_icon: Option<&'static str>,
 ) -> Div {
+    let compact = width < 540.;
     let top_color = tint.map_or(rgba(0x3B3E44CC), |c| {
         rgba(
             ((u32::from(c.r)) << 24)
@@ -229,7 +233,7 @@ pub(super) fn hero_header(
     });
 
     let art_tile = div()
-        .size(px(192.))
+        .size(px(if compact { 128. } else { 192. }))
         .flex_shrink_0()
         .overflow_hidden()
         .shadow_2xl()
@@ -249,9 +253,9 @@ pub(super) fn hero_header(
 
     div()
         .w_full()
-        .px_6()
-        .pt_8()
-        .pb_6()
+        .px(px(if compact { 16. } else { 24. }))
+        .pt(px(if compact { 24. } else { 32. }))
+        .pb(px(if compact { 16. } else { 24. }))
         .bg(linear_gradient(
             180.0,
             linear_color_stop(top_color, 0.0),
@@ -259,7 +263,7 @@ pub(super) fn hero_header(
         ))
         .flex()
         .items_end()
-        .gap_6()
+        .gap(px(if compact { 16. } else { 24. }))
         .child(art_tile)
         .child(
             div()
@@ -277,11 +281,12 @@ pub(super) fn hero_header(
                 )
                 .child(
                     div()
-                        .text_size(px(46.))
-                        .line_height(px(52.))
+                        .text_size(px(if compact { 32. } else { 46. }))
+                        .line_height(px(if compact { 36. } else { 52. }))
                         .font_weight(FontWeight::EXTRA_BOLD)
                         .text_color(rgb(TEXT_PRIMARY))
-                        .truncate()
+                        .when(compact, |d| d.line_clamp(2))
+                        .when(!compact, |d| d.truncate())
                         .child(title.into()),
                 )
                 .child(
@@ -328,256 +333,8 @@ pub(super) fn hero_play_button(
         ))
 }
 
-/// Spotify Tracklist column header row (`# | Título | Álbum | ⏱`).
-pub(super) fn tracklist_header(show_album: bool) -> Div {
-    div()
-        .w_full()
-        .px_4()
-        .pb_2()
-        .mb_2()
-        .border_b_1()
-        .border_color(rgb(BORDER))
-        .flex()
-        .items_center()
-        .gap_4()
-        .text_xs()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(rgb(TEXT_SECONDARY))
-        .child(div().w(px(28.)).text_center().child("#"))
-        .child(div().flex_1().min_w_0().child(text("common-title")))
-        .when(show_album, |d| {
-            d.child(div().w(px(210.)).child(text("common-album")))
-        })
-        // Spacer matching the hover like-circle column
-        .child(div().w(px(32.)))
-        .child(
-            div()
-                .w(px(48.))
-                .flex()
-                .justify_end()
-                .child(glyph("clock", 15., TEXT_SECONDARY)),
-        )
-        // Spacer matching the hover more (...) column
-        .child(div().w(px(32.)))
-}
-
-/// Spotify Encore Tracklist Row (`.OJ5cWLDrUtmvvt79mGNM`):
-/// - 56px height, 4px radius, `#FFFFFF1A` hover background
-/// - Index swaps to crisp white Play icon on row hover
-/// - Active playing track title & index highlight in Encore `#1ED760`
-/// - Right side shows clean duration at rest; Like circle & `···` context menu reveal smoothly on row hover!
-pub(super) fn track_row(
-    row_id: String,
-    index: usize,
-    track: &Track,
-    art: Option<std::sync::Arc<Image>>,
-    is_current: bool,
-    is_playing: bool,
-    is_liked: bool,
-    show_album: bool,
-    cx: &mut Context<SurcoApp>,
-) -> impl IntoElement {
-    let group_id: SharedString = format!("tr:{row_id}").into();
-    let click_id = row_id.clone();
-    let like_id = format!("do:like:{row_id}");
-    let more_id = format!("more:{row_id}");
-    let context_id = more_id.clone();
-
-    let title_color = if is_current {
-        rgb(encore::TEXT_BRIGHT_ACCENT)
-    } else {
-        rgb(TEXT_PRIMARY)
-    };
-    let duration = track_duration(track.duration_ms);
-    let like_tip = if is_liked {
-        text("desktop-remove-like")
-    } else {
-        text("common-like")
-    };
-    let more_tip: SharedString = text("common-song-options").into();
-
-    let more_btn = div()
-        .id(SharedString::from(format!("more-btn:{row_id}")))
-        .size(px(28.))
-        .rounded_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(BG_HOVER)))
-        .tooltip(crate::icons::spotify_tip(more_tip.clone().into()))
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(move |app, event: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                app.open_menu_at(more_id.clone(), event.position, cx);
-            }),
-        )
-        .child(glyph("more", 16., TEXT_SECONDARY));
-
-    div()
-        .id(SharedString::from(format!("track-row-ctx:{row_id}")))
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |app, event: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                app.open_menu_at(context_id.clone(), event.position, cx);
-            }),
-        )
-        .group(group_id.clone())
-        .h(px(encore::ROW_HEIGHT))
-        .w_full()
-        .px_4()
-        .rounded(px(CONTROL_RADIUS))
-        .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
-        .flex()
-        .items_center()
-        .gap_4()
-        .child(
-            div()
-                .id(SharedString::from(format!("row-play:{row_id}")))
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .items_center()
-                .gap_4()
-                .cursor_pointer()
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: click_id.clone() }, cx);
-                }))
-                .child(
-                    div()
-                        .relative()
-                        .w(px(28.))
-                        .h(px(28.))
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .opacity(1.)
-                                .group_hover(group_id.clone(), |s| s.opacity(0.))
-                                .child(if is_current && is_playing {
-                                    let motion = cx.entity().read(cx).bridge.state.motion;
-                                    playing_bars(&row_id, motion).into_any_element()
-                                } else {
-                                    div()
-                                        .text_sm()
-                                        .text_color(if is_current {
-                                            rgb(encore::TEXT_BRIGHT_ACCENT)
-                                        } else {
-                                            rgb(TEXT_SECONDARY)
-                                        })
-                                        .child(format!("{}", index + 1))
-                                        .into_any_element()
-                                }),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .opacity(0.)
-                                .group_hover(group_id.clone(), |s| s.opacity(1.))
-                                .child(glyph(
-                                    if is_current && is_playing { "pause" } else { "play" },
-                                    14.,
-                                    TEXT_PRIMARY,
-                                )),
-                        ),
-                )
-                .child(cover(art, px(40.)))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(title_color)
-                                .truncate()
-                                .child(track.title.clone()),
-                        )
-                        .child({
-                            let artist_action = format!("do:artist:{row_id}");
-                            div()
-                                .id(SharedString::from(format!("row-artist:{row_id}")))
-                                .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .group_hover(group_id.clone(), |s| s.text_color(rgb(TEXT_PRIMARY)))
-                                .hover(|s| s.underline())
-                                .cursor_pointer()
-                                .truncate()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    cx.stop_propagation();
-                                    app.dispatch(UiAction::Clicked { id: artist_action.clone() }, cx);
-                                }))
-                                .child(track.artist.clone())
-                        }),
-                )
-                .when(show_album, |d| {
-                    d.child(
-                        div()
-                            .w(px(210.))
-                            .text_xs()
-                            .text_color(rgb(TEXT_SECONDARY))
-                            .group_hover(group_id.clone(), |s| s.text_color(rgb(TEXT_PRIMARY)))
-                            .truncate()
-                            .child(track.album.clone().unwrap_or_default()),
-                    )
-                }),
-        )
-        .child(
-            div()
-                .w(px(32.))
-                .flex()
-                .justify_center()
-                .opacity(if is_liked { 1. } else { 0. })
-                .group_hover(group_id.clone(), |s| s.opacity(1.))
-                .child(icon_btn(
-                    like_id,
-                    if is_liked { "added-circle" } else { "add-circle" },
-                    like_tip,
-                    16.,
-                    28.,
-                    is_liked,
-                    false,
-                    cx,
-                )),
-        )
-        .child(
-            div()
-                .w(px(48.))
-                .text_right()
-                .text_xs()
-                .text_color(rgb(TEXT_MUTED))
-                .child(duration),
-        )
-        .child(
-            div()
-                .w(px(32.))
-                .flex()
-                .justify_center()
-                .opacity(0.)
-                .group_hover(group_id, |s| s.opacity(1.))
-                .child(more_btn),
-        )
-}
-
 /// Animated 3-bar Spotify playing indicator in Encore `#1ED760`, static when reduced motion is on.
-fn playing_bars(row_id: &str, motion: bool) -> Div {
+pub(super) fn playing_bars(row_id: &str, motion: bool) -> Div {
     let bars = [
         (0, 480u64, 4.0f32, 13.0f32, 8.0f32),
         (1, 620, 6.0, 14.0, 13.0),
@@ -685,6 +442,7 @@ mod tests {
                 album_id: None,
                 artwork_url: None,
                 duration_ms: 1000,
+                explicit: false,
             }],
         };
         let before = state.page.clone();

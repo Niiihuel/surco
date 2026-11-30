@@ -70,7 +70,7 @@ static BUNDLES: LazyLock<[Bundle; 2]> = LazyLock::new(|| Language::ALL.map(bundl
 
 fn bundle(language: Language) -> Bundle {
     let mut bundle = Bundle::new_concurrent(vec![language.tag().parse().expect("a valid language tag")]);
-    // Fluent wraps each variable in invisible direction marks, which limn would draw.
+    // Fluent wraps each variable in invisible direction marks, which the UI would draw.
     bundle.set_use_isolating(false);
     for (part, source) in language.sources() {
         let resource = FluentResource::try_new((*source).to_owned())

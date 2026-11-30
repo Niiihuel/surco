@@ -4,11 +4,12 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use surco_engine::state::Playlist;
 
 use super::*;
+use crate::ui::menu;
 
 const WIDTH: f32 = 256.;
 const MARGIN: f32 = 4.;
 const PADDING: f32 = 4.;
-const ROW: f32 = 40.;
+const ROW: f32 = menu::ROW_HEIGHT;
 const DIVIDER: f32 = 9.;
 const VISIBLE_PLAYLISTS: usize = 6;
 
@@ -175,20 +176,7 @@ pub(super) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Di
                     }
                 }))
         };
-        let liked_row = div()
-            .id(SharedString::from(format!("do:like:{row}")))
-            .w_full()
-            .h(px(ROW))
-            .flex_shrink_0()
-            .px_3()
-            .rounded(px(encore::RADIUS_SM))
-            .hover(|el| el.bg(rgba(encore::BACKGROUND_TINTED_BASE)).text_color(rgb(TEXT_PRIMARY)))
-            .cursor_pointer()
-            .flex()
-            .items_center()
-            .gap_3()
-            .text_sm()
-            .text_color(rgba(0xFFFFFFE6))
+        let liked_row = menu::row(SharedString::from(format!("do:like:{row}")))
             .on_hover(cx.listener({
                 let flyout = flyout.clone();
                 move |_, entered: &bool, _, cx| {
@@ -267,7 +255,7 @@ pub(super) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Di
                 })), height)
             }
             Flyout::Share => (
-                rows.child(flyout_action_row("track-share-copy", "external-link", text("desktop-copy-link"), FlyoutAction::CopyLink, row, cx))
+                rows.child(flyout_action_row("track-share-copy", "copy", text("desktop-copy-link"), FlyoutAction::CopyLink, row, cx))
                     .child(flyout_action_row("track-share-dialog", "share-2", text("common-share-song"), FlyoutAction::ShareDialog, row, cx)),
                 2. * ROW,
             ),
@@ -354,16 +342,13 @@ fn set_open(flyout: &Entity<FlyoutState>, open: Option<Flyout>, anchor_y: f32, c
 }
 
 fn card(id: &'static str, left: f32, top: f32, width: f32, height: f32) -> Stateful<Div> {
-    div()
+    menu::surface()
         .id(id)
         .absolute()
         .left(px(left))
         .top(px(top))
         .w(px(width))
         .h(px(height))
-        .rounded(px(encore::RADIUS_BASE))
-        .bg(rgb(encore::CONTEXT_MENU_BG))
-        .shadow_2xl()
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
@@ -399,9 +384,7 @@ fn flyout_action_row(
 }
 
 fn menu_row(id: impl Into<ElementId>, icon: &'static str, color: u32, label: impl Into<SharedString>) -> Stateful<Div> {
-    div().id(id).w_full().h(px(ROW)).flex_shrink_0().px_3().rounded(px(encore::RADIUS_SM))
-        .hover(|el| el.bg(rgba(encore::BACKGROUND_TINTED_BASE)).text_color(rgb(TEXT_PRIMARY)))
-        .cursor_pointer().flex().items_center().gap_3().text_sm().text_color(rgba(0xFFFFFFE6))
+    menu::row(id)
         .child(div().flex_shrink_0().child(glyph(icon, 16., color)))
         .child(div().min_w_0().truncate().child(label.into()))
 }

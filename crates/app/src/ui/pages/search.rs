@@ -1,6 +1,8 @@
 //! Spotify-style filter chips, responsive Top result and Songs, and Browse All genre cards.
 //! The Search styling is informed by REA `xpui-routes-search.5906c0c3.css`.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::{prelude::*, *};
@@ -10,14 +12,15 @@ use surco_engine::state::{SearchFilter, Searched, SEARCH_CARD_PREVIEW, SEARCH_SO
 use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
-use crate::icons::{glyph, icon_btn};
+use crate::icons::glyph;
 use crate::theme::{
     encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_ELEVATED, CONTROL_RADIUS, DISPLAY_FONT,
-    PANEL_RADIUS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 use crate::ui::{cover, text};
 
-use super::{is_current_track, media_card, section::preview_heading, section_heading, track_duration, track_row};
+use super::{is_current_track, media_card, section::preview_heading, section_heading};
+use super::detail::{track_table, Table};
 
 const BROWSE_GENRES: &[(&str, &str, u32)] = &[
     ("Rock", "rock", 0xE91429),
@@ -34,7 +37,7 @@ const BROWSE_GENRES: &[(&str, &str, u32)] = &[
     ("Soul & R&B", "r&b soul", 0xDC148C),
 ];
 
-pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
+pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
     let searching = app.bridge.state.searching;
     let error = app.bridge.state.search_error.clone();
     let filter = app.bridge.state.search_filter;
@@ -251,10 +254,8 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
                 )
             });
 
-        let mut top_songs = div().flex().flex_col();
-        for (index, track) in found.tracks.iter().take(SEARCH_TOP_SONGS).enumerate() {
-            top_songs = top_songs.child(top_song_row(format!("track:{index}"), track, app, cx));
-        }
+        let top: Vec<(usize, Track)> = found.tracks.iter().take(SEARCH_TOP_SONGS).cloned().enumerate().collect();
+        let top_songs = songs_list(app, &top, "track", "top", window, cx);
 
         page = page.child(
             top_results_layout()
@@ -271,23 +272,8 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
                 ),
         );
     } else if matches!(filter, SearchFilter::Tracks) && !found.tracks.is_empty() {
-        let mut list = div().flex().flex_col();
-        for (index, track) in found.tracks.iter().take(SEARCH_SONGS_PREVIEW).enumerate() {
-            let art = app.cover(track.artwork_url.as_deref());
-            let is_cur = is_current_track(&app.bridge.state, &track.id);
-            let is_liked = app.bridge.state.is_liked(&track.id);
-            list = list.child(track_row(
-                format!("track:{index}"),
-                index,
-                track,
-                art,
-                is_cur,
-                playing_now,
-                is_liked,
-                true,
-                cx,
-            ));
-        }
+        let rows_data: Vec<(usize, surco_core::Track)> = found.tracks.iter().take(SEARCH_SONGS_PREVIEW).cloned().enumerate().collect();
+        let list = songs_list(app, &rows_data, "track", "preview", window, cx);
         page = page
             .child(preview_heading(text("common-songs-heading"),
                 (found.tracks.len() > SEARCH_SONGS_PREVIEW).then_some("search-songs"), app, cx))
@@ -337,150 +323,23 @@ pub(super) fn render_search(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
     page
 }
 
-// Put the play affordance over the cover rather than reserving an index column.
-// The fixed controls leave room for the title in a pane flanked by both sidebars.
-pub(super) fn top_song_row(
-    row_id: String,
-    track: &Track,
+/// A search's list of songs: a cover, the title and artist, and the length, with no head, index,
+/// album or date. The table takes the width the list drew at last frame (600 until it has drawn).
+pub(super) fn songs_list(
     app: &mut SurcoApp,
+    rows: &[(usize, Track)],
+    row: &'static str,
+    key: &str,
+    window: &mut Window,
     cx: &mut Context<SurcoApp>,
-) -> impl IntoElement {
-    let group: SharedString = format!("tr:{row_id}").into();
-    let artist_id = format!("do:artist:{row_id}");
-    let artist_element_id = SharedString::from(format!("row-artist:{row_id}"));
-    let like_id = format!("do:like:{row_id}");
-    let more_id = format!("more:{row_id}");
-    let more_element_id = SharedString::from(format!("more-btn:{row_id}"));
-    let more_click = more_id.clone();
-    let liked = app.bridge.state.is_liked(&track.id);
-    let current = is_current_track(&app.bridge.state, &track.id);
-    let playing = current && app.bridge.state.player.playing;
-    let art = app.cover(track.artwork_url.as_deref());
-
-    div()
-        .id(SharedString::from(format!("track-row-ctx:{row_id}")))
-        .group(group.clone())
-        .w_full()
-        .h(px(encore::ROW_HEIGHT))
-        .px_2()
-        .gap_1()
-        .rounded(px(CONTROL_RADIUS))
-        .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
-        .flex()
-        .items_center()
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |app, event: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                app.open_menu_at(more_id.clone(), event.position, cx);
-            }),
-        )
-        .child(
-            div()
-                .id(SharedString::from(format!("row-play:{row_id}")))
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: row_id.clone() }, cx);
-                }))
-                .child(
-                    div()
-                        .relative()
-                        .size(px(40.))
-                        .flex_shrink_0()
-                        .child(cover(art, px(40.)))
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .rounded(px(CONTROL_RADIUS))
-                                .bg(rgba(0x00000099))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .opacity(if playing { 1. } else { 0. })
-                                .group_hover(group.clone(), |s| s.opacity(1.))
-                                .child(glyph(if playing { "pause" } else { "play" }, 14., TEXT_PRIMARY)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(rgb(if current { encore::TEXT_BRIGHT_ACCENT } else { TEXT_PRIMARY }))
-                                .truncate()
-                                .child(track.title.clone()),
-                        )
-                        .child(
-                            div()
-                                .id(artist_element_id)
-                                .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .cursor_pointer()
-                                .hover(|s| s.underline())
-                                .truncate()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    cx.stop_propagation();
-                                    app.dispatch(UiAction::Clicked { id: artist_id.clone() }, cx);
-                                }))
-                                .child(track.artist.clone()),
-                        ),
-                ),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .opacity(if liked { 1. } else { 0. })
-                .group_hover(group.clone(), |s| s.opacity(1.))
-                .child(icon_btn(
-                    like_id,
-                    if liked { "added-circle" } else { "add-circle" },
-                    if liked { text("desktop-remove-like") } else { text("common-like") },
-                    16., 28., liked, false, cx,
-                )),
-        )
-        .child(
-            div()
-                .flex_shrink_0()
-                .text_xs()
-                .text_color(rgb(TEXT_MUTED))
-                .child(track_duration(track.duration_ms)),
-        )
-        .child(
-            div()
-                .id(more_element_id)
-                .size(px(28.))
-                .flex_shrink_0()
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .opacity(0.)
-                .group_hover(group, |s| s.opacity(1.))
-                .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)))
-                .tooltip(crate::icons::spotify_tip(text("common-song-options").into()))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |app, event: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        app.open_menu_at(more_click.clone(), event.position, cx);
-                    }),
-                )
-                .child(glyph("more", 16., TEXT_SECONDARY)),
-        )
+) -> Div {
+    let measured = window.use_keyed_state(SharedString::from(format!("search-songs-width:{key}")), cx, |_, _| Rc::new(Cell::new(600.)));
+    let width = measured.read(cx).get();
+    let cell = measured.read(cx).clone();
+    let table = Table { row, cover: true, index: false, header: false, sortable: false, albums: false, playlist: None };
+    track_table(app, None, rows, table, 0., width, cx)
+        .relative()
+        .child(canvas(move |bounds, _, _| cell.set(f32::from(bounds.size.width)), |_, _, _, _| {}).absolute().inset_0())
 }
 
 fn top_results_layout() -> Div {

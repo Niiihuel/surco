@@ -1,294 +1,462 @@
-//! The lyrics page, drawn like Spotify's desktop lyrics: a tinted page of big bold lines, the
-//! lines sung in white and the rest in black, a glide that keeps the line being sung a third
-//! down the page, and controls that fade in while the pointer is over the page.
+//! The desktop lyrics and artwork stage.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::{prelude::*, *};
-use surco_engine::state::Lyrics;
+use gpui_kit::{
+    component::{hover_card::HoverCard, Placement},
+    prelude::*,
+    *,
+};
+use surco_core::{
+    lyrics::{active as active_at, revealed, Line},
+    Track,
+};
 use surco_engine::UiAction;
+use surco_engine::{
+    i18n,
+    state::{large_cover, Lyrics},
+};
 
-use crate::host::SurcoApp;
-use crate::theme::{BG_ELEVATED, DISPLAY_FONT, PANEL_RADIUS, TEXT_SECONDARY};
+use crate::{
+    host::SurcoApp,
+    icons::{bundled_glyph, glyph, tip_at},
+    theme::{PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY, UI_FONT},
+};
 
 use super::{button, text};
 
-/// Spotify's lyrics glide is `cubic-bezier(0, 0, 0, 1)` over about half a second.
 const GLIDE: Duration = Duration::from_millis(500);
-const BG_FADE: Duration = Duration::from_millis(250);
-const LINE_COLOR: Duration = Duration::from_millis(100);
-const CONTROLS_FADE: Duration = Duration::from_millis(200);
-/// After this long without the user scrolling, the page follows the line again.
+const COLOR_FADE: Duration = Duration::from_millis(250);
+const LINE_FADE: Duration = Duration::from_millis(100);
+const SCROLL_FADE: Duration = Duration::from_millis(800);
+const FILL_FEATHER: f32 = 30.0;
 const RESUME_AFTER: Duration = Duration::from_secs(5);
-const WHITE: u32 = 0xFFFFFF;
-const BLACK: u32 = 0x000000;
-/// Neutral page colour for when the cover has no tint.
-const LYRICS_FALLBACK: u32 = 0x6E6E6E;
+const HEADER_HEIGHT: f32 = 64.0;
+const CONTROL_ACCENT: u32 = 0xF4CA95;
+const FALLBACK: u32 = 0x292B39;
+const LINE_HEIGHT: f32 = 1.24;
 
-/// What the page keeps between frames: its scroll, the glide along it and the background fade.
 struct View {
-    scroll: gpui_kit::ScrollHandle,
-    track: Option<String>,
-    hover_gen: u32,
-    hovered: bool,
-    /// Whether the page keeps the line being sung in view.
-    follow: bool,
-    /// The line the page was last put on.
-    followed: Option<usize>,
-    /// Whether the page has been placed on a line for this track; the first placement snaps.
-    settled: bool,
-    /// Skips one frame after a track change, so the lines measured are the new ones.
-    skip_frame: bool,
-    /// The offset this page last applied; any other offset is the user's wheel.
-    applied_y: f32,
-    /// From, to and start of the glide.
-    glide: Option<(f32, f32, Instant)>,
+    scroll: ScrollHandle,
+    track: String,
+    // Skip the old rows when a new track or layout is about to be painted.
+    needs_layout: bool,
     last_scroll: Option<Instant>,
     resume_armed: bool,
-    /// The target colour, what it faded from and when the fade began.
-    bg: Option<(u32, Rgba, Instant)>,
+    applied_y: f32,
+    // From, destination and start time of the current glide.
+    glide: Option<(f32, f32, Instant)>,
+    destination: Option<f32>,
+    active: Option<usize>,
+    hovered: Option<(usize, Instant)>,
+    leaving: Option<(usize, Instant, f32)>,
+    former_tones: Vec<f32>,
+    line_change: Option<Instant>,
+    // Target, starting color and start time of the artwork wash.
+    wash: (u32, Rgba, Instant),
+    // Whether the scrim is shown, its opacity when that last changed, and when it changed.
+    scrolled: (bool, f32, Instant),
 }
 
 impl View {
-    fn new() -> Self {
+    fn new(now: Instant) -> Self {
         Self {
-            scroll: gpui_kit::ScrollHandle::new(),
-            track: None,
-            hover_gen: 0,
-            hovered: false,
-            follow: true,
-            followed: None,
-            settled: false,
-            skip_frame: false,
-            applied_y: 0.0,
-            glide: None,
+            scroll: ScrollHandle::new(),
+            track: String::new(),
+            needs_layout: true,
             last_scroll: None,
             resume_armed: false,
-            bg: None,
+            applied_y: 0.0,
+            glide: None,
+            destination: None,
+            active: None,
+            hovered: None,
+            leaving: None,
+            former_tones: Vec::new(),
+            line_change: None,
+            wash: (FALLBACK, rgb(FALLBACK), now),
+            scrolled: (false, 0.0, now),
         }
     }
 
-    /// The page colour, fading to `target` over 250ms ease-out when it changes.
-    fn page_bg(&mut self, target: u32, now: Instant) -> Rgba {
-        match self.bg {
-            None => {
-                self.bg = Some((target, rgb(target), now));
-                rgb(target)
-            }
-            Some((to, from, at)) if to == target => {
-                mix(from, rgb(to), ease_out(progress(at, now, BG_FADE)))
-            }
-            Some((to, from, at)) => {
-                let current = mix(from, rgb(to), ease_out(progress(at, now, BG_FADE)));
-                self.bg = Some((target, current, now));
-                current
-            }
+    fn wash(&mut self, target: u32, now: Instant, reduce: bool, window: &mut Window) -> Rgba {
+        let (to, from, started) = self.wash;
+        if reduce {
+            self.wash = (target, rgb(target), now);
+            return rgb(target);
         }
+        let current = mix(from, rgb(to), ease(progress(started, now, COLOR_FADE)));
+        if target != to {
+            self.wash = (target, current, now);
+        }
+        if target != to || (from != rgb(to) && progress(started, now, COLOR_FADE) < 1.0) {
+            window.request_animation_frame();
+        }
+        current
+    }
+
+    fn line_tone(&self, index: usize, now: Instant) -> f32 {
+        let to = tone(index, self.active);
+        self.line_change
+            .zip(self.former_tones.get(index))
+            .map_or(to, |(at, from)| {
+                lerp(*from, to, ease(progress(at, now, LINE_FADE)))
+            })
+    }
+
+    fn update_active(&mut self, active: Option<usize>, count: usize, now: Instant, reduce: bool) {
+        if reduce {
+            self.line_change = None;
+        } else if self.active != active {
+            self.former_tones = (0..count).map(|index| self.line_tone(index, now)).collect();
+            self.line_change = Some(now);
+        }
+        self.active = active;
+    }
+
+    fn hover_tone(&self, index: usize, now: Instant, reduce: bool) -> f32 {
+        if let Some((_, at)) = self.hovered.filter(|(row, _)| *row == index) {
+            return if reduce {
+                1.0
+            } else {
+                ease(progress(at, now, LINE_FADE))
+            };
+        }
+        self.leaving
+            .filter(|(row, _, _)| *row == index && !reduce)
+            .map_or(0.0, |(_, at, from)| {
+                from * (1.0 - ease(progress(at, now, LINE_FADE)))
+            })
+    }
+
+    fn set_hover(&mut self, index: usize, over: bool, now: Instant) {
+        if self.hovered.is_some_and(|(row, _)| row == index) == over {
+            return;
+        }
+        if let Some((row, _)) = self.hovered {
+            self.leaving = Some((row, now, self.hover_tone(row, now, false)));
+        }
+        self.hovered = over.then_some((index, now));
+    }
+
+    fn resume(&mut self) {
+        self.last_scroll = None;
+        self.destination = None;
+    }
+
+    fn place(&mut self, y: f32) {
+        let mut offset = self.scroll.offset();
+        offset.y = px(y);
+        self.scroll.set_offset(offset);
+        self.applied_y = y;
     }
 }
 
 pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
-    let now = Instant::now();
-    let track = app.bridge.state.current().cloned();
-    let Some(track) = track else {
+    let Some(track) = app.bridge.state.current().cloned() else {
         return div()
+            .size_full()
             .flex()
-            .flex_col()
             .items_center()
             .justify_center()
-            .py_12()
-            .gap_2()
-            .child(
-                div()
-                    .text_xl()
-                    .font_family(DISPLAY_FONT)
-                    .child(text("desktop-lyrics")),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .child(text("desktop-nothing-playing")),
-            );
+            .text_color(rgb(TEXT_SECONDARY))
+            .child(text("desktop-lyrics-nothing-detail"));
     };
 
+    let now = Instant::now();
     let target = lyrics_background(
-        app.bridge
-            .state
-            .current()
-            .and_then(|t| t.artwork_url.as_ref())
-            .and_then(|u| app.bridge.state.tints.get(u))
-            .map(|c| (c.r, c.g, c.b)),
+        track
+            .artwork_url
+            .as_ref()
+            .and_then(|url| app.bridge.state.tints.get(url))
+            .map(|color| (color.r, color.g, color.b)),
     );
-
+    let reduce = app.bridge.state.settings.reduce_motion;
     let view = window
-        .use_keyed_state("lyrics-view", cx, |_, _| Rc::new(RefCell::new(View::new())))
+        .use_keyed_state("lyrics-view", cx, |_, _| {
+            Rc::new(RefCell::new(View::new(now)))
+        })
         .read(cx)
         .clone();
-    let page_bg = view.borrow_mut().page_bg(target, now);
-    let reduce = app.bridge.state.settings.reduce_motion;
-    let translatable = app.bridge.state.translatable();
-    let translate_on = app.bridge.state.settings.translate_lyrics;
-    let active_idx = app.bridge.state.active_line();
-    let lyrics_state = app.bridge.state.lyrics.clone();
-    let synced = matches!(lyrics_state, Some((_, Lyrics::Lines(_))));
-    let key = format!("{}\u{1}{}", track.title, track.artist);
-    let handle = view.borrow().scroll.clone();
+    let wash = {
+        let mut state = view.borrow_mut();
+        if state.track != track.id {
+            state.track.clone_from(&track.id);
+            state.needs_layout = true;
+            state.glide = None;
+            state.active = None;
+            state.hovered = None;
+            state.leaving = None;
+            state.line_change = None;
+            state.resume();
+            state.place(0.0);
+            state.scrolled = (false, 0.0, now);
+        }
+        state.wash(target, now, reduce, window)
+    };
 
-    follow(
-        &view,
-        key,
-        if synced { active_idx } else { None },
-        reduce,
-        now,
-        window,
-        cx,
+    let showing_cover = app.lyrics_cover;
+    let body = if showing_cover {
+        // The lyric list may reflow while the cover is open.
+        let mut state = view.borrow_mut();
+        state.needs_layout = true;
+        state.destination = None;
+        state.glide = None;
+        state.hovered = None;
+        state.leaving = None;
+        artwork_stage(app, &track, window).into_any_element()
+    } else {
+        lyrics_stage(app, &track, &view, wash, now, reduce, window, cx)
+    };
+
+    let fade = {
+        let mut state = view.borrow_mut();
+        let on = !showing_cover && f32::from(state.scroll.offset().y) < -0.5;
+        scroll_fade(&mut state, on, reduce, now, window)
+    };
+    div()
+        .size_full()
+        .relative()
+        .overflow_hidden()
+        .rounded(px(PANEL_RADIUS))
+        .font_family(UI_FONT)
+        .bg(wash)
+        .child(body)
+        .child(scroll_shade(fade))
+        .child(header(app, window, cx))
+}
+
+// Eases the scrim toward its target, restarting from the current opacity on a reversal.
+fn scroll_fade(state: &mut View, on: bool, reduce: bool, now: Instant, window: &mut Window) -> f32 {
+    let goal = if on { 1.0 } else { 0.0 };
+    if reduce {
+        state.scrolled = (on, goal, now);
+        return goal;
+    }
+    let (was_on, from, at) = state.scrolled;
+    let current = lerp(
+        from,
+        if was_on { 1.0 } else { 0.0 },
+        ease(progress(at, now, SCROLL_FADE)),
     );
-
-    // Sizes the lines from the page's own width, which is known once it has been painted.
-    let width = f32::from(handle.bounds().size.width);
-    if width == 0.0 {
+    if on != was_on {
+        state.scrolled = (on, current, now);
+    }
+    if progress(state.scrolled.2, now, SCROLL_FADE) < 1.0 {
         window.request_animation_frame();
     }
-    let size = if width - 128.0 > 800.0 { 48.0 } else { 32.0 };
-    let line_gap = px(size * 0.6);
+    current
+}
 
-    let mut body: Vec<AnyElement> = Vec::new();
-    match lyrics_state {
-        None | Some((_, Lyrics::Loading)) => {
-            body.push(
-                column(super::skeleton::lyrics_skeleton(app.bridge.state.motion))
-                    .into_any_element(),
+fn lyrics_stage(
+    app: &SurcoApp,
+    track: &Track,
+    view: &Rc<RefCell<View>>,
+    wash: Rgba,
+    now: Instant,
+    reduce: bool,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> AnyElement {
+    let lyrics = app
+        .bridge
+        .state
+        .lyrics
+        .as_ref()
+        .filter(|(id, _)| *id == track.id)
+        .map(|(_, lyrics)| lyrics);
+    let playhead = app.bridge.state.playhead_ms(now);
+    let active = active_at(app.bridge.state.lines(), playhead);
+    let animating = !reduce && app.bridge.state.player.playing;
+    let synced = matches!(lyrics, Some(Lyrics::Lines(_)));
+    let (handle, paused) = {
+        let mut state = view.borrow_mut();
+        follow(&mut state, view, synced, active, now, reduce, window, cx);
+        (
+            state.scroll.clone(),
+            state.last_scroll.is_some() && active.is_some(),
+        )
+    };
+    let viewport = handle.bounds().size;
+    let height = f32::from(viewport.height);
+    let width = f32::from(viewport.width);
+    // Spotify steps the lyric size at container widths of 800px and 1600px; zero falls back to 32.
+    let size = if width > 1600.0 {
+        64.0
+    } else if width > 800.0 {
+        48.0
+    } else {
+        32.0
+    };
+    let inset = 64.0;
+    let focus = focus_y(height);
+    let scroll_top = if synced {
+        focus - size * LINE_HEIGHT / 2.0
+    } else {
+        HEADER_HEIGHT + 24.0
+    };
+
+    let mut rows: Vec<AnyElement> = Vec::new();
+    match lyrics {
+        None | Some(Lyrics::Loading) => {
+            rows.push(column(inset, super::skeleton::lyrics_skeleton(!reduce)).into_any_element());
+        }
+        Some(Lyrics::Missing) => {
+            rows.push(
+                column(
+                    inset,
+                    message(
+                        text("desktop-lyrics-missing"),
+                        text("desktop-lyrics-missing-detail"),
+                    )
+                    .child(button("retry-lyrics", text("common-retry"), cx)),
+                )
+                .into_any_element(),
             );
         }
-        Some((_, Lyrics::Missing)) => {
-            body.push(
+        Some(Lyrics::Failed {
+            message: error,
+            retry_at,
+        }) => {
+            rows.push(
                 column(
+                    inset,
+                    message(text("desktop-lyrics-failed"), error.clone())
+                        .when(now >= *retry_at, |d| {
+                            d.child(button("retry-lyrics", text("common-retry"), cx))
+                        }),
+                )
+                .into_any_element(),
+            );
+        }
+        Some(Lyrics::Plain { lines, source }) => {
+            use super::modals::{localization_args, localized};
+            rows.push(
+                column(
+                    inset,
                     div()
-                        .py_8()
+                        .pb_4()
                         .text_sm()
-                        .text_color(rgb(WHITE))
-                        .child("No lyrics available for this track."),
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child(localized!(
+                            "desktop-lyrics-unsynced",
+                            source = source.as_str()
+                        )),
                 )
                 .into_any_element(),
             );
-        }
-        Some((_, Lyrics::Failed { message, retry_at })) => {
-            let can_retry = now >= retry_at;
-            body.push(
-                column(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_3()
-                        .p_4()
-                        .rounded(px(PANEL_RADIUS))
-                        .bg(rgb(BG_ELEVATED))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .child(message),
-                        )
-                        .when(can_retry, |d| d.child(button("retry-lyrics", "Retry", cx))),
-                )
-                .into_any_element(),
-            );
-        }
-        Some((_, Lyrics::Plain { lines, source })) => {
-            body.push(
-                column(
-                    div()
-                        .text_xs()
-                        .text_color(rgb(BLACK))
-                        .child(format!("Unsynchronized · {source}")),
-                )
-                .into_any_element(),
-            );
-            for line in lines {
-                body.push(
-                    line_row(line_gap)
-                        .child(
-                            div()
-                                .w_full()
-                                .max_w(px(1024.))
-                                .font_family(DISPLAY_FONT)
-                                .text_size(px(size))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(BLACK))
-                                .child(line),
-                        )
-                        .into_any_element(),
+            for (index, line) in lines.iter().enumerate() {
+                let translation = app.bridge.state.translated(index, line).map(str::to_owned);
+                rows.push(
+                    column(
+                        inset,
+                        lyric_text(line.clone(), translation, size)
+                            .pb(px(size * 0.6))
+                            .text_color(rgb(TEXT_PRIMARY).alpha(0.85)),
+                    )
+                    .into_any_element(),
                 );
             }
         }
-        Some((_, Lyrics::Lines(lines))) => {
+        Some(Lyrics::Lines(lines)) => {
+            let mut state = view.borrow_mut();
+            state.update_active(active, lines.len(), now, reduce);
+            if !reduce
+                && [
+                    state.line_change,
+                    state.hovered.map(|(_, at)| at),
+                    state.leaving.map(|(_, at, _)| at),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|at| progress(at, now, LINE_FADE) < 1.0)
+            {
+                window.request_animation_frame();
+            }
             for (index, line) in lines.iter().enumerate() {
-                // Sung lines, and the one being sung, are white; the rest black.
-                let bright = active_idx.is_some_and(|a| index <= a);
-                let (from, to) = if bright {
-                    (BLACK, WHITE)
-                } else {
-                    (WHITE, BLACK)
-                };
+                let hover = state.hover_tone(index, now, reduce);
+                let opacity = lerp(state.line_tone(index, now), 1.0, hover);
                 let translated = app
                     .bridge
                     .state
                     .translated(index, &line.text)
                     .map(str::to_owned);
-                let click_id = format!("lyric:{index}");
-                let sung = div()
-                    .w_full()
-                    .max_w(px(1024.))
-                    .font_family(DISPLAY_FONT)
-                    .text_size(px(size))
-                    .font_weight(FontWeight::BOLD)
-                    .hover(|s| s.text_color(rgb(WHITE)).underline())
-                    .child(if line.text.is_empty() {
-                        "♪".to_owned()
-                    } else {
-                        line.text.clone()
-                    })
-                    .children(translated.map(|tr| {
+                let display = line_content(
+                    line,
+                    playhead,
+                    size,
+                    active == Some(index),
+                    animating,
+                    hover,
+                    opacity,
+                    window,
+                );
+                let hover_view = view.clone();
+                let seek_view = view.clone();
+                let track_id = track.id.clone();
+                let action = format!("lyric:{index}");
+                // A line followed by an instrumental gap gets the larger margin.
+                let margin = if lines.get(index + 1).is_some_and(|next| next.is_gap()) {
+                    1.4
+                } else {
+                    0.6
+                };
+                rows.push(
+                    column(
+                        inset,
                         div()
-                            .text_size(px(size * 0.6))
-                            .font_weight(FontWeight::NORMAL)
-                            .opacity(0.7)
-                            .child(tr)
-                    }))
-                    .with_animation(
-                        SharedString::from(format!("lyric-color:{index}:{bright}")),
-                        Animation::new(LINE_COLOR).with_easing(ease_out_quint()),
-                        move |el, t| el.text_color(mix(rgb(from), rgb(to), t)),
-                    );
-                body.push(
-                    div()
-                        .id(SharedString::from(format!("lyric-row:{index}")))
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .px(px(64.))
-                        .mb(line_gap)
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.dispatch(
-                                UiAction::Clicked {
-                                    id: click_id.clone(),
-                                },
-                                cx,
-                            );
-                        }))
-                        .child(sung)
-                        .into_any_element(),
+                            .id(SharedString::from(action.clone()))
+                            .w_full()
+                            .pb(px(size * margin))
+                            .cursor_pointer()
+                            .text_color(rgb(TEXT_PRIMARY).alpha(opacity))
+                            .hover(|s| s.underline())
+                            .on_hover(cx.listener(move |_, over: &bool, _, cx| {
+                                hover_view
+                                    .borrow_mut()
+                                    .set_hover(index, *over, Instant::now());
+                                cx.notify();
+                            }))
+                            .child(lyric_text(display, translated, size))
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                if app
+                                    .bridge
+                                    .state
+                                    .current()
+                                    .is_some_and(|track| track.id == track_id)
+                                {
+                                    seek_view.borrow_mut().resume();
+                                    app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+                                }
+                            })),
+                    )
+                    .into_any_element(),
                 );
             }
         }
     }
 
-    // The window's height stands in for the page's, which is not painted on the first frame.
-    let viewport_h = f32::from(window.viewport_size().height);
+    let after_layout = {
+        let handle = handle.clone();
+        let entity = cx.entity().downgrade();
+        let initial_target = active.and_then(|line| target_y(&handle, line));
+        canvas(
+            move |_, window, _| {
+                let same_size = viewport == handle.bounds().size;
+                let same_target = initial_target == active.and_then(|line| target_y(&handle, line));
+                if !same_size || !same_target {
+                    window.on_next_frame(move |_, cx| {
+                        let _ = entity.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_0()
+    };
     let scroll = div()
         .id("lyrics-scroll")
         .size_full()
@@ -296,365 +464,614 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .track_scroll(&handle)
         .flex()
         .flex_col()
-        .pt(px(64.))
-        .children(body)
-        // Room below the last line, so it can glide up to the focus line.
-        .child(div().h(px(viewport_h * 0.6)));
+        .child(div().flex_shrink_0().h(px(scroll_top)))
+        .children(rows)
+        .when(synced, |d| {
+            d.child(div().flex_shrink_0().h(px((height - focus).max(0.0))))
+        });
 
-    let hovered = view.borrow().hovered;
-    let hover_gen = view.borrow().hover_gen;
-    let paused = {
-        let s = view.borrow();
-        !s.follow && active_idx.is_some()
-    };
-
-    let controls = div()
-        .absolute()
-        .bottom(px(32.))
-        .left_0()
-        .right_0()
-        .px(px(32.))
-        .flex()
-        .items_center()
-        .justify_end()
-        .gap_2()
-        .when(translatable, |d| {
-            d.child(pill("lyrics-translate", "Translate", translate_on, cx))
-        })
-        .child(pill("cinema", "Cinema", false, cx))
-        .child(pill("lyrics", text("common-close"), false, cx));
-    let controls = if hovered {
-        controls
-            .with_animation(
-                SharedString::from(format!("lyrics-controls:{hover_gen}")),
-                Animation::new(CONTROLS_FADE),
-                |el, t| el.opacity(t),
-            )
-            .into_any_element()
-    } else {
-        controls.opacity(0.).into_any_element()
-    };
-
-    let back_view = view.clone();
     let resume = paused.then(|| {
+        let view = view.clone();
         div()
             .absolute()
-            .bottom(px(32.))
             .left_0()
             .right_0()
+            .bottom(px(16.0))
             .flex()
             .justify_center()
             .child(
                 div()
                     .id("lyrics-resume")
-                    .h(px(32.))
-                    .px(px(16.))
-                    .rounded(px(24.))
+                    .h(px(36.0))
+                    .px(px(12.0))
+                    .rounded_full()
                     .flex()
                     .items_center()
                     .cursor_pointer()
-                    .bg(rgba(0x0000004D))
-                    .hover(|s| s.bg(rgba(0x00000080)))
-                    .text_size(px(14.))
+                    .bg(rgb(CONTROL_ACCENT))
+                    .hover(|s| s.bg(rgb(0xFFE2B6)))
+                    .text_sm()
                     .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(WHITE))
-                    .child(match surco_engine::i18n::current() {
-                        surco_engine::i18n::Language::English => "Back to current line",
-                        surco_engine::i18n::Language::Spanish => "Volver a la línea actual",
-                    })
+                    .text_color(rgb(0x24170F))
+                    .child(text("desktop-lyrics-resume"))
                     .on_click(cx.listener(move |_, _, _, cx| {
-                        let mut s = back_view.borrow_mut();
-                        s.follow = true;
-                        s.followed = None;
-                        s.last_scroll = None;
-                        drop(s);
+                        view.borrow_mut().resume();
                         cx.notify();
                     })),
             )
     });
 
-    let hover_view = view.clone();
-    div().size_full().child(
-        div()
-            .id("lyrics-page")
-            .relative()
-            .size_full()
-            .overflow_hidden()
-            .bg(page_bg)
-            .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
-                let mut s = hover_view.borrow_mut();
-                s.hovered = *hovered;
-                if *hovered {
-                    s.hover_gen += 1;
-                }
-                drop(s);
-                cx.notify();
+    div()
+        .relative()
+        .size_full()
+        .child(scroll)
+        .child(super::page_scrollbar("lyrics-scroll-bar", &handle))
+        .child(after_layout)
+        .when(synced, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .right_0()
+                    .h(px((height * 0.15).clamp(32.0, 92.0)))
+                    .rounded_b(px(PANEL_RADIUS))
+                    .bg(linear_gradient(
+                        180.0,
+                        linear_color_stop(wash.alpha(0.0), 0.0),
+                        linear_color_stop(wash.alpha(0.91), 1.0),
+                    )),
+            )
+        })
+        .children(resume)
+        .into_any_element()
+}
+
+fn header(app: &SurcoApp, window: &Window, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    let expanded = app.lyrics_expanded;
+    let fullscreen = window.is_fullscreen();
+    let cover_on = app.lyrics_cover;
+    let can_show_video = app.bridge.state.can_switch_to_video();
+    let expand = if expanded {
+        ("minimize", "desktop-lyrics-restore")
+    } else {
+        ("library-expand", "desktop-lyrics-expand")
+    };
+    let fullscreen_tip = if fullscreen {
+        "desktop-exit-fullscreen"
+    } else {
+        "desktop-fullscreen"
+    };
+    let menu = chrome_button("lyrics-options", "more", false, false).on_mouse_down(
+        MouseButton::Left,
+        cx.listener(|app, event: &MouseDownEvent, _, cx| {
+            cx.stop_propagation();
+            app.open_menu_at("more:current".into(), event.position, cx);
+        }),
+    );
+    let full = chrome_button(
+        "lyrics-fullscreen",
+        if fullscreen { "minimize" } else { "fullscreen" },
+        fullscreen,
+        false,
+    )
+    .on_click(|_, window, _| window.toggle_fullscreen());
+    let close = chrome_button("lyrics-close", "close", false, false).on_click(cx.listener(
+        |app, _, _, cx| {
+            app.lyrics_cover = false;
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "lyrics".into(),
+                },
+                cx,
+            );
+        },
+    ));
+
+    div()
+        .id("lyrics-header")
+        .block_mouse_except_scroll()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(HEADER_HEIGHT))
+        .py(px(16.0))
+        .pr(px(16.0))
+        .pl(px(24.0))
+        .flex()
+        .items_center()
+        .child(div().flex_1())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .gap(px(8.0))
+                .child(mode(
+                    "lyrics-mode",
+                    ("microphone", "desktop-lyrics"),
+                    !cover_on,
+                    false,
+                    cx,
+                ))
+                .child(mode(
+                    "lyrics-cover",
+                    ("disc", "desktop-show-cover"),
+                    cover_on,
+                    false,
+                    cx,
+                ))
+                .when(app.bridge.state.translatable(), |d| {
+                    d.child(mode(
+                        "lyrics-translate",
+                        ("languages", "common-translate-lyrics"),
+                        app.bridge.state.settings.translate_lyrics,
+                        cover_on,
+                        cx,
+                    ))
+                })
+                .when(can_show_video, |d| d.child(video_pill(cx)))
+                .child(tip_at(
+                    menu,
+                    "lyrics-options-tip",
+                    text("common-song-options"),
+                    Placement::Bottom,
+                ))
+                .child(mode("lyrics-expand", expand, expanded, false, cx))
+                .child(tip_at(
+                    full,
+                    "lyrics-fullscreen-tip",
+                    text(fullscreen_tip),
+                    Placement::Bottom,
+                ))
+                .child(tip_at(
+                    close,
+                    "lyrics-close-tip",
+                    text("common-close"),
+                    Placement::Bottom,
+                )),
+        )
+}
+
+fn mode(
+    id: &'static str,
+    (icon, label): (&'static str, &str),
+    selected: bool,
+    disabled: bool,
+    cx: &mut Context<SurcoApp>,
+) -> HoverCard {
+    tip_at(
+        chrome_button(id, icon, selected, disabled).when(!disabled, |d| {
+            d.on_click(cx.listener(move |app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: id.into() }, cx);
             }))
-            .child(scroll)
-            .children(resume)
-            .child(controls),
+        }),
+        format!("{id}-tip"),
+        text(label),
+        Placement::Bottom,
     )
 }
 
-/// Keeps the line being sung in view. The wheel pauses it; five seconds without the wheel
-/// resume it. Placed lines snap the first time, then glide.
+fn chrome_button(
+    id: &'static str,
+    icon: &'static str,
+    selected: bool,
+    disabled: bool,
+) -> Stateful<Div> {
+    let active = selected && !disabled;
+    let color = if active { TEXT_PRIMARY } else { TEXT_SECONDARY };
+    let group: SharedString = format!("{id}-icon").into();
+    div()
+        .id(id)
+        .group(group.clone())
+        .relative()
+        .size(px(32.0))
+        .rounded_full()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .when(disabled, |d| d.opacity(0.35))
+        .when(!disabled, |d| {
+            d.cursor_pointer().hover(|s| s.bg(rgba(0xFFFFFF1A)))
+        })
+        .child(
+            bundled_glyph(icon, 17.0, color).when(!disabled && !selected, |g| {
+                g.group_hover(group, |s| s.text_color(rgb(TEXT_PRIMARY)))
+            }),
+        )
+        .when(active, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .bottom(px(2.0))
+                    .left(px(14.0))
+                    .size(px(4.0))
+                    .rounded_full()
+                    .bg(rgb(TEXT_PRIMARY)),
+            )
+        })
+}
+
+fn video_pill(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    div()
+        .id("song-video")
+        .h(px(32.0))
+        .px(px(12.0))
+        .gap(px(10.0))
+        .rounded(px(24.0))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .bg(rgba(0x0000004D))
+        .hover(|s| s.bg(rgba(0x00000080)))
+        .text_color(rgb(TEXT_PRIMARY))
+        .child(bundled_glyph("video", 16.0, TEXT_PRIMARY))
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .child(text("desktop-show-video")),
+        )
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "song-video".into(),
+                },
+                cx,
+            );
+        }))
+}
+
+// GPUI gradients take two stops, so the 120px CSS scrim is four stacked bands.
+fn scroll_shade(fade: f32) -> Div {
+    let band = |from: f32, to: f32| {
+        div().h(px(30.0)).bg(linear_gradient(
+            180.0,
+            linear_color_stop(rgb(0x000000).alpha(from * fade), 0.0),
+            linear_color_stop(rgb(0x000000).alpha(to * fade), 1.0),
+        ))
+    };
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(120.0))
+        .rounded_t(px(PANEL_RADIUS))
+        .overflow_hidden()
+        .flex()
+        .flex_col()
+        .child(band(0.85, 0.64))
+        .child(band(0.64, 0.32))
+        .child(band(0.32, 0.09))
+        .child(band(0.09, 0.0))
+}
+
+fn artwork_stage(app: &mut SurcoApp, track: &Track, window: &Window) -> Div {
+    let url = track.artwork_url.as_deref();
+    let art = url
+        .map(large_cover)
+        .and_then(|large| app.cover(Some(&large)))
+        .or_else(|| app.cover(url));
+    let bounds = window.viewport_size();
+    let size = (f32::from(bounds.height) - HEADER_HEIGHT - 184.0)
+        .min(f32::from(bounds.width) * 0.38)
+        .clamp(120.0, 400.0);
+    div()
+        .size_full()
+        .pt(px(HEADER_HEIGHT))
+        .px_4()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .items_center()
+        .child(
+            div()
+                .w(px(size))
+                .max_w_full()
+                .aspect_ratio(1.0)
+                .rounded(px(14.0))
+                .overflow_hidden()
+                .bg(rgba(0x00000040))
+                .shadow_xl()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when_some(art.clone(), |d, image| {
+                    d.child(
+                        img(image)
+                            .size_full()
+                            .rounded(px(14.0))
+                            .object_fit(ObjectFit::Cover),
+                    )
+                })
+                .when(art.is_none(), |d| {
+                    d.child(glyph("disc", 48.0, TEXT_SECONDARY))
+                }),
+        )
+}
+
+fn column(inset: f32, child: impl IntoElement) -> Div {
+    div()
+        .w_full()
+        .flex_shrink_0()
+        .flex()
+        .justify_center()
+        .px(px(inset))
+        .child(div().w_full().min_w_0().max_w(px(1024.0)).child(child))
+}
+
+fn message(title: &str, detail: impl Into<SharedString>) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap_2()
+        .child(
+            div()
+                .text_lg()
+                .font_weight(FontWeight::BOLD)
+                .child(title.to_owned()),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(TEXT_SECONDARY))
+                .child(detail.into()),
+        )
+}
+
+pub(super) fn line_content(
+    line: &Line,
+    playhead: u64,
+    size: f32,
+    active: bool,
+    animating: bool,
+    hover: f32,
+    opacity: f32,
+    window: &mut Window,
+) -> AnyElement {
+    if line.is_gap() {
+        return div()
+            .h(px(size * LINE_HEIGHT))
+            .flex()
+            .items_center()
+            .child(bundled_glyph("music", size * 0.68, TEXT_PRIMARY).opacity(opacity))
+            .into_any_element();
+    }
+    let mut display = StyledText::new(line.text.clone());
+    if active && !line.words.is_empty() {
+        let finishing = line
+            .words
+            .iter()
+            .map(|word| word.end_ms)
+            .max()
+            .unwrap_or(line.at_ms);
+        if animating && playhead < finishing && hover < 1.0 {
+            window.request_animation_frame();
+        }
+        let edge = revealed(line, playhead);
+        if edge < line.text.chars().count() as f32 {
+            display = display.with_highlights(fill_runs(&line.text, edge, size, hover));
+        }
+    }
+    display.into_any_element()
+}
+
+// Keep the wrapped and shaped line intact with a feathered edge measured in characters.
+fn fill_runs(
+    text: &str,
+    edge: f32,
+    size: f32,
+    hover: f32,
+) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
+    let mut runs = Vec::new();
+    let feather = (FILL_FEATHER / (size * 0.55)).max(1.0);
+    for (index, (byte, ch)) in text.char_indices().enumerate() {
+        let sung = ((edge - index as f32) / feather).clamp(0.0, 1.0);
+        if sung < 1.0 {
+            let end = if sung == 0.0 {
+                text.len()
+            } else {
+                byte + ch.len_utf8()
+            };
+            runs.push((
+                byte..end,
+                HighlightStyle {
+                    fade_out: Some((1.0 - sung) * (1.0 - hover) * 0.55),
+                    ..Default::default()
+                },
+            ));
+            if sung == 0.0 {
+                break;
+            }
+        }
+    }
+    runs
+}
+
+fn lyric_text(line: impl IntoElement, translated: Option<String>, size: f32) -> Div {
+    div()
+        .min_w_0()
+        .text_size(px(size))
+        .line_height(px(size * LINE_HEIGHT))
+        .font_weight(FontWeight::BOLD)
+        .child(line)
+        .children(translated.map(|translation| {
+            div()
+                .mt_1()
+                .text_size(px(size * 0.57))
+                .line_height(px(size * 0.76))
+                .font_weight(FontWeight::MEDIUM)
+                .opacity(0.8)
+                .child(translation)
+        }))
+}
+
 fn follow(
+    state: &mut View,
     view: &Rc<RefCell<View>>,
-    key: String,
+    synced: bool,
     active: Option<usize>,
-    reduce: bool,
     now: Instant,
+    reduce: bool,
     window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) {
-    let mut s = view.borrow_mut();
-    let handle = s.scroll.clone();
-    if s.track.as_deref() != Some(key.as_str()) {
-        s.track = Some(key);
-        s.follow = true;
-        s.followed = None;
-        s.settled = false;
-        s.skip_frame = true;
-        s.glide = None;
-        s.last_scroll = None;
-        place(&handle, &mut s, 0.0);
-    }
-
-    // The wheel moved the list away from the offset this page last applied.
-    let mut arm = false;
-    if (f32::from(handle.offset().y) - s.applied_y).abs() > 0.5 {
-        s.applied_y = f32::from(handle.offset().y);
-        s.glide = None;
-        s.follow = false;
-        s.last_scroll = Some(now);
-        if !s.resume_armed {
-            s.resume_armed = true;
-            arm = true;
-        }
-    }
-    if let (false, Some(at)) = (s.follow, s.last_scroll) {
-        if now.saturating_duration_since(at) >= RESUME_AFTER {
-            s.follow = true;
-            s.followed = None;
-        }
-    }
-
-    let mut frame = false;
-    if s.skip_frame {
-        s.skip_frame = false;
-        frame = true;
-    } else if let (true, Some(line)) = (s.follow, active) {
-        if s.followed != Some(line) {
-            match target_y(&handle, line) {
-                None => frame = true,
-                Some(to) => {
-                    if !s.settled || reduce {
-                        s.glide = None;
-                        place(&handle, &mut s, to);
-                    } else {
-                        s.glide = Some((s.applied_y, to, now));
-                    }
-                    s.followed = Some(line);
-                    s.settled = true;
-                }
-            }
-        }
-    }
-    if let Some((from, to, at)) = s.glide {
-        let t = progress(at, now, GLIDE);
-        if t >= 1.0 {
-            s.glide = None;
-            place(&handle, &mut s, to);
-        } else {
-            place(&handle, &mut s, from + (to - from) * glide_ease(t));
-            frame = true;
-        }
-    }
-
-    drop(s);
-    if frame {
+    if std::mem::take(&mut state.needs_layout) {
         window.request_animation_frame();
+        return;
     }
-    if arm {
-        arm_resume(view.clone(), RESUME_AFTER, cx);
+
+    let offset = f32::from(state.scroll.offset().y);
+    let min = -f32::from(state.scroll.max_offset().y).max(0.0);
+    if (offset - state.applied_y.clamp(min, 0.0)).abs() > 0.5 && synced {
+        state.glide = None;
+        state.last_scroll = Some(now);
+        if !state.resume_armed {
+            state.resume_armed = true;
+            arm_resume(view.clone(), RESUME_AFTER, cx);
+        }
+    }
+    state.applied_y = offset;
+
+    let Some(to) = active.and_then(|line| target_y(&state.scroll, line)) else {
+        state.glide = None;
+        state.destination = None;
+        if synced && state.last_scroll.is_none() && offset != 0.0 {
+            state.place(0.0);
+        }
+        return;
+    };
+    if state.last_scroll.is_some() {
+        return;
+    }
+
+    if reduce || state.destination.is_none() && offset == 0.0 {
+        state.glide = None;
+        state.place(to);
+    } else if state
+        .destination
+        .is_none_or(|previous| (previous - to).abs() > 0.5)
+    {
+        state.glide = Some((offset, to, now));
+    }
+    state.destination = Some(to);
+    if let Some((from, to, at)) = state.glide {
+        let t = progress(at, now, GLIDE);
+        let s = t.cbrt();
+        state.place(lerp(from, to.clamp(min, 0.0), s * s * (3.0 - 2.0 * s)));
+        if t < 1.0 {
+            window.request_animation_frame();
+        } else {
+            state.glide = None;
+        }
     }
 }
 
-/// Wakes the page once the wheel has been quiet long enough to resume following.
 fn arm_resume(view: Rc<RefCell<View>>, wait: Duration, cx: &mut Context<SurcoApp>) {
-    cx.spawn(async move |this, cx| {
+    cx.spawn(async move |entity, cx| {
         cx.background_executor().timer(wait).await;
-        let _ = this.update(cx, |_, cx| {
-            let again = {
-                let mut s = view.borrow_mut();
-                s.resume_armed = false;
-                match s.last_scroll {
-                    Some(at) if !s.follow => {
-                        let left = RESUME_AFTER
-                            .saturating_sub(Instant::now().saturating_duration_since(at));
-                        if left.is_zero() {
-                            s.follow = true;
-                            s.followed = None;
-                            None
-                        } else {
-                            s.resume_armed = true;
-                            Some(left)
-                        }
-                    }
-                    _ => None,
+        let _ = entity.update(cx, |_, cx| {
+            let mut state = view.borrow_mut();
+            state.resume_armed = false;
+            if let Some(at) = state.last_scroll {
+                let remaining = RESUME_AFTER.saturating_sub(at.elapsed());
+                if remaining.is_zero() {
+                    state.resume();
+                    cx.notify();
+                } else {
+                    state.resume_armed = true;
+                    drop(state);
+                    arm_resume(view.clone(), remaining, cx);
                 }
-            };
-            if let Some(left) = again {
-                arm_resume(view.clone(), left, cx);
             }
-            cx.notify();
         });
     })
     .detach();
 }
 
-/// The scroll offset that puts `line` a third of the way down the page, or `None` before the
-/// lines have been painted.
-fn target_y(handle: &gpui_kit::ScrollHandle, line: usize) -> Option<f32> {
-    let item = handle.bounds_for_item(line)?;
+fn focus_y(height: f32) -> f32 {
+    (height * 0.39).max(HEADER_HEIGHT + 52.0)
+}
+
+fn target_y(handle: &ScrollHandle, line: usize) -> Option<f32> {
+    let row = handle.bounds_for_item(line + 1)?; // The first child is the top spacer.
     let viewport = handle.bounds();
-    // Child bounds are laid out at no scroll offset, so the line's top is measured from the
-    // viewport's top, whatever the offset is now.
-    let top = f32::from(item.origin.y) - f32::from(viewport.origin.y);
-    let y = f32::from(viewport.size.height) / 3.0 - f32::from(item.size.height) / 2.0 - top;
-    let max = f32::from(handle.max_offset().y).max(0.0);
-    Some(y.clamp(-max, 0.0))
+    let height = f32::from(viewport.size.height);
+    let center = f32::from(row.center().y - viewport.top());
+    let min = -f32::from(handle.max_offset().y).max(0.0);
+    Some((focus_y(height) - center).clamp(min, 0.0))
 }
 
-fn place(handle: &gpui_kit::ScrollHandle, view: &mut View, y: f32) {
-    let mut offset = handle.offset();
-    offset.y = px(y);
-    handle.set_offset(offset);
-    view.applied_y = y;
+fn tone(index: usize, active: Option<usize>) -> f32 {
+    match active {
+        Some(line) if index == line => 1.0,
+        Some(line) if index < line => 0.46,
+        _ => 0.70,
+    }
 }
 
-/// A pill control in Spotify's style; the active one is white with black text.
-fn pill(
-    id: &str,
-    label: impl Into<SharedString>,
-    active: bool,
-    cx: &mut Context<SurcoApp>,
-) -> Stateful<Div> {
-    let action = id.to_owned();
-    let label: SharedString = label.into();
-    let (bg, hover_bg, fg) = if active {
-        (0xFFFFFFE6, 0xFFFFFFE6, BLACK)
-    } else {
-        (0x0000004D, 0x00000080, WHITE)
-    };
-    div()
-        .id(SharedString::from(id.to_owned()))
-        .h(px(32.))
-        .px(px(12.))
-        .gap_2()
-        .rounded(px(24.))
-        .flex()
-        .items_center()
-        .cursor_pointer()
-        .bg(rgba(bg))
-        .hover(move |s| s.bg(rgba(hover_bg)))
-        .text_size(px(14.))
-        .font_weight(FontWeight::BOLD)
-        .text_color(rgb(fg))
-        .child(label)
-        .on_click(cx.listener(move |app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
-        }))
-}
-
-/// A line's row: centred, `min(100% - 128px, 1024px)` wide, with Spotify's `.6em` gap below.
-fn line_row(gap: Pixels) -> Div {
-    div().w_full().flex().justify_center().px(px(64.)).mb(gap)
-}
-
-/// Centres a block in the lyrics column.
-fn column(child: impl IntoElement) -> Div {
-    div()
-        .w_full()
-        .flex()
-        .justify_center()
-        .px(px(64.))
-        .child(div().w_full().max_w(px(1024.)).child(child))
-}
-
-/// Page colour: the cover's hue at mid lightness, so black upcoming and white sung lines both
-/// read, as on Spotify. Without a tint it is a neutral grey.
 fn lyrics_background(tint: Option<(u8, u8, u8)>) -> u32 {
     let Some((r, g, b)) = tint else {
-        return LYRICS_FALLBACK;
+        return FALLBACK;
     };
-    let cover = Rgba {
-        r: f32::from(r) / 255.0,
-        g: f32::from(g) / 255.0,
-        b: f32::from(b) / 255.0,
-        a: 1.0,
-    };
-    let mut hsl = Hsla::from(cover);
-    // Near-grey covers stay grey; only saturated ones are lifted into the 0.45..0.75 band.
-    if hsl.s >= 0.12 {
-        hsl.s = hsl.s.clamp(0.45, 0.75);
-    }
-    hsl.l = 0.38;
-    // u32::from(Rgba) packs RRGGBBAA, so pack the 0xRRGGBB value by hand.
-    let out = Rgba::from(hsl);
-    let q = |v: f32| (v * 255.0).round() as u32;
-    (q(out.r) << 16) | (q(out.g) << 8) | q(out.b)
+    let mut hsl = Hsla::from(rgb(u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)));
+    hsl.s = hsl.s.min(0.75);
+    hsl.l = 0.24;
+    u32::from(Rgba::from(hsl)) >> 8
 }
 
-/// Fraction of `dur` elapsed since `at`, clamped to 0..=1.
-fn progress(at: Instant, now: Instant, dur: Duration) -> f32 {
-    (now.saturating_duration_since(at).as_secs_f32() / dur.as_secs_f32()).min(1.0)
+fn progress(at: Instant, now: Instant, duration: Duration) -> f32 {
+    (now.saturating_duration_since(at).as_secs_f32() / duration.as_secs_f32()).min(1.0)
 }
 
-/// `cubic-bezier(0, 0, 0, 1)`: the curve Spotify's lyrics glide uses.
-fn glide_ease(t: f32) -> f32 {
-    // With x = s^3 and y = 3(1-s)s^2 + s^3, the curve's x is the elapsed time.
-    let s = t.cbrt();
-    3.0 * (1.0 - s) * s * s + s * s * s
-}
-
-fn ease_out(t: f32) -> f32 {
+fn ease(t: f32) -> f32 {
     1.0 - (1.0 - t).powi(3)
+}
+
+fn lerp(from: f32, to: f32, t: f32) -> f32 {
+    from + (to - from) * t
 }
 
 fn mix(from: Rgba, to: Rgba, t: f32) -> Rgba {
     Rgba {
-        r: from.r + (to.r - from.r) * t,
-        g: from.g + (to.g - from.g) * t,
-        b: from.b + (to.b - from.b) * t,
-        a: from.a + (to.a - from.a) * t,
+        r: lerp(from.r, to.r, t),
+        g: lerp(from.g, to.g, t),
+        b: lerp(from.b, to.b, t),
+        a: 1.0,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::lyrics_background;
+    use super::{lyrics_background, View, FALLBACK, LINE_FADE};
     use gpui_kit::{rgb, Hsla};
+    use std::time::Instant;
 
     #[test]
-    fn dark_brown_tint_becomes_mid_lightness_same_hue() {
-        // A dark brown cover tint, as the right panel would deepen it.
-        let out = lyrics_background(Some((0x3A, 0x24, 0x10)));
-        let before = Hsla::from(rgb(0x3A2410));
-        let after = Hsla::from(rgb(out));
-        assert!((after.l - 0.38).abs() < 0.01, "lightness {}", after.l);
-        assert!((after.h - before.h).abs() < 0.01, "hue {} vs {}", after.h, before.h);
+    fn tint_keeps_the_artwork_hue_on_a_dark_surface() {
+        let tint = Hsla::from(rgb(lyrics_background(Some((0xBC, 0x68, 0x36)))));
+        let artwork = Hsla::from(rgb(0xBC6836));
+        assert!((tint.l - 0.24).abs() < 0.01);
+        assert!((tint.h - artwork.h).abs() < 0.01);
+        assert_eq!(lyrics_background(None), FALLBACK);
     }
 
     #[test]
-    fn grey_tint_stays_grey() {
-        let out = lyrics_background(Some((0x40, 0x40, 0x40)));
-        let (r, g, b) = ((out >> 16) & 0xFF, (out >> 8) & 0xFF, out & 0xFF);
-        assert!(r.abs_diff(g) <= 1 && g.abs_diff(b) <= 1, "{out:06X} is not grey");
-    }
-
-    #[test]
-    fn missing_tint_uses_fallback_grey() {
-        assert_eq!(lyrics_background(None), 0x6E6E6E);
+    fn changing_line_mid_fade_preserves_its_current_tone() {
+        let now = Instant::now();
+        let mut view = View::new(now);
+        view.update_active(Some(0), 3, now, false);
+        let mid_fade = now + LINE_FADE / 2;
+        let previous = view.line_tone(0, mid_fade);
+        view.update_active(Some(2), 3, mid_fade, false);
+        assert_eq!(view.line_tone(0, mid_fade), previous);
+        view.update_active(Some(1), 3, mid_fade, true);
+        assert_eq!(view.line_tone(0, mid_fade), 0.46);
+        assert_eq!(view.line_tone(1, mid_fade), 1.0);
+        assert_eq!(view.line_tone(2, mid_fade), 0.70);
     }
 }

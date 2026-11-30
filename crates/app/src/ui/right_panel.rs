@@ -7,7 +7,7 @@
 //! - Queue view with Now Playing + Up Next + Clear Queue
 //! - Listen-together activity: the room's people, what they play, and its chat
 
-use std::time::{Duration, Instant};
+use std::{cell::Cell, rc::Rc, time::{Duration, Instant}};
 
 use gpui_kit::{
     component::{input::Input, scroll::ScrollableElement, Placement},
@@ -28,15 +28,17 @@ use crate::theme::{
 use super::modals::{localization_args, localized};
 use super::{button, cover, pane, text};
 
-const PEEK_WIDTH: f32 = 36.0;
-const PANEL_HEADER_H: f32 = 56.0;
+const PANEL_HEADER_H: f32 = 64.0;
 const ABOUT_WORDS: usize = 150;
-const LYRICS_CARD_H: f32 = 214.0;
+const LYRICS_CARD_H: f32 = 209.0;
 
 const MEDIA_INSET: f32 = 16.;
 const TITLE_GAP: f32 = 8.;
-const SHARE_SIZE: f32 = 28.;
-const LIKE_SIZE: f32 = 30.;
+const PANEL_BUTTON_SIZE: f32 = 32.;
+const PANEL_ICON_SIZE: f32 = 18.;
+const PANEL_HEADER_ACTIONS_WIDTH: f32 = 2. * PANEL_BUTTON_SIZE + 4.;
+const PANEL_HEADER_HOVER: &str = "now-playing-header-hover";
+const PANEL_SHARE_HOVER: &str = "now-playing-share-hover";
 const TITLE_SIZE: f32 = 22.;
 const TITLE_HEIGHT: f32 = 26.;
 const MARQUEE_PAUSE: f32 = 0.75;
@@ -141,21 +143,21 @@ fn hover_card(card: Div, id: &'static str, cx: &mut Context<SurcoApp>) -> Statef
 
 pub(super) fn render(
     app: &mut SurcoApp,
-    width: f32,
+    layout: &super::layout::PanelLayout,
     window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> Option<Div> {
     let now = Instant::now();
-    let slide = app.bridge.state.panel_slide.value(now);
-    let target_w = app.bridge.state.right_width.min(width * 0.30).max(280.);
+    let target_w = layout.right_target;
+    let panel_width = layout.right_width;
 
     // Collapsed PeekPanel sliver: shows a dimmed, non-interactive slice of the live panel
     // along the right edge with a centered `<` button that expands it smoothly.
-    if !app.bridge.state.panel_open && slide < 0.05 {
+    if layout.right_peek {
         let preview = render_now_playing_body(app, target_w, window, cx, true);
         return Some(
             pane()
-                .w(px(PEEK_WIDTH))
+                .w(px(panel_width))
                 .flex_shrink_0()
                 .relative()
                 .child(
@@ -196,8 +198,6 @@ pub(super) fn render(
                 ),
         );
     }
-
-    let panel_width = (PEEK_WIDTH + (target_w - PEEK_WIDTH) * slide).max(PEEK_WIDTH);
 
     if app.bridge.state.activity_open {
         return Some(
@@ -254,27 +254,37 @@ pub(super) fn render(
     };
 
     let video_active = app.bridge.state.screening().is_some();
-    let clips_on = app.bridge.state.settings.clips;
     let album_context = track.album_id.as_ref().zip(track.album.as_deref());
     let (context_label, context_action) = match album_context {
         Some((_, label)) if !label.trim().is_empty() => (label.to_owned(), "now-album"),
         _ => (track.artist.clone(), "now-artist"),
     };
-    let (footage_icon, footage_tip) = if clips_on {
-        ("picture", text("desktop-show-cover"))
-    } else {
-        ("video", text("desktop-show-video"))
-    };
-
-    const PANEL_HOVER_ID: &str = "right-panel-chrome";
-    let panel_hover = app.card_hover_progress(PANEL_HOVER_ID, Instant::now());
-    let chrome_opacity = if app.bridge.state.motion {
-        0.55 + 0.45 * panel_hover
-    } else {
-        1.0
-    };
+    let hover = window.use_keyed_state("now-playing-chrome-hover", cx, |_, _| false);
+    let hovered = *hover.read(cx);
+    let menu_open = app.bridge.state.menu.as_deref() == Some("current");
+    app.set_card_hover(PANEL_HEADER_HOVER, hovered || menu_open, cx);
+    app.set_card_hover(PANEL_SHARE_HOVER, hovered, cx);
+    let chrome = app.card_hover_progress(PANEL_HEADER_HOVER, now);
 
     let scrollable_body = render_now_playing_body(app, target_w, window, cx, false);
+    let panel_scroll = window.use_keyed_state("right-panel-scroll", cx, |_, _| ScrollHandle::default()).read(cx).clone();
+    // Spotify's header (`.QptzFzK9BPyRaxUswEDy`) lies clear over the clip at the top; once the
+    // panel scrolls it takes `#121212` and a `0 6px 10px #0009` shadow, both over 0.5s.
+    let scrolled = panel_scroll.offset().y < px(-1.);
+    let solid_state = window.use_keyed_state("npv-header-solid", cx, |_, _| Rc::new(Cell::new((false, Instant::now())))).read(cx).clone();
+    if solid_state.get().0 != scrolled {
+        solid_state.set((scrolled, Instant::now()));
+    }
+    let solid = {
+        let (on, since) = solid_state.get();
+        let t: f32 = if app.bridge.state.settings.reduce_motion { 1. } else { (since.elapsed().as_secs_f32() / 0.5).min(1.) };
+        if t < 1. {
+            window.request_animation_frame();
+        }
+        // CSS `ease` is close to an ease-in-out cubic.
+        let eased = if t < 0.5 { 4. * t * t * t } else { 1. - (-2. * t + 2.).powi(3) / 2. };
+        if on { eased } else { 1. - eased }
+    };
 
     let floating_header = div()
         .absolute()
@@ -283,13 +293,15 @@ pub(super) fn render(
         .right_0()
         .h(px(PANEL_HEADER_H))
         .rounded_t(px(PANEL_RADIUS))
-        .px_3()
-        .when(video_active, |d| {
-            d.bg(linear_gradient(
-                180.0,
-                linear_color_stop(rgba(0x121212E8), 0.),
-                linear_color_stop(rgba(0x12121200), 1.),
-            ))
+        .px_4()
+        .when(video_active && solid > 0., |d| {
+            d.bg(rgb(BG_SURFACE).opacity(solid)).shadow(vec![BoxShadow {
+                color: hsla(0., 0., 0., 0.6 * solid),
+                offset: point(px(0.), px(6.)),
+                blur_radius: px(10.),
+                spread_radius: px(0.),
+                inset: false,
+            }])
         })
         .when(!video_active, |d| {
             d.bg(linear_gradient(
@@ -300,18 +312,27 @@ pub(super) fn render(
         })
         .flex()
         .items_center()
-        .gap_2()
-        .child(div().opacity(chrome_opacity).child(icon_btn_at(
-            "toggle-panel",
-            "panel-right",
-            text("desktop-hide-panel"),
-            Placement::Bottom,
-            16.,
-            30.,
-            false,
-            false,
-            cx,
-        )))
+        .children((chrome > 0.).then(|| {
+            div()
+                .relative()
+                .w(px((PANEL_BUTTON_SIZE + 4.) * chrome))
+                .h(px(PANEL_BUTTON_SIZE))
+                .flex_shrink_0()
+                .child(
+                    div().absolute().top_0().right_0().w(px(PANEL_BUTTON_SIZE + 4.)).pr_1().opacity(chrome)
+                        .child(icon_btn_at(
+                            "toggle-panel",
+                            "panel-right",
+                            text("desktop-hide-panel"),
+                            Placement::Bottom,
+                            PANEL_ICON_SIZE,
+                            PANEL_BUTTON_SIZE,
+                            false,
+                            false,
+                            cx,
+                        )),
+                )
+        }))
         .child(
             with_tooltip(
                 div()
@@ -330,39 +351,29 @@ pub(super) fn render(
                 context_label,
             ),
         )
-        .child(
+        .children((chrome > 0.).then(|| {
             div()
-                .flex()
-                .items_center()
-                .gap_1()
+                .relative()
+                .w(px(PANEL_HEADER_ACTIONS_WIDTH * chrome))
+                .h(px(PANEL_BUTTON_SIZE))
                 .flex_shrink_0()
-                .invisible()
-                .group_hover("now-playing-panel", |s| s.visible())
-                .opacity(chrome_opacity)
-                .child(icon_btn_at(
-                    "cover-clips",
-                    footage_icon,
-                    footage_tip,
-                    Placement::Bottom,
-                    16.,
-                    28.,
-                    clips_on,
-                    false,
-                    cx,
-                ))
-                .child(panel_track_menu(cx))
-                .child(icon_btn_at(
-                    "cinema",
-                    "fullscreen",
-                    "Cinema",
-                    Placement::Bottom,
-                    15.,
-                    28.,
-                    false,
-                    false,
-                    cx,
-                )),
-        );
+                .child(
+                    div().absolute().top_0().left_0().w(px(PANEL_HEADER_ACTIONS_WIDTH)).opacity(chrome)
+                        .flex().items_center().gap_1()
+                        .child(panel_track_menu(cx))
+                        .child(icon_btn_at(
+                            "cinema",
+                            "fullscreen",
+                            "Cinema",
+                            Placement::Bottom,
+                            PANEL_ICON_SIZE,
+                            PANEL_BUTTON_SIZE,
+                            false,
+                            false,
+                            cx,
+                        )),
+                )
+        }));
 
     Some(
         pane()
@@ -371,20 +382,24 @@ pub(super) fn render(
             .child(
                 div()
                     .id("right-panel-shell")
-                    .group("now-playing-panel")
                     .relative()
                     .size_full()
-                    .on_hover(cx.listener(|app, entered: &bool, _, cx| {
-                        app.set_card_hover(PANEL_HOVER_ID, *entered, cx);
+                    .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
+                        hover.update(cx, |show, _| *show = *hovered);
+                        cx.notify();
                     }))
                     .child(
                         div()
                             .id("right-panel-scroll")
                             .size_full()
-                            .overflow_y_scrollbar()
+                            .overflow_y_scroll()
+                            .track_scroll(&panel_scroll)
                             .child(div().w(px(target_w)).child(scrollable_body)),
                     )
-                    .child(floating_header),
+                    // Spotify's panel scrollbar runs from under the header (`top: 64px`).
+                    .child(div().absolute().top(px(PANEL_HEADER_H)).bottom(px(4.)).left_0().right_0().child(super::page_scrollbar("right-panel-scroll-bar", &panel_scroll)))
+                    .child(floating_header)
+                    .child(super::corner_caps()),
             ),
     )
 }
@@ -393,7 +408,7 @@ fn panel_track_menu(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
     with_tooltip(
         div()
             .id("panel-track-menu")
-            .size(px(28.))
+            .size(px(PANEL_BUTTON_SIZE))
             .rounded_full()
             .flex()
             .items_center()
@@ -407,7 +422,7 @@ fn panel_track_menu(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
                     app.open_menu_at("more:current".into(), event.position, cx);
                 }),
             )
-            .child(glyph("more", 16., TEXT_PRIMARY)),
+            .child(glyph("more", PANEL_ICON_SIZE, TEXT_PRIMARY)),
         text("common-song-options"),
     )
 }
@@ -434,7 +449,8 @@ fn render_now_playing_body(
         .or_else(|| app.cover(track.artwork_url.as_deref()));
 
     // Two fixed-size action buttons and their gaps share the inset media row.
-    let available = width - 2. * MEDIA_INSET - 2. * TITLE_GAP - SHARE_SIZE - LIKE_SIZE;
+    let available = width - 2. * MEDIA_INSET - 2. * TITLE_GAP - 2. * PANEL_BUTTON_SIZE;
+    let share_reveal = app.card_hover_progress(PANEL_SHARE_HOVER, Instant::now());
     let title_block = div()
         .w_full()
         .flex()
@@ -472,24 +488,35 @@ fn render_now_playing_body(
                 ),
         )
         .when(!is_peek, |d| {
-            d.child(icon_btn_at(
-                "now-share",
-                "share-2",
-                text("desktop-share"),
-                Placement::Top,
-                16.,
-                SHARE_SIZE,
-                false,
-                false,
-                cx,
-            ))
+            d.child(
+                div()
+                    .relative()
+                    .size(px(PANEL_BUTTON_SIZE))
+                    .flex_shrink_0()
+                    .when(share_reveal > 0., |d| {
+                        d.child(
+                            div().absolute().left_0().top(px(4. * (1. - share_reveal))).opacity(share_reveal)
+                                .child(icon_btn_at(
+                                    "now-share",
+                                    "share-2",
+                                    text("desktop-share"),
+                                    Placement::Top,
+                                    PANEL_ICON_SIZE,
+                                    PANEL_BUTTON_SIZE,
+                                    false,
+                                    false,
+                                    cx,
+                                )),
+                        )
+                    }),
+            )
             .child(icon_btn_at(
                 "like",
                 if liked { "added-circle" } else { "add-circle" },
                 if liked { text("desktop-remove-like") } else { text("common-like") },
                 Placement::Top,
-                16.,
-                LIKE_SIZE,
+                PANEL_ICON_SIZE,
+                PANEL_BUTTON_SIZE,
                 liked,
                 false,
                 cx,
@@ -498,7 +525,7 @@ fn render_now_playing_body(
 
     let clips_on = app.bridge.state.settings.clips;
     let switch_pill = (!is_peek).then(|| {
-        let (icon_name, label) = if has_video {
+        let (icon_name, label) = if clips_on {
             ("picture", text("desktop-show-cover"))
         } else {
             ("video", text("desktop-show-video"))
@@ -528,7 +555,8 @@ fn render_now_playing_body(
     let media = if has_video {
         // Full-bleed tall video from top of panel under floating header with top/bottom scrims
         let vp_h = f32::from(window.viewport_size().height);
-        let tall = (width * 1.42).min((vp_h - 140.).max(320.));
+        // Spotify's clip runs ~1.27 times the panel's width, from the panel's top under its header.
+        let tall = (width * 1.27).min((vp_h - 140.).max(320.));
         div()
             .relative()
             .w_full()
@@ -549,19 +577,6 @@ fn render_now_playing_body(
                 super::skeleton::shimmer_box("skel:panel-video", relative(1.0).into(), px(tall), PANEL_RADIUS, app.bridge.state.motion)
                     .into_any_element()
             })
-            .child(
-                div()
-                    .absolute()
-                    .top(px(if is_peek { 0. } else { PANEL_HEADER_H }))
-                    .left_0()
-                    .right_0()
-                    .h(px(44.))
-                    .bg(linear_gradient(
-                        180.0,
-                        linear_color_stop(rgba(0x00000099), 0.0),
-                        linear_color_stop(rgba(0x00000000), 1.0),
-                    )),
-            )
             .child(
                 div()
                     .absolute()
@@ -586,7 +601,8 @@ fn render_now_playing_body(
                     .flex_col()
                     .items_start()
                     .gap_2p5()
-                    .children(switch_pill)
+                    // Spotify shows no switch over a playing clip; ours waits for the pointer.
+                    .children(switch_pill.filter(|_| share_reveal > 0.).map(|pill| pill.opacity(share_reveal)))
                     .child(title_block),
             )
     } else {
@@ -619,7 +635,7 @@ fn render_now_playing_body(
                             .children(image.map(|image| img(image).size_full().rounded(px(PANEL_RADIUS)).object_fit(ObjectFit::Cover))),
                     ),
             )
-            .children(switch_pill.filter(|_| !clips_on).map(|pill| pill.self_start()))
+            .children(switch_pill.map(|pill| pill.self_start()))
             .child(title_block)
             .children(format.map(|fmt| div().text_xs().text_color(rgb(TEXT_MUTED)).child(fmt)))
     };
@@ -635,7 +651,12 @@ fn render_now_playing_body(
         sections = sections.child(div().px_4().child(card));
     }
 
-    // 2. Full-bleed 3:2 "About the artist" photo card (exact `view.rs:3794-3824`)
+    // 2. The playing artist's other music videos, two to a row.
+    if let Some(section) = related_videos(app, width - 32., cx) {
+        sections = sections.child(div().px_4().child(section));
+    }
+
+    // 3. Full-bleed 3:2 "About the artist" photo card (exact `view.rs:3794-3824`)
     if let Some(card) = about_artist_card(app, side, cx) {
         sections = sections.child(div().px_4().child(card));
     }
@@ -680,22 +701,16 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Sta
         surco_engine::i18n::Language::Spanish => ("Vista previa de la letra", "Ver más"),
     };
 
-    let mut content = div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(
-            div()
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(TEXT_PRIMARY))
-                .child(preview_label),
-        );
+    // Spotify card: 16 padding + 177 clipped content + 16 padding. Lines start under the
+    // header and are cut by the box; no fixed line count, so the card never pads with blank space.
+    let tinted = card_tint(card_bg, HOVER_ID, app);
+    let transparent = Rgba { a: 0., ..tinted };
+    let mut lines_col = div().flex().flex_col().gap_4();
 
     if !lines.is_empty() {
         let sung = app.bridge.state.active_line().unwrap_or(0);
         let start = sung.saturating_sub(1);
-        for (idx, line) in lines.iter().enumerate().skip(start).take(4) {
+        for (idx, line) in lines.iter().enumerate().skip(start).take(8) {
             let dist = idx as i64 - sung as i64;
             let opacity = match dist {
                 0 => 1.0,
@@ -703,57 +718,83 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Sta
                 2.. => 0.40,
                 _ => 0.48,
             };
-            content = content.child(
+            lines_col = lines_col.child(
                 div()
-                    .text_base()
-                    .line_height(px(22.))
+                    .text_2xl()
+                    .line_height(px(28.))
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(TEXT_PRIMARY))
                     .opacity(opacity)
-                    .child(if line.text.trim().is_empty() {
-                        "♪".to_owned()
+                    .child(if line.is_gap() {
+                        div()
+                            .h(px(28.0))
+                            .flex()
+                            .items_center()
+                            .child(glyph("music", 15.0, TEXT_PRIMARY))
+                            .into_any_element()
                     } else {
-                        line.text.clone()
+                        line.text.clone().into_any_element()
                     }),
             );
         }
     } else {
-        for line in plain.iter().take(4) {
-            if !line.trim().is_empty() {
-                content = content.child(
-                    div()
-                        .text_base()
-                        .line_height(px(22.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(TEXT_SECONDARY))
-                        .child(line.clone()),
-                );
-            }
+        for line in plain.iter().filter(|l| !l.trim().is_empty()).take(8) {
+            lines_col = lines_col.child(
+                div()
+                    .text_2xl()
+                    .line_height(px(28.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .child(line.clone()),
+            );
         }
     }
 
-    let fade_top = rgba((card_rgb << 8) | 0x00);
-    let fade_bottom = rgba((card_rgb << 8) | 0xF2);
+    let header = div()
+        .h(px(25.))
+        .flex()
+        .items_center()
+        .text_sm()
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(TEXT_PRIMARY))
+        .child(preview_label);
 
+    // Mask emulation: fade the top 8px (57..65) and the bottom 48px (145..193) of the lines box.
     let card = div()
         .relative()
         .h(px(LYRICS_CARD_H))
         .p_4()
+        .flex()
+        .flex_col()
         .rounded(px(PANEL_RADIUS))
-        .bg(card_tint(card_bg, HOVER_ID, app))
+        .bg(tinted)
         .overflow_hidden()
-        .child(content)
+        .child(header)
+        .child(div().flex_1().min_h_0().mt_4().overflow_hidden().child(lines_col))
         .child(
             div()
                 .absolute()
                 .left_0()
                 .right_0()
-                .bottom_0()
-                .h(px(72.))
+                .top(px(57.))
+                .h(px(8.))
                 .bg(linear_gradient(
                     180.0,
-                    linear_color_stop(fade_top, 0.0),
-                    linear_color_stop(fade_bottom, 1.0),
+                    linear_color_stop(tinted, 0.0),
+                    linear_color_stop(transparent, 1.0),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(16.))
+                .h(px(48.))
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(transparent, 0.0),
+                    linear_color_stop(tinted, 1.0),
                 )),
         )
         .when(btn_opacity > 0.01, |d| {
@@ -817,7 +858,7 @@ fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>)
             .on_click(cx.listener(|app, _, _, cx| {
                 app.dispatch(UiAction::Clicked { id: "about-artist".into() }, cx);
             }))
-            .child(img(photo).size_full().object_fit(ObjectFit::Cover))
+            .child(img(photo).size_full().rounded_t(px(PANEL_RADIUS)).object_fit(ObjectFit::Cover))
             .child(
                 div()
                     .absolute()
@@ -899,6 +940,51 @@ fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>)
                     )
                     .children(quoted.map(|q| div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(q))),
             ),
+    )
+}
+
+/// Spotify's "Related music videos": a heading, then two 16:9 clips side by side, each with its
+/// title and artist under it. A click plays the artist's videos from that one on.
+fn related_videos(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>) -> Option<Div> {
+    let videos: Vec<surco_core::Track> = app.bridge.state.related_videos().into_iter().take(2).cloned().collect();
+    if videos.is_empty() {
+        return None;
+    }
+    let gap = 12.;
+    let tile = ((width - gap) / 2.).max(80.);
+    let thumb_h = (tile * 9. / 16.).round();
+    let mut row = div().flex().gap(px(gap));
+    for (index, video) in videos.iter().enumerate() {
+        let id = format!("npv-video:{index}");
+        let click = id.clone();
+        let thumb = match app.cover(video.artwork_url.as_deref()) {
+            Some(image) => img(image).w(px(tile)).h(px(thumb_h)).rounded(px(encore::RADIUS_BASE)).object_fit(ObjectFit::Cover).into_any_element(),
+            None => div().w(px(tile)).h(px(thumb_h)).rounded(px(encore::RADIUS_BASE)).bg(rgb(BG_ELEVATED)).into_any_element(),
+        };
+        row = row.child(
+            div()
+                .id(SharedString::from(id))
+                .w(px(tile))
+                .flex_shrink_0()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: click.clone().into() }, cx);
+                }))
+                .child(div().pb_1().child(thumb))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(rgb(TEXT_PRIMARY)).truncate().child(video.title.clone()))
+                .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(video.artist.clone())),
+        );
+    }
+    Some(
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_base().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(text("desktop-related-videos")))
+            .child(row),
     )
 }
 

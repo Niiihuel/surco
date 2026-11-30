@@ -1,0 +1,1352 @@
+//! A playlist's page as Spotify's desktop client lays it out: the cover and its details, the
+//! action bar with the search and the order, the "Add" and "Name & details" chips, the track
+//! table, and the section that finds songs to add.
+
+use std::{cell::Cell, rc::Rc, sync::Arc};
+
+use chrono::{Datelike, Utc};
+use gpui_kit::{
+    base::ElementExt,
+    component::{
+        button::{Button, ButtonVariants},
+        input::Input,
+        Placement, Sizable,
+    },
+    prelude::*,
+    *,
+};
+use surco_core::Track;
+use surco_engine::{
+    i18n,
+    state::{HiddenColumns, MiddleColumn, Playlist, ShownWidths, State, TableColumns, TITLE_MIN_WIDTH},
+    Point as EnginePoint, TableSort, UiAction,
+};
+
+use super::{chrome::{detail_wash, list_hero, DetailChrome}, menu as detail_menu};
+use crate::{
+    host::SurcoApp,
+    icons::{glyph, tip_at},
+    theme::{encore, CONTROL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY},
+    ui::{
+        button, cover,
+        menu,
+        modals::{localization_args, localized},
+        pages::{hero_play_button, is_current_track, playing_bars, section_heading, track_duration},
+        sidebar::{self, SearchBar},
+        text,
+    },
+};
+
+/// Below this width the table drops its album and date columns, as Spotify does.
+const NARROW_TABLE: f32 = 768.;
+/// The table's row inset and the gap between its columns.
+const CELL_GAP: f32 = 16.;
+const SECONDS_PER_DAY: u64 = 86_400;
+const FIND_LIMIT: usize = 10;
+
+/// The playlist page for `id`, which the page is showing.
+pub(super) fn render(
+    app: &mut SurcoApp,
+    id: u64,
+    width: f32,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    let Some(list) = app.bridge.state.collection.playlist(id).cloned() else {
+        return div();
+    };
+    let mut chrome = DetailChrome::new(format!("detail:playlist:{id}"), window, cx);
+    let reduce_motion = app.bridge.state.settings.reduce_motion;
+    let playing_now = app.bridge.state.player.playing;
+    let rows_data: Vec<(usize, Track)> = app.bridge.state.page_rows().into_iter().map(|(i, t)| (i, t.clone())).collect();
+    let tracks_only: Vec<Track> = rows_data.iter().map(|(_, track)| track.clone()).collect();
+    let playing_here = playing_now && app.bridge.state.plays_from(&tracks_only);
+    let art_url = list.picture.as_deref().or_else(|| list.cover().map(String::as_str)).map(str::to_owned);
+    let art = app.cover(art_url.as_deref().map(surco_engine::state::large_cover).as_deref()).or_else(|| app.cover(art_url.as_deref()));
+    let tint = art_url.as_deref().and_then(|url| app.bridge.state.tints.get(url)).copied();
+    let profile = app.bridge.state.profile.clone();
+    let profile_art = app.cover(profile.picture.as_deref());
+    let compact = width < 560.;
+    let inset = if compact { 16. } else { 24. };
+    let cover_size = if compact { 128. } else if width < 800. { 192. } else { 232. };
+
+    let actions = BarActions { download: format!("pl-download:{id}"), invite: Some(id), dated: true };
+    let action_bar = bar(app, &actions, playing_here, width, window, cx);
+    let hero = div()
+        .w_full()
+        .px(px(inset))
+        .pt(px(if compact { 24. } else { 32. }))
+        .pb(px(inset))
+        .flex()
+        .items_end()
+        .gap(px(inset))
+        .child(cover_tile(art, cover_size, id, cx))
+        .child(hero_info(&list, profile.shown(), profile_art, compact, cx));
+
+    let mut body = div().px(px(inset)).pb_6().flex().flex_col().child(chips(id, cx));
+    let find_open = if list.tracks.is_empty() { !app.bridge.state.playlist_find_shut } else { app.bridge.state.playlist_find == Some(id) };
+    if !list.tracks.is_empty() {
+        let table = Table { row: "page-track", cover: true, index: true, header: true, sortable: true, albums: true, playlist: Some(&list) };
+        body = body.child(track_table(app, Some(&mut chrome), &rows_data, table, inset, width, cx));
+    }
+    if find_open {
+        body = body.child(find_section(app, &list, compact, window, cx));
+    }
+    let suggestions: Vec<Track> = app.bridge.state.suggestions().into_iter().cloned().collect();
+    if !suggestions.is_empty() {
+        body = body.child(suggested(app, &suggestions, cx));
+    }
+
+    let content = div()
+        .flex()
+        .flex_col()
+        .child(list_hero(hero, tint))
+        .child(detail_wash(chrome.track_action_bar(action_bar), body, tint));
+    chrome.render(content, list.name.clone(), tint, playing_here, reduce_motion, window, cx)
+}
+
+/// The cover, which opens the details to change it. Its overlay carries the same corners.
+fn cover_tile(art: Option<Arc<Image>>, size: f32, id: u64, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+    let face = match art {
+        Some(image) => img(image).size_full().rounded(px(encore::RADIUS_BASE)).object_fit(ObjectFit::Cover).into_any_element(),
+        None => div()
+            .size_full()
+            .rounded(px(encore::RADIUS_BASE))
+            .bg(rgb(0x282828))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(glyph("music-notes", 64., 0x7F7F7F))
+            .into_any_element(),
+    };
+    div()
+        .id(SharedString::from(format!("pl-cover:{id}")))
+        .group("pl-cover")
+        .relative()
+        .size(px(size))
+        .flex_shrink_0()
+        .rounded(px(encore::RADIUS_BASE))
+        .shadow(vec![BoxShadow {
+            color: rgba(0x00000080).into(),
+            offset: point(px(0.), px(4.)),
+            blur_radius: px(60.),
+            spread_radius: px(0.),
+            inset: false,
+        }])
+        .cursor_pointer()
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: format!("pl-edit:{id}") }, cx);
+        }))
+        .child(face)
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(px(encore::RADIUS_BASE))
+                .bg(rgba(0x000000B3))
+                .opacity(0.)
+                .group_hover("pl-cover", |s| s.opacity(1.))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .child(glyph("pencil", 48., 0xFFFFFF))
+                .child(div().text_base().text_color(rgb(0xFFFFFF)).child(text("desktop-choose-photo"))),
+        )
+}
+
+/// The label, the title, the description, and the owner's line with the count and the length.
+fn hero_info(list: &Playlist, owner: &str, owner_art: Option<Arc<Image>>, compact: bool, cx: &mut Context<SurcoApp>) -> Div {
+    let label = if list.private { text("desktop-playlist-private") } else { text("desktop-playlist-public") };
+    let mut info = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().text_sm().text_color(rgb(TEXT_PRIMARY)).child(label))
+        .child(
+            div()
+                .text_size(px(if compact { 32. } else { 46. }))
+                .line_height(px(if compact { 36. } else { 52. }))
+                .font_weight(FontWeight::EXTRA_BOLD)
+                .text_color(rgb(TEXT_PRIMARY))
+                .when(compact, |d| d.line_clamp(2))
+                .when(!compact, |d| d.truncate())
+                .child(list.name.clone()),
+        );
+    if !list.description.trim().is_empty() {
+        info = info.child(div().text_sm().text_color(rgba(0xFFFFFFB3)).when(compact, |d| d.line_clamp(2)).child(list.description.clone()));
+    }
+    let avatar = match owner_art {
+        Some(image) => img(image).size(px(24.)).rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+        None => div()
+            .size(px(24.))
+            .rounded_full()
+            .bg(rgb(0x333333))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(glyph("profile", 12., TEXT_SECONDARY))
+            .into_any_element(),
+    };
+    let id = list.id;
+    info.child(
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .child(
+                div()
+                    .id(SharedString::from(format!("pl-collab-plus:{id}")))
+                    .size(px(24.))
+                    .rounded_full()
+                    .bg(rgba(0xFFFFFF1A))
+                    .hover(|s| s.bg(rgba(0xFFFFFF33)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: format!("pl-collab:{id}") }, cx);
+                    }))
+                    .child(glyph("plus", 14., TEXT_PRIMARY)),
+            )
+            .child(avatar)
+            .child(div().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(owner.to_owned()))
+            .when(!list.tracks.is_empty(), |d| d.child(div().text_color(rgba(0xFFFFFFB3)).child(format!("• {}", meta_line(&list.tracks))))),
+    )
+}
+
+/// "12 songs, 1 hr 5 min"; the length is left out while it is not known, and the hours when none.
+fn meta_line(tracks: &[Track]) -> String {
+    let songs = localized!("desktop-playlist-songs", count = tracks.len());
+    let total: u64 = tracks.iter().map(|track| track.duration_ms / 1000).sum();
+    if total == 0 {
+        return songs;
+    }
+    let (hours, minutes) = ((total / 3600) as usize, (total % 3600 / 60) as usize);
+    let time = if hours > 0 {
+        localized!("desktop-playlist-time", hours = hours, minutes = minutes)
+    } else {
+        localized!("desktop-playlist-minutes", minutes = minutes)
+    };
+    localized!("desktop-playlist-meta", songs = songs, time = time)
+}
+
+/// What a track page's action bar offers beyond play and shuffle.
+pub(super) struct BarActions {
+    /// The action of the download toggle.
+    pub(super) download: String,
+    /// The playlist whose invite icon shows, which only playlists have.
+    pub(super) invite: Option<u64>,
+    /// Whether the tracks have the dates they were added, which the order menu offers only then.
+    pub(super) dated: bool,
+}
+
+/// The play button, the icons, the "…" menu, and the search and order on the right.
+pub(super) fn bar(
+    app: &mut SurcoApp,
+    actions: &BarActions,
+    playing_here: bool,
+    width: f32,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    let compact = width < 560.;
+    let icon_sort = width < 640.;
+    let gap = if compact { 8. } else { 16. };
+    // An empty playlist shows only its invite and "…" on the left, and its order on the right.
+    let empty = actions.invite.and_then(|id| app.bridge.state.collection.playlist(id)).is_some_and(|list| list.tracks.is_empty());
+    let shuffle = app.bridge.state.player.shuffle;
+    let downloaded = app.bridge.state.page_downloaded().unwrap_or(false);
+    let page_searching = app.bridge.state.page_searching;
+    let search = sidebar::search_bar(
+        app,
+        SearchBar {
+            click: "page-search",
+            input: "page-query",
+            tween: "page-search-tween",
+            placeholder: text("desktop-search-page"),
+            searching: page_searching,
+            query: app.bridge.state.page_search.clone(),
+            wide: false,
+            travel: if compact { 124. } else { 168. },
+            open_now: |state| state.page_searching,
+        },
+        window,
+        cx,
+    );
+    let order = app.bridge.state.page_sort.as_ref().map_or("own", |sort| sort.key.as_str()).to_owned();
+    let orders = [
+        ("own", text("desktop-sort-custom")),
+        ("title", text("common-title")),
+        ("artist", text("common-artist")),
+        ("album", text("common-album")),
+        ("added", text("desktop-date-added")),
+        ("duration", text("desktop-duration")),
+    ];
+    let current = orders.iter().find(|(key, _)| *key == order).map_or("", |(_, label)| *label);
+    let mut items = vec![menu::Item::new(text("desktop-sort-by"), |_, _| {}).disabled()];
+    for (index, (key, label)) in orders.into_iter().filter(|(key, _)| actions.dated || *key != "added").enumerate() {
+        let action = format!("page-sort:{key}");
+        let mut item = menu::Item::new(label, move |app: &mut SurcoApp, cx: &mut Context<SurcoApp>| {
+            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+        })
+        .checked(order == key)
+        .active(order == key);
+        if index == 0 {
+            item = item.separator_before();
+        }
+        items.push(item);
+    }
+    let sort_label = text("desktop-sort-button");
+    // Text style: the ghost style paints a pill behind the trigger, which Spotify's does not.
+    let trigger = Button::new("page-sort-trigger")
+        .text()
+        .small()
+        .p_0()
+        .rounded_full()
+        .when(icon_sort, |button| button.size(px(32.)))
+        .accessibility_label(sort_label)
+        .child(
+            div()
+                .group("page-sort")
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .text_color(rgb(TEXT_SECONDARY))
+                .group_hover("page-sort", |s| s.text_color(rgb(TEXT_PRIMARY)))
+                .when(!icon_sort, |d| d.child(current))
+                .child(glyph("sort", 16., TEXT_SECONDARY).group_hover("page-sort", |s| s.text_color(rgb(TEXT_PRIMARY)))),
+        );
+    let sort = menu::dropdown("page-sort-menu", trigger, 224., items, None, cx);
+
+    let mut actions = div()
+        .flex()
+        .items_center()
+        .gap(px(if compact { gap } else { 24. }))
+        .when(!empty, |d| {
+            d.child(hero_play_button("page-play", playing_here, cx))
+                .child(bar_icon("page-shuffle".to_owned(), "surco/shuffle.svg", text("desktop-shuffle-on"), shuffle, cx))
+                .child(bar_icon(
+                    actions.download.clone(),
+                    if downloaded { "surco/downloaded.svg" } else { "surco/download-circle.svg" },
+                    if downloaded { text("desktop-remove-download") } else { text("desktop-download-offline") },
+                    downloaded,
+                    cx,
+                ))
+        })
+        .children(actions.invite.map(|id| bar_icon(format!("pl-collab:{id}"), "icons/user-plus.svg", text("desktop-lib-invite"), false, cx)));
+    if let Some(more) = detail_menu::trigger(&app.bridge.state, cx) {
+        actions = actions.child(more);
+    }
+    div()
+        .p(px(if compact { 16. } else { 24. }))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(gap))
+        .child(actions)
+        .child(div().ml_auto().flex().items_center().gap(px(gap)).when(!empty, |d| d.child(search)).child(sort))
+}
+
+/// A 32px action icon: grey, white under the pointer, lit in accent while `active`.
+fn bar_icon(id: String, path: &'static str, tip: &'static str, active: bool, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+    let group = SharedString::from(format!("bar-icon:{id}"));
+    let action = id.clone();
+    let icon = svg()
+        .path(path)
+        .size(px(32.))
+        .flex_shrink_0()
+        .text_color(rgb(if active { encore::BRIGHT_ACCENT_BASE } else { TEXT_SECONDARY }))
+        .when(!active, |s| s.group_hover(group.clone(), |s| s.text_color(rgb(TEXT_PRIMARY))));
+    let button = div()
+        .id(SharedString::from(id.clone()))
+        .group(group)
+        .size(px(32.))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+        }))
+        .child(icon);
+    tip_at(button, format!("tip:{id}"), tip, Placement::Top)
+}
+
+/// The two chips under the action bar: adding a song, and the name and details.
+fn chips(id: u64, cx: &mut Context<SurcoApp>) -> Div {
+    div()
+        .pb_4()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(chip(format!("pl-find:{id}"), "plus", text("common-recommended-add"), cx))
+        .child(chip(format!("pl-edit:{id}"), "pencil", text("desktop-playlist-details"), cx))
+}
+
+fn chip(id: String, icon: &'static str, label: &'static str, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+    let action = id.clone();
+    div()
+        .id(SharedString::from(id))
+        .h(px(40.))
+        .px_4()
+        .gap_2()
+        .rounded_full()
+        .bg(rgba(0xFFFFFF1A))
+        .hover(|s| s.bg(rgba(0xFFFFFF24)))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+        }))
+        .child(glyph(icon, 20., TEXT_PRIMARY))
+        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(label))
+}
+
+/// The columns a table shows beyond its title: each middle column when it is wide enough, and
+/// the length when it is not put away.
+#[derive(Clone, Copy)]
+struct Shown {
+    album: bool,
+    date: bool,
+    duration: bool,
+}
+
+/// Columns of a table: the index, the title (with its cover, if any), the middle columns that
+/// are shown, and the end slot with the length and the buttons.
+#[derive(Clone, Copy)]
+struct Columns {
+    /// Whether the table numbers its rows, with the index column.
+    numbered: bool,
+    index: f32,
+    cover: bool,
+    title: f32,
+    album: Option<f32>,
+    date: Option<f32>,
+    /// The middle columns in the order they show.
+    order: [MiddleColumn; 2],
+    end: f32,
+    gap: f32,
+}
+
+impl Columns {
+    fn middle(&self, column: MiddleColumn) -> Option<f32> {
+        match column {
+            MiddleColumn::Album => self.album,
+            MiddleColumn::Date => self.date,
+        }
+    }
+}
+
+/// The width of the end slot: the length, between the like and the menu buttons.
+const END_WIDTH: f32 = 120.;
+/// The end slot without its length: the like and the menu, with the gap between them.
+const END_BUTTONS: f32 = 68.;
+/// Five characters of length, right-aligned.
+const LENGTH_WIDTH: f32 = 40.;
+const COVER_SIZE: f32 = 40.;
+const ROW_PAD: f32 = 16.;
+
+/// The columns of a table of `width`. The middle columns keep the widths the user dragged them
+/// to, and the title takes the rest, shrinking them only when it would drop under its minimum.
+fn columns(width: f32, cover: bool, numbered: bool, shown: Shown, widths: TableColumns) -> Columns {
+    let index = match (numbered, width < 560.) {
+        (false, _) => 0.,
+        (true, true) => 36.,
+        (true, false) => 16.,
+    };
+    let end = if shown.duration { END_WIDTH } else { END_BUTTONS };
+    let middle = usize::from(shown.album) + usize::from(shown.date);
+    // The index when shown, the title, end, and the middle columns, with a gap between each pair.
+    let gaps = CELL_GAP * (1 + usize::from(numbered) + middle) as f32;
+    let flexible = (width - 2. * ROW_PAD - index - end - gaps).max(0.);
+    let wanted = [shown.album.then_some(widths.album_width), shown.date.then_some(widths.date_width)].into_iter().flatten().sum::<f32>();
+    let room = (flexible - TITLE_MIN_WIDTH).max(0.);
+    let fit = if wanted > room { room / wanted } else { 1. };
+    let album = shown.album.then_some(widths.album_width * fit);
+    let date = shown.date.then_some(widths.date_width * fit);
+    Columns {
+        numbered,
+        index,
+        cover,
+        title: flexible - album.unwrap_or_default() - date.unwrap_or_default(),
+        album,
+        date,
+        order: widths.order,
+        end,
+        gap: CELL_GAP,
+    }
+}
+
+/// The 8px strip over a boundary of two columns: dragged to resize them, and a double click
+/// gives them their default widths again. Its line shows while the head is hovered.
+fn resize_boundary(id: String, x: f32, group: SharedString, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+    let drag_id = id.clone();
+    div()
+        .id(SharedString::from(id))
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(x - 4.))
+        .w(px(8.))
+        .cursor_col_resize()
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |app, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                let position = EnginePoint::new(f32::from(event.position.x), f32::from(event.position.y));
+                app.dispatch(UiAction::DragStarted { id: drag_id.clone(), position }, cx);
+            }),
+        )
+        .on_click(cx.listener(|app, event: &ClickEvent, _, cx| {
+            if event.click_count() >= 2 {
+                app.dispatch(UiAction::Clicked { id: "tracks:resize:reset".into() }, cx);
+            }
+        }))
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(px(3.5))
+                .w(px(1.))
+                .bg(rgba(0xFFFFFF4D))
+                .opacity(0.)
+                .group_hover(group, |s| s.opacity(1.)),
+        )
+}
+
+/// The accent line where a dragged middle column will land.
+fn drop_line(x: f32) -> impl IntoElement {
+    div().absolute().top_0().bottom_0().left(px(x - 0.5)).w(px(1.)).bg(rgb(0x1ED760))
+}
+
+/// The "E" that marks an explicit track: a 16px square beside the artists.
+fn explicit_badge() -> impl IntoElement {
+    div()
+        .size(px(16.))
+        .flex_shrink_0()
+        .rounded(px(2.))
+        .bg(rgb(0xB3B3B3))
+        .text_color(rgb(0x121212))
+        .text_size(px(10.))
+        .font_weight(FontWeight::BOLD)
+        .flex()
+        .items_center()
+        .justify_center()
+        .child("E")
+}
+
+/// What a track table lists: each row's id prefix, whether a cover leads the title, whether the
+/// rows are numbered, and the head over the rows. A sortable head sorts the rows and opens the
+/// Columns menu on a click.
+#[derive(Clone, Copy)]
+pub(in crate::ui::pages) struct Table<'a> {
+    pub row: &'static str,
+    pub cover: bool,
+    /// Whether the rows show their place, which the search's song lists do not.
+    pub index: bool,
+    pub header: bool,
+    pub sortable: bool,
+    /// The album column, for tracks that come from more than one album.
+    pub albums: bool,
+    /// The playlist whose dates added fill the date column.
+    pub playlist: Option<&'a Playlist>,
+}
+
+/// The track table of a page, whose head sticks under the page header as it scrolls past (when
+/// `chrome` is given). Rows are numbered by their place in the page's own order.
+pub(in crate::ui::pages) fn track_table(
+    app: &mut SurcoApp,
+    chrome: Option<&mut DetailChrome>,
+    rows_data: &[(usize, Track)],
+    table: Table,
+    inset: f32,
+    width: f32,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    let width = width - 2. * inset;
+    let wide = width >= NARROW_TABLE;
+    let hidden = if table.sortable { app.bridge.state.settings.hidden_columns } else { HiddenColumns::default() };
+    let shown = Shown {
+        album: table.albums && wide && !hidden.album,
+        date: table.playlist.is_some() && wide && !hidden.date,
+        duration: !hidden.duration,
+    };
+    let cols = columns(width, table.cover, table.index, shown, app.bridge.state.settings.table_columns);
+    // The drag of a boundary starts from the widths the columns were drawn at.
+    app.bridge.state.shown_widths = ShownWidths {
+        title: cols.title,
+        album: cols.album.unwrap_or_default(),
+        date: cols.date.unwrap_or_default(),
+    };
+    let now = Utc::now().timestamp() as u64;
+    let mut rows = div().flex().flex_col();
+    for (orig_index, track) in rows_data {
+        let art = if table.cover { app.cover(track.artwork_url.as_deref()) } else { None };
+        let date = table.playlist.and_then(|list| list.added_at(*orig_index)).and_then(|at| added_label(at, now));
+        let row_id = format!("{}:{orig_index}", table.row);
+        rows = rows.child(track_row(row_id, *orig_index, track, art, date, cols, &app.bridge.state, cx));
+    }
+    let sort = app.bridge.state.page_sort.clone();
+    let drag = app.bridge.state.column_move();
+    let body = div()
+        .w_full()
+        .mb_4()
+        .flex()
+        .flex_col()
+        .when(table.header, |d| d.child(head(cols, sort.as_ref(), &table, hidden, drag, "head", cx).mb_4()))
+        .child(rows);
+    match chrome {
+        Some(chrome) if table.header => {
+            chrome.sticky_row(head(cols, sort.as_ref(), &table, hidden, drag, "sticky", cx), inset);
+            chrome.track_table(body)
+        }
+        _ => body,
+    }
+}
+
+/// The heads of the columns over a rule. A sortable head's labels sort the rows, its duration
+/// is a clock, and a right click on it opens the menu of the columns. A middle label is dragged
+/// to move its column, and the boundaries between columns are dragged to resize them.
+#[allow(clippy::too_many_arguments)]
+fn head(
+    cols: Columns,
+    sort: Option<&TableSort>,
+    table: &Table,
+    hidden: HiddenColumns,
+    drag: Option<(MiddleColumn, bool)>,
+    prefix: &str,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    let sortable = table.sortable;
+    let group = SharedString::from(format!("thead:{prefix}"));
+    let mut head = div()
+        .relative()
+        .h(px(36.))
+        .px(px(ROW_PAD))
+        .gap(px(cols.gap))
+        .flex()
+        .items_center()
+        .text_sm()
+        .text_color(rgb(TEXT_SECONDARY))
+        .border_b_1()
+        .border_color(rgba(0xFFFFFF1A))
+        .group(group.clone())
+        .when(cols.numbered, |d| d.child(div().w(px(cols.index)).flex_shrink_0().flex().justify_end().child("#")))
+        .child(head_cell(format!("{prefix}:title"), "title", cols.title, false, sort, sortable, text("common-title"), cx));
+    for column in cols.order {
+        let Some(width) = cols.middle(column) else { continue };
+        let (name, sort_key, label) = match column {
+            MiddleColumn::Album => ("album", "album", text("common-album")),
+            MiddleColumn::Date => ("date", "added", text("desktop-date-added")),
+        };
+        let grabbed = drag.is_some_and(|(dragged, _)| dragged == column);
+        let id = format!("tracks:move:{name}");
+        let cell = head_cell(format!("{prefix}:{name}"), sort_key, width, false, sort, sortable, label, cx)
+            .cursor_grab()
+            .when(grabbed, |d| d.opacity(0.75))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |app, event: &MouseDownEvent, _, cx| {
+                    let position = EnginePoint::new(f32::from(event.position.x), f32::from(event.position.y));
+                    app.dispatch(UiAction::DragStarted { id: id.clone(), position }, cx);
+                }),
+            );
+        head = head.child(cell);
+    }
+    let length = glyph("clock", 16., TEXT_SECONDARY);
+    head = head.child(if hidden.duration {
+        div().w(px(cols.end)).flex_shrink_0().into_any_element()
+    } else {
+        // The clock stands over the rows' lengths, which the menu button's 16px and its 12px gap
+        // keep off the slot's end; the ▾ takes the menu button's place.
+        head_cell(format!("{prefix}:duration"), "duration", cols.end, true, sort, sortable, length, cx).pr(px(28.)).into_any_element()
+    });
+    // Every table with a head has the Columns menu, as Spotify's album and playlist pages do.
+    {
+        let albums = table.albums;
+        let dates = table.playlist.is_some();
+        head = head.child(columns_button(format!("{prefix}:columns"), hidden, albums, dates, group.clone(), cx));
+        head = head.on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |app, event: &MouseDownEvent, window, cx| {
+                cx.stop_propagation();
+                let items = columns_menu(hidden, albums, dates);
+                menu::open_context(app, "tracks:columns".into(), event.position, items, window, cx);
+            }),
+        );
+    }
+    // Each boundary sits in the middle of the gap between two neighbouring columns.
+    let mut cells = vec![("title", cols.title)];
+    cells.extend(cols.order.iter().filter_map(|&column| {
+        let name = if column == MiddleColumn::Album { "album" } else { "date" };
+        cols.middle(column).map(|width| (name, width))
+    }));
+    let mut edge = ROW_PAD + if cols.numbered { cols.index + cols.gap } else { 0. };
+    let mut boundaries = Vec::new();
+    for (index, (name, width)) in cells.iter().enumerate() {
+        edge += width;
+        if let Some((next, _)) = cells.get(index + 1) {
+            boundaries.push((format!("tracks:resize:{name}:{next}"), edge + cols.gap / 2.));
+            edge += cols.gap;
+        }
+    }
+    if let Some((column, true)) = drag {
+        // A column passed over the other one lands on the far side of it.
+        let x = if cols.order[0] == column { Some(edge + cols.gap / 2.) } else { boundaries.first().map(|(_, x)| *x) };
+        head = head.children(x.map(drop_line));
+    }
+    head.children(boundaries.into_iter().map(|(id, x)| resize_boundary(id, x, group.clone(), cx)))
+}
+
+/// Spotify's ▾ at the head's right end, shown while the head is hovered: it opens the Columns
+/// menu under itself.
+fn columns_button(id: String, hidden: HiddenColumns, albums: bool, dates: bool, group: SharedString, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    let bounds = Rc::new(Cell::new(Bounds::default()));
+    let painted = bounds.clone();
+    div()
+        .id(SharedString::from(id))
+        .absolute()
+        .right(px(ROW_PAD + 8. - 12.))
+        .top(px(6.))
+        .size(px(24.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .opacity(0.)
+        .group_hover(group, |s| s.opacity(1.))
+        .on_prepaint(move |rect, _, _| painted.set(rect))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |app, _, window, cx| {
+            let items = columns_menu(hidden, albums, dates);
+            menu::open_under(app, "tracks:columns".into(), bounds.get(), 190., items, window, cx);
+        }))
+        .child(
+            canvas(
+                |_, _, _| {},
+                |bounds, _, window, _| {
+                    let (left, top) = (bounds.origin.x, bounds.origin.y);
+                    let (right, middle, bottom) = (left + bounds.size.width, left + bounds.size.width / 2., top + bounds.size.height);
+                    let mut path = PathBuilder::fill();
+                    path.move_to(point(left, top));
+                    path.line_to(point(right, top));
+                    path.line_to(point(middle, bottom));
+                    path.close();
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, rgb(TEXT_SECONDARY));
+                    }
+                },
+            )
+            .w(px(10.))
+            .h(px(6.)),
+        )
+}
+
+/// One head label: sortable labels turn the rows over on a click, and the one sorted by is green
+/// with its caret.
+#[allow(clippy::too_many_arguments)]
+fn head_cell(
+    id: String,
+    key: &'static str,
+    width: f32,
+    end: bool,
+    sort: Option<&TableSort>,
+    sortable: bool,
+    label: impl IntoElement,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
+    let active = sort.filter(|sort| sort.key == key);
+    let color = if active.is_some() { encore::TEXT_BRIGHT_ACCENT } else { TEXT_SECONDARY };
+    div()
+        .id(SharedString::from(id))
+        .w(px(width))
+        .min_w_0()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .when(end, |d| d.justify_end())
+        .gap_1()
+        .text_color(rgb(color))
+        .when(sortable, |d| {
+            d.cursor_pointer().hover(|s| s.text_color(rgb(TEXT_PRIMARY))).on_click(cx.listener(move |app, event: &ClickEvent, _, cx| {
+                // A press that travelled was a drag of the column, not a sort.
+                if let ClickEvent::Mouse(click) = event {
+                    if (click.up.position.x - click.down.position.x).abs() > px(4.) {
+                        return;
+                    }
+                }
+                app.dispatch(UiAction::Clicked { id: format!("tracks:sort:{key}") }, cx);
+            }))
+        })
+        .child(label)
+        .children(active.map(|sort| caret(sort.descending)))
+}
+
+/// A filled triangle, 12px, pointing down when the rows run descending and up otherwise.
+fn caret(descending: bool) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let (left, top) = (bounds.origin.x, bounds.origin.y);
+            let (width, height) = (bounds.size.width, bounds.size.height);
+            let (middle, right, bottom) = (left + width / 2., left + width, top + height);
+            let mut path = PathBuilder::fill();
+            if descending {
+                path.move_to(point(left, top));
+                path.line_to(point(right, top));
+                path.line_to(point(middle, bottom));
+            } else {
+                path.move_to(point(middle, top));
+                path.line_to(point(right, bottom));
+                path.line_to(point(left, bottom));
+            }
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, rgb(encore::TEXT_BRIGHT_ACCENT));
+            }
+        },
+    )
+    .size(px(12.))
+    .flex_shrink_0()
+}
+
+/// The Columns menu: a heading, then each column that the table has, checked while shown.
+fn columns_menu(hidden: HiddenColumns, albums: bool, dates: bool) -> Vec<menu::Item> {
+    let mut items = vec![menu::Item::heading(text("desktop-columns"))];
+    let choices = [
+        ("tracks:column:album", text("common-album"), albums, hidden.album),
+        ("tracks:column:date", text("desktop-date-added"), dates, hidden.date),
+        ("tracks:column:duration", text("desktop-duration"), true, hidden.duration),
+    ];
+    for (id, label, _, put_away) in choices.into_iter().filter(|(_, _, present, _)| *present) {
+        items.push(
+            menu::Item::new(label, move |app: &mut SurcoApp, cx: &mut Context<SurcoApp>| {
+                app.dispatch(UiAction::Clicked { id: id.into() }, cx);
+            })
+            .checkbox(!put_away),
+        );
+    }
+    items
+}
+
+/// One track of the table: its place (or play), the cover and title, the album and date added
+/// beside it, and its length, with the like and the menu under the pointer. A click selects it
+/// and a double click plays it.
+#[allow(clippy::too_many_arguments)]
+fn track_row(
+    row_id: String,
+    index: usize,
+    track: &Track,
+    art: Option<Arc<Image>>,
+    added: Option<String>,
+    cols: Columns,
+    state: &State,
+    cx: &mut Context<SurcoApp>,
+) -> impl IntoElement {
+    let group_id: SharedString = format!("tr:{row_id}").into();
+    let is_current = is_current_track(state, &track.id);
+    let is_playing = state.player.playing;
+    let is_liked = state.is_liked(&track.id);
+    let menu_open = state.menu.as_deref() == Some(row_id.as_str());
+    let selected = menu_open || state.selected_row.as_deref() == Some(row_id.as_str());
+    let detail_color = if menu_open { TEXT_PRIMARY } else { TEXT_SECONDARY };
+    let title_color = if is_current { rgb(encore::TEXT_BRIGHT_ACCENT) } else { rgb(TEXT_PRIMARY) };
+
+    let index_cell = div()
+        .relative()
+        .w(px(cols.index))
+        .h_full()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_end()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_end()
+                .group_hover(group_id.clone(), |s| s.opacity(0.))
+                .child(if is_current && is_playing {
+                    playing_bars(&row_id, state.motion).into_any_element()
+                } else {
+                    div()
+                        .text_sm()
+                        .text_color(if is_current { rgb(encore::TEXT_BRIGHT_ACCENT) } else { rgb(detail_color) })
+                        .child(format!("{}", index + 1))
+                        .into_any_element()
+                }),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_end()
+                .opacity(0.)
+                .group_hover(group_id.clone(), |s| s.opacity(1.))
+                .child(glyph(if is_current && is_playing { "pause" } else { "play" }, 16., TEXT_PRIMARY)),
+        );
+
+    let artist_action = format!("do:artist:{row_id}");
+    let album_action = format!("do:album:{row_id}");
+    let title_cell = div()
+        .w(px(cols.title))
+        .min_w_0()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .when(cols.cover, |d| d.child(cover(art, px(COVER_SIZE))))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(div().text_base().text_color(title_color).truncate().child(track.title.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .when(track.explicit, |d| d.child(explicit_badge()))
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("row-artist:{row_id}")))
+                                .min_w_0()
+                                .text_sm()
+                                .text_color(rgb(detail_color))
+                                .group_hover(group_id.clone(), |s| s.text_color(rgb(TEXT_PRIMARY)))
+                                .hover(|s| s.underline())
+                                .cursor_pointer()
+                                .truncate()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.dispatch(UiAction::Clicked { id: artist_action.clone() }, cx);
+                                }))
+                                .child(track.artist.clone()),
+                        ),
+                ),
+        );
+
+    let album = cols.album.map(|width| {
+        let linked = track.album_id.is_some();
+        div()
+            .id(SharedString::from(format!("row-album:{row_id}")))
+            .w(px(width))
+            .min_w_0()
+            .flex_shrink_0()
+            .text_sm()
+            .text_color(rgb(detail_color))
+            .truncate()
+            .group_hover(group_id.clone(), |s| s.text_color(rgb(TEXT_PRIMARY)))
+            .when(linked, |d| {
+                d.cursor_pointer().hover(|s| s.underline()).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |app, _, _, cx| {
+                    cx.stop_propagation();
+                    app.dispatch(UiAction::Clicked { id: album_action.clone() }, cx);
+                }))
+            })
+            .child(track.album.clone().unwrap_or_default())
+    });
+    let date = cols.date.map(|width| {
+        div()
+            .w(px(width))
+            .min_w_0()
+            .flex_shrink_0()
+            .text_sm()
+            .text_color(rgb(detail_color))
+            .truncate()
+            .group_hover(group_id.clone(), |s| s.text_color(rgb(TEXT_PRIMARY)))
+            .child(added.unwrap_or_default())
+    });
+
+    let like_id = format!("do:like:{row_id}");
+    let more_id = format!("more:{row_id}");
+    let like_tip = if is_liked { text("desktop-remove-like") } else { text("common-like") };
+    let like = div()
+        .id(SharedString::from(format!("track-like-control:{row_id}")))
+        .when(!is_liked && !menu_open, |d| d.invisible().group_hover(group_id.clone(), |s| s.visible()))
+        .child(crate::icons::icon_btn(
+            like_id,
+            if is_liked { "added-circle" } else { "add-circle" },
+            like_tip,
+            16.,
+            28.,
+            is_liked,
+            false,
+            cx,
+        ));
+    let more = div()
+        .id(SharedString::from(format!("track-more-control:{row_id}")))
+        .when(!menu_open, |d| d.invisible().group_hover(group_id.clone(), |s| s.visible()))
+        .child(
+            div()
+                .id(SharedString::from(format!("more-btn:{row_id}")))
+                .size(px(28.))
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .when(menu_open, |d| d.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
+                .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)))
+                .tooltip(crate::icons::spotify_tip(text("common-song-options").into()))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |app, event: &MouseDownEvent, _, cx| {
+                        cx.stop_propagation();
+                        app.open_menu_at(more_id.clone(), event.position, cx);
+                    }),
+                )
+                .child(glyph("more", 16., detail_color)),
+        );
+    // The buttons are the row's own: a click on them neither selects nor plays the row.
+    let end = div()
+        .id(SharedString::from(format!("track-end:{row_id}")))
+        .w(px(cols.end))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap(px(12.))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(|_, _, cx| cx.stop_propagation())
+        .child(like)
+        .when(cols.end > END_BUTTONS, |d| {
+            d.child(div().w(px(LENGTH_WIDTH)).flex_shrink_0().text_right().text_sm().text_color(rgb(detail_color)).child(track_duration(track.duration_ms)))
+        })
+        .child(more);
+
+    // The middle columns in the order the table shows them.
+    let (mut album, mut date) = (album.map(IntoElement::into_any_element), date.map(IntoElement::into_any_element));
+    let middle: Vec<AnyElement> = cols
+        .order
+        .into_iter()
+        .filter_map(|column| match column {
+            MiddleColumn::Album => album.take(),
+            MiddleColumn::Date => date.take(),
+        })
+        .collect();
+    let click_id = row_id.clone();
+    let select_id = format!("select:{row_id}");
+    let context_id = format!("more:{row_id}");
+    div()
+        .id(SharedString::from(format!("track-row:{row_id}")))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(move |app, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                app.open_menu_at(context_id.clone(), event.position, cx);
+            }),
+        )
+        .on_click(cx.listener(move |app, event: &ClickEvent, _, cx| {
+            // A double click plays the row; the click before it has already selected it.
+            let id = if event.click_count() >= 2 { click_id.clone() } else { select_id.clone() };
+            app.dispatch(UiAction::Clicked { id }, cx);
+        }))
+        .group(group_id)
+        .h(px(encore::ROW_HEIGHT))
+        .w_full()
+        .flex_shrink_0()
+        .px(px(ROW_PAD))
+        .gap(px(cols.gap))
+        .border_1()
+        .border_color(transparent_black())
+        .rounded(px(CONTROL_RADIUS))
+        .when(selected, |d| d.bg(rgba(encore::ROW_SELECTED_BG)))
+        .when(!selected, |d| d.hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE))))
+        .flex()
+        .items_center()
+        .children(cols.numbered.then_some(index_cell))
+        .child(title_cell)
+        .children(middle)
+        .child(end)
+}
+
+/// The label for when a track was added: "May 13, 2026" (Spanish "13 may 2026"), or "3 days
+/// ago" for the week before. None when the time is not known.
+fn added_label(at: u64, now: u64) -> Option<String> {
+    if let Some(days) = age_in_days(at, now) {
+        return Some(localized!("desktop-added-days-ago", days = days));
+    }
+    let (year, month, day) = calendar(at)?;
+    let month = text(&format!("desktop-month-{month}"));
+    Some(localized!("desktop-added-date", month = month, day = day as usize, year = year as usize))
+}
+
+/// The days since a track was added, while that is under a week; a day at least.
+fn age_in_days(at: u64, now: u64) -> Option<usize> {
+    let age = now.saturating_sub(at);
+    (age < 7 * SECONDS_PER_DAY).then(|| (age / SECONDS_PER_DAY).max(1) as usize)
+}
+
+/// The day of a unix time, in UTC, as (year, month, day).
+fn calendar(at: u64) -> Option<(i32, u32, u32)> {
+    let when = chrono::DateTime::from_timestamp(at as i64, 0)?;
+    Some((when.year(), when.month(), when.day()))
+}
+
+/// The section that finds songs for the playlist: a search field, and the answers with "Add".
+fn find_section(app: &mut SurcoApp, list: &Playlist, compact: bool, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+    let query = app.bridge.state.playlist_find_query.clone();
+    let input = app.text_input("pl-find-query", &query, text("desktop-find-placeholder"), window, cx);
+    let found: Vec<Track> = app.bridge.state.playlist_find_found.iter().take(FIND_LIMIT).cloned().collect();
+    let id = list.id;
+
+    let mut title_row = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(text("desktop-find-title")));
+    title_row = title_row.child(
+        tip_at(
+            div()
+                .id("pl-find-close")
+                .group("pl-find-close")
+                .size(px(32.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: "pl-find-close".into() }, cx);
+                }))
+                .child(glyph("close", 24., TEXT_SECONDARY).group_hover("pl-find-close", |s| s.text_color(rgb(TEXT_PRIMARY)))),
+            "tip:pl-find-close",
+            text("common-close"),
+            Placement::Bottom,
+        ),
+    );
+
+    let field = div()
+        .w_full()
+        .max_w(px(766.))
+        .h(px(40.))
+        .px_3()
+        .gap_2()
+        .flex()
+        .items_center()
+        .rounded(px(encore::RADIUS_BASE))
+        .bg(rgba(0xFFFFFF1A))
+        .child(glyph("search", 16., TEXT_SECONDARY))
+        .child(div().flex_1().min_w_0().text_sm().text_color(rgb(TEXT_PRIMARY)).child(Input::new(&input).appearance(false)))
+        .when(!query.is_empty(), |d| {
+            d.child(
+                div()
+                    .id("pl-find-clear")
+                    .group("pl-find-clear")
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.dispatch(UiAction::InputChanged { id: "pl-find-query".into(), value: String::new() }, cx);
+                    }))
+                    .child(glyph("close", 16., TEXT_SECONDARY).group_hover("pl-find-clear", |s| s.text_color(rgb(TEXT_PRIMARY)))),
+            )
+        });
+
+    let mut results = div().flex().flex_col();
+    for (index, track) in found.iter().enumerate() {
+        let art = app.cover(track.artwork_url.as_deref());
+        results = results.child(
+            div()
+                .h(px(64.))
+                .px_4()
+                .gap_4()
+                .rounded(px(CONTROL_RADIUS))
+                .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
+                .flex()
+                .items_center()
+                .child(
+                    div()
+                        .when(!compact, |d| d.w(relative(0.55)))
+                        .when(compact, |d| d.flex_1())
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_4()
+                        .child(cover(art, px(40.)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).truncate().child(track.title.clone()))
+                                .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist.clone())),
+                        ),
+                )
+                .when(!compact, |d| {
+                    d.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .truncate()
+                            .child(track.album.clone().unwrap_or_default()),
+                    )
+                })
+                .child(
+                    div()
+                        .id(SharedString::from(format!("pl-find-add:{id}:{index}")))
+                        .h(px(32.))
+                        .px_4()
+                        .flex()
+                        .items_center()
+                        .rounded_full()
+                        .border_1()
+                        .border_color(rgb(0x7C7C7C))
+                        .hover(|s| s.border_color(rgb(TEXT_PRIMARY)))
+                        .cursor_pointer()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.dispatch(UiAction::Clicked { id: format!("pl-find-add:{id}:{index}") }, cx);
+                        }))
+                        .child(text("common-recommended-add")),
+                ),
+        );
+    }
+
+    div()
+        .mt_4()
+        .pt_4()
+        .border_t_1()
+        .border_color(rgba(0xFFFFFF1A))
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(title_row)
+        .child(field)
+        .child(results)
+}
+
+/// The "Recommended" songs under the playlist, with their add buttons.
+fn suggested(app: &mut SurcoApp, suggestions: &[Track], cx: &mut Context<SurcoApp>) -> Div {
+    let mut list = div().flex().flex_col().gap_1();
+    for (index, track) in suggestions.iter().take(10).enumerate() {
+        let art = app.cover(track.artwork_url.as_deref());
+        list = list.child(
+            div()
+                .h(px(52.))
+                .px_3()
+                .rounded(px(CONTROL_RADIUS))
+                .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(cover(art, px(40.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(track.title.clone()))
+                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist.clone())),
+                )
+                .child(button(format!("suggested-add:{index}"), text("common-recommended-add"), cx)),
+        );
+    }
+    div()
+        .pt_4()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(section_heading(text("common-recommended")))
+                .child(button("suggested", text("common-recommended-refresh"), cx)),
+        )
+        .child(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use surco_engine::state::{MiddleColumn, TableColumns, TITLE_MIN_WIDTH};
+
+    use super::{age_in_days, calendar, columns, Shown, NARROW_TABLE, ROW_PAD};
+
+    #[test]
+    fn album_and_date_leave_a_narrow_table() {
+        let all = |width| Shown { album: width >= NARROW_TABLE, date: width >= NARROW_TABLE, duration: true };
+        for width in [352., 466., NARROW_TABLE, 900., 1200.] {
+            let cols = columns(width, true, true, all(width), TableColumns::default());
+            let mut filled = 2. * ROW_PAD + cols.index + cols.title + cols.end;
+            filled += cols.album.unwrap_or_default() + cols.date.unwrap_or_default();
+            let cells = 3 + usize::from(cols.album.is_some()) + usize::from(cols.date.is_some());
+            filled += cols.gap * (cells - 1) as f32;
+            assert!((filled - width).abs() < 0.01, "{filled} at {width}");
+            assert_eq!(cols.album.is_some(), width >= NARROW_TABLE);
+            assert!(cols.title >= 120.);
+        }
+        let wide = columns(1200., true, true, all(1200.), TableColumns::default());
+        assert!(wide.title > wide.album.unwrap() && (wide.album.unwrap() - wide.date.unwrap()).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_put_away_column_gives_its_room_to_the_title() {
+        let shown = Shown { album: true, date: true, duration: true };
+        let hidden = Shown { album: false, date: true, duration: true };
+        let before = columns(1000., true, true, shown, TableColumns::default());
+        let after = columns(1000., true, true, hidden, TableColumns::default());
+        assert!(after.album.is_none() && after.title > before.title);
+        let no_length = columns(1000., true, true, Shown { duration: false, ..shown }, TableColumns::default());
+        assert!(no_length.end < before.end && no_length.title > before.title);
+    }
+
+    #[test]
+    fn a_dragged_width_is_the_middle_column_and_the_title_takes_the_rest() {
+        let shown = Shown { album: true, date: true, duration: true };
+        let widths = TableColumns { album_width: 240., ..TableColumns::default() };
+        let base = columns(1000., true, true, shown, TableColumns::default());
+        let wider = columns(1000., true, true, shown, widths);
+        assert_eq!(wider.album, Some(240.));
+        assert!((base.title - wider.title - 60.).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_order_of_the_middle_columns_is_the_order_they_show_in() {
+        let shown = Shown { album: true, date: true, duration: true };
+        let order = TableColumns { order: [MiddleColumn::Date, MiddleColumn::Album], ..TableColumns::default() };
+        assert_eq!(columns(1000., true, true, shown, order).order, [MiddleColumn::Date, MiddleColumn::Album]);
+    }
+
+    #[test]
+    fn the_title_keeps_its_minimum_by_shrinking_the_middle_columns() {
+        let shown = Shown { album: true, date: true, duration: true };
+        let wide_middle = TableColumns { album_width: 400., date_width: 400., ..TableColumns::default() };
+        let cols = columns(900., true, true, shown, wide_middle);
+        assert!(cols.title >= TITLE_MIN_WIDTH - 0.01);
+        assert!((cols.album.unwrap() - cols.date.unwrap()).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_track_is_dated_by_the_week_then_by_its_day() {
+        // 2026-05-13 00:00 UTC.
+        let added = 1_778_630_400;
+        assert_eq!(age_in_days(added, added + 90_000), Some(1));
+        assert_eq!(age_in_days(added, added + 3 * 86_400), Some(3));
+        assert_eq!(age_in_days(added, added + 30 * 86_400), None);
+        assert_eq!(calendar(added), Some((2026, 5, 13)));
+    }
+}

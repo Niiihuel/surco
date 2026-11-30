@@ -283,7 +283,7 @@ mod tests {
     use super::*;
 
     fn track(id: &str) -> Track {
-        Track { id: id.into(), title: id.into(), artist: "Artist".into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 200_000 }
+        Track { id: id.into(), title: id.into(), artist: "Artist".into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 200_000, explicit: false }
     }
 
     /// Through the real relays: `cargo test -p surco --lib room -- --ignored`.

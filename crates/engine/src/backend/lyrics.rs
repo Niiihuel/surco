@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use std::sync::Mutex;
 use std::collections::VecDeque;
 use std::future::Future;
-use surco_core::{Track, lyrics::{Line, parse_lrc, words_from_runs}};
+use surco_core::{Track, lyrics::{Line, parse_lrc_with_duration, timeline, words_from_runs}};
 use surco_youtube::YouTube;
 use crate::i18n::t;
 
@@ -183,7 +183,7 @@ async fn lyrics_plus_at(youtube: &YouTube, track: &Track, host: &str, title: &st
     let response = youtube.http().get(format!("{host}/v2/lyrics/get")).header("User-Agent", USER_AGENT)
         .timeout(LYRICS_PLUS_TIMEOUT).query(&query).send().await.ok()?;
     if !response.status().is_success() { return None; }
-    let lines = plus_lines(&serde_json::from_slice(&response.bytes().await.ok()?).ok()?);
+    let lines = plus_lines(&serde_json::from_slice(&response.bytes().await.ok()?).ok()?, Some(track.duration_ms));
     (!lines.is_empty()).then_some(lines)
 }
 
@@ -198,7 +198,7 @@ async fn better_lyrics(youtube: &YouTube, track: &Track) -> Option<Vec<Line>> {
         let request = youtube.http().get(BETTER_LYRICS).header("User-Agent", USER_AGENT).timeout(LYRICS_PLUS_TIMEOUT).query(&query);
         let Some(response) = request.send().await.ok().filter(|response| response.status().is_success()) else { continue };
         let Some(answer) = response.bytes().await.ok().and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok()) else { continue };
-        let lines = ttml_lines(answer["ttml"].as_str().unwrap_or_default());
+        let lines = ttml_lines(answer["ttml"].as_str().unwrap_or_default(), Some(track.duration_ms));
         if !lines.is_empty() { return Some(lines); }
     }
     None
@@ -208,12 +208,12 @@ async fn better_lyrics(youtube: &YouTube, track: &Track) -> Option<Vec<Line>> {
 /// the words or syllables it is timed by, glued into words where no space parts them; a line
 /// timed only as a whole keeps its text alone. Background vocals are left out, as the lead's
 /// line is what fills.
-fn ttml_lines(ttml: &str) -> Vec<Line> {
+fn ttml_lines(ttml: &str, duration_ms: Option<u64>) -> Vec<Line> {
     const METADATA: &str = "http://www.w3.org/ns/ttml#metadata";
     let Ok(document) = roxmltree::Document::parse(ttml) else { return Vec::new() };
     let time = |node: roxmltree::Node, name: &str| node.attribute(name).and_then(ttml_ms);
     let lead = |node: &roxmltree::Node| node.attribute((METADATA, "role")) != Some("x-bg");
-    let mut lines: Vec<Line> = document.descendants().filter(|node| node.has_tag_name("p")).filter_map(|p| {
+    let lines = document.descendants().filter(|node| node.has_tag_name("p")).filter(lead).filter_map(|p| {
         let at = time(p, "begin")?;
         // A space between two spans ends the word in hand; spans side by side are its syllables.
         let runs: Vec<(u64, u64, String)> = p.children().filter(lead).filter_map(|child| match child.text() {
@@ -225,14 +225,14 @@ fn ttml_lines(ttml: &str) -> Vec<Line> {
         let words = words_from_runs(&runs.iter().map(|(start, end, text)| (*start, *end, text.as_str())).collect::<Vec<_>>());
         if let Some(first) = words.first() {
             let text = words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>().join(" ");
-            return Some(Line { at_ms: at.min(first.start_ms), text, words });
+            let end = words.last().filter(|w| w.end_ms > w.start_ms).map(|w| w.end_ms).or_else(|| time(p, "end"));
+            return Some((Line { at_ms: at.min(first.start_ms), text, words }, end));
         }
         let text: String = p.children().filter(lead).flat_map(|child| child.descendants()).filter(|node| node.is_text()).filter_map(|node| node.text()).collect();
         let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-        (!text.is_empty()).then(|| Line { at_ms: at, text, words: Vec::new() })
+        Some((Line { at_ms: at, text, words: Vec::new() }, time(p, "end")))
     }).collect();
-    lines.sort_by_key(|line| line.at_ms);
-    lines
+    timeline(lines, duration_ms)
 }
 
 /// A TTML clock value in milliseconds: `26.158`, `1:02.5`, `00:01:02.5` or `26.158s`.
@@ -243,23 +243,25 @@ fn ttml_ms(value: &str) -> Option<u64> {
 
 /// LyricsPlus's v2 answer as lines, in the order they are sung: each line's words glued back
 /// from the syllables it comes in, or the line alone where only it is timed.
-fn plus_lines(answer: &serde_json::Value) -> Vec<Line> {
-    let mut lines: Vec<Line> = answer["lyrics"].as_array().into_iter().flatten().filter_map(|line| {
+fn plus_lines(answer: &serde_json::Value, duration_ms: Option<u64>) -> Vec<Line> {
+    let lines = answer["lyrics"].as_array().into_iter().flatten().filter_map(|line| {
         let at = line["time"].as_u64()?;
+        let end = line["duration"].as_u64().filter(|&d| d > 0).map(|d| at.saturating_add(d));
         let runs: Vec<(u64, u64, &str)> = line["syllabus"].as_array().into_iter().flatten().filter_map(|run| {
             let start = run["time"].as_u64()?;
-            Some((start, start + run["duration"].as_u64().unwrap_or(0), run["text"].as_str()?))
+            Some((start, start.saturating_add(run["duration"].as_u64().unwrap_or(0)), run["text"].as_str()?))
         }).collect();
         let words = words_from_runs(&runs);
         if let Some(first) = words.first() {
             let text = words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>().join(" ");
-            return Some(Line { at_ms: at.min(first.start_ms), text, words });
+            // Start-only runs do not establish where the final word ended.
+            let vocal_end = words.last().and_then(|w| (w.end_ms > w.start_ms).then_some(w.end_ms)).or(end);
+            return Some((Line { at_ms: at.min(first.start_ms), text, words }, vocal_end));
         }
         let text = line["text"].as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
-        (!text.is_empty()).then(|| Line { at_ms: at, text, words: Vec::new() })
+        Some((Line { at_ms: at, text, words: Vec::new() }, end))
     }).collect();
-    lines.sort_by_key(|line| line.at_ms);
-    lines
+    timeline(lines, duration_ms)
 }
 
 fn plain_lines(text: &str) -> Vec<String> {
@@ -294,7 +296,7 @@ async fn fetch_at(youtube: &YouTube, track: &Track, endpoint: &str, timeout: Dur
     ranked.sort_by(|a, b| apart(a).total_cmp(&apart(b)));
     // A malformed/empty nearest record must not hide a valid synchronized one.
     if let Some(lines) = ranked.iter().filter_map(|entry| entry["syncedLyrics"].as_str())
-        .map(parse_lrc).find(|lines| !lines.is_empty()) {
+        .map(|lrc| parse_lrc_with_duration(lrc, Some(track.duration_ms))).find(|lines| !lines.is_empty()) {
         return Ok(Some(Found::Synced(lines)));
     }
     // Plain text is useful too, but it never receives fabricated seek positions.
@@ -316,18 +318,21 @@ mod tests {
             <p begin="26.158s" end="28.9">A line   timed whole</p>
             <p end="30">Untimed, left out</p>
         </div></body></tt>"#;
-        let lines = ttml_lines(ttml);
-        assert_eq!(lines.len(), 2, "{lines:?}");
-        assert_eq!((lines[0].at_ms, lines[0].text.as_str(), lines[0].words.is_empty()), (26_158, "A line timed whole", true));
-        let sung = &lines[1];
+        let lines = ttml_lines(ttml, None);
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines[0].is_gap() && lines[0].at_ms == 0);
+        assert_eq!((lines[1].at_ms, lines[1].text.as_str(), lines[1].words.is_empty()), (26_158, "A line timed whole", true));
+        assert!(lines[2].is_gap() && lines[2].at_ms == 28_900);
+        let sung = &lines[3];
         assert_eq!((sung.at_ms, sung.text.as_str()), (62_500, "Well, beautiful"), "syllables side by side are one word, the background vocal is left out");
         assert_eq!(sung.words.iter().map(|word| (word.start_ms, word.end_ms)).collect::<Vec<_>>(), vec![(62_500, 63_000), (63_000, 64_500)]);
-        assert!(ttml_lines("not xml").is_empty());
+        assert!(ttml_lines("not xml", None).is_empty());
         assert_eq!((ttml_ms("00:01:02.5"), ttml_ms("26.158s"), ttml_ms("-1"), ttml_ms("x")), (Some(62_500), Some(26_158), None, None));
     }
 
     fn track() -> Track {
         Track { id: "song".into(), title: "Song".into(), artist: "Artist".into(),
+        explicit: false,
             artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 215_000 }
     }
 
@@ -388,12 +393,12 @@ mod tests {
             {"time":11884,"duration":1353,"text":"  Me verás   volar ","syllabus":[]},
             {"time":20000,"syllabus":[],"text":""},
             {"text":"no time"}]}"#).unwrap();
-        let lines = plus_lines(&answer);
-        assert_eq!(lines.iter().map(|line| (line.at_ms, line.text.as_str())).collect::<Vec<_>>(), [(11_884, "Me verás volar"), (17_612, "Ti-ri, Daddy")]);
-        assert!(lines[0].words.is_empty(), "a line timed alone");
-        let words: Vec<_> = lines[1].words.iter().map(|word| (word.start_ms, word.end_ms, word.text.as_str())).collect();
+        let lines = plus_lines(&answer, None);
+        assert_eq!(lines.iter().map(|line| (line.at_ms, line.text.as_str())).collect::<Vec<_>>(), [(0, ""), (11_884, "Me verás volar"), (13_237, ""), (17_612, "Ti-ri, Daddy"), (20_000, "")]);
+        assert!(lines[1].words.is_empty(), "a line timed alone");
+        let words: Vec<_> = lines[3].words.iter().map(|word| (word.start_ms, word.end_ms, word.text.as_str())).collect();
         assert_eq!(words, [(17_612, 18_023, "Ti-ri,"), (18_848, 19_261, "Daddy")]);
-        assert!(plus_lines(&serde_json::json!({"error": {"status": 404}})).is_empty());
+        assert!(plus_lines(&serde_json::json!({"error": {"status": 404}}), None).is_empty());
     }
 
     #[tokio::test]

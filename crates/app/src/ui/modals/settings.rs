@@ -7,7 +7,6 @@ use std::{
     time::Instant,
 };
 
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use surco_engine::{
     scrobble::Service,
     sponsorblock::CATEGORIES,
@@ -626,8 +625,7 @@ fn select(
         .map(|(_, label, _)| label.clone())
         // Only the equalizer can match none of its choices: hand-tuned bands are its custom curve.
         .unwrap_or_else(|| text("desktop-equalizer-custom").into());
-    let owner = cx.weak_entity();
-    Button::new(id)
+    let button = Button::new(id)
         .ghost()
         .h(px(32.))
         .min_w(px(160.))
@@ -638,22 +636,18 @@ fn select(
         // Ghost already sets the hover style (theme secondary_hover = #2A2A2A); a second one panics.
         .text_color(rgb(TEXT_SECONDARY))
         .justify_between()
+        .accessibility_label(current.clone())
         .child(div().min_w_0().text_sm().child(current))
         .child(
             glyph("caret-right", 12., 0xA7A7A7)
                 .with_transformation(Transformation::rotate(radians(std::f32::consts::FRAC_PI_2))),
-        )
-        .dropdown_menu(move |menu, _, _| {
-            options.iter().fold(menu, |menu, (action, label, selected)| {
-                let owner = owner.clone();
-                let action = action.clone();
-                menu.item(PopupMenuItem::new(label.clone()).checked(*selected).on_click(move |_, _, cx| {
-                    let _ = owner.update(cx, |app, cx| {
-                        app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
-                    });
-                }))
-            })
-        })
+        );
+    let items = options.into_iter().map(|(action, label, selected)| {
+        crate::ui::menu::Item::new(label, move |app, cx| {
+            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+        }).checked(selected)
+    }).collect();
+    crate::ui::menu::dropdown(id, button, 200., items, None, cx)
 }
 
 // Spotify Encore secondary pill: 32px, 1px grey border, bold 14px label; disabled rows do not click.

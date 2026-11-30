@@ -1,7 +1,7 @@
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Instant};
 
 use chrono::{Datelike, Timelike, Weekday};
-use gpui_kit::{component::scroll::ScrollableElement, prelude::*, *};
+use gpui_kit::{prelude::*, *};
 use surco_engine::state::{greeting, MixKind, HOME_CARD_PREVIEW, HOME_RELEASE_PREVIEW};
 use surco_engine::{i18n, UiAction};
 
@@ -25,7 +25,7 @@ const TALL_GRADIENTS: &[(u32, u32)] = &[
     (0x2D454B, 0x141C1E),
 ];
 
-pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
     let now = Instant::now();
     let wash = app.bridge.state.home_wash(now);
     // Preserve the engine's animated alpha, including the transition back to
@@ -147,7 +147,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
 
     if !recent.is_empty() {
         // Spotify drops Quick Access to two columns when the centre pane is narrow.
-        let columns = if content_width(app, window) >= 4. * 200. + 3. * 8. { 4 } else { 2 };
+        let columns = if width - 48. >= 4. * 200. + 3. * 8. { 4 } else { 2 };
         let mut grid = div().flex().flex_col().gap_2();
         for chunk in recent.chunks(columns) {
             let mut row = div().w_full().flex().gap_2();
@@ -253,14 +253,14 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 .child(
                     div()
                         .flex()
-                        .child(img(covers[0].clone()).size(px(58.)).object_fit(ObjectFit::Cover))
-                        .child(img(covers[1].clone()).size(px(58.)).object_fit(ObjectFit::Cover)),
+                        .child(img(covers[0].clone()).size(px(58.)).rounded_tl(px(CONTROL_RADIUS)).object_fit(ObjectFit::Cover))
+                        .child(img(covers[1].clone()).size(px(58.)).rounded_tr(px(CONTROL_RADIUS)).object_fit(ObjectFit::Cover)),
                 )
                 .child(
                     div()
                         .flex()
-                        .child(img(covers[2].clone()).size(px(58.)).object_fit(ObjectFit::Cover))
-                        .child(img(covers[3].clone()).size(px(58.)).object_fit(ObjectFit::Cover)),
+                        .child(img(covers[2].clone()).size(px(58.)).rounded_bl(px(CONTROL_RADIUS)).object_fit(ObjectFit::Cover))
+                        .child(img(covers[3].clone()).size(px(58.)).rounded_br(px(CONTROL_RADIUS)).object_fit(ObjectFit::Cover)),
                 )
                 .into_any_element()
         } else {
@@ -1006,7 +1006,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             let mut cells = tall_cards.into_iter();
             let mut grid = div().flex().flex_col().gap_6();
             // Two columns only when each card keeps room for its controls, as Spotify's grid does.
-            let two = content_width(app, window) >= 2. * 340. + 24.;
+            let two = width - 48. >= 2. * 340. + 24.;
             while let Some(first) = cells.next() {
                 let mut row = div().flex().flex_shrink_0().gap_6().child(first);
                 if two {
@@ -1204,30 +1204,26 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         }
     });
 
+    let stage_scroll = window.use_keyed_state("home-stage", cx, |_, _| ScrollHandle::default()).read(cx).clone();
     div()
         .relative()
         .size_full()
         .overflow_hidden()
+        .when(!reduce_motion, |d| {
+            d.child(crate::ui::smooth_wheel("home-stage", stage_scroll.clone(), window, cx))
+        })
         .child(
             div()
                 .id("home-stage")
                 .size_full()
-                .overflow_y_scrollbar()
+                .overflow_y_scroll()
+                .track_scroll(&stage_scroll)
                 .child(content),
         )
+        .child(crate::ui::page_scrollbar("home-stage-bar", &stage_scroll))
         // Read the marker only after the scroll viewport applies its offset.
         .child(observe)
         .children(sticky_bar)
-}
-
-/// The Home content's width: the window less the side panels as the shell sizes them, the
-/// panel gaps and Home's own 24px padding.
-fn content_width(app: &SurcoApp, window: &Window) -> f32 {
-    let state = &app.bridge.state;
-    let width = f32::from(window.viewport_size().width);
-    let left = if state.library_open { state.left_width.min(width * 0.27).max(240.) } else { 72. };
-    let right = if state.panel_open { state.right_width.min(width * 0.30).max(280.) } else { 0. };
-    width - left - right - 32. - 48.
 }
 
 fn category_pills(
@@ -1468,7 +1464,7 @@ fn shelf_header(id: &'static str, header: ShelfHeader, more: Option<Stateful<Div
                         app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
                     }))
                     .child(if let Some(photo) = header.avatar {
-                        img(photo).size_full().object_fit(ObjectFit::Cover).into_any_element()
+                        img(photo).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element()
                     } else {
                         div()
                             .size_full()

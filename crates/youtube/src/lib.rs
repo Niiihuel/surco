@@ -5,17 +5,19 @@
 
 mod stream;
 mod search;
+mod playback;
 
 use futures_util::TryStreamExt;
 use surco_core::{Album, AlbumRef, Artist, ArtistRef, Found, Track};
 use ytmapi_rs::parse::{SearchResultSong, SearchResultVideo};
 use ytmapi_rs::auth::noauth::NoAuthToken;
-use ytmapi_rs::common::{AlbumID, ArtistChannelID, PlaylistID, Thumbnail, VideoID, YoutubeID};
+use ytmapi_rs::common::{AlbumID, ArtistChannelID, Explicit, PlaylistID, Thumbnail, VideoID, YoutubeID};
 use ytmapi_rs::parse::{ParsedSongArtist, PlaylistItem};
 use ytmapi_rs::query::GetPlaylistTracksQuery;
 use ytmapi_rs::query::search::{AlbumsFilter, ArtistsFilter, SearchQuery, SpellingMode};
 
 pub use stream::{Audio, Stream, Video};
+pub use playback::Playback;
 
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub type Result<T> = std::result::Result<T, Error>;
@@ -152,9 +154,42 @@ impl YouTube {
 
     /// An artist as their own page presents them, and what it says of them.
     pub async fn about(&self, id: &str) -> Result<(ArtistRef, Option<String>)> {
+        let (known, description, _) = self.about_with_videos(id).await?;
+        Ok((known, description))
+    }
+
+    /// The artist, their description and their music videos, from the one page.
+    pub async fn about_with_videos(&self, id: &str) -> Result<(ArtistRef, Option<String>, Vec<Track>)> {
         let artist = self.music().await?.get_artist(ArtistChannelID::from_raw(id)).await?;
+        let mut videos = artist_videos(artist.top_releases.videos, id);
+        if videos.is_empty() {
+            // Some artist pages list no videos; their own channel's, as a search finds them, stand in.
+            videos = self.videos_by(&artist.name, id).await.unwrap_or_default();
+        }
         let known = ArtistRef { id: id.to_owned(), name: artist.name, subscribers: artist.subscribers, artwork_url: artwork(artist.thumbnails) };
-        Ok((known, artist.description))
+        Ok((known, artist.description, videos))
+    }
+
+    /// The music videos a search for `name` finds on that artist's own channel.
+    async fn videos_by(&self, name: &str, id: &str) -> Result<Vec<Track>> {
+        let found = self.music().await?.search_videos(name).await?;
+        Ok(found
+            .into_iter()
+            .filter_map(|video| match video {
+                SearchResultVideo::Video { title, channel_name, video_id, thumbnails, .. } if own_channel(name, &channel_name) => Some(Track {
+                    id: video_id.get_raw().to_owned(),
+                    title,
+                    artist: channel_name,
+                    artist_id: Some(id.to_owned()),
+                    album_id: None,
+                    album: None,
+                    artwork_url: artwork(thumbnails),
+                    duration_ms: 0,
+                    explicit: false,
+                }),
+                _ => None,
+            })
+            .collect())
     }
 
     /// An artist's albums, each naming them: the page without the songs, which cost a
@@ -210,6 +245,7 @@ impl YouTube {
                             album: Some(song.album.name),
                             artwork_url: None,
                             duration_ms: 0,
+                            explicit: song.explicit == Explicit::IsExplicit,
                         })
                         .collect()
                 } else {
@@ -226,6 +262,23 @@ impl YouTube {
             songs,
             albums: releases.albums.map(|albums| albums.results.into_iter().map(release).collect()).unwrap_or_default(),
             singles: releases.singles.map(|singles| singles.results.into_iter().map(release).collect()).unwrap_or_default(),
+            videos: artist_videos(releases.videos, id),
+            // The related list carries no thumbnails, so these have no artwork.
+            related: releases
+                .related
+                .map(|related| {
+                    related
+                        .results
+                        .into_iter()
+                        .map(|artist| ArtistRef {
+                            id: artist.browse_id.get_raw().to_owned(),
+                            name: artist.title,
+                            subscribers: Some(artist.subscribers),
+                            artwork_url: None,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         })
     }
 
@@ -246,6 +299,7 @@ impl YouTube {
                 album_id: Some(id.to_owned()),
                 artwork_url: artwork_url.clone(),
                 duration_ms: duration_ms(&song.duration),
+                explicit: song.explicit == Explicit::IsExplicit,
             })
             .collect();
         Ok(Album { id: id.to_owned(), title: album.title, artist, artist_id, year: album.year, artwork_url, tracks })
@@ -266,6 +320,7 @@ impl YouTube {
                     album: Some(song.album.name),
                     artwork_url: artwork(song.thumbnails),
                     duration_ms: duration_ms(&song.duration),
+                    explicit: song.explicit == Explicit::IsExplicit,
                 }),
                 // A list its owner made may hold a video where the catalog has no song.
                 PlaylistItem::Video(video) if video.is_available => Some(Track {
@@ -277,6 +332,7 @@ impl YouTube {
                     album_id: None,
                     artwork_url: artwork(video.thumbnails),
                     duration_ms: duration_ms(&video.duration),
+                    explicit: false,
                 }),
                 _ => None,
             })
@@ -298,6 +354,7 @@ impl YouTube {
                 album_id: None,
                 artwork_url: artwork(track.thumbnails),
                 duration_ms: duration_ms(&track.duration),
+                explicit: false,
             })
             .collect())
     }
@@ -354,7 +411,16 @@ fn found_song(song: SearchResultSong) -> Track {
         album: song.album.map(|album| album.name),
         artwork_url: artwork(song.thumbnails),
         duration_ms: duration_ms(&song.duration),
+        explicit: song.explicit == Explicit::IsExplicit,
     }
+}
+
+/// Whether `channel` is `artist`'s own, "Joji" and "JojiVEVO" alike.
+fn own_channel(artist: &str, channel: &str) -> bool {
+    let plain = |text: &str| text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let channel = plain(channel);
+    let artist = plain(artist);
+    !artist.is_empty() && channel.strip_suffix("vevo").unwrap_or(&channel) == artist
 }
 
 /// Whether the video `name` on `channel` is `artist`'s own video of the song `title`.
@@ -389,9 +455,44 @@ fn duration_ms(text: &str) -> u64 {
     seconds * 1000
 }
 
+
+/// An artist page's music videos, each as a track whose id is the video's.
+fn artist_videos(videos: Option<ytmapi_rs::parse::GetArtistVideos>, id: &str) -> Vec<Track> {
+    videos
+        .map(|videos| {
+            videos
+                .results
+                .into_iter()
+                .filter_map(|video| match video {
+                    SearchResultVideo::Video { title, channel_name, video_id, thumbnails, .. } => Some(Track {
+                        id: video_id.get_raw().to_owned(),
+                        title,
+                        artist: channel_name,
+                        artist_id: Some(id.to_owned()),
+                        album_id: None,
+                        album: None,
+                        artwork_url: artwork(thumbnails),
+                        duration_ms: 0,
+                        explicit: false,
+                    }),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{album_playlist_name, duration_ms, official, playlist_browse_id, lyrics_video_id, YouTube};
+    use super::{album_playlist_name, duration_ms, official, own_channel, playlist_browse_id, lyrics_video_id, YouTube};
+
+    #[test]
+    fn an_artists_own_channel_is_theirs_with_or_without_vevo() {
+        assert!(own_channel("Joji", "Joji"));
+        assert!(own_channel("The Weeknd", "TheWeekndVEVO"));
+        assert!(!own_channel("Joji", "88rising"));
+        assert!(!own_channel("", "Joji"));
+    }
 
     #[test]
     fn lyrics_accept_only_video_ids_and_never_urls_other_catalog_ids_or_local_keys() {
@@ -428,6 +529,7 @@ mod tests {
             id: "song".into(), title: "K.".into(), artist: "Cigarettes After Sex".into(),
             album: Some("Cigarettes After Sex".into()), album_id: None, artist_id: None,
             artwork_url: None, duration_ms: 320_000,
+            explicit: false,
         };
         assert_eq!(album_playlist_name("VLOLAK5uy_album", std::slice::from_ref(&track)), Some("Cigarettes After Sex"));
         assert_eq!(album_playlist_name("VLPLcU2QLIBn7eo", std::slice::from_ref(&track)), None);

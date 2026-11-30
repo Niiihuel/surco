@@ -31,15 +31,3 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .child(detail(text("desktop-import-wait")))
         .child(actions().child(button("import-hide", text("desktop-import-hide"), cx)))
 }
-
-pub(super) fn playlist(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {
-    let Some(draft) = app.bridge.state.creating.clone() else { return column() };
-    column().child(title(text("common-create-playlist")))
-        .child(input(app, "playlist-name", &draft.name, "common-title", window, cx))
-        .when_some(draft.first, |view, track| view.child(detail(localized!("desktop-playlist-starts-with", title = track.title))))
-        .child(row().child(button("playlist-kind:normal", text("desktop-playlist-normal"), cx).selected(!draft.collaborative))
-            .child(button("playlist-kind:collaborative", text("desktop-playlist-collaborative"), cx).selected(draft.collaborative)))
-        .child(detail(text(if draft.collaborative { "desktop-playlist-collaborative-detail" } else { "desktop-playlist-normal-detail" })))
-        .child(actions().child(button("playlist-cancel", text("common-cancel"), cx))
-            .child(primary_button("playlist-create", text("desktop-create"), cx)))
-}

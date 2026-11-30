@@ -1,7 +1,7 @@
 use surco_engine::{
     backend::Command,
     player::SleepAfter,
-    state::{Confirm, Draft, Handoff, Page, Playlist, State, EQUALIZER_DB},
+    state::{Confirm, Handoff, Page, Playlist, PlaylistEdit, State, EQUALIZER_DB},
     UiAction,
 };
 
@@ -45,7 +45,8 @@ fn desktop_playlist_flyout_filters_all_playlists_without_reordering() {
             },
             collaborative: false,
             tracks: Vec::new(),
-            picture: None,
+            added: Vec::new(),
+            picture: None, description: String::new(), mixed: false, on_profile: true, private: false, excluded_from_taste: false,
         })
         .collect();
     let ids = |query| matching_playlists(&playlists, query).map(|p| p.id).collect::<Vec<_>>();
@@ -64,6 +65,7 @@ fn playlist_state(page: Page, row: &str) -> State {
         album_id: None,
         artwork_url: None,
         duration_ms: 0,
+        explicit: false,
     };
     let mut state = State::default();
     state.collection.playlists.push(Playlist {
@@ -71,7 +73,8 @@ fn playlist_state(page: Page, row: &str) -> State {
         name: "Playlist".into(),
         collaborative: false,
         tracks: vec![track],
-        picture: None,
+        added: Vec::new(),
+        picture: None, description: String::new(), mixed: false, on_profile: true, private: false, excluded_from_taste: false,
     });
     state.page = page;
     state.menu = Some(row.into());
@@ -158,7 +161,7 @@ fn overlay_entrance_uses_encore_timing_only_when_motion_is_enabled() {
 #[test]
 fn desktop_overlay_prefers_confirmation_and_keeps_background_import_hidden() {
     let mut state = State::default();
-    state.creating = Some(Draft::default());
+    state.playlist_edit = Some(PlaylistEdit::default());
     state.handoff = Some(Handoff::default());
     state.confirm = Some(Confirm::ClearDownloads);
     state.import_run = Some(("playlist".into(), None));
@@ -168,8 +171,8 @@ fn desktop_overlay_prefers_confirmation_and_keeps_background_import_hidden() {
     state.update(&UiAction::Clicked { id: "handoff-close".into() });
     assert_eq!(active_overlay(&state), Some(Overlay::Import));
     state.update(&UiAction::Clicked { id: "import-hide".into() });
-    assert_eq!(active_overlay(&state), Some(Overlay::Playlist));
-    state.update(&UiAction::Clicked { id: "playlist-cancel".into() });
+    assert_eq!(active_overlay(&state), Some(Overlay::PlaylistEdit));
+    state.update(&UiAction::Clicked { id: "pl-edit-cancel".into() });
     assert_eq!(active_overlay(&state), None);
     state.update(&UiAction::Clicked { id: "import-show".into() });
     assert_eq!(active_overlay(&state), Some(Overlay::Import));

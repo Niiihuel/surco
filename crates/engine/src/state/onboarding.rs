@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn music_from_a_version_before_the_steps_does_not_skip_them() {
         let mut state = State::default();
-        state.collection.heard = vec![Track { id: "a".into(), title: "A".into(), artist: "Ana".into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 1 }];
+        state.collection.heard = vec![Track { id: "a".into(), title: "A".into(), artist: "Ana".into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 1, explicit: false }];
         assert!(state.first_run(), "heard before, but never named nor through the steps");
         state.begin_onboarding(false);
         state.profile.name = "Nihuel".into();
@@ -311,7 +311,7 @@ mod tests {
         state.update(&UiAction::InputChanged { id: "handoff-address".into(), value: "10.0.0.2:4000/abc1".into() });
         click(&mut state, "handoff-fetch");
         let profile = Profile { name: "Nihuel".into(), ..Profile::default() };
-        state.apply(Event::Fetched(Ok(crate::handoff::Bundle { version: 1, profile: Some(profile), liked: vec![Track { id: "a".into(), title: "A".into(), artist: "Ana".into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 1 }], ..Default::default() })));
+        state.apply(Event::Fetched(Ok(crate::handoff::Bundle { version: 1, profile: Some(profile), liked: vec![Track { id: "a".into(), title: "A".into(), artist: "Ana".into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 1, explicit: false }], ..Default::default() })));
         click(&mut state, "handoff-take");
         assert!(state.onboarding.is_none() && state.settings.onboarded, "no steps after it");
         assert_eq!(state.profile.name, "Nihuel");

@@ -33,7 +33,11 @@ impl VideoSurface {
         };
 
         let fit = fit_for(showing, state.right_width);
-        let pace = if state.peeks() { PEEK_PACE } else { ACTIVE_PACE };
+        let pace = if showing != Showing::Large && state.peeks() {
+            PEEK_PACE
+        } else {
+            ACTIVE_PACE
+        };
 
         if self.screen.as_ref().is_none_or(|s| s.key != key) {
             let wake_cb = wake.clone();

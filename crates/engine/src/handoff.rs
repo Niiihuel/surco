@@ -401,7 +401,7 @@ mod tests {
 
     #[test]
     fn a_bundle_reads_back_and_one_from_a_later_version_is_refused() {
-        let bundle = Bundle { version: VERSION, liked: vec![Track { id: "a".into(), title: "A".into(), artist: "Ana".into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 1 }], ..Bundle::default() };
+        let bundle = Bundle { version: VERSION, liked: vec![Track { id: "a".into(), title: "A".into(), artist: "Ana".into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 1, explicit: false }], ..Bundle::default() };
         assert_eq!(read(&serde_json::to_vec(&bundle).unwrap()), Ok(bundle));
         assert!(read(&serde_json::to_vec(&Bundle { version: VERSION + 1, ..Bundle::default() }).unwrap()).is_err());
         assert!(read(b"<html>").is_err());

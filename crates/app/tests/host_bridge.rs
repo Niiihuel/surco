@@ -9,7 +9,7 @@ fn startup_configures_playback_before_requests() {
     let path = dir.path().join("state.json");
     let art = "https://example.test/cover.png".to_owned();
     let artist = ArtistRef { id: "artist".into(), name: "Artist".into(), subscribers: None, artwork_url: Some(art.clone()) };
-    let track = Track { id: "track".into(), title: "Track".into(), artist: artist.name.clone(), artist_id: Some(artist.id.clone()), album: None, album_id: None, artwork_url: None, duration_ms: 60_000 };
+    let track = Track { id: "track".into(), title: "Track".into(), artist: artist.name.clone(), artist_id: Some(artist.id.clone()), album: None, album_id: None, artwork_url: None, duration_ms: 60_000, explicit: false };
     let mut state = State::default();
     state.volume = 0.25;
     state.output = Some("Test speakers".into());

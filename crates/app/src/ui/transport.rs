@@ -47,7 +47,7 @@ pub(crate) fn subscribe_slider(
 /// Crisp Spotify-style horizontal slider built on `gpui_base`:
 /// white resting fill that turns Encore `#1ED760` on hover, with a sharp 12px solid white thumb
 /// appearing on hover (matching Spotify Web Player's progress & volume bar).
-fn spotify_slider(
+pub(super) fn spotify_slider(
     group_name: &'static str,
     state: &Entity<SliderState>,
     fraction: f32,
@@ -178,6 +178,15 @@ fn transport_icon(
 }
 
 pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+    let available = f32::from(window.viewport_size().width) - 16.;
+    let compact = available < 1100.;
+    let right_gap = if compact { 4. } else { 8. };
+    let button_space = 6. * (32. + right_gap);
+    let volume_width = (available * 0.3 - button_space).clamp(40., 93.);
+    let right_width = (available * 0.3).max(button_space + volume_width);
+    let left_width = available * 0.3;
+    let center_width = available - left_width - right_width;
+
     let state = &app.bridge.state;
     let track = state.current().cloned();
     let duration = state.player.duration;
@@ -196,7 +205,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     let repeat = state.player.repeat;
     let liked = track.as_ref().is_some_and(|t| state.is_liked(&t.id));
     let volume = state.volume;
-    let lyrics_open = state.lyrics_open();
+    let lyrics_open = state.lyrics_open() && !app.lyrics_cover;
     let queue_open = state.panel_open && state.queue_open;
     let now_playing_open = state.panel_open && !state.queue_open && !state.activity_open;
     let device_open = state.device_open;
@@ -216,8 +225,8 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         text("common-like")
     };
     let left = div()
-        .w(relative(0.3))
-        .min_w(px(180.))
+        .w(px(left_width))
+        .flex_shrink_0()
         .flex()
         .items_center()
         .when_some(track.clone(), |d, t| {
@@ -320,7 +329,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     };
 
     let center = div()
-        .w(relative(0.4))
+        .w(px(center_width))
         .max_w(px(722.))
         .min_w_0()
         .flex()
@@ -357,7 +366,6 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 .child(div().min_w(px(40.)).child(format_time(duration))),
         );
 
-    // Right (30%, min 180): Spotify order, volume slider 93px, fullscreen last.
     let volume_icon = if volume <= 0.001 {
         "volume-off"
     } else if volume < 0.5 {
@@ -367,12 +375,12 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     };
 
     let right = div()
-        .w(relative(0.3))
-        .min_w(px(180.))
+        .w(px(right_width))
+        .flex_shrink_0()
         .flex()
         .items_center()
         .justify_end()
-        .gap_2()
+        .gap(px(right_gap))
         .child(transport_icon(
             "now-playing-view",
             "now-playing-view",
@@ -388,7 +396,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .child(transport_icon("mute", volume_icon, text("native-volume"), false, false, false, cx))
         .child(
             div()
-                .w(px(93.))
+                .w(px(volume_width)).flex_shrink_0()
                 .flex()
                 .items_center()
                 .child(spotify_slider("volume-bar", &app.volume, volume, false, cx)),

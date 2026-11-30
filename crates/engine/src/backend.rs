@@ -321,6 +321,8 @@ pub enum Event {
     /// Who the artist a track names is, or nobody when the catalog knows no artist of
     /// that name.
     About { artist: String, found: Option<Known> },
+    /// The music videos of the artist a track names, by that name as the track writes it.
+    AboutVideos { artist: String, videos: Vec<Track> },
     /// The description returned for a catalog artist id, if any.
     ArtistPageAbout { id: String, description: Option<String> },
     /// What an artist has out, the albums and then the singles, the latest first.
@@ -352,13 +354,16 @@ enum Input {
     Radio { seed: String, tracks: Vec<Track> },
     /// A command for the player from elsewhere than the window: a room's.
     Command(Box<Command>),
-    /// The SponsorBlock segments of a video, to be jumped over while it plays.
-    Segments { track_id: String, segments: Vec<crate::sponsorblock::Segment> },
+    /// The recording that determines where segments are timed for the track.
+    SegmentSource { generation: u64, track_id: String, source_id: String },
+    /// The SponsorBlock segments of the recording that supplies the audio.
+    Segments { generation: u64, track_id: String, segments: Vec<crate::sponsorblock::Segment> },
 }
 
 /// A track on its way into a deck.
 struct Download {
     track_id: String,
+    source_id: String,
     task: JoinHandle<()>,
     buffer: MediaBuffer,
 }
@@ -423,6 +428,7 @@ struct Shared {
 #[derive(Clone)]
 struct CachedLoad {
     track_id: String,
+    source_id: String,
     buffer: MediaBuffer,
     mime_type: String,
     duration_sec: Option<f64>,
@@ -435,22 +441,22 @@ impl Shared {
     }
 
     #[cfg(target_os = "ios")]
-    fn remember(&self, load: &Load) {
+    fn remember(&self, load: &Load, source_id: String) {
         let mut cached = self.cached_loads.lock().unwrap();
         cached.retain(|saved| saved.track_id != load.track_id);
         cached.push(CachedLoad {
-            track_id: load.track_id.clone(), buffer: load.buffer.clone(), mime_type: load.mime_type.clone(),
+            track_id: load.track_id.clone(), source_id, buffer: load.buffer.clone(), mime_type: load.mime_type.clone(),
             duration_sec: load.duration_sec, gain: load.gain,
         });
         if cached.len() > 2 { cached.remove(0); }
     }
 
     #[cfg(target_os = "ios")]
-    fn restored_load(&self, track_id: &str, at: f64) -> Option<Load> {
-        self.cached_loads.lock().unwrap().iter().find(|load| load.track_id == track_id && !load.buffer.is_failed()).map(|load| Load {
+    fn restored_load(&self, track_id: &str, at: f64) -> Option<(Load, String)> {
+        self.cached_loads.lock().unwrap().iter().find(|load| load.track_id == track_id && !load.buffer.is_failed()).map(|load| (Load {
             track_id: load.track_id.clone(), buffer: load.buffer.clone(), mime_type: load.mime_type.clone(),
             duration_sec: load.duration_sec, start_sec: Some(at), standby: false, gain: load.gain,
-        })
+        }, load.source_id.clone()))
     }
 
     /// Tells the window what the library holds now.
@@ -604,8 +610,16 @@ pub fn spawn(wake: Wake, library: PathBuf) -> (UnboundedSender<Command>, Receive
                                 Vec::new()
                             }
                             Input::Command(command) => handle(&shared, &reply, &mut player, *command),
-                            Input::Segments { track_id, segments } => {
-                                player.segments(&track_id, segments);
+                            Input::SegmentSource { generation, track_id, source_id } => {
+                                if shared.as_ref().is_ok_and(|shared| shared.is_current(generation)) {
+                                    player.segment_source(&track_id, &source_id);
+                                }
+                                Vec::new()
+                            }
+                            Input::Segments { generation, track_id, segments } => {
+                                if shared.as_ref().is_ok_and(|shared| shared.is_current(generation)) {
+                                    player.segments(&track_id, segments);
+                                }
                                 Vec::new()
                             }
                         },
@@ -996,10 +1010,15 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
                     None => shared.youtube.artist_named(name).await.ok().flatten().map(|artist| artist.id),
                 };
                 let found = match id {
-                    Some(id) => shared.youtube.about(&id).await.ok(),
+                    Some(id) => shared.youtube.about_with_videos(&id).await.ok(),
                     None => None,
                 };
-                (shared.reply)(Event::About { artist: track.artist, found });
+                let (found, videos) = match found {
+                    Some((artist, description, videos)) => (Some((artist, description)), videos),
+                    None => (None, Vec::new()),
+                };
+                (shared.reply)(Event::About { artist: track.artist.clone(), found });
+                (shared.reply)(Event::AboutVideos { artist: track.artist, videos });
             });
         }
         (Command::About(track), Err(_)) => reply(Event::About { artist: track.artist, found: None }),
@@ -1189,39 +1208,39 @@ fn recognize(shared: &Arc<Shared>) {
 /// The most videos whose segments are held.
 const SEGMENTS_KEPT: usize = 200;
 
-/// Asks SponsorBlock what of `track` to jump over, and hands it to the player. A video asked
-/// for before is not asked again; one that could not be asked is, next time.
-fn look_for_segments(shared: &Arc<Shared>, track: &Track) {
+/// Uses the recording's own timestamps even when the queue keeps a different catalog ID.
+fn look_for_segments(shared: &Arc<Shared>, track_id: &str, source_id: &str, generation: u64) {
+    let track_id = track_id.to_owned();
+    let source_id = source_id.to_owned();
+    let _ = shared.inputs.send(Input::SegmentSource { generation, track_id: track_id.clone(), source_id: source_id.clone() });
     let mask = shared.sponsor.load(Ordering::SeqCst);
     if mask == 0 { return; }
-    let id = track.id.clone();
-    if let Some(segments) = shared.segments.lock().unwrap().get(&id).cloned() {
-        let _ = shared.inputs.send(Input::Segments { track_id: id, segments });
+    if let Some(segments) = shared.segments.lock().unwrap().get(&source_id).cloned() {
+        let _ = shared.inputs.send(Input::Segments { generation, track_id, segments });
         return;
     }
     let shared = shared.clone();
     tokio::spawn(async move {
-        let Ok(segments) = crate::sponsorblock::segments(&shared.youtube, &id, mask).await else { return };
+        let Ok(segments) = crate::sponsorblock::segments(&shared.youtube, &source_id, mask).await else { return };
         {
             let mut held = shared.segments.lock().unwrap();
             if held.len() >= SEGMENTS_KEPT { held.clear(); }
-            held.insert(id.clone(), segments.clone());
+            held.insert(source_id, segments.clone());
         }
-        if !segments.is_empty() { let _ = shared.inputs.send(Input::Segments { track_id: id, segments }); }
+        if !segments.is_empty() { let _ = shared.inputs.send(Input::Segments { generation, track_id, segments }); }
     });
 }
 
 fn run(shared: &Arc<Shared>, effect: Effect) {
-    if let Effect::Play(track) | Effect::Fade(track, _) | Effect::Restore(track, ..) | Effect::Handover(track, _) = &effect {
-        look_for_segments(shared, track);
-    }
     match effect {
         Effect::Play(track) => begin(shared, track, Duration::ZERO, None),
         Effect::Fade(track, seconds) => begin(shared, track, Duration::from_secs_f64(seconds), None),
         Effect::Restore(track, at, playing) => begin(shared, track, Duration::ZERO, Some((at, playing))),
         Effect::Handover(track, at) => {
+            let turn = shared.handovers.fetch_add(1, Ordering::SeqCst) + 1;
+            let generation = shared.generation.load(Ordering::SeqCst);
             let shared = shared.clone();
-            tokio::spawn(async move { handover(&shared, track, at).await });
+            tokio::spawn(async move { handover(&shared, track, at, generation, turn).await });
         }
         Effect::Preload(track) => {
             let shared = shared.clone();
@@ -1265,7 +1284,7 @@ fn begin(shared: &Arc<Shared>, track: Track, fade: Duration, resume: Option<(f64
         if fade.is_zero() && !reuse {
             if let Some(replaced) = downloads.active.take() { replaced.cancel(); }
         }
-        if downloads.standby.as_ref().is_some_and(|download| download.track_id == track.id) {
+        if (resume.is_none() || !fade.is_zero()) && downloads.standby.as_ref().is_some_and(|download| download.track_id == track.id) {
             downloads.active = downloads.standby.take();
         }
     }
@@ -1286,21 +1305,34 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + 
     tokio::task::spawn_blocking(work).await.map_err(|error| error.to_string())?
 }
 
+fn still_playing(shared: &Shared, track_id: &str, initially_playing: bool) -> bool {
+    let view = shared.views.borrow();
+    if view.current.as_ref().is_some_and(|track| track.id == track_id) {
+        view.playing
+    } else {
+        initially_playing
+    }
+}
+
 async fn play(shared: &Arc<Shared>, track: &Track, generation: u64, fade: Duration, resume: Option<(f64, bool)>) -> Result<(), String> {
     #[cfg(target_os = "ios")]
     if let Some((at, playing)) = resume {
-        if let Some(load) = shared.restored_load(&track.id, at) {
+        if let Some((load, source_id)) = shared.restored_load(&track.id, at) {
             let _decks = shared.decks.lock().await;
             if !shared.is_current(generation) { return Ok(()); }
+            look_for_segments(shared, &track.id, &source_id, generation);
             let engine = shared.clone();
+            let id = track.id.clone();
             return blocking(move || {
                 engine.audio.load(load)?;
                 if !engine.is_current(generation) { return engine.audio.drop_active(); }
-                if playing { engine.audio.play() } else { Ok(()) }
+                if still_playing(&engine, &id, playing) { engine.audio.play() } else { Ok(()) }
             }).await;
         }
     }
-    {
+    // A restored seek or pause has an exact clock position. A prepared standby deck
+    // may be cued at a different time and transition always starts playing.
+    if resume.is_none() || !fade.is_zero() {
         let _decks = shared.decks.lock().await;
         if !shared.is_current(generation) {
             return Ok(());
@@ -1309,6 +1341,12 @@ async fn play(shared: &Arc<Shared>, track: &Track, generation: u64, fade: Durati
         // A track that was preloaded starts in one step, or fades in.
         // shortcut: one that is not ready by its fade cuts in when it loads; have the player wait for the standby deck if preloads prove slow.
         if blocking(move || engine.audio.transition(&id, fade)).await? {
+            let source_id = shared.downloads.lock().unwrap().active.as_ref()
+                .filter(|download| download.track_id == track.id)
+                .map(|download| download.source_id.clone());
+            if let Some(source_id) = source_id {
+                look_for_segments(shared, &track.id, &source_id, generation);
+            }
             return Ok(());
         }
     }
@@ -1319,21 +1357,23 @@ async fn play(shared: &Arc<Shared>, track: &Track, generation: u64, fade: Durati
         download.cancel();
         return Ok(());
     }
+    look_for_segments(shared, &track.id, &download.source_id, generation);
+    #[cfg(target_os = "ios")]
+    let source_id = download.source_id.clone();
     let replaced = shared.downloads.lock().unwrap().active.replace(download);
     if let Some(replaced) = replaced {
         replaced.cancel();
     }
     let engine = shared.clone();
+    let id = track.id.clone();
     blocking(move || {
         #[cfg(target_os = "ios")]
-        engine.remember(&load);
+        engine.remember(&load, source_id);
         engine.audio.load(load)?;
         if !engine.is_current(generation) { return engine.audio.drop_active(); }
-        // What was paused comes back paused.
-        if resume.is_some_and(|(_, playing)| !playing) {
-            return Ok(());
-        }
-        engine.audio.play()
+        let initially_playing = resume.is_none_or(|(_, playing)| playing);
+        // The user may have paused while the selected recording was loading.
+        if still_playing(&engine, &id, initially_playing) { engine.audio.play() } else { Ok(()) }
     })
     .await
 }
@@ -1635,11 +1675,9 @@ const HANDOVER_FADE: Duration = Duration::from_millis(250);
 /// Hands what plays over to another rendition of it without a gap. The other is made ready
 /// on the standby deck from a little ahead of where the song is, the song goes on until it
 /// gets there, and then the other comes in under it.
-async fn handover(shared: &Arc<Shared>, track: Track, at: f64) {
-    let generation = shared.generation.load(Ordering::SeqCst);
+async fn handover(shared: &Arc<Shared>, track: Track, at: f64, generation: u64, turn: u64) {
     // A handover asked for after this one overrules it: going to the video and straight
     // back must end on the song, whichever of the two is ready first.
-    let turn = shared.handovers.fetch_add(1, Ordering::SeqCst) + 1;
     let last = || shared.handovers.load(Ordering::SeqCst) == turn && shared.is_current(generation);
     let asked = std::time::Instant::now();
     let ready = async {
@@ -1649,6 +1687,8 @@ async fn handover(shared: &Arc<Shared>, track: Track, at: f64) {
             download.cancel();
             return None;
         }
+        #[cfg(target_os = "ios")]
+        let source_id = download.source_id.clone();
         let replaced = shared.downloads.lock().unwrap().standby.replace(download);
         if let Some(replaced) = replaced {
             replaced.cancel();
@@ -1656,7 +1696,7 @@ async fn handover(shared: &Arc<Shared>, track: Track, at: f64) {
         let engine = shared.clone();
         blocking(move || {
             #[cfg(target_os = "ios")]
-            engine.remember(&load);
+            engine.remember(&load, source_id);
             engine.audio.load(load)
         }).await.ok()
     };
@@ -1683,6 +1723,8 @@ async fn preload(shared: &Arc<Shared>, track: &Track) {
         download.cancel();
         return;
     }
+    #[cfg(target_os = "ios")]
+    let source_id = download.source_id.clone();
     let replaced = shared.downloads.lock().unwrap().standby.replace(download);
     if let Some(replaced) = replaced {
         replaced.cancel();
@@ -1690,7 +1732,7 @@ async fn preload(shared: &Arc<Shared>, track: &Track) {
     let engine = shared.clone();
     let _ = blocking(move || {
         #[cfg(target_os = "ios")]
-        engine.remember(&load);
+        engine.remember(&load, source_id);
         engine.audio.load(load)
     }).await;
 }
@@ -1896,7 +1938,7 @@ async fn saved(shared: &Arc<Shared>, track: &Track, standby: bool) -> Option<(Lo
         standby,
         gain: gain(loudness_db),
     };
-    Some((load, Download { track_id: track.id.clone(), task: tokio::spawn(async {}), buffer }))
+    Some((load, Download { track_id: track.id.clone(), source_id: track.id.clone(), task: tokio::spawn(async {}), buffer }))
 }
 
 /// An error with every cause under it, as the log needs: reqwest's own says only "error sending
@@ -1911,10 +1953,14 @@ async fn fetch(shared: &Arc<Shared>, track: &Track, standby: bool) -> Result<(Lo
     if let Some(ready) = saved(shared, track, standby).await {
         return Ok(ready);
     }
-    let stream = shared.youtube.stream(&track.id).await.map_err(|error| {
+    let playback = shared.youtube.playback(track).await.map_err(|error| {
         eprintln!("Surco stream {}: {}", track.id, causes(&*error));
         error.to_string()
     })?;
+    let surco_youtube::Playback { source_id, stream } = playback;
+    if source_id != track.id {
+        eprintln!("Surco playback fallback {} -> {}", track.id, source_id);
+    }
     let best = stream.at_most(shared.quality.load(Ordering::SeqCst)).ok_or_else(|| t!("backend-no-audio"))?.clone();
     (shared.reply)(Event::Format { track_id: track.id.clone(), format: stream_format(&best.mime, best.average_bitrate) });
     let buffer = MediaBuffer::new(usize::try_from(best.size).ok().filter(|size| *size > 0));
@@ -1928,7 +1974,7 @@ async fn fetch(shared: &Arc<Shared>, track: &Track, standby: bool) -> Result<(Lo
         gain: gain(best.loudness_db),
     };
     let task = tokio::spawn(download(shared.clone(), best, buffer.clone()));
-    Ok((load, Download { track_id: track.id.clone(), task, buffer }))
+    Ok((load, Download { track_id: track.id.clone(), source_id, task, buffer }))
 }
 
 /// A stream as the player names it, `Opus · 141 kbps · 48 kHz`: its codec, its average rate
@@ -1975,7 +2021,7 @@ const HANDOFF_MOST: u64 = 64 * 1024 * 1024;
 /// The pixels a square of the code takes.
 const CODE_SCALE: u32 = 8;
 
-/// The code a phone's camera reads an account's address from, as a picture limn draws.
+/// The code a phone's camera reads an account's address from, as a picture the UI draws.
 fn code_image(link: &str) -> Option<RasterImage> {
     let png = handoff::code(link, CODE_SCALE)?;
     let digest: String = Sha256::digest(&png).iter().map(|byte| format!("{byte:02x}")).collect();

@@ -1,9 +1,13 @@
+use std::{cell::Cell, rc::Rc, time::Instant};
+
 pub(crate) mod center;
 pub(crate) mod cinema;
 pub(crate) mod lyrics;
+pub(crate) mod menu;
 pub(crate) mod modals;
 pub(crate) mod pages;
 pub(crate) mod skeleton;
+mod layout;
 mod right_panel;
 mod sidebar;
 mod top_bar;
@@ -48,11 +52,13 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             .update(cx, |input, cx| input.set_value(query.clone(), window, cx));
     }
 
-    let right_panel = right_panel::render(app, width, window, cx);
-    let has_right = right_panel.is_some();
+    let lyrics_expanded = app.bridge.state.lyrics_open() && app.lyrics_expanded;
+    let layout = layout::PanelLayout::new(width, &app.bridge.state, lyrics_expanded, Instant::now());
+    let right_panel = layout.show_right.then(|| right_panel::render(app, &layout, window, cx)).flatten();
     let overlay = modals::render_overlay(app, window, cx);
-    // The expanded library takes the centre's place; its handle and the centre go away.
-    let wide = app.bridge.state.library_wide;
+    let popup = overlay.is_none().then(|| menu::render(app, window, cx)).flatten();
+    // Drawn above the panes, so the create menu is never clipped by the library.
+    let create_menu = sidebar::create_overlay(app, window, cx);
 
     div()
         .id("surco-root")
@@ -94,28 +100,42 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 );
             }),
         )
-        .child(top_bar::render(app, window, overlay.is_none(), cx))
+        .child(top_bar::render(app, window, overlay.is_none() && popup.is_none(), cx))
         .child(
             div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .px_2()
-                .child(sidebar::render(app, width, window, cx))
-                .children((!wide).then(|| resize_handle("resize:left", cx)))
-                .children((!wide).then(|| center::render(app, window, cx)))
-                .when(has_right, |d| d.child(resize_handle("resize:right", cx)))
+                .when(layout.show_library, |d| d.child(sidebar::render(app, &layout, window, cx)))
+                .when(layout.show_library && !layout.wide_library, |d| {
+                    if layout.compact_library {
+                        d.child(div().w(px(layout::PANE_GAP)).flex_shrink_0())
+                    } else {
+                        d.child(resize_handle("resize:left", cx))
+                    }
+                })
+                .children((!layout.wide_library).then(|| center::render(app, layout.center_width, window, cx)))
+                .when(layout.show_right, |d| {
+                    if layout.can_resize_right() {
+                        d.child(resize_handle("resize:right", cx))
+                    } else {
+                        d.child(div().w(px(layout::PANE_GAP)).flex_shrink_0())
+                    }
+                })
                 .children(right_panel),
         )
         .child(transport::render(app, window, cx))
         .children(toast_banner(app, cx))
+        .children(create_menu)
+        .children(popup)
         .children(overlay)
 }
 
 fn resize_handle(id: &'static str, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
     div()
         .id(id)
-        .w(px(8.))
+        .w(px(layout::PANE_GAP))
         .h_full()
         .flex_shrink_0()
         .cursor_col_resize()
@@ -249,6 +269,140 @@ pub(crate) fn pane() -> Div {
         .overflow_hidden()
         .rounded(px(PANEL_RADIUS))
         .bg(rgb(BG_SURFACE))
+}
+
+/// GPUI does not clip children to a rounded parent, so scrolled content paints over the
+/// corners. This fills the area outside each corner's arc with the canvas colour, like
+/// Spotify's concave corner pieces. Place it as the last child of the panel.
+pub(crate) fn corner_caps() -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        |bounds, _, window, _| {
+            let (l, t, r, b) = (bounds.left(), bounds.top(), bounds.right(), bounds.bottom());
+            let radius = px(PANEL_RADIUS);
+            corner_cap(window, point(l, t), 1., 1., radius);
+            corner_cap(window, point(r, t), -1., 1., radius);
+            corner_cap(window, point(l, b), 1., -1., radius);
+            corner_cap(window, point(r, b), -1., -1., radius);
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Fills the square corner `c` minus the quarter disc inside it. `sx`/`sy` point from the corner
+/// into the panel. The arc is a cubic with the standard quarter-circle handle length (0.5523r).
+fn corner_cap(window: &mut Window, c: Point<Pixels>, sx: f32, sy: f32, radius: Pixels) {
+    const KAPPA: f32 = 0.5523;
+    let kr = radius * KAPPA;
+    let a = point(c.x + radius * sx, c.y);
+    let b = point(c.x, c.y + radius * sy);
+    let mut path = PathBuilder::fill();
+    path.move_to(c);
+    path.line_to(a);
+    path.cubic_bezier_to(b, point(a.x - kr * sx, a.y), point(b.x, b.y - kr * sy));
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, rgb(BG_CANVAS));
+    }
+}
+
+/// Pixels one wheel notch scrolls: about 100px whatever line count the platform reports.
+fn wheel_step(lines: f32) -> f32 {
+    if lines.abs() < 1.5 { lines * 100. } else { lines * 100. / 3. }
+}
+
+const GLIDE_SECS: f32 = 0.15;
+
+#[derive(Clone, Copy)]
+struct Glide {
+    from: f32,
+    to: f32,
+    start: Instant,
+}
+
+/// A page's scrollbar, drawn over its scroll viewport rather than inside it: gpui moves every
+/// child of a scrolled element by the offset, so a scrollbar placed inside rides along with the
+/// content and its thumb never leaves the top. Place it after the scroll container.
+pub(crate) fn page_scrollbar(id: impl Into<SharedString>, handle: &ScrollHandle) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .child(gpui_kit::component::scroll::Scrollbar::vertical(handle).id(ElementId::Name(id.into())))
+}
+
+/// Chromium-style eased scrolling for mouse-wheel notches (`ScrollDelta::Lines`). Trackpad
+/// pixel deltas are left to the scroll container. Place it as a sibling after the scroll
+/// container; it intercepts the wheel in the capture phase so the instant jump never happens.
+pub(crate) fn smooth_wheel(
+    id: impl Into<SharedString>,
+    handle: ScrollHandle,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement {
+    let glide = window
+        .use_keyed_state(SharedString::from(format!("{}-wheel", id.into())), cx, |_, _| Rc::new(Cell::new(None::<Glide>)))
+        .read(cx)
+        .clone();
+    let (glide_paint, handle_paint) = (glide.clone(), handle.clone());
+    canvas(
+        move |bounds, window, _| {
+            // Overlays that occlude the stage drop this hitbox from the hit test, so they keep the wheel.
+            let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+            if let Some(g) = glide.get() {
+                let t = (g.start.elapsed().as_secs_f32() / GLIDE_SECS).min(1.);
+                let eased = 1. - (1. - t).powi(3);
+                let y = g.from + (g.to - g.from) * eased;
+                handle.set_offset(point(handle.offset().x, px(y)));
+                // One more frame after the last step so every reader sees the final offset.
+                window.request_animation_frame();
+                if t >= 1. {
+                    glide.set(None);
+                }
+            }
+            hitbox
+        },
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture
+                    || event.delta.precise()
+                    || event.source != ScrollSource::Pointer
+                    // Shift+wheel scrolls shelves sideways; leave it to them.
+                    || event.modifiers.shift
+                    || !hitbox.should_handle_scroll(window)
+                {
+                    return;
+                }
+                let ScrollDelta::Lines(lines) = &event.delta else { return };
+                let dy = wheel_step(lines.y);
+                if dy == 0. {
+                    return;
+                }
+                let cur = f32::from(handle_paint.offset().y);
+                let base = glide_paint.get().map_or(cur, |g| g.to);
+                let max = f32::from(handle_paint.max_offset().y).max(0.);
+                let to = (base + dy).clamp(-max, 0.);
+                glide_paint.set(Some(Glide { from: cur, to, start: Instant::now() }));
+                cx.stop_propagation();
+                window.refresh();
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wheel_step;
+
+    #[test]
+    fn a_wheel_notch_scrolls_about_100_pixels_whatever_the_line_count() {
+        assert_eq!(wheel_step(1.), 100.);
+        assert_eq!(wheel_step(-1.), -100.);
+        assert!((wheel_step(3.) - 100.).abs() < 1e-3);
+        assert_eq!(wheel_step(0.), 0.);
+    }
 }
 
 /// Animated Spotify Encore secondary pill button (`Follow` / `Following`),

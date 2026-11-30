@@ -259,7 +259,7 @@ mod tests {
     use super::*;
 
     fn track(id: &str, artist: &str) -> Track {
-        Track { id: id.into(), title: id.into(), artist: artist.into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 200_000 }
+        Track { id: id.into(), title: id.into(), artist: artist.into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 200_000, explicit: false }
     }
 
     fn at(day: u32, hour: u32) -> i64 {

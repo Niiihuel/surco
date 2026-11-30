@@ -384,7 +384,24 @@ pub struct Collection {
     /// What the library lists first, in the order it was pinned, by what each row is.
     #[serde(default)]
     pub pinned: Vec<String>,
+    /// The folders the library groups playlists in, the first made first.
+    #[serde(default)]
+    pub folders: Vec<Folder>,
+    /// The id the next folder takes; folders count apart from playlists.
+    #[serde(default)]
+    next_folder: u64,
 }
+
+/// A folder of the library, holding playlists that are listed under it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Folder {
+    pub id: u64,
+    pub name: String,
+    /// The playlists in it, by id, in the order they were put in.
+    pub playlists: Vec<u64>,
+}
+
+fn on_profile_by_default() -> bool { true }
 
 /// Songs that go with the playlist on screen, to add to it or to play.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -410,9 +427,36 @@ pub struct Playlist {
     #[serde(default)]
     pub picture: Option<String>,
     pub tracks: Vec<Track>,
+    /// What the list is about, as its owner wrote it.
+    #[serde(default)]
+    pub description: String,
+    /// Whether it was made as a mixed one, which plays with crossfades.
+    #[serde(default)]
+    pub mixed: bool,
+    /// Whether it shows on the profile. A list made is, unless it is private.
+    #[serde(default = "on_profile_by_default")]
+    pub on_profile: bool,
+    #[serde(default)]
+    pub private: bool,
+    /// Whether its songs are left out of what the recommendations are made from.
+    #[serde(default)]
+    pub excluded_from_taste: bool,
+    /// When each track was added, in unix seconds, parallel to `tracks`; zero or missing is unknown.
+    #[serde(default)]
+    pub added: Vec<u64>,
+}
+
+/// The time now in unix seconds, which a track's date added is kept in.
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
 }
 
 impl Playlist {
+    /// When the track at `index` was added, if it is known.
+    pub fn added_at(&self, index: usize) -> Option<u64> {
+        self.added.get(index).copied().filter(|&at| at > 0)
+    }
+
     /// What shows for the list: the picture chosen for it, or its first song's cover.
     pub fn cover(&self) -> Option<&String> {
         self.picture.as_ref().or_else(|| self.tracks.first().and_then(|track| track.artwork_url.as_ref()))
@@ -429,6 +473,14 @@ impl Playlist {
         }
         covers.try_into().ok()
     }
+}
+
+/// The details of a playlist being edited in its dialog.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlaylistEdit {
+    pub id: u64,
+    pub name: String,
+    pub description: String,
 }
 
 /// A playlist being made in the dialog.
@@ -470,8 +522,10 @@ pub struct Settings {
     pub mono: bool,
     /// Turn the tracks louder than the reference down to it.
     pub normalize: bool,
-    /// The library's offer to bring music in from another app was put away.
-    pub import_dismissed: bool,
+    /// The library's offer to bring music in from another app was put away. Renamed from
+    /// `import_dismissed`, so dismissals saved by older builds are ignored.
+    #[serde(default)]
+    pub import_card_dismissed: bool,
     /// The language chosen for the app; none follows the system's.
     pub language: Option<Language>,
     /// Each line of the lyrics comes with its translation into the app's language.
@@ -492,6 +546,124 @@ pub struct Settings {
     pub close_minimizes: bool,
     /// Whether, and how, the app opens after logging in to the computer.
     pub autostart: Autostart,
+    /// The columns of a playlist's table the user put away.
+    pub hidden_columns: HiddenColumns,
+    /// The order and widths the user gave the middle columns of a track table.
+    #[serde(default)]
+    pub table_columns: TableColumns,
+}
+
+/// The optional columns of a track table, each one hidden when set.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HiddenColumns {
+    pub album: bool,
+    pub date: bool,
+    pub duration: bool,
+}
+
+/// A middle column of a track table: the user can reorder the two, and resize them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MiddleColumn {
+    Album,
+    Date,
+}
+
+/// The middle columns of a track table, in the order they show, and the widths the user dragged
+/// them to. The title takes what the other columns leave.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TableColumns {
+    pub order: [MiddleColumn; 2],
+    pub album_width: f32,
+    pub date_width: f32,
+}
+
+impl Default for TableColumns {
+    fn default() -> Self {
+        Self { order: [MiddleColumn::Album, MiddleColumn::Date], album_width: COLUMN_WIDTH, date_width: COLUMN_WIDTH }
+    }
+}
+
+impl TableColumns {
+    pub fn width(&self, column: MiddleColumn) -> f32 {
+        match column {
+            MiddleColumn::Album => self.album_width,
+            MiddleColumn::Date => self.date_width,
+        }
+    }
+
+    fn set_width(&mut self, column: ColumnId, width: f32) {
+        match column {
+            ColumnId::Title => {}
+            ColumnId::Middle(MiddleColumn::Album) => self.album_width = width,
+            ColumnId::Middle(MiddleColumn::Date) => self.date_width = width,
+        }
+    }
+}
+
+/// The width a middle column starts at, and the narrowest the title and a middle column go.
+const COLUMN_WIDTH: f32 = 180.0;
+pub const TITLE_MIN_WIDTH: f32 = 160.0;
+pub const MIDDLE_MIN_WIDTH: f32 = 100.0;
+
+/// A column of a track table, which a boundary or a drag names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ColumnId {
+    Title,
+    Middle(MiddleColumn),
+}
+
+impl ColumnId {
+    fn parse(name: &str) -> Option<Self> {
+        match name {
+            "title" => Some(Self::Title),
+            "album" => Some(Self::Middle(MiddleColumn::Album)),
+            "date" => Some(Self::Middle(MiddleColumn::Date)),
+            _ => None,
+        }
+    }
+
+    fn min_width(self) -> f32 {
+        match self {
+            Self::Title => TITLE_MIN_WIDTH,
+            Self::Middle(_) => MIDDLE_MIN_WIDTH,
+        }
+    }
+}
+
+/// Moves the boundary between two neighbouring columns that share `sum` by `dx`: the left one
+/// takes the move, the right one absorbs it. Returns the new width of the left column.
+pub fn divide_columns(sum: f32, left: f32, dx: f32, min_left: f32, min_right: f32) -> f32 {
+    (left + dx).clamp(min_left, (sum - min_right).max(min_left))
+}
+
+/// The widths a track table last drew its columns at, which a drag of a boundary starts from.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShownWidths {
+    pub title: f32,
+    pub album: f32,
+    pub date: f32,
+}
+
+impl ShownWidths {
+    fn of(&self, column: ColumnId) -> f32 {
+        match column {
+            ColumnId::Title => self.title,
+            ColumnId::Middle(MiddleColumn::Album) => self.album,
+            ColumnId::Middle(MiddleColumn::Date) => self.date,
+        }
+    }
+}
+
+/// A drag of a track table's column boundary, which resizes, or of a middle header, which moves it.
+#[derive(Clone, Copy, Debug)]
+enum ColumnDrag {
+    /// The boundary between two columns: where the pointer took it, the two widths then, and the
+    /// columns as they were, which a cancel puts back.
+    Resize { left: ColumnId, right: ColumnId, from: f32, widths: (f32, f32), start: TableColumns },
+    /// A middle column, and whether the pointer has taken it past the other one.
+    Move { column: MiddleColumn, from: f32, swap: bool },
 }
 
 /// The order the library lists what is not pinned in.
@@ -683,10 +855,62 @@ pub const SHELF: usize = 12;
 
 /// The longest crossfade on offer, as in the players people know.
 pub const CROSSFADE_MAX: f32 = 12.0;
+/// The crossfade a mixed list plays with, when the setting has none.
+const MIXED_CROSSFADE: f32 = 6.0;
+
+impl State {
+    /// The drag a header or boundary of a track table starts, by its id, where the pointer took it.
+    fn column_drag_at(&self, id: &str, x: f32) -> Option<ColumnDrag> {
+        if let Some(names) = id.strip_prefix("tracks:resize:") {
+            let (left, right) = names.split_once(':')?;
+            let (left, right) = (ColumnId::parse(left)?, ColumnId::parse(right)?);
+            let widths = (self.shown_widths.of(left), self.shown_widths.of(right));
+            return Some(ColumnDrag::Resize { left, right, from: x, widths, start: self.settings.table_columns });
+        }
+        let column = match ColumnId::parse(id.strip_prefix("tracks:move:")?)? {
+            ColumnId::Middle(column) => column,
+            ColumnId::Title => return None,
+        };
+        Some(ColumnDrag::Move { column, from: x, swap: false })
+    }
+
+    /// Resizes the boundary being dragged to where the pointer is now, from the widths it started at.
+    fn move_column_drag(&mut self, x: f32) {
+        match self.column_drag {
+            Some(ColumnDrag::Resize { left, right, from, widths: (left_width, right_width), start }) => {
+                let sum = left_width + right_width;
+                let left_wanted = divide_columns(sum, left_width, x - from, left.min_width(), right.min_width());
+                let mut columns = start;
+                columns.set_width(left, left_wanted);
+                columns.set_width(right, sum - left_wanted);
+                self.settings.table_columns = columns;
+            }
+            Some(ColumnDrag::Move { column, from, .. }) => {
+                // The other column is passed once the pointer has gone half of its width past it.
+                let order = self.settings.table_columns.order;
+                let other = if order[0] == column { MiddleColumn::Date } else { MiddleColumn::Album };
+                let other_width = self.shown_widths.of(ColumnId::Middle(other));
+                let dx = x - from;
+                let leftmost = order[0] == column;
+                let swap = other_width > 0.0 && if leftmost { dx > other_width / 2.0 } else { dx < -other_width / 2.0 };
+                self.column_drag = Some(ColumnDrag::Move { column, from, swap });
+            }
+            None => {}
+        }
+    }
+
+    /// The middle column whose header is being dragged, and whether it is past the other one.
+    pub fn column_move(&self) -> Option<(MiddleColumn, bool)> {
+        match self.column_drag {
+            Some(ColumnDrag::Move { column, swap, .. }) => Some((column, swap)),
+            _ => None,
+        }
+    }
+}
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { autoplay: true, reduce_motion: false, crossfade: 0.0, quality: Quality::High, clips: true, npv_on_play: true, library_sort: Sort::Recents,library_view: LibraryView::List, mono: false, normalize: true, import_dismissed: false, language: None, translate_lyrics: false, welcomed: false, onboarded: false, sponsorblock: crate::sponsorblock::DEFAULT, skip_silence: false, loudness: Loudness::Normal, track_notifications: false, close_minimizes: false, autostart: Autostart::Off }
+        Self { autoplay: true, reduce_motion: false, crossfade: 0.0, quality: Quality::High, clips: true, npv_on_play: true, library_sort: Sort::Recents,library_view: LibraryView::List, mono: false, normalize: true, import_card_dismissed: false, language: None, translate_lyrics: false, welcomed: false, onboarded: false, sponsorblock: crate::sponsorblock::DEFAULT, skip_silence: false, loudness: Loudness::Normal, track_notifications: false, close_minimizes: false, autostart: Autostart::Off, hidden_columns: HiddenColumns::default(), table_columns: TableColumns::default() }
     }
 }
 
@@ -827,9 +1051,6 @@ const SEARCH_HISTORY: usize = 12;
 const NEWS_KEPT: usize = 60;
 const FIRST_NEWS: usize = 2;
 
-/// The narrowest and the widest the album column of a page's tracks is dragged to.
-const ALBUM_WIDTH: (f32, f32) = (80.0, 360.0);
-
 /// A song and its video this close in length are taken to be the same recording.
 const SAME_LENGTH_MS: u64 = 2000;
 
@@ -917,15 +1138,57 @@ impl Collection {
             "" => self.default_name(),
             name => name.to_owned(),
         };
-        self.playlists.insert(0, Playlist { id, name, collaborative: draft.collaborative, picture: None, tracks: draft.first.into_iter().collect() });
+        let tracks: Vec<Track> = draft.first.into_iter().collect();
+        let added = vec![unix_now(); tracks.len()];
+        self.playlists.insert(0, Playlist { id, name, collaborative: draft.collaborative, picture: None, description: String::new(), mixed: false, on_profile: true, private: false, excluded_from_taste: false, added, tracks });
         id
+    }
+
+    /// The name a new list takes: the first numbered one that no list has yet.
+    fn numbered_name(&self, mixed: bool) -> String {
+        (1usize..).map(|number| if mixed { t!("desktop-lib-mixed-name", number = number).into_owned() } else { t!("desktop-lib-playlist-name", number = number).into_owned() })
+            .find(|name| !self.playlists.iter().any(|playlist| playlist.name == *name))
+            .unwrap_or_default()
+    }
+
+    /// Makes a folder, the last of the library's, and returns its id. Its name is the one given,
+    /// or that with the first number after it that no folder has.
+    fn new_folder(&mut self, base: &str) -> u64 {
+        self.next_folder = self.folders.iter().map(|folder| folder.id).max().unwrap_or(0).max(self.next_folder) + 1;
+        let taken = |folders: &[Folder], name: &str| folders.iter().any(|folder| folder.name == name);
+        let name = if !taken(&self.folders, base) { base.to_owned() } else {
+            (2usize..).map(|number| format!("{base} ({number})")).find(|name| !taken(&self.folders, name)).unwrap_or_default()
+        };
+        self.folders.push(Folder { id: self.next_folder, name, playlists: Vec::new() });
+        self.next_folder
+    }
+
+    /// Puts a playlist into a folder, out of the one it was in; no folder puts it at the root.
+    fn move_playlist(&mut self, playlist: u64, folder: Option<u64>) {
+        for held in &mut self.folders { held.playlists.retain(|&id| id != playlist); }
+        if let Some(folder) = folder.and_then(|id| self.folders.iter_mut().find(|held| held.id == id)) {
+            folder.playlists.push(playlist);
+        }
+    }
+
+    /// The folders with the playlists in each that are still here, in the order they were put in.
+    pub fn folder_rows(&self) -> Vec<(&Folder, Vec<&Playlist>)> {
+        self.folders.iter().map(|folder| (folder, folder.playlists.iter().filter_map(|id| self.playlist(*id)).collect())).collect()
+    }
+
+    /// The playlists no folder holds, newest first: what the library lists at its root.
+    pub fn root_playlists(&self) -> Vec<&Playlist> {
+        self.playlists.iter().filter(|playlist| !self.folders.iter().any(|folder| folder.playlists.contains(&playlist.id))).collect()
     }
 
     /// Adds a track to a list once: a list holds each track one time.
     fn add(&mut self, id: u64, track: Track) {
         if let Some(playlist) = self.playlists.iter_mut().find(|playlist| playlist.id == id) {
             if !playlist.tracks.iter().any(|held| held.id == track.id) {
+                // Known for every track, so the dates stay beside their tracks.
+                playlist.added.resize(playlist.tracks.len(), 0);
                 playlist.tracks.push(track);
+                playlist.added.push(unix_now());
             }
         }
     }
@@ -1204,6 +1467,21 @@ pub struct State {
     pub settings: Settings,
     /// The playlist being made, while its dialog is open.
     pub creating: Option<Draft>,
+    /// Whether the library's create menu is open.
+    pub create_menu_open: bool,
+    /// The playlist being edited, while its dialog is open; whether the name typed is blank,
+    /// and whether the description has line breaks, each when it was last saved.
+    pub playlist_edit: Option<PlaylistEdit>,
+    pub playlist_edit_error: bool,
+    pub playlist_description_error: bool,
+    /// The playlist whose removal from the library waits for a yes.
+    pub confirm_delete: Option<u64>,
+    /// The folders the library has open, and the folder being renamed with the name typed.
+    pub open_folders: Vec<u64>,
+    pub folder_rename: Option<(u64, String)>,
+    /// Set while a mixed list plays with crossfades that the setting does not have, so the next
+    /// playback from elsewhere brings the setting back.
+    mixed_fade: bool,
     /// The link of another app's list being typed, while its dialog is open, and whether
     /// what was typed is no such link.
     pub importing: Option<String>,
@@ -1234,15 +1512,24 @@ pub struct State {
     resizing: Option<(Side, f32, f32)>,
     /// What the page's tracks are ordered by; their own order while it is nothing.
     pub page_sort: Option<TableSort>,
+    /// The playlist whose "find something" section is open, and what was typed into it.
+    pub playlist_find: Option<u64>,
+    pub playlist_find_query: String,
+    /// The query the find section searched for last, what it found, and the query waiting for
+    /// its pause to end. Kept apart from the search page's own results.
+    pub playlist_find_submitted: Option<String>,
+    pub playlist_find_found: Vec<Track>,
+    pub playlist_find_due: Option<(String, Instant)>,
+    /// The find section was shut by its close button, which hides an empty playlist's section too.
+    pub playlist_find_shut: bool,
     /// The menu of the orders a page's tracks can take is open.
     pub sort_open: bool,
-    /// The width of the album column of a page's tracks, and whether it and the lengths
-    /// are among the columns shown.
-    pub album_width: f32,
-    pub album_shown: bool,
-    pub duration_shown: bool,
-    /// The album column being dragged: where the drag started, and its width then.
-    column_drag: Option<(f32, f32)>,
+    /// The widths the page's track table drew its columns at.
+    pub shown_widths: ShownWidths,
+    /// The row of a page's tracks that is selected: its id, as its row names it.
+    pub selected_row: Option<String>,
+    /// The column boundary or header being dragged.
+    column_drag: Option<ColumnDrag>,
     /// The row whose menu of actions is open.
     pub menu: Option<String>,
     pub equalizer_open: bool,
@@ -1323,6 +1610,8 @@ pub struct State {
     /// Who the artist of what plays is, asked by their name as the track writes it:
     /// nobody yet while they are looked for, and still nobody when the catalog knows none.
     pub about: Option<(String, Option<Known>)>,
+    /// The music videos of the artist of what plays, by the name `about` asked for.
+    pub about_videos: Option<(String, Vec<Track>)>,
     /// One lookup for the detail page at a time, independent of the playback panel.
     artist_page_about_pending: Option<String>,
     /// Recently fetched descriptions (including misses), keyed by catalog id.
@@ -1344,8 +1633,12 @@ pub struct State {
     pub open_url: Option<String>,
     /// What plays fills the window: its video, or its cover.
     pub cinema: bool,
+    /// Explicit song-to-video switch. Unlike enlarging a Canvas, this selects the video's audio.
+    pub cinema_rendition: bool,
     /// The song whose video's own sound plays in its place.
     swapped: Option<Track>,
+    /// Keep the original identity until its return is acknowledged by the player watch.
+    restoring_song: bool,
     /// The lyrics asked for, with the track they belong to.
     pub lyrics: Option<(String, Lyrics)>,
     /// The line the list was last scrolled to.
@@ -1450,7 +1743,7 @@ fn cover_requests<'a>(asked: &mut HashSet<String>, urls: impl IntoIterator<Item 
     urls.filter(|url| asked.insert((*url).clone())).map(|url| Command::FetchArtwork(url.clone())).collect()
 }
 
-/// The action a control of limn's top bar or of the closed panel's strip stands for, under
+/// The action a control of the top bar or of the closed panel's strip stands for, under
 /// the id the rest of the app knows it by: `nav:search` is the search, `nav:home` home.
 fn desktop_alias(action: &UiAction) -> Option<UiAction> {
     let alias = |id: &str| match id {
@@ -1563,7 +1856,7 @@ pub fn shared_list(text: &str) -> Option<(String, Vec<String>)> {
 }
 
 /// The side every cover is fetched at: a phone draws its rows and shelves at three pixels a
-/// point, and the catalog lists most covers at 60 or 120. limn decodes each at the size it is drawn.
+/// point, and the catalog lists most covers at 60 or 120. The UI decodes each at the size it is drawn.
 pub const COVER_SIDE: u32 = 544;
 
 /// A cover's address at the size a large picture needs: a phone's player is 380 points wide.
@@ -1710,6 +2003,14 @@ impl Default for State {
             library_menu: false,
             settings: Settings::default(),
             creating: None,
+            create_menu_open: false,
+            playlist_edit: None,
+            playlist_edit_error: false,
+            playlist_description_error: false,
+            confirm_delete: None,
+            open_folders: Vec::new(),
+            folder_rename: None,
+            mixed_fade: false,
             importing: None,
             import_unknown: false,
             import_source: ImportSource::default(),
@@ -1766,6 +2067,7 @@ impl Default for State {
             patches_asked: false,
             clip: None,
             about: None,
+            about_videos: None,
             artist_page_about_pending: None,
             artist_page_about: VecDeque::new(),
             update: None,
@@ -1776,12 +2078,19 @@ impl Default for State {
             news_fresh: 0,
             open_url: None,
             cinema: false,
+            cinema_rendition: false,
             swapped: None,
+            restoring_song: false,
             page_sort: None,
+            playlist_find: None,
+            playlist_find_query: String::new(),
+            playlist_find_submitted: None,
+            playlist_find_found: Vec::new(),
+            playlist_find_due: None,
+            playlist_find_shut: false,
             sort_open: false,
-            album_width: 180.0,
-            album_shown: true,
-            duration_shown: true,
+            shown_widths: ShownWidths::default(),
+            selected_row: None,
             column_drag: None,
             lyrics: None,
             lyric_shown: None,
@@ -1820,7 +2129,7 @@ impl Default for State {
 
 impl State {
     pub fn current(&self) -> Option<&Track> {
-        self.player.current.as_ref()
+        self.song()
     }
 
     /// Share of the track that has played, following the thumb while it is dragged.
@@ -1867,6 +2176,7 @@ impl State {
             // The order and the search of the page left are not the results'.
             if self.page_searching { self.search_page(false); }
             (self.page_sort, self.sort_open, self.track_window) = (None, false, None);
+            self.selected_row = None;
         }
         self.page = Page::Search;
         self.history.clear();
@@ -2183,6 +2493,7 @@ impl State {
 
     /// Leaves the current page for another. A page that never loaded is not one to return to.
     fn go(&mut self, page: Page) {
+        self.menu = None;
         self.list_copied = None;
         self.list_exported = None;
         self.imported = None;
@@ -2192,6 +2503,10 @@ impl State {
             self.search_page(false);
         }
         (self.page_sort, self.sort_open) = (None, false);
+        self.selected_row = None;
+        self.playlist_find = None;
+        self.playlist_find_shut = false;
+        self.clear_playlist_find();
         self.track_window = None;
         self.page_stuck = false;
         // Opening anything from the library shrinks it back, as Spotify does.
@@ -2333,6 +2648,7 @@ impl State {
             ("album", Some(index), _) => self.found.albums.get(index).map(album),
             ("page-album", Some(index), Page::Artist(artist)) => artist.albums.get(index).map(album),
             ("page-single", Some(index), Page::Artist(artist)) => artist.singles.get(index).map(album),
+            ("artist-related", Some(index), Page::Artist(artist)) => artist.related.get(index).map(|related| Target::Artist(related.id.clone())),
             ("page-artist", None, Page::Album(album)) => {
                 Some(album.artist_id.clone().map_or_else(|| Target::ArtistNamed(album.artist.clone()), Target::Artist))
             }
@@ -2426,6 +2742,13 @@ impl State {
         self.mixes().into_iter().nth(index)
     }
 
+    pub fn artist_radio(&self) -> Option<(&Track, &[Track])> {
+        let Page::Artist(artist) = &self.page else { return None };
+        self.because.iter()
+            .find(|(seed, tracks)| seed.artist_id.as_deref() == Some(artist.id.as_str()) && !tracks.is_empty())
+            .map(|(seed, tracks)| (seed, tracks.as_slice()))
+    }
+
     /// Whether what plays came from `tracks` as a list: the song is one of them, and so is the
     /// one due after it. A song that is in it by chance, played alone, is not the list playing.
     // shortcut: the player keeps no record of the list it was handed, so its last song reads as
@@ -2470,6 +2793,7 @@ impl State {
                 if let (Page::Playlist(id), Some(index)) = (&self.page, row.strip_prefix("page-track:").and_then(|index| index.parse::<usize>().ok())) {
                     if let Some(playlist) = self.collection.playlists.iter_mut().find(|playlist| playlist.id == *id) {
                         playlist.tracks.remove(index);
+                        if index < playlist.added.len() { playlist.added.remove(index); }
                     }
                 }
                 Vec::new()
@@ -2520,9 +2844,15 @@ impl State {
         let shown = if matches!(self.page, Page::Artist(_)) && self.page_search.trim().is_empty() { ARTIST_SONGS_SHOWN } else { tracks.len() };
         let mut rows: Vec<(usize, &Track)> = tracks.iter().take(shown).enumerate().filter(|(_, track)| self.page_has(track)).collect();
         if let Some(sort) = &self.page_sort {
+            let playlist = match &self.page {
+                Page::Playlist(id) => self.collection.playlist(*id),
+                _ => None,
+            };
             match sort.key.as_str() {
                 "title" => rows.sort_by_cached_key(|(_, track)| track.title.to_lowercase()),
+                "artist" => rows.sort_by_cached_key(|(_, track)| track.artist.to_lowercase()),
                 "album" => rows.sort_by_cached_key(|(_, track)| track.album.as_deref().unwrap_or_default().to_lowercase()),
+                "added" => rows.sort_by_cached_key(|(place, _)| playlist.and_then(|list| list.added_at(*place)).unwrap_or(0)),
                 "duration" => rows.sort_by_key(|(_, track)| track.duration_ms),
                 _ => {}
             }
@@ -2535,6 +2865,15 @@ impl State {
 
     pub fn update(&mut self, action: &UiAction) -> Vec<Command> {
         let mut commands = self.handle(action);
+        // A mixed list plays with crossfades when the setting has none; the next playback from
+        // elsewhere gets the setting back.
+        if commands.iter().any(|command| matches!(command, Command::PlayList { .. })) {
+            let mixed = matches!(self.page, Page::Playlist(id) if self.collection.playlist(id).is_some_and(|playlist| playlist.mixed));
+            let fade = if mixed && self.settings.crossfade == 0.0 { self.mixed_fade = true; Some(MIXED_CROSSFADE) }
+                else if std::mem::take(&mut self.mixed_fade) { Some(self.settings.crossfade) }
+                else { None };
+            if let Some(fade) = fade { commands.insert(0, Command::Crossfade(f64::from(fade))); }
+        }
         // A guest's choices go to the room's host: a song chosen is suggested, or played for
         // everyone where the host lets guests play; skipping and seeking are asked for, or left
         // to the room. Pausing is the guest's own.
@@ -2576,6 +2915,39 @@ impl State {
             .then(|| (query.to_owned(), now + SEARCH_DELAY));
     }
 
+    /// The find section's query, searched for live once its pause is over. Clearing it clears the answers.
+    pub fn type_playlist_find(&mut self, value: &str, now: Instant) {
+        self.playlist_find_query = value.to_owned();
+        let query = value.trim();
+        if query.is_empty() {
+            self.clear_playlist_find();
+            return;
+        }
+        let link = query.contains("://") || transfer::source(query).is_some();
+        self.playlist_find_due = (!link).then(|| (query.to_owned(), now + SEARCH_DELAY));
+    }
+
+    /// Shuts the find section's search: its query, its answers and the one waiting to be asked.
+    fn clear_playlist_find(&mut self) {
+        self.playlist_find_query.clear();
+        self.playlist_find_due = None;
+        self.playlist_find_submitted = None;
+        self.playlist_find_found.clear();
+    }
+
+    /// Asks the catalog for the find section's query once its pause is over.
+    pub fn find_tick(&mut self, now: Instant) -> Vec<Command> {
+        if self.playlist_find_due.as_ref().is_none_or(|(_, due)| *due > now) {
+            return Vec::new();
+        }
+        let (query, _) = self.playlist_find_due.take().unwrap();
+        if self.playlist_find_query.trim() != query {
+            return Vec::new();
+        }
+        self.playlist_find_submitted = Some(query.clone());
+        vec![Command::Search(query)]
+    }
+
     /// Searches for what was typed once its pause is over. Typing alone is not history.
     pub fn search_tick(&mut self, now: Instant) -> Vec<Command> {
         if self.search_due.as_ref().is_none_or(|(_, due)| *due > now) {
@@ -2595,7 +2967,7 @@ impl State {
             if id.starts_with("playlist-") { self.page_more_open = false; }
             if id.starts_with("panel-go:") { self.panel_more_open = false; }
         }
-        // limn's top bar and the closed panel's strip name their controls after themselves;
+        // The top bar and the closed panel's strip name their controls after themselves;
         // here they are the controls they stand for.
         let renamed = desktop_alias(action);
         let action = renamed.as_ref().unwrap_or(action);
@@ -2622,6 +2994,20 @@ impl State {
                     self.page_search.clone_from(value);
                 }
                 Vec::new()
+            }
+            UiAction::InputChanged { id, value } if id == "pl-find-query" => {
+                self.type_playlist_find(value, Instant::now());
+                Vec::new()
+            }
+            // Enter searches at once; the answers come back into the find's own tracks.
+            UiAction::Submitted { id, .. } if id == "pl-find-query" => {
+                let query = self.playlist_find_query.trim().to_owned();
+                if query.is_empty() || query.contains("://") {
+                    return Vec::new();
+                }
+                self.playlist_find_due = None;
+                self.playlist_find_submitted = Some(query.clone());
+                vec![Command::Search(query)]
             }
             UiAction::InputChanged { id, value } if id == "onboarding-name" => {
                 if let Some(onboarding) = self.onboarding.as_mut() { onboarding.name = value.chars().take(PROFILE_NAME_MOST).collect(); }
@@ -2668,6 +3054,20 @@ impl State {
                 Vec::new()
             }
             UiAction::Submitted { id, .. } if id == "playlist-name" => self.click("playlist-create"),
+            UiAction::InputChanged { id, value } if id == "pl-edit-name" => {
+                if let Some(edit) = &mut self.playlist_edit { edit.name.clone_from(value); }
+                Vec::new()
+            }
+            UiAction::InputChanged { id, value } if id == "pl-edit-description" => {
+                if let Some(edit) = &mut self.playlist_edit { edit.description.clone_from(value); }
+                Vec::new()
+            }
+            UiAction::Submitted { id, .. } if id == "pl-edit-name" => self.click("pl-edit-save"),
+            UiAction::InputChanged { id, value } if id == "folder-name" => {
+                if let Some((_, name)) = &mut self.folder_rename { name.clone_from(value); }
+                Vec::new()
+            }
+            UiAction::Submitted { id, .. } if id == "folder-name" => self.click("folder-rename-save"),
             UiAction::InputChanged { id, value } if id == "import-link" => {
                 self.importing = Some(value.clone());
                 self.import_unknown = false;
@@ -2720,7 +3120,7 @@ impl State {
                 vec![Command::Equalizer(self.equalizer)]
             }
             UiAction::DragStarted { id, position } => {
-                self.column_drag = (id == "tracks:resize:album").then_some((position.x, self.album_width));
+                self.column_drag = self.column_drag_at(id, position.x);
                 // A folded library is dragged out from its rail.
                 self.resizing = [Side::Left, Side::Right].into_iter().find(|side| side.handle() == id).map(|side| {
                     let width = match side { Side::Left if !self.library_open => SIDE_RAIL_WIDTH, Side::Left => self.left_width, Side::Right => self.right_width };
@@ -2745,14 +3145,14 @@ impl State {
                     Some((Side::Right, from, width)) => self.right_width = Side::Right.width(width - (position.x - from)),
                     None => {}
                 }
-                // The album column follows the title, which gives way: wider as its edge goes left.
-                if let Some((from, width)) = self.column_drag {
-                    self.album_width = (width - (position.x - from)).clamp(ALBUM_WIDTH.0, ALBUM_WIDTH.1);
-                }
+                self.move_column_drag(position.x);
                 Vec::new()
             }
             UiAction::Dropped { id, target, .. } => {
-                (self.resizing, self.column_drag) = (None, None);
+                self.resizing = None;
+                if let Some(ColumnDrag::Move { swap: true, .. }) = self.column_drag.take() {
+                    self.settings.table_columns.order.swap(0, 1);
+                }
                 // A row of the queue let go over another takes its place.
                 let place = |row: &str| row.strip_prefix("upcoming:").and_then(|index| index.parse::<usize>().ok());
                 match (place(id), target.as_deref().and_then(place)) {
@@ -2761,8 +3161,8 @@ impl State {
                 }
             }
             UiAction::DragCancelled { .. } => {
-                if let Some((_, width)) = self.column_drag.take() {
-                    self.album_width = width;
+                if let Some(ColumnDrag::Resize { start, .. }) = self.column_drag.take() {
+                    self.settings.table_columns = start;
                 }
                 match self.resizing.take() {
                     Some((Side::Left, _, width)) => self.left_width = width,
@@ -2786,8 +3186,209 @@ impl State {
         }
     }
 
+    /// The library's folders with the playlists in each, and the playlists at its root.
+    pub fn library_folders(&self) -> Vec<(&Folder, Vec<&Playlist>)> { self.collection.folder_rows() }
+    pub fn root_playlists(&self) -> Vec<&Playlist> { self.collection.root_playlists() }
+
+    /// Makes an empty list, first of the library, and opens it: a mixed one plays with crossfades.
+    fn new_playlist(&mut self, mixed: bool) -> Vec<Command> {
+        let name = self.collection.numbered_name(mixed);
+        let id = self.collection.create(Draft { name, ..Draft::default() });
+        if let Some(playlist) = self.collection.playlist_mut(id) { playlist.mixed = mixed; }
+        self.go(Page::Playlist(id));
+        self.page_covers()
+    }
+
+    /// Changes a list, if it is still here.
+    fn update_playlist(&mut self, id: u64, change: impl FnOnce(&mut Playlist)) {
+        if let Some(playlist) = self.collection.playlist_mut(id) { change(playlist); }
+    }
+
+    /// Deletes a list from the library, its folders and its pins, and leaves its page as the
+    /// delete of a list always did.
+    fn delete_playlist(&mut self, id: u64) {
+        self.collection.playlists.retain(|playlist| playlist.id != id);
+        self.collection.move_playlist(id, None);
+        self.collection.pinned.retain(|key| *key != format!("playlist:{id}"));
+        self.history.retain(|page| *page != Page::Playlist(id));
+        if self.page == Page::Playlist(id) {
+            self.page = self.history.pop().unwrap_or(Page::Search);
+        }
+        if self.playlist_edit.as_ref().is_some_and(|edit| edit.id == id) { self.playlist_edit = None; }
+    }
+
+    /// Keeps the songs of a list for listening without a network, or lets them go once all are kept.
+    fn download(&mut self, tracks: &[Track]) -> Vec<Command> {
+        if tracks.is_empty() { return Vec::new(); }
+        if tracks.iter().all(|track| self.is_saved(&track.id)) {
+            return tracks.iter().map(|track| Command::Unsave(track.id.clone())).collect();
+        }
+        self.save_error = None;
+        tracks.iter().filter(|track| !self.is_saved(&track.id) && !self.saving.contains(&track.id)).cloned().map(Command::Save).collect()
+    }
+
+    /// Saves the playlist edit if its name is not blank and its description has no line breaks;
+    /// otherwise it stays open and says why.
+    fn save_playlist_edit(&mut self) -> Vec<Command> {
+        let Some(edit) = self.playlist_edit.as_ref() else { return Vec::new() };
+        let name = edit.name.trim().to_owned();
+        let description = edit.description.trim().to_owned();
+        let (id, has_breaks) = (edit.id, edit.description.contains(['\n', '\r']));
+        (self.playlist_edit_error, self.playlist_description_error) = (name.is_empty(), has_breaks);
+        if self.playlist_edit_error || has_breaks { return Vec::new(); }
+        self.update_playlist(id, |playlist| { playlist.name = name; playlist.description = description; });
+        self.playlist_edit = None;
+        Vec::new()
+    }
+
+    /// The library's create menu, its dialogs and the actions of its playlists and folders.
+    /// None for an id it does not know.
+    fn library_click(&mut self, id: &str) -> Option<Vec<Command>> {
+        if let Some(kind) = id.strip_prefix("create:") {
+            self.create_menu_open = false;
+            return Some(match kind {
+                "playlist" => self.new_playlist(false),
+                "mixed" => self.new_playlist(true),
+                "folder" => {
+                    let base = t!("desktop-lib-folder-new").into_owned();
+                    self.collection.new_folder(&base);
+                    Vec::new()
+                }
+                // Blend is not made: the rooms are a listening session shared, not a list of
+                // friends' tastes, so there is nothing to route to.
+                _ => Vec::new(),
+            });
+        }
+        Some(match id {
+            "create-menu" => { self.create_menu_open = !self.create_menu_open; Vec::new() }
+            "pl-find-close" => { self.playlist_find = None; self.playlist_find_shut = true; self.clear_playlist_find(); Vec::new() }
+            "create-menu-close" => { self.create_menu_open = false; Vec::new() }
+            "pl-edit-save" => self.save_playlist_edit(),
+            "pl-edit-cancel" => { self.playlist_edit = None; (self.playlist_edit_error, self.playlist_description_error) = (false, false); Vec::new() }
+            "pl-edit-photo" => self.playlist_edit.iter().map(|edit| Command::PickPicture(PictureFor::Playlist(edit.id))).collect(),
+            "pl-delete-confirm" => {
+                if let Some(id) = self.confirm_delete.take() { self.delete_playlist(id); }
+                Vec::new()
+            }
+            "pl-delete-cancel" => { self.confirm_delete = None; Vec::new() }
+            "folder-rename-save" => {
+                if let Some((id, name)) = self.folder_rename.take() {
+                    let name = name.trim().to_owned();
+                    if let Some(folder) = self.collection.folders.iter_mut().find(|folder| folder.id == id).filter(|_| !name.is_empty()) {
+                        folder.name = name;
+                    }
+                }
+                Vec::new()
+            }
+            "folder-rename-cancel" => { self.folder_rename = None; Vec::new() }
+            _ => {
+                let (verb, rest) = id.split_once(':')?;
+                let number = |text: &str| text.parse::<u64>().ok();
+                match verb {
+                    "pl-move" => {
+                        let (playlist, folder) = rest.split_once(':')?;
+                        let folder = if folder == "root" { None } else { Some(number(folder)?) };
+                        self.collection.move_playlist(number(playlist)?, folder);
+                        Vec::new()
+                    }
+                    "pl-move-new" => {
+                        let base = t!("desktop-lib-folder-new").into_owned();
+                        let folder = self.collection.new_folder(&base);
+                        self.collection.move_playlist(number(rest)?, Some(folder));
+                        Vec::new()
+                    }
+                    // A track of the search's answers goes into the list, once.
+                    "pl-find-add" => {
+                        let (playlist, index) = rest.split_once(':')?;
+                        let (playlist, index) = (number(playlist)?, index.parse::<usize>().ok()?);
+                        if let Some(track) = self.playlist_find_found.get(index).cloned() {
+                            self.collection.add(playlist, track);
+                        }
+                        Vec::new()
+                    }
+                    "pl-add-to" => {
+                        let (source, target) = rest.split_once(':')?;
+                        let (source, target) = (number(source)?, number(target)?);
+                        let tracks = self.collection.playlist(source)?.tracks.clone();
+                        for track in tracks { self.collection.add(target, track); }
+                        Vec::new()
+                    }
+                    "folder-open" => {
+                        let folder = number(rest)?;
+                        if self.open_folders.contains(&folder) { self.open_folders.retain(|open| *open != folder); } else { self.open_folders.push(folder); }
+                        Vec::new()
+                    }
+                    "folder-rename" => {
+                        let folder = number(rest)?;
+                        if let Some(held) = self.collection.folders.iter().find(|held| held.id == folder) {
+                            self.folder_rename = Some((held.id, held.name.clone()));
+                        }
+                        Vec::new()
+                    }
+                    "folder-delete" => {
+                        let folder = number(rest)?;
+                        self.collection.folders.retain(|held| held.id != folder);
+                        self.open_folders.retain(|open| *open != folder);
+                        Vec::new()
+                    }
+                    _ => return self.playlist_action(verb, number(rest)?),
+                }
+            }
+        })
+    }
+
+    /// One of a playlist's own actions by its id. None for a verb it does not know.
+    fn playlist_action(&mut self, verb: &str, id: u64) -> Option<Vec<Command>> {
+        let list = self.collection.playlist(id)?.clone();
+        Some(match verb {
+            "pl-queue" => list.tracks.into_iter().map(Command::Enqueue).collect(),
+            // Its "Add" chip: the search section under the list opens, or shuts.
+            "pl-find" => {
+                self.playlist_find = (self.playlist_find != Some(id)).then_some(id);
+                self.playlist_find_shut = false;
+                self.clear_playlist_find();
+                Vec::new()
+            }
+            "pl-download" => self.download(&list.tracks),
+            "pl-edit" => {
+                self.playlist_edit = Some(PlaylistEdit { id, name: list.name, description: list.description });
+                (self.playlist_edit_error, self.playlist_description_error) = (false, false);
+                Vec::new()
+            }
+            "pl-delete" => { self.confirm_delete = Some(id); Vec::new() }
+            "pl-profile" => { self.update_playlist(id, |playlist| if !playlist.private { playlist.on_profile = !playlist.on_profile }); Vec::new() }
+            "pl-private" => {
+                self.update_playlist(id, |playlist| {
+                    playlist.private = !playlist.private;
+                    if playlist.private { playlist.on_profile = false; }
+                });
+                Vec::new()
+            }
+            "pl-collab" => {
+                let collaborative = !list.collaborative;
+                self.update_playlist(id, |playlist| playlist.collaborative = collaborative);
+                if collaborative {
+                    self.copy = Some(list_link(&list));
+                    self.list_copied = Some(id);
+                }
+                Vec::new()
+            }
+            "pl-exclude" => { self.update_playlist(id, |playlist| playlist.excluded_from_taste = !playlist.excluded_from_taste); Vec::new() }
+            "pl-pin" => { self.collection.pin(&format!("playlist:{id}")); Vec::new() }
+            "pl-share" => {
+                self.copy = Some(list_link(&list));
+                self.list_copied = Some(id);
+                Vec::new()
+            }
+            _ => return None,
+        })
+    }
+
     fn click(&mut self, id: &str) -> Vec<Command> {
         if let Some(commands) = self.onboarding_click(id) {
+            return commands;
+        }
+        if let Some(commands) = self.library_click(id) {
             return commands;
         }
         if let Some(action) = id.strip_prefix("show-section:") {
@@ -2934,6 +3535,20 @@ impl State {
         if let Some(index) = indexed("page-track:") {
             return self.play_page(index);
         }
+        // A music video plays the artist's videos from it on, as the page's songs do.
+        if let Some(index) = indexed("artist-video:") {
+            let Page::Artist(artist) = &self.page else { return Vec::new() };
+            return if index < artist.videos.len() {
+                vec![Command::PlayList { tracks: artist.videos.clone(), index }]
+            } else {
+                Vec::new()
+            };
+        }
+        // A related music video in the Now Playing panel plays the artist's others from it on.
+        if let Some(index) = indexed("npv-video:") {
+            let videos: Vec<Track> = self.related_videos().into_iter().cloned().collect();
+            return if index < videos.len() { vec![Command::PlayList { tracks: videos, index }] } else { Vec::new() };
+        }
         if let Some(rest) = id.strip_prefix("because:") {
             if let Some((radio, slot)) = rest.split_once(':') {
                 if let (Ok(radio), Ok(slot)) = (radio.parse::<usize>(), slot.parse::<usize>()) {
@@ -2976,6 +3591,7 @@ impl State {
                 // Moving through history leaves the wide library, as opening a page does.
                 self.library_wide = false;
                 if let Some(page) = self.history.pop() {
+                    self.menu = None;
                     let left = std::mem::replace(&mut self.page, page);
                     if !matches!(left, Page::Loading(_) | Page::Failed(..)) {
                         self.ahead.push(left);
@@ -2986,6 +3602,7 @@ impl State {
             "forward" => {
                 self.library_wide = false;
                 if let Some(page) = self.ahead.pop() {
+                    self.menu = None;
                     let left = std::mem::replace(&mut self.page, page);
                     self.history.push(left);
                 }
@@ -3008,16 +3625,34 @@ impl State {
                 Vec::new()
             }
             // From the head of a column: up, down, and the page's own order again.
+            // A row is selected by a click, and a click elsewhere on the page lets it go.
+            _ if id.starts_with("select:") => {
+                self.selected_row = Some(id["select:".len()..].to_owned());
+                Vec::new()
+            }
+            "deselect" => {
+                self.selected_row = None;
+                Vec::new()
+            }
             _ if id.starts_with("tracks:sort:") => {
                 self.page_sort = TableSort::toggled(self.page_sort.take(), &id["tracks:sort:".len()..]);
                 Vec::new()
             }
+            // A double click on a boundary gives its columns their default widths again.
+            "tracks:resize:reset" => {
+                self.settings.table_columns = TableColumns { order: self.settings.table_columns.order, ..TableColumns::default() };
+                Vec::new()
+            }
             "tracks:column:album" => {
-                self.album_shown = !self.album_shown;
+                self.settings.hidden_columns.album = !self.settings.hidden_columns.album;
+                Vec::new()
+            }
+            "tracks:column:date" => {
+                self.settings.hidden_columns.date = !self.settings.hidden_columns.date;
                 Vec::new()
             }
             "tracks:column:duration" => {
-                self.duration_shown = !self.duration_shown;
+                self.settings.hidden_columns.duration = !self.settings.hidden_columns.duration;
                 Vec::new()
             }
             // The queue is a face of the right panel: its button opens the panel on it, and
@@ -3058,7 +3693,9 @@ impl State {
                 } else {
                     self.go(Page::Lyrics);
                 }
-                self.ask_lyrics()
+                let mut commands = self.ask_lyrics();
+                commands.extend(self.ask_clip());
+                commands
             }
             "retry-lyrics" => {
                 let retry = self.current().zip(self.lyrics.as_ref()).is_some_and(|(track, (id, lyrics))| {
@@ -3084,6 +3721,22 @@ impl State {
             }
             _ if id.starts_with("made:") => {
                 if let Some(mix) = self.mix_at(id) { self.go(Page::Mix(mix)); }
+                Vec::new()
+            }
+            "artist-radio" => {
+                if let Some((seed, tracks)) = self.artist_radio() {
+                    let mix = Mix {
+                        kind: MixKind::Artist(seed.clone()),
+                        tracks: std::iter::once(seed).chain(tracks).cloned().collect(),
+                    };
+                    self.go(Page::Mix(mix));
+                }
+                Vec::new()
+            }
+            "artist-copy-link" => {
+                if let Page::Artist(artist) = &self.page {
+                    self.copy = Some(format!("https://music.youtube.com/browse/{}", artist.id));
+                }
                 Vec::new()
             }
             _ if id.starts_with("lyric:") => {
@@ -3154,9 +3807,20 @@ impl State {
             // What plays over the whole window, and back.
             "cinema" => {
                 self.cinema = !self.cinema;
+                self.cinema_rendition = false;
                 let mut commands = self.ask_clip();
                 commands.extend(self.resound());
                 commands
+            }
+            "song-video" if self.can_switch_to_video() => {
+                self.cinema = true;
+                self.cinema_rendition = true;
+                self.resound()
+            }
+            "song-audio" if self.cinema => {
+                self.cinema = false;
+                self.cinema_rendition = false;
+                self.resound()
             }
             // Each panel is shut from its own header and opened from the bar above.
             "toggle-panel" | "toggle-panel-open" | "setting:player-panel" => {
@@ -3408,10 +4072,9 @@ impl State {
             }
             // A whole list kept for listening without a network, or let go once all of it is.
             "page-download" => match self.page_downloaded() {
-                Some(true) => self.page_tracks().iter().map(|track| Command::Unsave(track.id.clone())).collect(),
-                Some(false) => {
-                    self.save_error = None;
-                    self.page_tracks().iter().filter(|track| !self.is_saved(&track.id) && !self.saving.contains(&track.id)).cloned().map(Command::Save).collect()
+                Some(_) => {
+                    let tracks = self.page_tracks().to_vec();
+                    self.download(&tracks)
                 }
                 None => Vec::new(),
             },
@@ -3453,6 +4116,8 @@ impl State {
                 Vec::new()
             }
             "profile-save" => {
+                // A blank name is not saved: the draft stays open until it has one.
+                if self.profile_draft.as_deref().is_some_and(|draft| draft.trim().is_empty()) { return Vec::new(); }
                 if let Some(name) = self.profile_draft.take() {
                     self.profile.name = name.trim().chars().take(PROFILE_NAME_MOST).collect();
                 }
@@ -3721,12 +4386,16 @@ impl State {
             }
             "setting:motion" => {
                 self.settings.reduce_motion = !self.settings.reduce_motion;
-                Vec::new()
+                let mut commands = self.ask_clip();
+                commands.extend(self.resound());
+                commands
             }
             // From the settings, and from the button over the cover.
             "setting:clips" | "cover-clips" => {
                 self.settings.clips = !self.settings.clips;
-                self.ask_clip()
+                let mut commands = self.ask_clip();
+                commands.extend(self.resound());
+                commands
             }
             _ if id.starts_with("setting:language:") => {
                 if let Some(language) = Language::from_tag(&id["setting:language:".len()..]) {
@@ -3824,7 +4493,7 @@ impl State {
                 Vec::new()
             }
             "import-dismiss" => {
-                self.settings.import_dismissed = true;
+                self.settings.import_card_dismissed = true;
                 Vec::new()
             }
             "import-go" => {
@@ -3834,8 +4503,6 @@ impl State {
                     return Vec::new();
                 }
                 self.importing = None;
-                // Used once, the offer has done its work.
-                self.settings.import_dismissed = true;
                 self.bring_in(link)
             }
             // Hidden, the list is still brought in: it lands in the library. One that could
@@ -3869,11 +4536,7 @@ impl State {
             }
             "confirm-yes" => match self.confirm.take() {
                 Some(Confirm::DeletePlaylist(id)) => {
-                    self.collection.playlists.retain(|playlist| playlist.id != id);
-                    self.history.retain(|page| *page != Page::Playlist(id));
-                    if self.page == Page::Playlist(id) {
-                        self.page = self.history.pop().unwrap_or(Page::Search);
-                    }
+                    self.delete_playlist(id);
                     Vec::new()
                 }
                 Some(Confirm::ClearDownloads) => self.saved.iter().map(|track| Command::Unsave(track.id.clone())).collect(),
@@ -3973,14 +4636,24 @@ impl State {
 
     pub fn apply(&mut self, event: Event) -> Vec<Command> {
         match event {
-            Event::SearchResults { query, found } if self.submitted.as_deref() == Some(&query) => {
-                self.searching = false;
-                self.found = found;
-                let found = &self.found;
-                let covers = covers_of(&found.tracks)
-                    .chain(found.artists.iter().map(|artist| &artist.artwork_url))
-                    .chain(found.albums.iter().map(|album| &album.artwork_url));
-                cover_requests(&mut self.covers, covers)
+            Event::SearchResults { query, found }
+                if self.submitted.as_deref() == Some(&query) || self.playlist_find_submitted.as_deref() == Some(&query) =>
+            {
+                let mut commands = Vec::new();
+                if self.playlist_find_submitted.as_deref() == Some(&query) {
+                    self.playlist_find_found = found.tracks.clone();
+                    commands.extend(cover_requests(&mut self.covers, covers_of(&found.tracks)));
+                }
+                if self.submitted.as_deref() == Some(&query) {
+                    self.searching = false;
+                    self.found = found;
+                    let found = &self.found;
+                    let covers = covers_of(&found.tracks)
+                        .chain(found.artists.iter().map(|artist| &artist.artwork_url))
+                        .chain(found.albums.iter().map(|album| &album.artwork_url));
+                    commands.extend(cover_requests(&mut self.covers, covers));
+                }
+                commands
             }
             // A list brought in becomes one of the user's own, wherever they have walked to
             // meanwhile; where they waited for it, that is the page shown.
@@ -4107,6 +4780,14 @@ impl State {
                 }
                 covers
             }
+            Event::AboutVideos { artist, videos } => {
+                if self.about.as_ref().is_none_or(|(asked, _)| *asked != artist) {
+                    return Vec::new();
+                }
+                let covers = cover_requests(&mut self.covers, covers_of(&videos));
+                self.about_videos = Some((artist, videos));
+                covers
+            }
             Event::ArtistPageAbout { id, description } => {
                 if self.artist_page_about_pending.as_deref() != Some(id.as_str()) {
                     return Vec::new();
@@ -4123,9 +4804,10 @@ impl State {
                 if let Some((asked, found)) = &mut self.clip {
                     if *asked == track_id {
                         *found = footage;
+                        return self.resound();
                     }
                 }
-                self.resound()
+                Vec::new()
             }
             Event::Discovered(Picks::Tracks { mix, because }) => {
                 self.picks_coming[0] = false;
@@ -4281,7 +4963,9 @@ impl State {
                         *lyrics = lines.map_or(Lyrics::Missing, Lyrics::Lines);
                     }
                 }
-                self.story_chorus()
+                let mut commands = self.story_chorus();
+                commands.extend(self.ask_translation());
+                commands
             }
             Event::Translated { track_id, to, lines } => {
                 if let Some((asked, into, translation)) = &mut self.translation {
@@ -4295,7 +4979,7 @@ impl State {
                 if let Some((asked, lyrics)) = &mut self.lyrics {
                     if *asked == track_id && !matches!(lyrics, Lyrics::Lines(_)) { *lyrics = Lyrics::Plain { lines, source }; }
                 }
-                Vec::new()
+                self.ask_translation()
             }
             Event::LyricsFailed { track_id, message, retry_after } => {
                 if let Some((asked, lyrics)) = &mut self.lyrics {
@@ -4363,12 +5047,19 @@ impl State {
         // The video's sound in a song's place is that song still: until the song is back
         // with the window, or something else plays.
         let video = self.footage().map(|footage| footage.video.id.clone());
-        if self.swapped.as_ref().is_some_and(|song| if now == Some(song.id.as_str()) { !self.cinema } else { now != video.as_deref() }) {
+        let returned = self.restoring_song && !player.switching_rendition
+            && self.swapped.as_ref().is_some_and(|song| now == Some(song.id.as_str()));
+        if returned || self.swapped.as_ref().is_some_and(|song| now != Some(song.id.as_str()) && now != video.as_deref()) {
             self.swapped = None;
+            self.restoring_song = false;
+        }
+        if self.cinema_rendition && self.swapped.is_none() && before != now {
+            self.cinema = false;
+            self.cinema_rendition = false;
         }
         // Only a song that starts is said, not one that is merely loaded behind a pause.
         let mut announce = None;
-        if let Some(track) = player.current.as_ref().filter(|track| before != Some(track.id.as_str()) && self.swapped.is_none()) {
+        if let Some(track) = player.current.as_ref().filter(|track| before != Some(track.id.as_str()) && self.swapped.is_none() && !returned) {
             self.collection.heard(track);
             if self.settings.track_notifications && player.playing {
                 announce = Some(Command::NotifyTrack { title: track.title.clone(), artist: track.artist.clone() });
@@ -4396,6 +5087,11 @@ impl State {
         commands.extend(self.ask_about());
         commands.extend(scrobbles);
         commands.extend(announce);
+        if self.swapped.is_some() && !self.restoring_song && self.player.error.is_some() {
+            self.cinema = false;
+            self.cinema_rendition = false;
+            commands.extend(self.resound());
+        }
         commands
     }
 
@@ -4476,6 +5172,15 @@ impl State {
         self.collection.artists().any(|(_, followed)| followed.id == artist.id)
     }
 
+    /// The music videos of the artist of what plays, other than what plays, once known.
+    pub fn related_videos(&self) -> Vec<&Track> {
+        let Some(current) = self.player.current.as_ref() else { return Vec::new() };
+        match &self.about_videos {
+            Some((asked, videos)) if *asked == current.artist => videos.iter().filter(|video| video.id != current.id).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The artist of what plays as the catalog presents them, once that is known.
     pub fn about_artist(&self) -> Option<&Known> {
         let (asked, found) = self.about.as_ref()?;
@@ -4531,12 +5236,13 @@ impl State {
 
     /// Whether what plays is somewhere its video is seen, and the user wants videos.
     fn wants_footage(&self) -> bool {
-        self.settings.clips && !self.settings.reduce_motion && (self.cinema || self.shows_playing() || self.peeks())
+        !self.settings.reduce_motion && (self.cinema_rendition || self.settings.clips && (self.cinema || self.shows_playing() || self.peeks()))
     }
 
     /// A song's footage is looked for once, while it would be seen and the user wants it.
     fn ask_clip(&mut self) -> Vec<Command> {
-        let wanted = self.wants_footage();
+        let wanted = self.wants_footage()
+            || !self.mobile && self.lyrics_open() && !self.settings.reduce_motion;
         let Some(track) = self.song().filter(|_| wanted) else { return Vec::new() };
         if self.clip.as_ref().is_some_and(|(asked, _)| *asked == track.id) {
             return Vec::new();
@@ -4552,6 +5258,11 @@ impl State {
         (Some(asked) == self.song().map(|song| &song.id)).then_some(footage.as_ref()?)
     }
 
+    /// A real, indexed video for this song has arrived from the catalog.
+    pub fn can_switch_to_video(&self) -> bool {
+        !self.settings.reduce_motion && self.footage().is_some()
+    }
+
     /// Whether the whole video can keep time with what sounds: it is the video's own
     /// sound, or the song lasts what the video does.
     fn follows(&self, footage: &Footage) -> bool {
@@ -4564,6 +5275,9 @@ impl State {
     /// it does not.
     pub fn screening(&self) -> Option<(String, &Arc<Footage>, Showing)> {
         let footage = self.footage().filter(|_| self.wants_footage())?;
+        if self.player.switching_rendition {
+            return None;
+        }
         let showing = match (self.follows(footage), self.cinema) {
             (true, true) => Showing::Large,
             (true, false) => Showing::Small,
@@ -4576,22 +5290,38 @@ impl State {
     /// The sound that goes with what is seen. A video that fills the window and does not
     /// last what its song does plays with its own; out of the window, the song is back.
     fn resound(&mut self) -> Vec<Command> {
-        match (&self.swapped, self.cinema) {
-            (None, true) => {
-                let Some(footage) = self.footage().filter(|footage| self.settings.clips && !self.follows(footage)).cloned() else { return Vec::new() };
-                self.swapped = self.player.current.clone();
-                vec![Command::Swap(footage.video.clone())]
+        if self.cinema && self.wants_footage() {
+            let Some(footage) = self.footage() else { return Vec::new() };
+            if (self.swapped.is_none() || self.restoring_song)
+                && (self.cinema_rendition || self.restoring_song || !self.follows(footage))
+                && self.song().is_some_and(|song| song.id != footage.video.id) {
+                let video = footage.video.clone();
+                self.swapped = self.song().cloned();
+                self.restoring_song = false;
+                return vec![Command::Swap(video)];
             }
-            (Some(song), false) => vec![Command::Swap(song.clone())],
-            _ => Vec::new(),
+        } else if let Some(song) = self.swapped.as_ref().filter(|_| !self.restoring_song) {
+            self.restoring_song = true;
+            return vec![Command::Swap(song.clone())];
         }
+        Vec::new()
+    }
+
+    /// A version with a different runtime can have an intro or cuts that offset the song's lyrics.
+    pub fn cinema_lyrics_aligned(&self) -> bool {
+        !self.player.switching_rendition && self.swapped.as_ref().is_none_or(|song| {
+            self.player.current.as_ref().is_some_and(|current| {
+                song.duration_ms.abs_diff(current.duration_ms) <= SAME_LENGTH_MS
+            })
+        })
     }
 
     /// What the user plays and already has, for the catalog to pick from.
     fn taste(&self) -> Taste {
         let collection = &self.collection;
         let seeds = discover::seeds(&collection.heard, &collection.liked, SEEDS);
-        let own = || collection.heard.iter().chain(&collection.liked).chain(&self.saved).chain(collection.playlists.iter().flat_map(|playlist| &playlist.tracks));
+        // A list excluded from the taste is left out; the songs played or liked are not.
+        let own = || collection.heard.iter().chain(&collection.liked).chain(&self.saved).chain(collection.playlists.iter().filter(|playlist| !playlist.excluded_from_taste).flat_map(|playlist| &playlist.tracks));
         // A track by several is a track of each of them.
         let credited = own().flat_map(|track| std::iter::once(track.artist.as_str()).chain(track.artist.split([',', '&'])));
         let followed = collection.artists().map(|(_, artist)| artist.name.as_str());
@@ -4653,7 +5383,7 @@ impl State {
 
     /// What plays and what follows it, to be gone on with the next time the app opens.
     pub fn session(&self) -> Option<Session> {
-        let current = self.player.current.clone()?;
+        let current = self.current()?.clone();
         let tracks = std::iter::once(current).chain(self.player.upcoming.iter().take(SESSION_KEPT).cloned()).collect();
         Some(Session { tracks, position: self.player.position })
     }
@@ -4685,6 +5415,9 @@ impl State {
     /// The translation of the `index`-th line of what plays, while translating is on; none for
     /// a blank line or one that reads the same.
     pub fn translated(&self, index: usize, line: &str) -> Option<&str> {
+        if line.trim().is_empty() {
+            return None;
+        }
         let track = self.current().filter(|_| self.settings.translate_lyrics)?;
         match &self.translation {
             Some((asked, _, Translation::Lines(lines))) if *asked == track.id => lines.get(index).map(String::as_str).filter(|said| !said.is_empty() && *said != line.trim()),
@@ -4774,13 +5507,14 @@ impl State {
     fn ask_lyrics(&mut self) -> Vec<Command> {
         // Their page shows them all, and the panel of what plays a few of them.
         let shown = self.lyrics_open() || self.shows_playing() || self.cinema || (self.mobile && self.page == Page::Playing);
-        let Some(track) = self.player.current.as_ref().filter(|_| shown) else { return Vec::new() };
+        let Some(track) = self.current().filter(|_| shown) else { return Vec::new() };
         if self.lyrics.as_ref().is_some_and(|(asked, _)| *asked == track.id) {
             return Vec::new();
         }
+        let track = track.clone();
         self.lyrics = Some((track.id.clone(), Lyrics::Loading));
         self.lyric_shown = None;
-        vec![Command::Lyrics(track.clone())]
+        vec![Command::Lyrics(track)]
     }
 
     /// Lets the covers seen longest ago go once there are more than `ARTWORK_KEPT`, and
@@ -4802,7 +5536,7 @@ impl State {
 
     /// The lines of what plays, when they are known.
     pub fn lines(&self) -> &[Line] {
-        match (&self.lyrics, &self.player.current) {
+        match (&self.lyrics, self.current()) {
             (Some((asked, Lyrics::Lines(lines))), Some(track)) if *asked == track.id => lines,
             _ => &[],
         }
@@ -4810,7 +5544,7 @@ impl State {
 
     /// The un-timed words for the current track only.
     pub fn plain_lyrics(&self) -> &[String] {
-        match (&self.lyrics, &self.player.current) {
+        match (&self.lyrics, self.current()) {
             (Some((asked, Lyrics::Plain { lines, .. })), Some(track)) if *asked == track.id => lines,
             _ => &[],
         }
@@ -4932,6 +5666,7 @@ mod tests {
             album_id: None,
             artwork_url: Some(format!("https://img/{id}")),
             duration_ms: 200_000,
+            explicit: false,
         }
     }
 
@@ -4961,7 +5696,40 @@ mod tests {
             songs: vec![track("s1"), track("s2")],
             albums: vec![release("lp")],
             singles: vec![release("single")],
+            videos: Vec::new(), related: Vec::new(),
         }
+    }
+
+    #[test]
+    fn the_panel_lists_the_playing_artists_other_videos_and_plays_one() {
+        let mut state = State::default();
+        let playing = track("v1");
+        state.player.current = Some(playing.clone());
+        state.about = Some((playing.artist.clone(), None));
+        let videos = vec![track("v1"), track("v2"), track("v3")];
+        state.apply(Event::AboutVideos { artist: "someone else".into(), videos: videos.clone() });
+        assert!(state.related_videos().is_empty(), "an answer for another artist is dropped");
+        state.apply(Event::AboutVideos { artist: playing.artist.clone(), videos: videos.clone() });
+        let ids: Vec<&str> = state.related_videos().iter().map(|video| video.id.as_str()).collect();
+        assert_eq!(ids, ["v2", "v3"], "what plays is not among them");
+        assert_eq!(click(&mut state, "npv-video:1"), vec![Command::PlayList { tracks: vec![track("v2"), track("v3")], index: 1 }]);
+        assert!(click(&mut state, "npv-video:2").is_empty());
+    }
+
+    #[test]
+    fn artist_videos_play_from_the_chosen_one_and_related_artists_open_their_page() {
+        let mut artist = artist("artist");
+        artist.videos = vec![track("v1"), track("v2")];
+        artist.related = vec![ArtistRef { id: "fan".into(), name: "Fan".into(), subscribers: None, artwork_url: None }];
+        let mut state = State::default();
+        state.page = Page::Artist(artist.clone());
+        assert_eq!(click(&mut state, "artist-video:1"), vec![
+            Command::PlayList { tracks: artist.videos.clone(), index: 1 },
+            Command::ArtistPageAbout("artist".into()),
+        ]);
+        assert!(click(&mut state, "artist-video:2").is_empty());
+        assert_eq!(click(&mut state, "artist-related:0"), vec![Command::Open(Target::Artist("fan".into()))]);
+        assert!(click(&mut state, "artist-related:1").is_empty());
     }
 
     fn open_artist_page(state: &mut State, id: &str, target: Target) -> Vec<Command> {
@@ -5207,8 +5975,241 @@ mod tests {
         assert_eq!(state.replay_deck(Instant::now() + Duration::from_secs(1)), 1.0);
     }
 
+    #[test]
+    fn the_create_menu_makes_numbered_lists_and_folders_and_not_a_blend() {
+        let mut state = State::default();
+        click(&mut state, "create-menu");
+        assert!(state.create_menu_open);
+        click(&mut state, "create-menu-close");
+        assert!(!state.create_menu_open);
+        click(&mut state, "create-menu");
+        click(&mut state, "create:playlist");
+        assert!(!state.create_menu_open, "a create click closes the menu");
+        click(&mut state, "create:playlist");
+        click(&mut state, "create:mixed");
+        let names: Vec<&str> = state.collection.playlists.iter().map(|list| list.name.as_str()).collect();
+        let (mixed_1, playlist_1, playlist_2) = (t!("desktop-lib-mixed-name", number = 1).into_owned(), t!("desktop-lib-playlist-name", number = 1).into_owned(), t!("desktop-lib-playlist-name", number = 2).into_owned());
+        assert_eq!(names, [mixed_1.as_str(), playlist_2.as_str(), playlist_1.as_str()]);
+        assert!(state.collection.playlists[0].mixed && !state.collection.playlists[1].mixed);
+        assert!(state.collection.playlists.iter().all(|list| list.on_profile && list.tracks.is_empty()));
+        assert_eq!(state.page, Page::Playlist(state.collection.playlists[0].id));
+        click(&mut state, "create:folder");
+        click(&mut state, "create:folder");
+        let folders: Vec<&str> = state.collection.folders.iter().map(|folder| folder.name.as_str()).collect();
+        let folder = t!("desktop-lib-folder-new").into_owned();
+        assert_eq!(folders, [folder.as_str(), &format!("{folder} (2)")]);
+        click(&mut state, "create:blend");
+        assert_eq!(state.collection.playlists.len(), 3, "a blend is not made");
+    }
+
+    #[test]
+    fn a_mixed_list_plays_with_a_crossfade_and_the_setting_comes_back_after() {
+        let mut state = State::default();
+        click(&mut state, "create:mixed");
+        let mixed = state.collection.playlists[0].id;
+        state.collection.add(mixed, track("a"));
+        assert_eq!(click(&mut state, "page-track:0"), vec![Command::Crossfade(6.0), Command::PlayList { tracks: vec![track("a")], index: 0 }]);
+        click(&mut state, "create:playlist");
+        let list = state.collection.playlists[0].id;
+        state.collection.add(list, track("b"));
+        assert_eq!(click(&mut state, "page-track:0"), vec![Command::Crossfade(0.0), Command::PlayList { tracks: vec![track("b")], index: 0 }]);
+    }
+
+    #[test]
+    fn a_playlists_menu_queues_adds_moves_pins_and_shares_it() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let a = state.collection.playlists[0].id;
+        click(&mut state, "create:playlist");
+        let b = state.collection.playlists[0].id;
+        state.collection.add(a, track("a"));
+        state.collection.add(a, track("b"));
+        state.collection.add(b, track("b"));
+        assert_eq!(click(&mut state, &format!("pl-queue:{a}")), vec![Command::Enqueue(track("a")), Command::Enqueue(track("b"))]);
+        click(&mut state, &format!("pl-add-to:{a}:{b}"));
+        assert_eq!(state.collection.playlist(b).unwrap().tracks, vec![track("b"), track("a")], "a song is added once");
+        assert_eq!(click(&mut state, &format!("pl-download:{b}")), vec![Command::Save(track("b")), Command::Save(track("a"))]);
+
+        click(&mut state, &format!("pl-profile:{a}"));
+        assert!(!state.collection.playlist(a).unwrap().on_profile);
+        click(&mut state, &format!("pl-private:{a}"));
+        assert!(state.collection.playlist(a).unwrap().private);
+        click(&mut state, &format!("pl-profile:{a}"));
+        assert!(!state.collection.playlist(a).unwrap().on_profile, "a private list stays off the profile");
+        click(&mut state, &format!("pl-collab:{a}"));
+        assert!(state.collection.playlist(a).unwrap().collaborative && state.copy.is_some());
+        click(&mut state, &format!("pl-exclude:{a}"));
+        assert!(state.collection.playlist(a).unwrap().excluded_from_taste);
+
+        click(&mut state, &format!("pl-pin:{a}"));
+        assert_eq!(state.collection.pinned, [format!("playlist:{a}")]);
+        click(&mut state, &format!("pl-share:{b}"));
+        assert_eq!(state.list_copied, Some(b));
+
+        click(&mut state, &format!("pl-move-new:{a}"));
+        let folder = state.collection.folders[0].id;
+        assert_eq!(state.collection.folders[0].playlists, [a]);
+        click(&mut state, &format!("folder-open:{folder}"));
+        assert_eq!(state.open_folders, [folder]);
+        assert_eq!(state.library_folders()[0].1.iter().map(|list| list.id).collect::<Vec<_>>(), [a]);
+        assert_eq!(state.root_playlists().iter().map(|list| list.id).collect::<Vec<_>>(), [b]);
+        click(&mut state, &format!("pl-move:{a}:root"));
+        assert!(state.collection.folders[0].playlists.is_empty());
+        click(&mut state, &format!("pl-move:{b}:{folder}"));
+        click(&mut state, &format!("pl-move:{a}:{folder}"));
+        assert_eq!(state.collection.folders[0].playlists, [b, a], "a playlist is in one folder only");
+
+        click(&mut state, &format!("folder-rename:{folder}"));
+        state.update(&UiAction::InputChanged { id: "folder-name".into(), value: "Viajes".into() });
+        click(&mut state, "folder-rename-save");
+        assert_eq!(state.collection.folders[0].name, "Viajes");
+        click(&mut state, &format!("folder-delete:{folder}"));
+        assert!(state.collection.folders.is_empty() && state.open_folders.is_empty());
+        assert_eq!(state.root_playlists().len(), 2, "its playlists go back to the root");
+    }
+
+    #[test]
+    fn a_playlist_is_edited_with_its_name_and_description_checked_and_deleted_after_a_yes() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let id = state.collection.playlists[0].id;
+        click(&mut state, &format!("pl-pin:{id}"));
+        click(&mut state, &format!("pl-edit:{id}"));
+        state.update(&UiAction::InputChanged { id: "pl-edit-name".into(), value: "  ".into() });
+        assert!(click(&mut state, "pl-edit-save").is_empty());
+        assert!(state.playlist_edit.is_some() && state.playlist_edit_error);
+        state.update(&UiAction::InputChanged { id: "pl-edit-name".into(), value: "Viaje".into() });
+        state.update(&UiAction::InputChanged { id: "pl-edit-description".into(), value: "uno\ndos".into() });
+        click(&mut state, "pl-edit-save");
+        assert!(state.playlist_edit.is_some() && state.playlist_description_error && !state.playlist_edit_error);
+        state.update(&UiAction::InputChanged { id: "pl-edit-description".into(), value: "para el viaje".into() });
+        click(&mut state, "pl-edit-save");
+        let list = state.collection.playlist(id).unwrap();
+        assert_eq!((list.name.as_str(), list.description.as_str()), ("Viaje", "para el viaje"));
+        assert!(state.playlist_edit.is_none() && !state.playlist_description_error);
+
+        click(&mut state, &format!("pl-delete:{id}"));
+        click(&mut state, "pl-delete-cancel");
+        assert!(state.confirm_delete.is_none() && state.collection.playlist(id).is_some());
+        click(&mut state, &format!("pl-delete:{id}"));
+        assert_eq!(state.confirm_delete, Some(id));
+        click(&mut state, "pl-delete-confirm");
+        assert!(state.collection.playlist(id).is_none() && state.collection.pinned.is_empty());
+        assert!(state.page != Page::Playlist(id));
+    }
+
+    #[test]
+    fn a_playlist_excluded_from_the_taste_leaves_its_songs_out_of_it() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let id = state.collection.playlists[0].id;
+        state.collection.add(id, track("x"));
+        assert!(state.taste().tracks.contains(&"x".to_owned()));
+        click(&mut state, &format!("pl-exclude:{id}"));
+        assert!(!state.taste().tracks.contains(&"x".to_owned()));
+    }
+
+    #[test]
+    fn a_playlist_excluded_from_the_taste_leaves_its_artists_out_of_it() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let id = state.collection.playlists[0].id;
+        state.collection.add(id, Track { artist: "Solo".into(), ..track("x") });
+        assert!(state.taste().artists.contains(&discover::plain("Solo")));
+        click(&mut state, &format!("pl-exclude:{id}"));
+        assert!(!state.taste().artists.contains(&discover::plain("Solo")));
+    }
+
+    #[test]
+    fn collections_saved_before_the_new_fields_still_load() {
+        let old = r#"{"kept":[],"recent":[],"playlists":[{"id":3,"name":"L","collaborative":false,"tracks":[]}],"pinned":[]}"#;
+        let loaded: Collection = serde_json::from_str(old).unwrap();
+        let list = &loaded.playlists[0];
+        assert!(list.on_profile && !list.private && !list.mixed && list.description.is_empty() && loaded.folders.is_empty());
+    }
+
     fn click(state: &mut State, id: &str) -> Vec<Command> {
         state.update(&UiAction::Clicked { id: id.into() })
+    }
+
+    #[test]
+    fn a_playlist_keeps_each_tracks_date_added_and_finds_songs_to_add() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let id = state.collection.playlists[0].id;
+        state.collection.add(id, track("a"));
+        state.collection.add(id, track("b"));
+        let list = state.collection.playlist(id).unwrap();
+        assert_eq!(list.added.len(), list.tracks.len(), "every track has its date beside it");
+        assert!(list.added.iter().all(|&at| at > 0));
+        // Removing a track takes its date with it.
+        state.update(&UiAction::Clicked { id: "do:remove:page-track:0".into() });
+        let list = state.collection.playlist(id).unwrap();
+        assert_eq!((list.tracks.len(), list.added.len()), (1, 1));
+        assert_eq!(list.tracks[0].id, "b");
+        // Ordered by the date added, the earliest first.
+        state.collection.playlists[0].tracks = vec![track("x"), track("y"), track("z")];
+        state.collection.playlists[0].added = vec![30, 10, 20];
+        click(&mut state, "page-sort:added");
+        let order: Vec<usize> = state.page_rows().iter().map(|(place, _)| *place).collect();
+        assert_eq!(order, vec![1, 2, 0]);
+        // A list whose dates are not known keeps them unknown rather than shifting them.
+        state.collection.playlists[0].added = vec![30];
+        state.collection.add(id, track("w"));
+        let added = state.collection.playlist(id).unwrap().added.clone();
+        assert_eq!(added.len(), 4);
+        assert_eq!(added[..3], [30, 0, 0]);
+        assert!(added[3] > 0, "the track added now is dated");
+        assert!(state.collection.playlist(id).unwrap().added_at(1).is_none());
+        // The find section opens from the list, and what it finds is added to the list.
+        click(&mut state, &format!("pl-find:{id}"));
+        assert_eq!(state.playlist_find, Some(id));
+        state.update(&UiAction::InputChanged { id: "pl-find-query".into(), value: "luna".into() });
+        let commands = state.update(&UiAction::Submitted { id: "pl-find-query".into(), value: "luna".into() });
+        assert_eq!(commands, vec![Command::Search("luna".into())]);
+        assert_eq!(state.page, Page::Playlist(id), "a search from the list does not leave it");
+        state.apply(Event::SearchResults { query: "luna".into(), found: found(&["p", "q"]) });
+        assert!(state.found.tracks.is_empty() && state.submitted.is_none(), "the find's answers stay out of the search page");
+        click(&mut state, &format!("pl-find-add:{id}:1"));
+        let list = state.collection.playlist(id).unwrap();
+        assert_eq!(list.tracks.last().map(|track| track.id.as_str()), Some("q"));
+        assert_eq!(list.tracks.len(), list.added.len());
+        click(&mut state, "pl-find-close");
+        assert_eq!(state.playlist_find, None);
+        assert!(state.playlist_find_found.is_empty());
+    }
+
+    #[test]
+    fn the_find_section_searches_as_typed_into_its_own_answers() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let id = state.collection.playlists[0].id;
+        click(&mut state, &format!("pl-find:{id}"));
+        // The search page has its own answers, which the find must not overwrite.
+        state.submitted = Some("main".into());
+        state.found = found(&["m"]);
+
+        let start = Instant::now();
+        state.type_playlist_find("lu", start);
+        assert!(state.find_tick(start).is_empty(), "the pause is not over yet");
+        assert_eq!(state.find_tick(start + SEARCH_DELAY), vec![Command::Search("lu".into())]);
+        state.apply(Event::SearchResults { query: "lu".into(), found: found(&["p", "q"]) });
+        assert_eq!(state.playlist_find_found.len(), 2);
+        assert_eq!(state.found.tracks.len(), 1, "the search page keeps its answers");
+        assert_eq!(state.submitted.as_deref(), Some("main"));
+
+        // Answers to a query that is no longer the one asked for are dropped.
+        state.type_playlist_find("luna", start);
+        state.find_tick(start + SEARCH_DELAY);
+        state.apply(Event::SearchResults { query: "lu".into(), found: found(&["stale"]) });
+        assert_eq!(state.playlist_find_found.len(), 2);
+        state.apply(Event::SearchResults { query: "luna".into(), found: found(&["x"]) });
+        assert_eq!(state.playlist_find_found.len(), 1);
+
+        // Clearing the query clears the answers.
+        state.type_playlist_find("", start);
+        assert!(state.playlist_find_found.is_empty() && state.playlist_find_due.is_none());
+        assert_eq!(state.found.tracks.len(), 1);
     }
 
     #[test]
@@ -5511,7 +6512,7 @@ mod tests {
 
     #[test]
     fn an_account_from_another_device_takes_the_place_of_what_is_here_in_each_part_chosen() {
-        let list = |id: u64, name: &str, tracks: Vec<Track>| Playlist { id, name: name.into(), collaborative: false, picture: None, tracks };
+        let list = |id: u64, name: &str, tracks: Vec<Track>| Playlist { id, name: name.into(), collaborative: false, picture: None, description: String::new(), mixed: false, on_profile: true, private: false, excluded_from_taste: false, added: Vec::new(), tracks };
         let mut there = State::default();
         there.profile.name = "Nihuel".into();
         there.collection.playlists = vec![list(1, "Viaje", vec![track("a")]), list(2, "Noche", vec![track("b")])];
@@ -5587,7 +6588,7 @@ mod tests {
         let mut state = State::default();
         let lines = vec![Line { at_ms: 0, text: "uno".into(), words: Vec::new() }, Line { at_ms: 9_000, text: "dos".into(), words: Vec::new() }];
         state.lyrics = Some(("song".into(), Lyrics::Lines(lines)));
-        state.player.current = Some(Track { id: "song".into(), title: "Canción".into(), artist: "Banda".into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 200_000 });
+        state.player.current = Some(Track { id: "song".into(), title: "Canción".into(), artist: "Banda".into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 200_000, explicit: false });
         state.player.position = 10.0;
         assert_eq!(state.active_line(), Some(1));
         state.output_latency = 2.0;
@@ -5605,7 +6606,7 @@ mod tests {
     #[test]
     fn a_list_is_downloaded_whole_and_let_go_once_all_of_it_is() {
         let mut state = State::default();
-        let list = Playlist { id: 1, name: "L".into(), collaborative: false, picture: None, tracks: vec![track("a"), track("b")] };
+        let list = Playlist { id: 1, name: "L".into(), collaborative: false, picture: None, description: String::new(), mixed: false, on_profile: true, private: false, excluded_from_taste: false, added: Vec::new(), tracks: vec![track("a"), track("b")] };
         state.collection.playlists.push(list);
         state.page = Page::Playlist(1);
         state.saved = vec![track("a")];
@@ -5632,7 +6633,7 @@ mod tests {
     fn a_list_of_four_albums_or_more_wears_them_two_by_two_and_asks_for_them_with_the_library() {
         let mut state = State::default();
         let tracks: Vec<Track> = ["a", "a", "b", "c", "d", "e"].into_iter().map(track).collect();
-        let mut list = Playlist { id: 3, name: "L".into(), collaborative: false, picture: None, tracks };
+        let mut list = Playlist { id: 3, name: "L".into(), collaborative: false, picture: None, description: String::new(), mixed: false, on_profile: true, private: false, excluded_from_taste: false, added: Vec::new(), tracks };
         let grid = list.grid().map(|grid| grid.map(String::as_str));
         assert_eq!(grid, Some(["https://img/a", "https://img/b", "https://img/c", "https://img/d"]), "one cover an album, the first four");
         state.collection.playlists.push(list.clone());
@@ -5646,7 +6647,7 @@ mod tests {
     #[test]
     fn a_picture_chosen_is_the_lists_cover_and_the_accounts_face_until_taken_off() {
         let mut state = State::default();
-        state.collection.playlists.push(Playlist { id: 3, name: "L".into(), collaborative: false, picture: None, tracks: vec![track("a")] });
+        state.collection.playlists.push(Playlist { id: 3, name: "L".into(), collaborative: false, picture: None, description: String::new(), mixed: false, on_profile: true, private: false, excluded_from_taste: false, added: Vec::new(), tracks: vec![track("a")] });
         state.page = Page::Playlist(3);
         assert_eq!(click(&mut state, "playlist-picture"), vec![Command::PickPicture(PictureFor::Playlist(3))]);
         let asked = state.apply(Event::Picture { of: PictureFor::Playlist(3), name: "surco:picture:1".into() });
@@ -5671,6 +6672,9 @@ mod tests {
         assert!(state.profile_draft.is_none());
         assert!(state.profile.name.starts_with("Nihuel") && state.profile.name.chars().count() == PROFILE_NAME_MOST);
         click(&mut state, "profile-edit");
+        state.update(&UiAction::InputChanged { id: "profile-name".into(), value: "  ".into() });
+        click(&mut state, "profile-save");
+        assert!(state.profile_draft.is_some() && state.profile.name.starts_with("Nihuel"), "a blank name is not saved");
         click(&mut state, "profile-cancel");
         assert!(state.profile_draft.is_none() && state.profile.name.starts_with("Nihuel"), "cancelling keeps the name");
     }
@@ -6061,6 +7065,14 @@ mod tests {
     }
 
     #[test]
+    fn closing_the_find_section_is_remembered_until_the_page_changes() {
+        let mut state = State::default();
+        assert!(!state.playlist_find_shut, "an empty playlist's find section opens by itself");
+        click(&mut state, "pl-find-close");
+        assert!(state.playlist_find_shut);
+    }
+
+    #[test]
     fn a_pages_search_opens_with_the_keyboard_in_it_narrows_its_tracks_and_ends_with_the_page() {
         let mut state = State::default();
         let named = |title: &str, album: Option<&str>| Track { title: title.into(), album: album.map(str::to_owned), ..track("x") };
@@ -6179,17 +7191,102 @@ mod tests {
         click(&mut state, "downloads");
         assert!(state.page_sort.is_none(), "another page starts in its own order");
 
-        // The album column is as wide as it is dragged, within its limits, and can be put away.
-        let at = |x: f32| Point::new(x, 0.0);
-        state.update(&UiAction::DragStarted { id: "tracks:resize:album".into(), position: at(500.0) });
-        state.update(&UiAction::DragMoved { id: "tracks:resize:album".into(), position: at(460.0), over: None });
-        assert_eq!(state.album_width, 220.0, "40 to the left is 40 wider");
-        state.update(&UiAction::DragMoved { id: "tracks:resize:album".into(), position: at(2000.0), over: None });
-        assert_eq!(state.album_width, ALBUM_WIDTH.0);
-        state.update(&UiAction::DragCancelled { id: "tracks:resize:album".into() });
-        assert_eq!(state.album_width, 180.0, "a drag that is called off changes nothing");
+        // The album column can be put away.
         click(&mut state, "tracks:column:album");
-        assert!(!state.album_shown);
+        assert!(state.settings.hidden_columns.album);
+    }
+
+    #[test]
+    fn a_column_boundary_is_dragged_and_its_neighbour_absorbs_the_move() {
+        let mut state = State::default();
+        // The title takes 600 of the 1000 pool, the album and date 200 each.
+        state.shown_widths = ShownWidths { title: 600.0, album: 200.0, date: 200.0 };
+        let at = |x: f32| Point::new(x, 0.0);
+        let drag = |state: &mut State, id: &str, x: f32| state.update(&UiAction::DragMoved { id: id.into(), position: at(x), over: None });
+
+        // Between the title and the album: the title grows as the album gives way.
+        state.update(&UiAction::DragStarted { id: "tracks:resize:title:album".into(), position: at(500.0) });
+        drag(&mut state, "tracks:resize:title:album", 540.0);
+        assert_eq!(state.settings.table_columns.album_width, 160.0, "the album absorbs the 40");
+        assert_eq!(state.settings.table_columns.date_width, TableColumns::default().date_width);
+        // Dragged as far as it goes, the album stops at its minimum, and the title at its own.
+        drag(&mut state, "tracks:resize:title:album", 2000.0);
+        assert_eq!(state.settings.table_columns.album_width, MIDDLE_MIN_WIDTH, "the album keeps its minimum");
+        drag(&mut state, "tracks:resize:title:album", -2000.0);
+        assert_eq!(state.settings.table_columns.album_width, 800.0 - TITLE_MIN_WIDTH, "the title keeps its minimum");
+        state.update(&UiAction::DragCancelled { id: "tracks:resize:title:album".into() });
+        assert_eq!(state.settings.table_columns, TableColumns::default(), "a cancelled drag changes nothing");
+
+        // Between the album and the date: the date absorbs the move.
+        state.update(&UiAction::DragStarted { id: "tracks:resize:album:date".into(), position: at(500.0) });
+        drag(&mut state, "tracks:resize:album:date", 560.0);
+        assert_eq!(state.settings.table_columns.album_width, 260.0);
+        assert_eq!(state.settings.table_columns.date_width, 140.0, "the sum of the two stays");
+        state.update(&UiAction::Dropped { id: "tracks:resize:album:date".into(), position: at(560.0), target: None });
+        assert_eq!(state.settings.table_columns.album_width, 260.0, "a drop keeps the widths");
+
+        // A double click gives the default widths back, and keeps the order.
+        state.settings.table_columns.order = [MiddleColumn::Date, MiddleColumn::Album];
+        click(&mut state, "tracks:resize:reset");
+        assert_eq!(state.settings.table_columns, TableColumns { order: [MiddleColumn::Date, MiddleColumn::Album], ..TableColumns::default() });
+    }
+
+    #[test]
+    fn a_middle_header_dragged_past_the_other_swaps_with_it() {
+        let mut state = State::default();
+        state.shown_widths = ShownWidths { title: 500.0, album: 200.0, date: 200.0 };
+        let at = |x: f32| Point::new(x, 0.0);
+        state.update(&UiAction::DragStarted { id: "tracks:move:album".into(), position: at(300.0) });
+        state.update(&UiAction::DragMoved { id: "tracks:move:album".into(), position: at(380.0), over: None });
+        assert_eq!(state.column_move(), Some((MiddleColumn::Album, false)), "short of half the date column");
+        state.update(&UiAction::DragMoved { id: "tracks:move:album".into(), position: at(420.0), over: None });
+        assert_eq!(state.column_move(), Some((MiddleColumn::Album, true)), "past it: the indicator shows");
+        state.update(&UiAction::Dropped { id: "tracks:move:album".into(), position: at(420.0), target: None });
+        assert_eq!(state.settings.table_columns.order, [MiddleColumn::Date, MiddleColumn::Album]);
+        assert_eq!(state.column_move(), None);
+        // The album, now on the right, dragged back past the date swaps them again.
+        state.update(&UiAction::DragStarted { id: "tracks:move:album".into(), position: at(600.0) });
+        state.update(&UiAction::DragMoved { id: "tracks:move:album".into(), position: at(480.0), over: None });
+        state.update(&UiAction::Dropped { id: "tracks:move:album".into(), position: at(480.0), target: None });
+        assert_eq!(state.settings.table_columns.order, [MiddleColumn::Album, MiddleColumn::Date]);
+    }
+
+    #[test]
+    fn column_widths_and_order_survive_a_save() {
+        let mut state = State::default();
+        state.settings.table_columns = TableColumns { order: [MiddleColumn::Date, MiddleColumn::Album], album_width: 230.0, date_width: 150.0 };
+        let saved = serde_json::to_string(&state.settings).unwrap();
+        assert_eq!(serde_json::from_str::<Settings>(&saved).unwrap().table_columns, state.settings.table_columns);
+        let older: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(older.table_columns, TableColumns::default());
+    }
+
+    #[test]
+    fn a_divided_pair_keeps_its_sum_and_its_minimums() {
+        assert_eq!(divide_columns(400.0, 200.0, 50.0, 100.0, 100.0), 250.0);
+        assert_eq!(divide_columns(400.0, 200.0, 500.0, 100.0, 100.0), 300.0, "the right one keeps its minimum");
+        assert_eq!(divide_columns(400.0, 200.0, -500.0, 100.0, 100.0), 100.0, "the left one keeps its minimum");
+        assert_eq!(divide_columns(250.0, 160.0, 30.0, 160.0, 100.0), 160.0, "a sum too small for both stays at the left minimum");
+    }
+
+    #[test]
+    fn a_table_keeps_its_columns_put_away_and_one_row_selected() {
+        let mut state = State::default();
+        // A settings file from before the columns existed shows them all.
+        let older: Settings = serde_json::from_str("{}").unwrap();
+        assert_eq!(older.hidden_columns, HiddenColumns::default());
+        click(&mut state, "tracks:column:date");
+        assert!(state.settings.hidden_columns.date && !state.settings.hidden_columns.album);
+        let saved = serde_json::to_string(&state.settings).unwrap();
+        assert!(serde_json::from_str::<Settings>(&saved).unwrap().hidden_columns.date);
+
+        click(&mut state, "select:page-track:2");
+        assert_eq!(state.selected_row.as_deref(), Some("page-track:2"));
+        click(&mut state, "deselect");
+        assert!(state.selected_row.is_none());
+        click(&mut state, "select:page-track:0");
+        click(&mut state, "downloads");
+        assert!(state.selected_row.is_none(), "another page has no row selected");
     }
 
     #[test]
@@ -6287,8 +7384,42 @@ mod tests {
     }
 
     #[test]
+    fn lyrics_keep_the_song_during_an_explicit_video_handover() {
+        let song = track("a");
+        let playing = |track: &Track, switching_rendition| PlayerView {
+            current: Some(track.clone()), position: 42.0, playing: true, switching_rendition,
+            ..Default::default()
+        };
+        let mut state = State { page: Page::Lyrics, panel_open: false, ..State::default() };
+        state.settings.clips = false;
+        assert!(state.show(playing(&song, false)).contains(&Command::Clip(song.clone())));
+        let footage = footage_of(&song, 0);
+        assert!(click(&mut state, "song-video").is_empty(), "video is still being looked up");
+        state.apply(Event::Clip { track_id: song.id.clone(), footage: Some(footage.clone()) });
+        state.apply(Event::Lyrics { track_id: song.id.clone(), lines: Some(vec![
+            Line { at_ms: 1_000, text: "lyrics".into(), words: Vec::new() },
+        ]) });
+        assert_eq!(click(&mut state, "song-video"), vec![Command::Swap(footage.video.clone())]);
+        state.show(playing(&footage.video, true));
+        assert!(state.screening().is_none());
+        assert!(!state.cinema_lyrics_aligned());
+        state.show(playing(&footage.video, false));
+        assert_eq!(state.screening().map(|(_, _, showing)| showing), Some(Showing::Large));
+        assert!(state.cinema_lyrics_aligned());
+        assert_eq!(state.current(), Some(&song));
+        assert_eq!(state.lines()[0].text, "lyrics");
+        assert_eq!(click(&mut state, "song-audio"), vec![Command::Swap(song.clone())]);
+        state.show(playing(&song, true));
+        assert!(state.swapped.is_some());
+        state.show(playing(&song, false));
+        assert!(state.swapped.is_none());
+        assert!(state.lyrics_open());
+        assert_eq!(state.lines()[0].text, "lyrics");
+    }
+
+    #[test]
     fn a_playlist_travels_in_its_link_and_arrives_as_a_copy() {
-        let list = Playlist { id: 7, name: "Para el viaje & más".into(), collaborative: false, picture: None, tracks: vec![track("DdI598gKkKw"), track("abc_-1")] };
+        let list = Playlist { id: 7, name: "Para el viaje & más".into(), collaborative: false, picture: None, description: String::new(), mixed: false, on_profile: true, private: false, excluded_from_taste: false, added: Vec::new(), tracks: vec![track("DdI598gKkKw"), track("abc_-1")] };
         let link = list_link(&list);
         assert_eq!(link, "surco://lista/DdI598gKkKw,abc_-1?nombre=Para%20el%20viaje%20%26%20m%C3%A1s");
         assert_eq!(shared_list(&format!("  {link} ")), Some(("Para el viaje & más".into(), vec!["DdI598gKkKw".into(), "abc_-1".into()])));
@@ -6318,7 +7449,9 @@ mod tests {
         state.update(&UiAction::InputChanged { id: "import-link".into(), value: format!(" {link} ") });
         let target = Target::Import(link.into());
         assert_eq!(state.update(&UiAction::Submitted { id: "import-link".into(), value: String::new() }), vec![Command::Open(target.clone())]);
-        assert!(state.importing.is_none() && state.settings.import_dismissed, "the offer has done its work");
+        assert!(state.importing.is_none() && !state.settings.import_card_dismissed, "the card stays until its X is pressed");
+        click(&mut state, "import-dismiss");
+        assert!(state.settings.import_card_dismissed);
 
         state.apply(Event::Opened { target: target.clone(), result: Ok(Content::List { name: "Viaje".into(), tracks: vec![track("a"), track("b")], missed: vec!["Zoé — Soñé".into(), "Zoé — Azul".into()] }) });
         let id = state.collection.playlists[0].id;
@@ -6398,7 +7531,7 @@ mod tests {
     #[test]
     fn a_playlist_is_offered_ten_songs_at_a_time_to_add_or_trade_for_others() {
         let mut state = State::default();
-        state.collection.playlists.push(Playlist { id: 1, name: "Lista".into(), collaborative: false, picture: None, tracks: vec![track("a"), track("b")] });
+        state.collection.playlists.push(Playlist { id: 1, name: "Lista".into(), collaborative: false, picture: None, description: String::new(), mixed: false, on_profile: true, private: false, excluded_from_taste: false, added: Vec::new(), tracks: vec![track("a"), track("b")] });
         assert!(state.ask_suggested().is_empty(), "only on the playlist's page");
         state.page = Page::Playlist(1);
         let Some(Command::Suggest { playlist, seeds, known }) = state.ask_suggested().pop() else { panic!("they are asked for") };
@@ -6532,7 +7665,7 @@ mod tests {
         // Neither their page nor the panel that shows a few of them is on screen.
         let mut state = State { panel_open: false, ..State::default() };
         assert!(state.show(playing("a", 0.0)).iter().all(|command| !matches!(command, Command::Lyrics(_))), "not while they are not on screen");
-        assert_eq!(click(&mut state, "lyrics"), vec![Command::Lyrics(track("a"))]);
+        assert_eq!(click(&mut state, "lyrics"), vec![Command::Lyrics(track("a")), Command::Clip(track("a"))]);
         assert!(state.lyrics_open(), "they take the page");
         assert!(state.show(playing("a", 1.0)).is_empty(), "already asked");
 

@@ -321,6 +321,7 @@ mod tests {
             album_id: None,
             artwork_url: None,
             duration_ms: 180_000,
+            explicit: false,
         }
     }
 

@@ -47,6 +47,7 @@ fn all_keys_and_failed_flush() {
         album_id: None,
         artwork_url: None,
         duration_ms: 180000,
+        explicit: false,
     };
     a.show(surco_engine::player::PlayerView {
         current: Some(track.clone()),

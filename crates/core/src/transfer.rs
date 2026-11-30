@@ -158,7 +158,7 @@ mod tests {
     use super::*;
 
     fn track(id: &str, title: &str, artist: &str, seconds: u64) -> Track {
-        Track { id: id.into(), title: title.into(), artist: artist.into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: seconds * 1000 }
+        Track { id: id.into(), title: title.into(), artist: artist.into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: seconds * 1000, explicit: false }
     }
 
     #[test]

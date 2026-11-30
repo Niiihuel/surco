@@ -11,4 +11,7 @@ pub struct Track {
     pub artwork_url: Option<String>,
     /// Zero when the catalog did not say.
     pub duration_ms: u64,
+    /// Whether the catalog marks the recording explicit.
+    #[serde(default)]
+    pub explicit: bool,
 }

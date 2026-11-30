@@ -113,6 +113,7 @@ mod tests {
             album_id: None,
             artwork_url: Some(format!("https://img/{id}?size=1")),
             duration_ms: 200_000,
+            explicit: false,
         }
     }
 

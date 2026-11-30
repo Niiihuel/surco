@@ -27,8 +27,9 @@ const QUEUE_ADD_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="
 /// Serves Surco's bundled vector glyphs under `surco/<name>.svg` and falls back to GPUI Kit assets.
 pub struct SurcoAssets;
 
-fn embedded(path: &str) -> Option<&'static [u8]> {
-    let name = path.strip_prefix("surco/")?;
+gpui_kit::assets::icon_assets!(DetailMenuIcons, [UserPlus, UserMinus, Trash]);
+
+fn embedded(name: &str) -> Option<&'static [u8]> {
     Some(match name {
         "add-circle.svg" => include_bytes!("../assets/icons/glyph/add-circle.svg"),
         "added-circle.svg" => include_bytes!("../assets/icons/glyph/added-circle.svg"),
@@ -44,6 +45,9 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "clock.svg" => CLOCK_SVG,
         "close.svg" => include_bytes!("../assets/icons/glyph/close.svg"),
         "connect-device.svg" => include_bytes!("../assets/icons/glyph/connect-device.svg"),
+        "create-folder.svg" => include_bytes!("../assets/icons/glyph/create-folder.svg"),
+        "create-mixed.svg" => include_bytes!("../assets/icons/glyph/create-mixed.svg"),
+        "create-playlist.svg" => include_bytes!("../assets/icons/glyph/create-playlist.svg"),
         "disc.svg" => DISC_SVG,
         "display.svg" => include_bytes!("../assets/icons/glyph/display.svg"),
         "download-circle.svg" => include_bytes!("../assets/icons/glyph/download-circle.svg"),
@@ -62,11 +66,25 @@ fn embedded(path: &str) -> Option<&'static [u8]> {
         "library-collapse.svg" => include_bytes!("../assets/icons/glyph/library-collapse.svg"),
         "library-expand.svg" => include_bytes!("../assets/icons/glyph/library-expand.svg"),
         "library.svg" => include_bytes!("../assets/icons/glyph/library.svg"),
+        "languages.svg" => include_bytes!("../assets/icons/languages.svg"),
         "listen.svg" => include_bytes!("../assets/icons/glyph/listen.svg"),
+        "menu-add-queue.svg" => include_bytes!("../assets/icons/glyph/menu-add-queue.svg"),
+        "menu-create-playlist.svg" => include_bytes!("../assets/icons/glyph/menu-create-playlist.svg"),
+        "menu-delete.svg" => include_bytes!("../assets/icons/glyph/menu-delete.svg"),
+        "menu-exclude.svg" => include_bytes!("../assets/icons/glyph/menu-exclude.svg"),
+        "menu-folder.svg" => include_bytes!("../assets/icons/glyph/menu-folder.svg"),
+        "menu-invite.svg" => include_bytes!("../assets/icons/glyph/menu-invite.svg"),
+        "menu-lock.svg" => include_bytes!("../assets/icons/glyph/menu-lock.svg"),
+        "menu-pin.svg" => include_bytes!("../assets/icons/glyph/menu-pin.svg"),
+        "menu-plus.svg" => include_bytes!("../assets/icons/glyph/menu-plus.svg"),
+        "menu-profile.svg" => include_bytes!("../assets/icons/glyph/menu-profile.svg"),
+        "menu-share.svg" => include_bytes!("../assets/icons/glyph/menu-share.svg"),
+        "menu-unlock.svg" => include_bytes!("../assets/icons/glyph/menu-unlock.svg"),
         "microphone.svg" => include_bytes!("../assets/icons/glyph/microphone.svg"),
         "minimize.svg" => include_bytes!("../assets/icons/glyph/minimize.svg"),
         "moon.svg" => include_bytes!("../assets/icons/glyph/moon.svg"),
         "more.svg" => MORE_SVG,
+        "music-notes.svg" => include_bytes!("../assets/icons/glyph/music-notes.svg"),
         "music.svg" => MUSIC_SVG,
         "next.svg" => include_bytes!("../assets/icons/glyph/next.svg"),
         "now-playing-view.svg" => include_bytes!("../assets/icons/glyph/now-playing-view.svg"),
@@ -145,13 +163,20 @@ fn local_glyph(path: &str) -> Option<Vec<u8>> {
 
 impl AssetSource for SurcoAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        if let Some(bytes) = embedded(path) {
+        if let Some(name) = path.strip_prefix("surco-bundled/") {
+            return Ok(embedded(name).map(Cow::Borrowed));
+        }
+        if let Some(bytes) = path.strip_prefix("surco/").and_then(embedded) {
             return Ok(Some(match local_glyph(path) {
                 Some(local) => Cow::Owned(local),
                 None => Cow::Borrowed(bytes),
             }));
         }
-        gpui_kit::assets::Assets.load(path)
+        if let Some(bytes) = DetailMenuIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
+        // The complete catalog: `Assets` embeds only the default subset, so menu icons like `icons/lock.svg` were missing.
+        gpui_kit::assets::AllAssets.load(if path == "surco/copy.svg" { "icons/copy.svg" } else { path })
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
@@ -162,6 +187,14 @@ impl AssetSource for SurcoAssets {
 pub(crate) fn glyph(name: &'static str, size: f32, color: u32) -> Svg {
     svg()
         .path(format!("surco/{name}.svg"))
+        .size(px(size))
+        .flex_shrink_0()
+        .text_color(rgb(color))
+}
+
+pub(crate) fn bundled_glyph(name: &'static str, size: f32, color: u32) -> Svg {
+    svg()
+        .path(format!("surco-bundled/{name}.svg"))
         .size(px(size))
         .flex_shrink_0()
         .text_color(rgb(color))
@@ -300,8 +333,7 @@ impl Render for SpotifyTip {
     }
 }
 
-/// The card shared by `spotify_tip` and `tip_at`.
-fn tip_card(text: SharedString) -> impl IntoElement {
+pub(crate) fn tooltip_surface() -> Div {
     let shadow = |y, blur, alpha: u32| BoxShadow {
         color: rgba(alpha).into(),
         offset: point(px(0.), px(y)),
@@ -310,12 +342,17 @@ fn tip_card(text: SharedString) -> impl IntoElement {
         inset: false,
     };
     div()
-        .max_w(px(380.)) // approximates Spotify's max-width: 50ch
+        .rounded(px(crate::theme::encore::RADIUS_BASE))
+        .bg(rgb(crate::theme::encore::CONTEXT_MENU_BG))
+        .shadow(vec![shadow(16., 24., 0x0000004D), shadow(6., 8., 0x00000033)])
+}
+
+/// The card shared by `spotify_tip` and `tip_at`.
+fn tip_card(text: SharedString) -> impl IntoElement {
+    tooltip_surface()
+        .max_w(px(380.))
         .px_2()
         .py_1()
-        .rounded(px(4.))
-        .bg(rgb(0x282828))
-        .shadow(vec![shadow(16., 24., 0x0000004D), shadow(6., 8., 0x00000033)])
         .text_size(px(14.))
         .text_color(rgb(0xFFFFFF))
         .line_clamp(4)
@@ -359,6 +396,12 @@ mod tests {
             assert_eq!(&*load("search"), FIXTURE.as_bytes());
             assert_eq!(&*load("play"), FIXTURE.as_bytes());
             assert_eq!(&*load("connect-device"), FIXTURE.as_bytes());
+            assert_eq!(&*load("fullscreen"), FIXTURE.as_bytes());
+            let bundled_fullscreen = SurcoAssets.load("surco-bundled/fullscreen.svg").unwrap();
+            assert_eq!(
+                bundled_fullscreen.as_deref(),
+                Some(include_bytes!("../assets/icons/glyph/fullscreen.svg").as_slice())
+            );
             for name in ["home-fill", "equalizer", "close"] {
                 assert!(matches!(load(name), std::borrow::Cow::Borrowed(_)), "{name}");
             }
@@ -376,6 +419,7 @@ mod tests {
             ("search", FIXTURE),
             ("play", FIXTURE),
             ("connect-device", FIXTURE),
+            ("fullscreen", FIXTURE),
             ("home-fill", &unsupported),
             ("equalizer", FIXTURE),
         ] {
@@ -399,6 +443,13 @@ mod tests {
     }
 
     #[test]
+    fn menu_icon_paths_load_from_the_gpui_kit_catalog() {
+        for path in ["icons/copy.svg", "icons/folder.svg", "icons/folder-plus.svg", "icons/folder-input.svg", "icons/lock.svg", "icons/pin.svg", "icons/pin-off.svg", "icons/user-plus.svg", "icons/trash.svg", "icons/circle-minus.svg", "icons/list-plus.svg"] {
+            assert!(SurcoAssets.load(path).expect("asset load").is_some(), "missing menu icon: {path}");
+        }
+    }
+
+    #[test]
     fn all_chrome_icons_resolve_to_valid_svgs() {
         let used = [
             "chevron-left", "chevron-right", "home", "home-fill", "search", "close",
@@ -408,7 +459,10 @@ mod tests {
             "next", "repeat", "repeat-one", "now-playing-view", "microphone", "queue",
             "connect-device", "equalizer", "volume-high", "volume-low", "volume-off",
             "fullscreen", "video", "clock", "more", "friends", "check", "library-collapse",
-            "library-expand", "minimize", "view-compact-list", "view-compact-grid", "view-grid",
+            "library-expand", "minimize", "view-compact-list", "view-compact-grid", "view-grid", "copy",
+            "menu-add-queue", "menu-create-playlist", "menu-delete", "menu-exclude", "menu-folder",
+            "menu-invite", "menu-lock", "menu-pin", "menu-plus", "menu-profile", "menu-share", "menu-unlock",
+            "caret-right", "pencil", "download-circle", "downloaded", "queue", "profile", "share-2",
         ];
         for name in used {
             let bytes = SurcoAssets

@@ -127,11 +127,31 @@ async fn player(http: &reqwest::Client, video_id: &str, visitor: &str) -> Result
     parse(&response)
 }
 
+#[derive(Debug)]
+pub(crate) struct PlayabilityError {
+    pub(crate) status: String,
+    reason: String,
+}
+
+impl PlayabilityError {
+    pub(crate) fn new(status: &str, reason: &str) -> Self {
+        Self { status: status.to_owned(), reason: reason.to_owned() }
+    }
+}
+
+impl std::fmt::Display for PlayabilityError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "not playable: {} {}", self.status, self.reason)
+    }
+}
+
+impl std::error::Error for PlayabilityError {}
+
 fn parse(response: &Value) -> Result<Stream> {
     let status = response["playabilityStatus"]["status"].as_str().unwrap_or("?");
     if status != "OK" {
         let reason = response["playabilityStatus"]["reason"].as_str().unwrap_or("");
-        return Err(format!("not playable: {status} {reason}").into());
+        return Err(PlayabilityError::new(status, reason).into());
     }
     // YouTube writes these numbers sometimes as numbers and sometimes as strings.
     let number = |value: &Value| value.as_u64().or_else(|| value.as_str()?.parse().ok()).unwrap_or(0);

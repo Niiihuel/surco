@@ -5,6 +5,8 @@ mod equalizer;
 mod handoff;
 mod import;
 mod onboarding;
+mod playlist;
+mod profile;
 mod recognize;
 mod replay;
 mod rooms;
@@ -32,7 +34,7 @@ use surco_engine::{
 };
 
 use crate::{host::SurcoApp, icons::glyph, theme::*};
-use super::{button, cover, primary_button, text};
+use super::{button, cover, menu, primary_button, text};
 
 type Cx<'a> = Context<'a, SurcoApp>;
 
@@ -58,7 +60,8 @@ enum Overlay {
     Share,
     Handoff,
     Import,
-    Playlist,
+    PlaylistEdit,
+    Delete,
     Profile,
     Account,
     Output,
@@ -120,7 +123,8 @@ fn active_overlay(state: &State) -> Option<Overlay> {
             state.importing.is_some() || (state.import_run.is_some() && !state.import_hidden),
             Overlay::Import,
         ),
-        (state.creating.is_some(), Overlay::Playlist),
+        (state.playlist_edit.is_some(), Overlay::PlaylistEdit),
+        (state.confirm_delete.is_some(), Overlay::Delete),
         (state.profile_draft.is_some(), Overlay::Profile),
         (state.account_open, Overlay::Account),
         (state.output_open || state.device_open, Overlay::Output),
@@ -166,12 +170,22 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
         return Some(track_menu::render(app, window, cx));
     }
 
+    if overlay == Overlay::Profile {
+        return Some(profile::render(app, window, cx));
+    }
+
+    if overlay == Overlay::PlaylistEdit {
+        return Some(playlist::edit(app, window, cx));
+    }
+
+    if overlay == Overlay::Delete {
+        return Some(playlist::delete(app, cx));
+    }
+
     let dismiss_id: Option<&'static str> = match overlay {
         Overlay::Confirm => Some("confirm-cancel"),
         Overlay::Share => Some("share-close"),
         Overlay::Handoff => Some("handoff-close"),
-        Overlay::Playlist => Some("playlist-cancel"),
-        Overlay::Profile => Some("profile-cancel"),
         Overlay::Welcome => Some("welcome-close"),
         Overlay::Invite => Some("room-invite-close"),
         Overlay::Story => Some("story-close:outside"),
@@ -186,18 +200,6 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
         Overlay::Share => crop::share(app, cx),
         Overlay::Handoff => handoff::render(app, window, cx),
         Overlay::Import => import::render(app, window, cx),
-        Overlay::Playlist => import::playlist(app, window, cx),
-        Overlay::Profile => {
-            let name = app.bridge.state.profile_draft.clone().unwrap_or_default();
-            column()
-                .child(title(text("desktop-profile-details")))
-                .child(input(app, "profile-name", &name, "desktop-profile-name", window, cx))
-                .child(
-                    actions()
-                        .child(button("profile-cancel", text("common-cancel"), cx))
-                        .child(primary_button("profile-save", text("desktop-save"), cx)),
-                )
-        }
         Overlay::Welcome => column()
             .child(title(text("common-welcome-title")))
             .child(detail(text("common-welcome-detail")))
@@ -207,7 +209,7 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
                     .child(primary_button("welcome-import", text("common-welcome-import"), cx)),
             ),
         Overlay::Invite => rooms::invite(&app.bridge.state, cx),
-        Overlay::Account | Overlay::Output | Overlay::Sleep | Overlay::TrackMenu => unreachable!(),
+        Overlay::Account | Overlay::Output | Overlay::Sleep | Overlay::TrackMenu | Overlay::Profile | Overlay::PlaylistEdit | Overlay::Delete => unreachable!(),
     };
 
     let card = div()
@@ -262,16 +264,13 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
 fn render_account_popover(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
     let has_plays = !app.bridge.state.collection.plays.is_empty();
 
-    let popover = div()
+    let popover = menu::surface()
         .id("account-popover")
         .absolute()
         .top(px(58.))
         .right(px(14.))
         .w(px(212.))
         .p(px(4.))
-        .rounded(px(encore::RADIUS_BASE))
-        .bg(rgb(encore::CONTEXT_MENU_BG))
-        .shadow_2xl()
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
@@ -308,18 +307,13 @@ fn render_output_popover(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
         "setting:output-dismiss"
     };
 
-    let popover = div()
+    let popover = menu::surface()
         .id("output-popover")
         .absolute()
         .bottom(px(80.))
         .right(px(16.))
         .w(px(340.))
         .max_h(px(460.))
-        .rounded(px(PANEL_RADIUS))
-        .bg(rgb(encore::CONTEXT_MENU_BG))
-        .border_1()
-        .border_color(rgb(0x3A3A3A))
-        .shadow_2xl()
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
@@ -374,18 +368,13 @@ fn sleep_options() -> [(&'static str, &'static str); 5] {
 }
 
 fn render_sleep_popover(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
-    let mut list = div()
+    let mut list = menu::surface()
         .id("sleep-popover")
         .absolute()
         .bottom(px(80.))
         .right(px(140.))
         .w(px(230.))
         .p_1p5()
-        .rounded(px(encore::RADIUS_BASE))
-        .bg(rgb(encore::CONTEXT_MENU_BG))
-        .border_1()
-        .border_color(rgb(0x3A3A3A))
-        .shadow_2xl()
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .flex()
@@ -426,21 +415,7 @@ fn popover_item(
     label: impl Into<SharedString>,
     cx: &mut Cx<'_>,
 ) -> Stateful<Div> {
-    // Exact Spotify `.ir_KyIMxEuMV4M8MYqzA`: 40px height, 2px radius, 8px 12px padding,
-    // #ffffffe6 rest -> #ffffff + #ffffff1a hover, 12px icon gap.
-    div()
-        .id(id)
-        .w_full()
-        .h(px(40.))
-        .px_3()
-        .rounded(px(encore::RADIUS_SM))
-        .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)).text_color(rgb(TEXT_PRIMARY)))
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .gap_3()
-        .text_sm()
-        .text_color(rgba(0xFFFFFFE6))
+    menu::row(id)
         .on_click(cx.listener(move |app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: id.into() }, cx);
         }))
@@ -450,18 +425,7 @@ fn popover_item(
 
 fn localized_menu_item(id: String, label: impl Into<SharedString>, cx: &mut Cx<'_>) -> Stateful<Div> {
     let action = id.clone();
-    div()
-        .id(SharedString::from(id))
-        .w_full()
-        .h(px(40.))
-        .px_3()
-        .rounded(px(encore::RADIUS_SM))
-        .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)).text_color(rgb(TEXT_PRIMARY)))
-        .cursor_pointer()
-        .flex()
-        .items_center()
-        .text_sm()
-        .text_color(rgba(0xFFFFFFE6))
+    menu::row(SharedString::from(id))
         .on_click(cx.listener(move |app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
         }))

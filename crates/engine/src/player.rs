@@ -63,6 +63,8 @@ pub struct PlayerView {
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
+    /// The outgoing rendition still supplies the playback clock.
+    pub switching_rendition: bool,
     pub shuffle: bool,
     /// Shuffled, with the catalog's picks woven in.
     pub smart: bool,
@@ -126,6 +128,7 @@ pub struct Player {
     /// The SponsorBlock segments of what plays, by its id, and the ones already jumped over:
     /// moved back into one, it plays, as that was asked for.
     segments: Option<(String, Vec<Segment>)>,
+    segment_source: Option<String>,
     jumped: Vec<String>,
     /// How many segments were jumped over, and the category of the last.
     skipped: Option<(u32, String)>,
@@ -150,6 +153,7 @@ impl Default for Player {
             sleep: None,
             dimmed: false,
             segments: None,
+            segment_source: None,
             jumped: Vec::new(),
             skipped: None,
         }
@@ -165,6 +169,7 @@ impl Player {
             playing: self.playing,
             position: self.position,
             duration: self.duration,
+            switching_rendition: self.outgoing.is_some(),
             shuffle: self.queue.is_shuffled(),
             smart: self.smart,
             picks: self.queue.guests().iter().map(|track| track.id.clone()).collect(),
@@ -218,6 +223,15 @@ impl Player {
         self.preloading = None;
         let current = self.queue.current().filter(|_| self.loaded);
         current.map(|track| Effect::Restore(track.clone(), self.position, self.playing)).into_iter().collect()
+    }
+
+    /// Segment timestamps belong to the recording that supplies the audio.
+    pub fn segment_source(&mut self, track_id: &str, source_id: &str) {
+        if self.is_current(track_id) && self.segment_source.as_deref() != Some(source_id) {
+            self.segment_source = Some(source_id.to_owned());
+            self.segments = None;
+            self.jumped.clear();
+        }
     }
 
     /// SponsorBlock's answer for `track_id`, kept while it plays.
@@ -311,6 +325,11 @@ impl Player {
                 if self.playing && matches!(self.sleep, Some(Sleep::At { ends, .. }) if ends <= Instant::now()) {
                     self.sleep = None;
                 }
+                if !self.playing && self.outgoing.take().is_some() {
+                    if let Some(track) = self.queue.current() {
+                        return vec![Effect::Restore(track.clone(), self.position.min(self.duration), false)];
+                    }
+                }
                 vec![if self.playing { Effect::Resume } else { Effect::Pause }]
             }
             Command::Sleep(after) => {
@@ -365,15 +384,25 @@ impl Player {
             }
             Command::Seek(seconds) if self.loaded => {
                 self.position = seconds;
+                if self.outgoing.take().is_some() {
+                    if let Some(track) = self.queue.current() {
+                        return vec![Effect::Restore(track.clone(), seconds, self.playing)];
+                    }
+                }
                 vec![Effect::Seek(seconds)]
             }
             Command::Swap(track) if self.queue.current().is_some() => {
                 let sounding = self.loaded && self.playing;
-                self.outgoing = self.queue.current().filter(|_| sounding).map(|current| current.id.clone());
+                self.outgoing = if sounding {
+                    self.outgoing.take().or_else(|| self.queue.current().map(|current| current.id.clone()))
+                } else {
+                    None
+                };
                 self.queue.replace_current(track.clone());
                 self.duration = track.duration_ms as f64 / 1000.0;
                 self.position = self.position.min(self.duration);
                 self.loaded = true;
+                self.error = None;
                 self.preloading = None;
                 // What sounds is not cut for the other to load; what is paused has nothing to cut.
                 vec![if sounding { Effect::Handover(track, self.position) } else { Effect::Restore(track, self.position, self.playing) }]
@@ -416,10 +445,6 @@ impl Player {
     pub fn engine(&mut self, event: surco_audio::Event) -> Vec<Effect> {
         use surco_audio::Event;
         match event {
-            Event::Position { track_id, position_sec, .. } if self.outgoing.as_deref() == Some(track_id.as_str()) => {
-                self.position = position_sec;
-                Vec::new()
-            }
             Event::Position { track_id, position_sec, duration_sec } if self.is_current(&track_id) => {
                 self.outgoing = None;
                 self.position = position_sec;
@@ -431,6 +456,10 @@ impl Player {
                     Some(sleep) => self.wind(sleep, Instant::now()),
                     None => self.fade().unwrap_or_else(|| self.preload()),
                 }
+            }
+            Event::Position { track_id, position_sec, .. } if self.outgoing.as_deref() == Some(track_id.as_str()) => {
+                self.position = position_sec;
+                Vec::new()
             }
             // The song the music was to stop with: the next waits, paused, for play.
             Event::Ended { track_id } if self.is_current(&track_id) && self.sleep == Some(Sleep::EndOfSong) => {
@@ -459,6 +488,7 @@ impl Player {
             Event::Failed { track_id, message } if self.is_current(&track_id) => {
                 self.loaded = false;
                 self.playing = false;
+                self.outgoing = None;
                 self.error = Some(message);
                 Vec::new()
             }
@@ -546,6 +576,7 @@ mod tests {
             album_id: None,
             artwork_url: None,
             duration_ms: 200_000,
+            explicit: false,
         }
     }
 
@@ -599,6 +630,20 @@ mod tests {
         assert!(player.engine(at("a", 1.0)).is_empty());
         player.segments("a", vec![Segment { video_duration: 260.0, ..segment("x", 0.0, 50.0) }]);
         assert!(player.engine(at("a", 1.0)).is_empty(), "marked on a longer cut of the video");
+    }
+
+    #[test]
+    fn a_replacement_source_uses_its_own_segments_without_changing_the_queue() {
+        let mut player = playing(&["album", "next"], 0);
+        player.segment_source("album", "album");
+        player.segments("album", vec![segment("intro", 0.0, 12.0)]);
+        player.segment_source("album", "official-video");
+        assert!(player.engine(at("album", 1.0)).is_empty());
+        player.segments("album", vec![segment("credits", 5.0, 9.0)]);
+        player.segment_source("album", "official-video");
+        assert_eq!(player.engine(at("album", 6.0)), vec![Effect::Seek(9.0)]);
+        assert_eq!(player.view().current, Some(track("album")));
+        assert_eq!(player.view().upcoming, vec![track("next")]);
     }
 
     #[test]
@@ -757,6 +802,23 @@ mod tests {
         player.command(Command::PlayPause);
         assert_eq!(player.command(Command::Swap(track("a"))), vec![Effect::Restore(track("a"), 44.0, false)]);
         assert!(Player::default().command(Command::Swap(track("video"))).is_empty(), "nothing plays");
+    }
+
+    #[test]
+    fn pause_and_seek_apply_to_the_selected_rendition_during_a_handover() {
+        let switch = || {
+            let mut player = playing(&["song"], 0);
+            player.engine(at("song", 42.0));
+            player.command(Command::Swap(track("video")));
+            assert!(player.view().switching_rendition);
+            player
+        };
+        let mut player = switch();
+        assert_eq!(player.command(Command::PlayPause), vec![Effect::Restore(track("video"), 42.0, false)]);
+        assert!(!player.view().playing && !player.view().switching_rendition);
+        let mut player = switch();
+        assert_eq!(player.command(Command::Seek(12.0)), vec![Effect::Restore(track("video"), 12.0, true)]);
+        assert_eq!(player.view().position, 12.0);
     }
 
     #[test]

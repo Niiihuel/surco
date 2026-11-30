@@ -39,6 +39,10 @@ pub struct Artist {
     pub songs: Vec<Track>,
     pub albums: Vec<AlbumRef>,
     pub singles: Vec<AlbumRef>,
+    /// Music videos, each as a track whose id is the video's.
+    pub videos: Vec<Track>,
+    /// Artists the catalog suggests beside this one.
+    pub related: Vec<ArtistRef>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

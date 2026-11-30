@@ -1,18 +1,21 @@
 use std::sync::Arc;
 
 use gpui_kit::{prelude::*, *};
-use surco_core::{AlbumRef, Artist};
+use surco_core::{AlbumRef, Artist, ArtistRef, Track};
 use surco_engine::{i18n, state::{Discography, State, DISCOGRAPHY_PREVIEW}, UiAction};
 
 use crate::{
     host::SurcoApp,
-    theme::{encore, BG_CONTROL, BG_ELEVATED, BG_HOVER, TEXT_PRIMARY, TEXT_SECONDARY},
+    icons::glyph,
+    theme::{encore, BG_CONTROL, BG_ELEVATED, BG_HOVER, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY},
     ui::text,
 };
 
 use super::super::{media_card, section_heading, section::{discography_title, preview_heading}};
 
 pub(super) const POPULAR_COLLAPSED: usize = 5;
+/// How many music videos and related artists each shelf shows.
+const SHELF_LIMIT: usize = 6;
 
 pub(super) fn popular_visible_count(total: usize, expanded: bool) -> usize {
     if expanded {
@@ -62,11 +65,13 @@ pub(super) fn discography(
         let selected = active == filter;
         div()
             .id(id)
-            .px_3p5()
-            .py_1p5()
+            .h(px(32.))
+            .px(px(12.))
+            .flex()
+            .items_center()
             .rounded_full()
             .cursor_pointer()
-            .text_xs()
+            .text_sm()
             .font_weight(FontWeight::MEDIUM)
             .bg(rgb(if selected { TEXT_PRIMARY } else { BG_CONTROL }))
             .text_color(rgb(if selected { encore::BACKGROUND_PRESS } else { TEXT_PRIMARY }))
@@ -101,7 +106,7 @@ pub(super) fn discography(
             }))
             .into_any_element()
     };
-    Some(div().flex().flex_col().gap_3().child(header_row).child(filters).child(shelf))
+    Some(div().flex().flex_col().gap(px(16.)).child(header_row).child(filters).child(shelf))
 }
 
 pub(super) fn about_card(
@@ -166,6 +171,7 @@ pub(super) fn about_card(
                                 .absolute()
                                 .inset_0()
                                 .size_full()
+                                .rounded(px(encore::RADIUS_XL))
                                 .object_fit(ObjectFit::Cover),
                         )
                         .child(
@@ -175,6 +181,7 @@ pub(super) fn about_card(
                                 .right_0()
                                 .bottom_0()
                                 .h(px(260.))
+                                .rounded_b(px(encore::RADIUS_XL))
                                 .bg(linear_gradient(
                                     180.,
                                     linear_color_stop(rgba(0x00000000), 0.),
@@ -227,6 +234,123 @@ fn release_shelf(
     }))
 }
 
+fn videos_title() -> &'static str {
+    match i18n::current() {
+        i18n::Language::English => "Music videos",
+        i18n::Language::Spanish => "Videos musicales",
+    }
+}
+
+fn related_title() -> &'static str {
+    match i18n::current() {
+        i18n::Language::English => "Fans also like",
+        i18n::Language::Spanish => "A los fans también les gusta",
+    }
+}
+
+fn artist_label() -> &'static str {
+    match i18n::current() {
+        i18n::Language::English => "Artist",
+        i18n::Language::Spanish => "Artista",
+    }
+}
+
+pub(super) fn videos_shelf(artist: &Artist, app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
+    if artist.videos.is_empty() {
+        return None;
+    }
+    let cards: Vec<_> = artist.videos.iter().take(SHELF_LIMIT).enumerate()
+        .map(|(index, video)| video_card(format!("artist-video:{index}"), video, app, cx))
+        .collect();
+    Some(div().flex().flex_col().gap(px(16.)).child(section_heading(videos_title())).child(card_strip(&artist.id, "videos", cards)))
+}
+
+pub(super) fn related_shelf(artist: &Artist, app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
+    if artist.related.is_empty() {
+        return None;
+    }
+    let cards: Vec<_> = artist.related.iter().take(SHELF_LIMIT).enumerate()
+        .map(|(index, related)| artist_card(format!("artist-related:{index}"), related, app, cx))
+        .collect();
+    Some(div().flex().flex_col().gap(px(16.)).child(section_heading(related_title())).child(card_strip(&artist.id, "related", cards)))
+}
+
+fn card_strip(artist_id: &str, kind: &str, cards: Vec<Stateful<Div>>) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("artist-{kind}-strip:{artist_id}")))
+        .w_full()
+        .overflow_x_scroll()
+        .flex()
+        .flex_nowrap()
+        .gap_3()
+        .children(cards)
+}
+
+/// A 16:9 frame; the rounding sits on the image, since GPUI does not clip children.
+fn video_card(action: String, video: &Track, app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    let thumb = match app.cover(video.artwork_url.as_deref()) {
+        Some(image) => img(image).w_full().h(px(158.)).rounded(px(8.)).object_fit(ObjectFit::Cover).into_any_element(),
+        None => div()
+            .w_full()
+            .h(px(158.))
+            .rounded(px(8.))
+            .bg(rgb(BG_ELEVATED))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(glyph("music", 40., TEXT_MUTED))
+            .into_any_element(),
+    };
+    let click = action.clone();
+    div()
+        .id(SharedString::from(action))
+        .w(px(280.))
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .cursor_pointer()
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: click.clone() }, cx);
+        }))
+        .child(thumb)
+        .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(rgb(TEXT_PRIMARY)).truncate().child(video.title.clone()))
+        .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(video.artist.clone()))
+}
+
+/// A circular portrait with the name and what it is.
+fn artist_card(action: String, related: &ArtistRef, app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    let portrait = match app.cover(related.artwork_url.as_deref()) {
+        Some(image) => img(image).size(px(156.)).rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+        None => div()
+            .size(px(156.))
+            .rounded_full()
+            .bg(rgb(BG_ELEVATED))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(glyph("profile", 40., TEXT_MUTED))
+            .into_any_element(),
+    };
+    let click = action.clone();
+    div()
+        .id(SharedString::from(action))
+        .w(px(176.))
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .p_2p5()
+        .rounded(px(encore::RADIUS_LG))
+        .cursor_pointer()
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: click.clone() }, cx);
+        }))
+        .child(portrait)
+        .child(div().text_base().font_weight(FontWeight::MEDIUM).text_color(rgb(TEXT_PRIMARY)).truncate().child(related.name.clone()))
+        .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(artist_label()))
+}
+
 #[cfg(test)]
 mod tests {
     use surco_core::{AlbumRef, Artist, ArtistRef, Track};
@@ -257,6 +381,7 @@ mod tests {
             artwork_url: None,
             albums: vec![release("album-1"), release("album-2")],
             singles: vec![release("single-1"), release("single-2")],
+            videos: Vec::new(), related: Vec::new(),
             songs: vec![Track {
                 id: "song".into(),
                 title: "Song".into(),
@@ -266,6 +391,7 @@ mod tests {
                 album_id: None,
                 artwork_url: None,
                 duration_ms: 0,
+                explicit: false,
             }],
         }
     }

@@ -10,6 +10,7 @@ fn history() -> Vec<Searched> {
             id: "song".into(), title: "First Light".into(), artist: "Dawn".into(),
             artist_id: None, album: None, album_id: None,
             artwork_url: Some("track-cover".into()), duration_ms: 0,
+            explicit: false,
         } },
         Searched::Entry(Entry::Artist(ArtistRef {
             id: "artist".into(), name: "Dawn".into(), subscribers: None, artwork_url: None,

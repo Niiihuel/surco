@@ -194,6 +194,9 @@ pub(crate) struct SurcoApp {
     pub(crate) volume: Entity<SliderState>,
     pub(crate) video: crate::video_surface::VideoSurface,
     pub(crate) menu_anchor: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+    pub(crate) popup_menu: Option<crate::ui::menu::Menu>,
+    pub(crate) lyrics_expanded: bool,
+    pub(crate) lyrics_cover: bool,
     shelf_scrolls: HashMap<String, gpui_kit::ScrollHandle>,
     shelf_scroll_anims: HashMap<String, CardHoverTransition>,
     hover_transitions: HashMap<String, CardHoverTransition>,
@@ -251,16 +254,23 @@ impl SurcoApp {
         let search_focus = search.focus_handle(cx);
         let owner = cx.weak_entity();
         let window_id = window.window_handle().window_id();
-        // The element dispatch path may be empty without focus. Reserve the search
-        // chords globally; otherwise let focused widgets process keystrokes first.
+        // The dispatch path may be empty after opening a track menu or clicking lyrics chrome.
         let shortcuts = cx.intercept_keystrokes(move |event, window, cx| {
-            if window.window_handle().window_id() != window_id
-                || !crate::ui::is_search_shortcut(&event.keystroke)
-            {
+            if window.window_handle().window_id() != window_id {
+                return;
+            }
+            let key = &event.keystroke;
+            let overlay_escape = key.key == "escape"
+                && owner.read_with(cx, |app, _| {
+                    let state = &app.bridge.state;
+                    state.menu.is_some() || state.cinema || (state.lyrics_open()
+                        && (app.lyrics_expanded || app.lyrics_cover || window.is_fullscreen()))
+                }).unwrap_or(false);
+            if !crate::ui::is_search_shortcut(key) && !overlay_escape {
                 return;
             }
             if matches!(
-                owner.update(cx, |app, cx| app.handle_key_down(&event.keystroke, window, cx)),
+                owner.update(cx, |app, cx| app.handle_key_down(key, window, cx)),
                 Ok(true)
             ) {
                 cx.stop_propagation();
@@ -281,6 +291,9 @@ impl SurcoApp {
             volume,
             video: crate::video_surface::VideoSurface::default(),
             menu_anchor: None,
+            popup_menu: None,
+            lyrics_expanded: false,
+            lyrics_cover: false,
             shelf_scrolls: HashMap::new(),
             shelf_scroll_anims: HashMap::new(),
             hover_transitions: HashMap::new(),
@@ -442,8 +455,37 @@ impl SurcoApp {
     }
 
     pub(crate) fn dispatch(&mut self, action: UiAction, cx: &mut Context<Self>) {
+        if let UiAction::Clicked { id } = &action {
+            if self.bridge.state.lyrics_open() {
+                match id.as_str() {
+                    "lyrics-mode" | "lyrics-cover" | "lyrics-expand" => {
+                        match id.as_str() {
+                            "lyrics-expand" => self.lyrics_expanded = !self.lyrics_expanded,
+                            _ => self.lyrics_cover = id == "lyrics-cover",
+                        }
+                        cx.notify();
+                        return;
+                    }
+                    "queue" | "activity" | "toggle-panel" | "toggle-panel-open" | "toggle-library"
+                    | "toggle-library-open" => self.lyrics_expanded = false,
+                    "lyrics" if self.lyrics_cover => {
+                        self.lyrics_cover = false;
+                        cx.notify();
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
         let reduced_before = self.bridge.state.settings.reduce_motion;
         let commands = self.bridge.dispatch(&action);
+        if self.bridge.state.menu.is_none() {
+            self.menu_anchor = None;
+        }
+        if !self.bridge.state.lyrics_open() {
+            self.lyrics_expanded = false;
+            self.lyrics_cover = false;
+        }
         if !reduced_before && self.bridge.state.settings.reduce_motion {
             let now = Instant::now();
             for transition in self.hover_transitions.values_mut() {
@@ -476,6 +518,12 @@ impl SurcoApp {
             let s = &self.bridge.state;
             let dismiss = if s.confirm.is_some() {
                 Some("confirm-cancel")
+            } else if s.create_menu_open {
+                Some("create-menu-close")
+            } else if s.confirm_delete.is_some() {
+                Some("pl-delete-cancel")
+            } else if s.playlist_edit.is_some() {
+                Some("pl-edit-cancel")
             } else if s.menu.is_some() {
                 Some("menu-close")
             } else if s.account_open {
@@ -490,12 +538,12 @@ impl SurcoApp {
                 Some("share-close")
             } else if s.handoff.is_some() {
                 Some("handoff-close")
-            } else if s.creating.is_some() {
-                Some("playlist-cancel")
             } else if s.importing.is_some() {
                 Some("import-cancel")
             } else if s.replay_story.is_some() {
                 Some("story-close")
+            } else if s.profile_draft.is_some() {
+                Some("profile-cancel")
             } else if s.cinema {
                 Some("cinema")
             } else {
@@ -503,6 +551,17 @@ impl SurcoApp {
             };
             if let Some(id) = dismiss {
                 self.dispatch(UiAction::Clicked { id: id.into() }, cx);
+                return true;
+            } else if s.lyrics_open() && window.is_fullscreen() {
+                window.toggle_fullscreen();
+                return true;
+            } else if s.lyrics_open() && self.lyrics_expanded {
+                self.lyrics_expanded = false;
+                cx.notify();
+                return true;
+            } else if self.lyrics_cover && s.lyrics_open() {
+                self.lyrics_cover = false;
+                cx.notify();
                 return true;
             } else if s.query.is_empty() && self.search.focus_handle(cx).is_focused(window) {
                 window.blur(cx);
@@ -568,6 +627,13 @@ impl SurcoApp {
             self.dispatch(UiAction::Clicked { id: "play-pause".into() }, cx);
             return true;
         }
+        // Enter plays the selected row of a track table, unless a menu or a field has the keyboard.
+        if !any_input_focused && ks.key == "enter" && !mods.control && !mods.alt && !mods.platform && self.popup_menu.is_none() && self.bridge.state.menu.is_none() {
+            if let Some(row) = self.bridge.state.selected_row.clone() {
+                self.dispatch(UiAction::Clicked { id: row }, cx);
+                return true;
+            }
+        }
         false
     }
 
@@ -625,6 +691,11 @@ impl SurcoApp {
             self.send(commands);
             changed = true;
         }
+        if self.bridge.state.playlist_find_due.as_ref().is_some_and(|(_, due)| *due <= now) {
+            let commands = self.bridge.state.find_tick(now);
+            self.send(commands);
+            changed = true;
+        }
         let story_cmds = self.bridge.state.story_tick(now);
         if !story_cmds.is_empty() {
             self.send(story_cmds);
@@ -666,6 +737,7 @@ impl SurcoApp {
         [
             self.bridge.save_due,
             state.search_due.as_ref().map(|(_, due)| *due),
+            state.playlist_find_due.as_ref().map(|(_, due)| *due),
             animating.then_some(now + ANIMATION_TICK),
             state.player.playing.then_some(now + PLAYBACK_TICK),
         ]

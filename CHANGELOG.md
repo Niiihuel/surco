@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.18.0
+
+### Changed
+
+- A new desktop app for Linux, Windows and macOS, drawn like Spotify's: the library,
+  playlists, albums, artists, your profile, the lyrics page and the Now Playing panel were
+  remade with Spotify's own sizes, colours and motion.
+- Playlists open on a table of their songs that can be sorted by any column, with columns
+  that can be hidden, widened and moved, a header that stays in place while you scroll, and
+  a search that adds songs as you type.
+- The library's Create menu makes playlists, mixed playlists and folders, and every playlist
+  has Spotify's full menu: queue, profile, edit, delete, private, collaborators, taste
+  profile, move to a folder, add to another playlist, pin and share.
+- The Now Playing panel plays the song's video edge to edge under its header and lists the
+  artist's other music videos.
+- Scrolling glides with the mouse wheel, and every scrollbar follows its page.
+
+### Removed
+
+- The Android and iPhone apps: Surco is now a desktop app. Android installs of earlier
+  versions keep working but are not updated.
+
 ## 0.17.2
 
 ### Changed

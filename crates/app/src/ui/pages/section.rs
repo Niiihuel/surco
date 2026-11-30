@@ -3,11 +3,12 @@
 use std::sync::Arc;
 
 use gpui_kit::{prelude::*, *};
+use surco_core::Track;
 use surco_engine::{i18n, state::{MixKind, Section, SectionItems, SectionKind}, UiAction};
 
 use crate::{host::SurcoApp, theme::{TEXT_PRIMARY, TEXT_SECONDARY}, ui::text};
 
-use super::{media_card, search::top_song_row, section_heading};
+use super::{media_card, search::songs_list, section_heading};
 
 pub(super) fn show_all(key: &str, app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Stateful<Div>> {
     let action = app.bridge.state.show_section_action(key)?;
@@ -50,7 +51,7 @@ pub(super) fn discography_title() -> &'static str {
     }
 }
 
-pub(super) fn render(section: Arc<Section>, app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
+pub(super) fn render(section: Arc<Section>, app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
     use SectionKind::*;
     let title = match &section.kind {
         Mixes => text("desktop-your-mixes").into(),
@@ -82,8 +83,10 @@ pub(super) fn render(section: Arc<Section>, app: &mut SurcoApp, cx: &mut Context
             media_card(format!("section-card:{}", artist.id), artist.name.clone(), text("common-artist"),
                 artist.artwork_url.as_deref(), true, app, cx)
         })),
-        SectionItems::Tracks(items) if section.kind == SearchSongs => div().flex().flex_col()
-            .children(items.iter().map(|track| top_song_row(format!("section-track:{}", track.id), track, app, cx))),
+        SectionItems::Tracks(items) if section.kind == SearchSongs => {
+            let rows: Vec<(usize, Track)> = items.iter().cloned().enumerate().collect();
+            songs_list(app, &rows, "section-track", "section", window, cx)
+        }
         SectionItems::Tracks(items) => grid.children(items.iter().map(|track| {
             media_card(format!("section-card:{}", track.id), track.title.clone(), track.artist.clone(),
                 track.artwork_url.as_deref(), false, app, cx)

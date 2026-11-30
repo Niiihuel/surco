@@ -100,6 +100,8 @@ desktop-news-empty-detail = Follow your favorite artists and we'll let you know 
 
 ## Sharing
 desktop-copy-link = Copy link
+desktop-copy-artist-link = Copy artist link
+desktop-artist-radio = Go to artist radio
 desktop-share-detail = The link opens it in YouTube Music; pasted into Surco's search, it opens here.
 desktop-share = Share
 
@@ -199,6 +201,7 @@ desktop-download-offline = Download to listen offline
 desktop-open-failed = Couldn't open
 desktop-song-tap = Click the cover to play it.
 desktop-duration = Duration
+desktop-columns = Columns
 desktop-search-failed = Couldn't search
 desktop-see-downloads = See downloads
 desktop-try-other-words = Try different words.
@@ -290,6 +293,8 @@ desktop-show-cover = Show cover
 desktop-show-video = Show video
 desktop-exit-fullscreen = Exit full screen (Esc)
 desktop-song-video = Song video
+desktop-song-audio = Switch to audio
+desktop-exit-cinema = Exit cinema
 desktop-fullscreen = Full screen
 desktop-up-next = Up next
 desktop-queue-detail = The queue, in its real order
@@ -313,6 +318,9 @@ desktop-previous = Previous
 desktop-next = Next
 desktop-repeat = Repeat
 desktop-lyrics = Lyrics
+desktop-lyrics-expand = Expand player
+desktop-lyrics-restore = Show side panels
+desktop-lyrics-resume = Back to current line
 desktop-queue = Queue
 desktop-mute = Mute
 desktop-unmute = Unmute
@@ -342,12 +350,26 @@ desktop-top-artists = Top artists
 desktop-top-tracks = Top tracks
 desktop-your-playlists = Your playlists
 desktop-profile-details = Profile details
-desktop-profile-details-detail = Your account's name. It stays on this computer.
+desktop-profile-details-detail = Your name and photo stay on this computer.
 desktop-profile-name = Name
 desktop-profile-edit = Change the name
 desktop-choose-photo = Choose photo
 desktop-remove-photo = Remove photo
 desktop-add-to-playlist = Add to playlist
+desktop-profile-top-artists = Top artists this month
+desktop-profile-top-tracks = Top tracks this month
+desktop-profile-public-playlists = Public Playlists
+desktop-profile-following-section = Following
+desktop-profile-by = By { $name }
+desktop-profile-public-count = { $count ->
+    [one] 1 Public Playlist
+   *[other] { $count } Public Playlists
+}
+desktop-profile-following-count = { $count } Following
+desktop-profile-edit-menu = Edit profile
+desktop-replay = Replay
+desktop-profile-name-placeholder = Add a display name
+desktop-profile-name-required = Display name is required.
 
 ## Handing the account over
 desktop-handoff = Move to another device
@@ -411,3 +433,91 @@ desktop-library-collapse = Collapse Your Library
 desktop-library-expand = Expand Your Library
 desktop-clear-filters = Clear filters
 desktop-import-card-cta = Import library
+
+## Library: create menu, playlist and folder actions, dialogs
+desktop-lib-playlist-name = My Playlist #{ $number }
+desktop-lib-mixed-name = My Mixed Playlist #{ $number }
+desktop-lib-folder-new = New Folder
+desktop-lib-create-playlist = Playlist
+desktop-lib-create-playlist-detail = Create a playlist with songs or episodes
+desktop-lib-create-mixed = Mixed Playlist
+desktop-lib-create-mixed-detail = Mix songs with smooth transitions
+desktop-lib-beta = Beta
+desktop-lib-create-blend = Blend
+desktop-lib-create-blend-detail = Combine your friends' tastes into a playlist
+desktop-lib-create-folder = Folder
+desktop-lib-create-folder-detail = Organize your playlists
+desktop-lib-add-queue = Add to queue
+desktop-lib-add-profile = Add to profile
+desktop-lib-remove-profile = Remove from profile
+desktop-lib-edit-details = Edit details
+desktop-lib-delete = Delete
+desktop-lib-download = Download
+desktop-lib-remove-download = Remove download
+desktop-lib-create-playlist-action = Create playlist
+desktop-lib-create-folder-action = Create folder
+desktop-lib-make-private = Make private
+desktop-lib-make-public = Make public
+desktop-lib-invite = Invite collaborators
+desktop-lib-exclude-taste = Exclude from your taste profile
+desktop-lib-include-taste = Include in your taste profile
+desktop-lib-move-folder = Move to folder
+desktop-lib-find-folder = Find a folder
+desktop-lib-add-other = Add to other playlist
+desktop-lib-pin = Pin playlist
+desktop-lib-unpin = Unpin playlist
+desktop-lib-share = Share
+desktop-lib-copy-link = Copy link to playlist
+desktop-lib-delete-title = Delete from Your Library?
+desktop-lib-delete-body = This will delete { $name } from Your Library.
+desktop-lib-cancel = Cancel
+desktop-lib-name = Name
+desktop-lib-name-placeholder = Add a name
+desktop-lib-description = Description
+desktop-lib-description-placeholder = Add an optional description
+desktop-lib-save = Save
+desktop-lib-name-required = Playlist name is required.
+desktop-lib-description-breaks = Line breaks aren't supported in the description.
+desktop-lib-change-photo = Change photo
+desktop-lib-remove-photo = Remove photo
+desktop-lib-folder = Folder
+desktop-lib-folder-subtitle = Folder • { $count ->
+    [one] 1 playlist
+   *[other] { $count } playlists
+}
+desktop-lib-remove-folder = Remove from folder
+desktop-lib-find-playlist = Find a playlist
+desktop-lib-rename = Rename
+## Playlist page
+desktop-playlist-public = Public Playlist
+desktop-playlist-private = Private Playlist
+desktop-playlist-songs = { $count ->
+    [one] 1 song
+   *[other] { $count } songs
+}
+desktop-playlist-time = { $hours } hr { $minutes } min
+desktop-playlist-minutes = { $minutes } min
+desktop-playlist-meta = { $songs }, { $time }
+desktop-playlist-details = Name & details
+desktop-sort-custom = Custom order
+desktop-date-added = Date added
+desktop-added-days-ago = { $days ->
+    [one] 1 day ago
+   *[other] { $days } days ago
+}
+desktop-added-date = { $month } { $day }, { $year }
+desktop-find-title = Let's find something for your playlist
+desktop-find-placeholder = Search for songs or episodes
+desktop-month-1 = January
+desktop-month-2 = February
+desktop-month-3 = March
+desktop-month-4 = April
+desktop-month-5 = May
+desktop-month-6 = June
+desktop-month-7 = July
+desktop-month-8 = August
+desktop-month-9 = September
+desktop-month-10 = October
+desktop-month-11 = November
+desktop-month-12 = December
+desktop-related-videos = Related music videos

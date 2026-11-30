@@ -2,7 +2,6 @@ use gpui_kit::{
     component::{
         button::{Button, ButtonVariants},
         input::{Input, InputEvent, InputState},
-        menu::{DropdownMenu, PopupMenuItem},
         Icon, Placement, Sizable,
     },
     prelude::*,
@@ -17,7 +16,7 @@ use crate::theme::{
     TEXT_SECONDARY,
 };
 
-use super::text;
+use super::{menu, text};
 
 mod recent;
 
@@ -81,6 +80,7 @@ pub(super) fn render(
     let search_focused = search_focus.is_focused(window);
     let search_icon_focus = search_focus.clone();
     let viewport = window.viewport_size();
+    let compact = viewport.width < px(840.);
     // Spotify caps the dropdown at 398px, or 590px on tall windows.
     let panel_max = if viewport.height >= px(1200.) { px(590.) } else { px(398.) };
     let recent = recent::render(
@@ -100,31 +100,24 @@ pub(super) fn render(
         .then_some(app.bridge.state.import_progress)
         .flatten();
 
-    let owner = cx.weak_entity();
-    let menu = Button::new("top-bar-menu")
+    let menu_button = Button::new("top-bar-menu")
         .ghost()
         .small()
         .rounded_full()
         .size(px(32.))
         .p_0()
         .icon(Icon::empty().path("surco/more.svg").size(px(16.)).text_color(rgb(TEXT_SECONDARY)))
-        .tooltip("Surco")
-        .tooltip_placement(Placement::Bottom)
-        .dropdown_menu(move |menu, _, _| {
-            [("settings", "common-settings"), ("import-open", "common-import")]
-                .into_iter()
-                .fold(menu, |menu, (id, label)| {
-                    let owner = owner.clone();
-                    menu.item(PopupMenuItem::new(text(label)).on_click(move |_, _, cx| {
-                        let _ = owner.update(cx, |app, cx| {
-                            app.dispatch(UiAction::Clicked { id: id.into() }, cx);
-                        });
-                    }))
-                })
-        });
+        .accessibility_label("Surco");
+    let options = [("settings", "common-settings"), ("import-open", "common-import")]
+        .into_iter()
+        .map(|(id, label)| menu::Item::new(text(label), move |app, cx| {
+            app.dispatch(UiAction::Clicked { id: id.into() }, cx);
+        }))
+        .collect();
+    let menu = menu::dropdown("top-bar-menu", menu_button, 176., options, Some(("Surco", Placement::Bottom)), cx);
 
     let left = div()
-        .w(px(184.))
+        .w(px(if compact { 104. } else { 184. }))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -320,15 +313,36 @@ pub(super) fn render(
                 .child(deferred(div().pt_1().child(panel)))
             }));
 
+    let search_control = if compact && !search_focused {
+        let focus = app.search.focus_handle(cx);
+        with_tooltip(
+            div()
+                .id("open-compact-search")
+                .size(px(encore::CONTROL_BASE))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(rgb(encore::BACKGROUND_ELEVATED_BASE))
+                .hover(|d| d.bg(rgb(encore::BACKGROUND_ELEVATED_HIGHLIGHT)))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .on_click(move |_, window, cx| focus.focus(window, cx))
+                .child(glyph("search", 24., TEXT_SECONDARY)),
+            text("common-search"),
+        ).into_any_element()
+    } else {
+        search.into_any_element()
+    };
     let center = div()
         .flex_1()
         .min_w_0()
         .flex()
         .items_center()
-        .justify_center()
+        .when(!compact, |d| d.justify_center())
         .gap_2()
         .child(home_circle)
-        .child(search);
+        .child(search_control);
 
     let bell = div()
         .relative()
@@ -373,7 +387,7 @@ pub(super) fn render(
                     .items_center()
                     .justify_center()
                     .child(if let Some(photo) = avatar_img {
-                        img(photo).size_full().object_fit(ObjectFit::Cover).into_any_element()
+                        img(photo).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element()
                     } else {
                         div()
                             .text_xs()
