@@ -215,6 +215,7 @@ uint8_t *surco_ios_pick_picture(int camera, size_t *length) {
 
 @implementation SurcoScannerController {
     AVCaptureSession *_session;
+    AVCaptureVideoPreviewLayer *_preview;
     BOOL _handled;
 }
 
@@ -244,8 +245,8 @@ uint8_t *surco_ios_pick_picture(int camera, size_t *length) {
     AVCaptureVideoPreviewLayer *preview = [AVCaptureVideoPreviewLayer layerWithSession:session];
     preview.videoGravity = AVLayerVideoGravityResizeAspectFill;
     preview.frame = self.view.bounds;
-    preview.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
     [self.view.layer addSublayer:preview];
+    _preview = preview;
 
     UIView *guide = [UIView new];
     guide.translatesAutoresizingMaskIntoConstraints = NO;
@@ -282,6 +283,12 @@ uint8_t *surco_ios_pick_picture(int camera, size_t *length) {
         [close.widthAnchor constraintEqualToConstant:44],
         [close.heightAnchor constraintEqualToConstant:44],
     ]];
+}
+
+// CALayer has no autoresizing on iOS: the preview follows the view's size here.
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    _preview.frame = self.view.bounds;
 }
 
 - (void)viewWillAppear:(BOOL)animated {
