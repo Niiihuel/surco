@@ -118,7 +118,10 @@ fn splash(app: &mut SurcoApp, window: &mut Window) -> Option<Div> {
     let reduce = app.bridge.state.settings.reduce_motion;
     if app.splash_done.is_none() {
         let elapsed = now.duration_since(started);
-        if (elapsed >= SPLASH_MIN && app.bridge.state.first_covers_in()) || elapsed >= SPLASH_CAP {
+        // The first run's welcome (or any dialog) has no covers to wait for: held for them, the
+        // splash stood its whole cap and the app looked stuck.
+        let ready = app.bridge.state.first_covers_in() || app.bridge.state.dialog_open();
+        if (elapsed >= SPLASH_MIN && ready) || elapsed >= SPLASH_CAP {
             app.splash_done = Some(now);
         }
     }

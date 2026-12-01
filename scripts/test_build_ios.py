@@ -75,7 +75,8 @@ class IOSBuildTests(unittest.TestCase):
         self.assertEqual(mark.get("contentMode"), "scaleAspectFit")
         for axis in ("width", "height"):
             constraint = mark.find(f"constraints/constraint[@firstAttribute='{axis}']")
-            self.assertEqual(float(constraint.get("constant")), 96.0)
+            # The size the app's own splash draws the mark at (crates/app/src/ui/mobile.rs SPLASH_LOGO), so it does not jump.
+            self.assertEqual(float(constraint.get("constant")), 171.0)
         for axis in ("centerX", "centerY"):
             constraint = view.find(f"constraints/constraint[@firstAttribute='{axis}']")
             self.assertEqual((constraint.get("firstItem"), constraint.get("secondItem"), constraint.get("secondAttribute")),

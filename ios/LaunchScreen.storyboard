@@ -19,8 +19,8 @@
                             <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" image="LaunchMark" translatesAutoresizingMaskIntoConstraints="NO" id="launch-mark">
                                 <rect key="frame" x="147" y="374" width="96" height="96"/>
                                 <constraints>
-                                    <constraint firstAttribute="width" constant="96" id="mark-width"/>
-                                    <constraint firstAttribute="height" constant="96" id="mark-height"/>
+                                    <constraint firstAttribute="width" constant="171" id="mark-width"/>
+                                    <constraint firstAttribute="height" constant="171" id="mark-height"/>
                                 </constraints>
                             </imageView>
                         </subviews>
