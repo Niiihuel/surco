@@ -1,11 +1,11 @@
 [package]
 name = "surco-mobile"
-version = "1.0.1"
+version = "1.0.2"
 edition = "2021"
 license = "GPL-3.0-or-later"
 publish = false
 
-# Outside the workspace: gpui-mobile comes from Surco's fork (branch surco-0.3.14), pinned by commit.
+# Outside the workspace: gpui-mobile comes from Surco's fork (branch surco-ios-text-input), pinned by commit.
 [workspace]
 
 [lib]
@@ -18,14 +18,14 @@ gpui-kit = "=0.11.0"
 log = "0.4"
 
 [target.'cfg(target_os = "android")'.dependencies]
-gpui-mobile = { git = "https://github.com/Niiihuel/gpui-mobile", rev = "c5c0fb20a8042e2c9792c345fbbffec653d0b05d", default-features = false, features = ["clipboard", "share", "notifications", "audio", "file_selector", "image_picker", "deeplink", "permission_handler", "vibration"] }
+gpui-mobile = { git = "https://github.com/Niiihuel/gpui-mobile", rev = "b482b595f3e3683183d98ebdde29473f4b4da8b2", default-features = false, features = ["clipboard", "share", "notifications", "audio", "file_selector", "image_picker", "deeplink", "permission_handler", "vibration"] }
 android_logger = "0.15"
 android-activity = { version = "0.6", features = ["native-activity"] }
 jni = "0.22"
 rustls-platform-verifier = "0.7"
 
 [target.'cfg(target_os = "ios")'.dependencies]
-gpui-mobile = { git = "https://github.com/Niiihuel/gpui-mobile", rev = "c5c0fb20a8042e2c9792c345fbbffec653d0b05d", default-features = false, features = ["clipboard", "deeplink", "vibration"] }
+gpui-mobile = { git = "https://github.com/Niiihuel/gpui-mobile", rev = "b482b595f3e3683183d98ebdde29473f4b4da8b2", default-features = false, features = ["clipboard", "deeplink", "vibration"] }
 
 [profile.release]
 lto = "thin"

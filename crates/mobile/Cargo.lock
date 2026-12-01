@@ -3048,7 +3048,7 @@ dependencies = [
 [[package]]
 name = "gpui-mobile"
 version = "0.1.0"
-source = "git+https://github.com/Niiihuel/gpui-mobile?rev=c5c0fb20a8042e2c9792c345fbbffec653d0b05d#c5c0fb20a8042e2c9792c345fbbffec653d0b05d"
+source = "git+https://github.com/Niiihuel/gpui-mobile?rev=b482b595f3e3683183d98ebdde29473f4b4da8b2#b482b595f3e3683183d98ebdde29473f4b4da8b2"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -3068,6 +3068,9 @@ dependencies = [
  "ndk-context",
  "ndk-sys",
  "objc2 0.6.5",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-ui-kit",
  "parking_lot",
  "pathfinder_geometry",
  "raw-window-handle",
@@ -7661,7 +7664,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "surco"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "async-channel",
  "chrono",
@@ -7677,7 +7680,7 @@ dependencies = [
 
 [[package]]
 name = "surco-audio"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "opus",
  "rodio",
@@ -7687,7 +7690,7 @@ dependencies = [
 
 [[package]]
 name = "surco-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "fastrand 2.5.0",
  "serde",
@@ -7695,7 +7698,7 @@ dependencies = [
 
 [[package]]
 name = "surco-engine"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -7734,7 +7737,7 @@ dependencies = [
 
 [[package]]
 name = "surco-mobile"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -7748,14 +7751,14 @@ dependencies = [
 
 [[package]]
 name = "surco-video"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "openh264",
 ]
 
 [[package]]
 name = "surco-youtube"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "futures-util",
  "reqwest",
