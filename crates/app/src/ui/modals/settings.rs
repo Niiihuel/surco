@@ -11,7 +11,7 @@ use surco_engine::{
     scrobble::Service,
     sponsorblock::CATEGORIES,
     state::{
-        equalizer_preset, Autostart, Language, LibraryView, Loudness, Quality, SettingsPart, Sort, Updating, CROSSFADE_MAX, EQUALIZER_DB,
+        equalizer_preset, Autostart, Language, LibraryView, Loudness, Quality, SettingsPart, Sort, Updating, VideoQuality, CROSSFADE_MAX, EQUALIZER_DB,
         EQUALIZER_PRESETS,
     },
     update::Note,
@@ -55,9 +55,31 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         Page::SettingsPart(part) => Some(part),
         _ => None,
     };
-    let query = app.input_value(SETTINGS_QUERY, cx);
-    let search = search_field(app, &query, window, cx);
-    let sections = sections(app, part, window, cx);
+    let phone = crate::ui::mobile_layout();
+    // A phone sub-page has no search field, so nothing typed earlier may filter it.
+    let query = if phone && part.is_some() { String::new() } else { app.input_value(SETTINGS_QUERY, cx) };
+    // The phone's home lists the categories until something is searched.
+    let categories = phone && part.is_none() && query.trim().is_empty();
+    let header = match part {
+        Some(part) if phone => back_header("settings-back", part_label(part), cx).into_any_element(),
+        _ => {
+            let search = search_field(app, &query, window, cx);
+            div()
+                .flex()
+                .items_center()
+                .gap_4()
+                .child(
+                    div()
+                        .flex_1()
+                        .text_2xl()
+                        .font_weight(FontWeight::BOLD)
+                        .child(text("common-settings")),
+                )
+                .child(search)
+                .into_any_element()
+        }
+    };
+    let sections = if categories { Vec::new() } else { sections(app, part, window, cx) };
 
     let mut body = div().flex().flex_col().gap_6();
     let mut shown = 0;
@@ -76,7 +98,9 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         body = body.child(view);
         shown += 1;
     }
-    if shown == 0 {
+    if categories {
+        body = body.child(category_list(cx));
+    } else if shown == 0 {
         body = body.child(
             div()
                 .w_full()
@@ -96,21 +120,67 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .flex()
         .flex_col()
         .gap_6()
+        .child(header)
+        .child(body)
+}
+
+// Phone header of a page opened from a list: a 48px back chevron, then the title at 24px bold.
+fn back_header(id: &'static str, label: &'static str, cx: &mut Cx<'_>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(
+            Button::new(id)
+                .text()
+                .size(px(crate::ui::mobile::TOUCH_TARGET))
+                .p_0()
+                .rounded_full()
+                .accessibility_label(text("common-back"))
+                .child(glyph("chevron-left", 20., TEXT_PRIMARY))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: "back".into() }, cx);
+                })),
+        )
         .child(
             div()
-                .flex()
-                .items_center()
-                .gap_4()
-                .child(
-                    div()
-                        .flex_1()
-                        .text_2xl()
-                        .font_weight(FontWeight::BOLD)
-                        .child(text("common-settings")),
-                )
-                .child(search),
+                .flex_1()
+                .min_w_0()
+                .text_size(px(24.))
+                .font_weight(FontWeight::BOLD)
+                .child(label),
         )
-        .child(body)
+}
+
+// The phone's settings home, in Spotify's order: a row per part that opens its own page.
+const PHONE_CATEGORIES: [(SettingsPart, &str); 8] = [
+    (SettingsPart::Display, "display"),
+    (SettingsPart::Playback, "play"),
+    (SettingsPart::Audio, "equalizer"),
+    (SettingsPart::Library, "library"),
+    (SettingsPart::Devices, "connect-device"),
+    (SettingsPart::Connected, "listen"),
+    (SettingsPart::Storage, "download"),
+    (SettingsPart::About, "info"),
+];
+
+fn category_list(cx: &mut Cx<'_>) -> Div {
+    div().flex().flex_col().children(PHONE_CATEGORIES.into_iter().map(|(part, icon)| {
+        let id = format!("settings-part:{}", part.slug());
+        div()
+            .id(SharedString::from(id.clone()))
+            .h(px(64.))
+            .flex()
+            .items_center()
+            .gap_4()
+            .cursor_pointer()
+            .child(glyph(icon, 24., TEXT_SECONDARY).flex_shrink_0())
+            .child(div().flex_1().min_w_0().text_base().text_color(rgb(TEXT_PRIMARY)).child(part_label(part)))
+            .child(glyph("chevron-right", 16., TEXT_SECONDARY).flex_shrink_0())
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: id.clone() }, cx);
+            }))
+    }))
 }
 
 // Visible row indices of a section: a matching heading keeps every row, otherwise only matching rows.
@@ -156,11 +226,9 @@ mod filter_tests {
     }
 }
 
-// Every settings section in Spotify order. `part` limits it to one SettingsPart page.
+// Every settings section in Spotify desktop's order. `part` limits it to one SettingsPart page.
 fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window, cx: &mut Cx<'_>) -> Vec<Section> {
     let want = |item: SettingsPart| part.is_none_or(|part| part == item);
-    // Scrobbling takes `app` mutably for its inputs, so it runs before the shared state borrow below.
-    let connected = if want(SettingsPart::Connected) { scrobbling(app, window, cx) } else { Vec::new() };
     let state = &app.bridge.state;
     let settings = state.settings;
     let motion = settings.reduce_motion;
@@ -170,24 +238,29 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
     if want(SettingsPart::Display) {
         sections.push(section(
             text("common-language"),
-            vec![labeled(
-                text("common-language"),
-                text("common-language-detail"),
-                select(
-                    "setting:language",
-                    Language::ALL
-                        .into_iter()
-                        .map(|language| {
-                            (
-                                format!("setting:language:{}", language.tag()),
-                                language.name().into(),
-                                settings.language.unwrap_or_else(Language::system) == language,
-                            )
-                        })
-                        .collect(),
-                    cx,
-                ),
-            )],
+            vec![choice_row(state, "setting:language", text("common-language-detail"), true, cx)],
+        ));
+    }
+
+    if want(SettingsPart::Playback) {
+        sections.push(section(
+            text("desktop-autoplay"),
+            vec![toggle_row("setting:autoplay", "desktop-autoplay", "desktop-autoplay-detail", settings.autoplay, motion, window, cx)],
+        ));
+    }
+
+    if want(SettingsPart::Audio) {
+        sections.push(section(
+            text("common-settings-audio-quality"),
+            vec![choice_row(state, "setting:quality", text("desktop-quality-footer"), true, cx)],
+        ));
+        let canvas = spotify_switch("setting:clips", "setting:clips".into(), settings.clips, motion, window, cx);
+        sections.push(section(
+            text("common-settings-videos"),
+            vec![
+                labeled("Canvas", text("desktop-canvas-detail"), canvas),
+                choice_row(state, "setting:video-quality", text("common-settings-video-quality-detail"), true, cx),
+            ],
         ));
     }
 
@@ -205,30 +278,8 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
             text("common-library"),
             vec![
                 labeled(text("desktop-compact-library"), "", switch),
-                labeled(
-                    text("desktop-sort"),
-                    text("desktop-sort-by"),
-                    select(
-                        "library-sort",
-                        Sort::ALL
-                            .into_iter()
-                            .map(|sort| (format!("library-sort:{}", sort.slug()), sort.label().into(), settings.library_sort == sort))
-                            .collect(),
-                        cx,
-                    ),
-                ),
-                labeled(
-                    text("desktop-view"),
-                    text("desktop-view-as"),
-                    select(
-                        "library-view",
-                        LibraryView::ALL
-                            .into_iter()
-                            .map(|view| (format!("library-view:{}", view.slug()), view.label().into(), settings.library_view == view))
-                            .collect(),
-                        cx,
-                    ),
-                ),
+                choice_row(state, "library-sort", text("desktop-sort-by"), true, cx),
+                choice_row(state, "library-view", text("desktop-view-as"), true, cx),
                 labeled(
                     text("common-import"),
                     text("desktop-import-hint"),
@@ -239,14 +290,12 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
     }
 
     if want(SettingsPart::Display) {
-        let canvas = spotify_switch("setting:clips", "setting:clips".into(), settings.clips, motion, window, cx);
-        let npv = spotify_switch("setting:npv-on-play", "setting:npv-on-play".into(), settings.npv_on_play, motion, window, cx);
+        let npv =spotify_switch("setting:npv-on-play", "setting:npv-on-play".into(), settings.npv_on_play, motion, window, cx);
         sections.push(section(
-            part_label(SettingsPart::Display),
+            text("common-settings-display-heading"),
             // The phone has no side panels or desktop notifications to set.
             [
                 (!phone).then(|| labeled(text("desktop-npv-on-play"), "", npv)),
-                Some(labeled("Canvas", text("desktop-canvas-detail"), canvas)),
                 (!phone).then(|| toggle_row("setting:track-notifications", "desktop-track-notifications", "", settings.track_notifications, motion, window, cx)),
                 Some(toggle_row("setting:motion", "desktop-reduce-motion", "desktop-reduce-motion-detail", settings.reduce_motion, motion, window, cx)),
                 (!phone).then(|| toggle_row("setting:library-panel", "desktop-show-library-setting", "desktop-show-library-detail", state.library_open, motion, window, cx)),
@@ -265,23 +314,7 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
 
     if want(SettingsPart::Playback) {
         let heading = part_label(SettingsPart::Playback);
-        let mut rows = vec![
-            toggle_row("setting:autoplay", "desktop-autoplay", "desktop-autoplay-detail", settings.autoplay, motion, window, cx),
-            toggle_row("setting:skip-silence", "common-skip-silence", "common-skip-silence-detail", settings.skip_silence, motion, window, cx),
-            toggle_row(
-                "setting:sponsorblock",
-                "common-sponsorblock-title",
-                "common-sponsorblock-detail",
-                settings.sponsorblock != 0,
-                motion,
-                window,
-                cx,
-            ),
-        ];
-        if settings.sponsorblock != 0 {
-            rows.push(plain(heading, sponsorblock_chips(settings.sponsorblock, cx)));
-        }
-        rows.push(labeled(
+        let mut rows = vec![labeled(
             text("desktop-crossfade"),
             text("desktop-crossfade-detail"),
             crossfade_adjust(
@@ -297,76 +330,33 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
                 1.0,
                 cx,
             ),
+        )];
+        rows.push(toggle_row("setting:skip-silence", "common-skip-silence", "common-skip-silence-detail", settings.skip_silence, motion, window, cx));
+        rows.push(toggle_row(
+            "setting:sponsorblock",
+            "common-sponsorblock-title",
+            "common-sponsorblock-detail",
+            settings.sponsorblock != 0,
+            motion,
+            window,
+            cx,
         ));
-        sections.push(section(heading, rows));
-    }
-
-    if want(SettingsPart::Audio) {
-        let heading = part_label(SettingsPart::Audio);
+        if settings.sponsorblock != 0 {
+            rows.push(plain(heading, sponsorblock_chips(settings.sponsorblock, cx)));
+        }
+        rows.push(toggle_row("setting:normalize", "desktop-normalize", "desktop-normalize-detail", settings.normalize, motion, window, cx));
+        // Disabled without normalization: show the current value, dimmed and not clickable.
+        rows.push(choice_row(state, "setting:loudness", text("desktop-loudness-detail"), settings.normalize, cx));
+        rows.push(toggle_row("setting:mono", "desktop-mono", "desktop-mono-detail", settings.mono, motion, window, cx));
         let preset = equalizer_preset(state.equalizer);
-        let mut preset_row = labeled(
-            text("common-equalizer"),
-            preset.map_or(text("desktop-equalizer-custom"), |(_, name)| name),
-            select(
-                "equalizer-preset",
-                EQUALIZER_PRESETS
-                    .into_iter()
-                    .map(|(id, label, _)| {
-                        (format!("equalizer-preset:{id}"), label.text().into(), preset.is_some_and(|(selected, _)| selected == id))
-                    })
-                    .collect(),
-                cx,
-            ),
-        );
+        let mut preset_row = choice_row(state, "equalizer-preset", preset.map_or(text("desktop-equalizer-custom"), |(_, name)| name), true, cx);
         // Also findable by the other language's word for it.
         preset_row.search.push_str(" equalizer ecualizador");
+        rows.push(preset_row);
         let mut graph = plain(heading, equalizer_graph(state.equalizer.bands_db, window, cx));
         graph.search.push_str(" equalizer ecualizador");
-        sections.push(section(
-            heading,
-            vec![
-                labeled(
-                    text("common-settings-streaming"),
-                    text("desktop-quality-footer"),
-                    select(
-                        "setting:quality",
-                        Quality::ALL
-                            .into_iter()
-                            .map(|(quality, key, label)| (format!("setting:quality:{key}"), label.text().into(), settings.quality == quality))
-                            .collect(),
-                        cx,
-                    ),
-                ),
-                toggle_row("setting:normalize", "desktop-normalize", "desktop-normalize-detail", settings.normalize, motion, window, cx),
-                labeled(
-                    text("desktop-loudness"),
-                    text("desktop-loudness-detail"),
-                    // Disabled without normalization: show the current value, dimmed and not clickable.
-                    if settings.normalize {
-                        select(
-                            "setting:loudness",
-                            Loudness::ALL
-                                .into_iter()
-                                .map(|loudness| {
-                                    (
-                                        format!("setting:loudness:{}", loudness.slug()),
-                                        loudness.label().into(),
-                                        settings.loudness == loudness,
-                                    )
-                                })
-                                .collect(),
-                            cx,
-                        )
-                        .into_any_element()
-                    } else {
-                        div().opacity(0.4).child(select_static(settings.loudness.label())).into_any_element()
-                    },
-                ),
-                toggle_row("setting:mono", "desktop-mono", "desktop-mono-detail", settings.mono, motion, window, cx),
-                preset_row,
-                graph,
-            ],
-        ));
+        rows.push(graph);
+        sections.push(section(heading, rows));
     }
 
     if want(SettingsPart::Devices) {
@@ -388,28 +378,14 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
     }
 
     if want(SettingsPart::Connected) {
-        let heading = text("common-scrobble");
-        sections.push(section(heading, connected.into_iter().map(|element| plain(heading, element)).collect()));
+        sections.push(section(text("common-scrobble"), scrobbling(state, cx)));
     }
 
     if want(SettingsPart::Display) && !phone {
         sections.push(section(
             text("desktop-startup-window"),
             vec![
-                labeled(
-                    text("desktop-autostart"),
-                    "",
-                    select(
-                        "setting:autostart",
-                        Autostart::ALL
-                            .into_iter()
-                            .map(|autostart| {
-                                (format!("setting:autostart:{}", autostart.slug()), autostart.label().into(), settings.autostart == autostart)
-                            })
-                            .collect(),
-                        cx,
-                    ),
-                ),
+                choice_row(state, "setting:autostart", "", true, cx),
                 toggle_row("setting:close-minimizes", "desktop-close-minimizes", "", settings.close_minimizes, motion, window, cx),
             ],
         ));
@@ -482,32 +458,36 @@ fn setting_row(
     control: impl IntoElement,
 ) -> Div {
     let description = description.into();
-    // On a phone the control keeps its own width and drops under the words when they need the room.
+    // The phone keeps the control on the right of the words, never under them: a 48px row, label 16px.
     let phone = crate::ui::mobile_layout();
     div()
         .w_full()
-        .min_h(px(40.))
-        .py(px(2.))
         .flex()
         .items_center()
-        .when(phone, |d| d.flex_wrap().gap_x_4().gap_y_2())
-        .when(!phone, |d| d.gap_6())
+        .when(phone, |d| d.min_h(px(crate::ui::mobile::TOUCH_TARGET)).py_2().gap_4())
+        .when(!phone, |d| d.min_h(px(40.)).py(px(2.)).gap_6())
         .child(
             div()
                 .flex_1()
-                .when(phone, |d| d.min_w(px(176.)))
-                .when(!phone, |d| d.min_w_0())
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(label.into()))
+                .child(if phone {
+                    div().text_base().text_color(rgb(TEXT_PRIMARY)).child(label.into())
+                } else {
+                    div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(label.into())
+                })
                 .when(!description.is_empty(), |d| {
-                    d.child(div().text_xs().text_color(rgb(TEXT_MUTED)).child(description))
+                    d.child(if phone {
+                        div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(description)
+                    } else {
+                        div().text_xs().text_color(rgb(TEXT_MUTED)).child(description)
+                    })
                 }),
         )
         .child(
             div()
-                .when(phone, |d| d.ml_auto())
                 .when(!phone, |d| d.w(relative(0.3333)))
                 .flex_shrink_0()
                 .flex()
@@ -603,7 +583,7 @@ fn chip(
 }
 
 // Spotify select look without the dropdown, for a disabled select showing its current value.
-fn select_static(label: &'static str) -> Div {
+fn select_static(label: impl Into<SharedString>) -> Div {
     div()
         .min_w(px(160.))
         .h(px(32.))
@@ -616,7 +596,7 @@ fn select_static(label: &'static str) -> Div {
         .bg(rgb(0x333333))
         .text_sm()
         .text_color(rgb(TEXT_SECONDARY))
-        .child(div().min_w_0().child(label))
+        .child(div().min_w_0().child(label.into()))
         .child(
             glyph("caret-right", 12., 0xA7A7A7)
                 .with_transformation(Transformation::rotate(radians(std::f32::consts::FRAC_PI_2))),
@@ -629,12 +609,7 @@ fn select(
     options: Vec<(String, SharedString, bool)>,
     cx: &mut Cx<'_>,
 ) -> impl IntoElement {
-    let current = options
-        .iter()
-        .find(|(_, _, selected)| *selected)
-        .map(|(_, label, _)| label.clone())
-        // Only the equalizer can match none of its choices: hand-tuned bands are its custom curve.
-        .unwrap_or_else(|| text("desktop-equalizer-custom").into());
+    let current = current_label(&options);
     let button = Button::new(id)
         .ghost()
         .h(px(32.))
@@ -658,6 +633,160 @@ fn select(
         }).checked(selected)
     }).collect();
     crate::ui::menu::dropdown(id, button, 200., items, None, cx)
+}
+
+// The label of the selected option. Only the equalizer can match none of its choices: hand-tuned bands are its custom curve.
+fn current_label(options: &[(String, SharedString, bool)]) -> SharedString {
+    options
+        .iter()
+        .find(|(_, _, selected)| *selected)
+        .map(|(_, label, _)| label.clone())
+        .unwrap_or_else(|| text("desktop-equalizer-custom").into())
+}
+
+// A select's options: action id, label, and whether it is the current one.
+type Options = Vec<(String, SharedString, bool)>;
+
+// The options of a select and the row label they sit under: the one source for the dropdown and the phone sheet.
+fn choices(state: &State, id: &str) -> Option<(&'static str, Options)> {
+    let settings = state.settings;
+    Some(match id {
+        "setting:language" => (
+            text("common-language"),
+            Language::ALL
+                .into_iter()
+                .map(|language| {
+                    (
+                        format!("setting:language:{}", language.tag()),
+                        language.name().into(),
+                        settings.language.unwrap_or_else(Language::system) == language,
+                    )
+                })
+                .collect(),
+        ),
+        "library-sort" => (
+            text("desktop-sort"),
+            Sort::ALL
+                .into_iter()
+                .map(|sort| (format!("library-sort:{}", sort.slug()), sort.label().into(), settings.library_sort == sort))
+                .collect(),
+        ),
+        "library-view" => (
+            text("desktop-view"),
+            LibraryView::ALL
+                .into_iter()
+                .map(|view| (format!("library-view:{}", view.slug()), view.label().into(), settings.library_view == view))
+                .collect(),
+        ),
+        "setting:quality" => (
+            text("common-settings-streaming"),
+            Quality::ALL
+                .into_iter()
+                .map(|(quality, key, label)| (format!("setting:quality:{key}"), label.text().into(), settings.quality == quality))
+                .collect(),
+        ),
+        "setting:video-quality" => (
+            text("common-settings-video-quality"),
+            VideoQuality::ALL
+                .into_iter()
+                .map(|(quality, slug, label)| (format!("setting:video-quality:{slug}"), label.text().into(), settings.video_quality == quality))
+                .collect(),
+        ),
+        "setting:loudness" => (
+            text("desktop-loudness"),
+            Loudness::ALL
+                .into_iter()
+                .map(|loudness| (format!("setting:loudness:{}", loudness.slug()), loudness.label().into(), settings.loudness == loudness))
+                .collect(),
+        ),
+        "equalizer-preset" => {
+            let preset = equalizer_preset(state.equalizer);
+            (
+                text("common-equalizer"),
+                EQUALIZER_PRESETS
+                    .into_iter()
+                    .map(|(id, label, _)| (format!("equalizer-preset:{id}"), label.text().into(), preset.is_some_and(|(selected, _)| selected == id)))
+                    .collect(),
+            )
+        }
+        "setting:autostart" => (
+            text("desktop-autostart"),
+            Autostart::ALL
+                .into_iter()
+                .map(|autostart| (format!("setting:autostart:{}", autostart.slug()), autostart.label().into(), settings.autostart == autostart))
+                .collect(),
+        ),
+        _ => return None,
+    })
+}
+
+// A choice setting: a dropdown on the desktop; on the phone a row that shows its value and opens the choice sheet.
+// A disabled one shows its value dimmed and does not open.
+fn choice_row(state: &State, id: &'static str, description: &str, enabled: bool, cx: &mut Cx<'_>) -> Row {
+    let (label, options) = choices(state, id).unwrap_or(("", Vec::new()));
+    let current = current_label(&options);
+    if crate::ui::mobile_layout() {
+        let mut row = div()
+            .id(id)
+            .w_full()
+            .min_h(px(crate::ui::mobile::TOUCH_TARGET))
+            .py_2()
+            .flex()
+            .items_center()
+            .gap_4()
+            .when(!enabled, |d| d.opacity(0.4))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).child(label))
+                    .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(current)),
+            )
+            .child(glyph("chevron-right", 16., TEXT_SECONDARY).flex_shrink_0());
+        if enabled {
+            row = row.cursor_pointer().on_click(cx.listener(move |app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: format!("settings-choice:{id}") }, cx);
+            }));
+        }
+        return Row { search: format!("{label} {description}").to_lowercase(), element: row.into_any_element() };
+    }
+    let control = if enabled {
+        select(id, options, cx).into_any_element()
+    } else {
+        div().opacity(0.4).child(select_static(current)).into_any_element()
+    };
+    labeled(label, description, control)
+}
+
+// The phone's choice sheet: the row's label, then one touch row per option with a check on the chosen one.
+pub(super) fn choice_sheet_body(state: &State, id: &str, cx: &mut Cx<'_>) -> Option<Div> {
+    let (label, options) = choices(state, id)?;
+    Some(
+        div()
+            .px_4()
+            .pb_2()
+            .flex()
+            .flex_col()
+            .child(title(label))
+            .children(options.into_iter().map(|(action, option, selected)| {
+                div()
+                    .id(SharedString::from(action.clone()))
+                    .h(px(crate::ui::mobile::TOUCH_TARGET))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .cursor_pointer()
+                    .child(div().flex_1().min_w_0().text_base().text_color(rgb(TEXT_PRIMARY)).child(option))
+                    .when(selected, |d| d.child(glyph("check", 20., ACCENT)))
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+                    }))
+            })),
+    )
 }
 
 // Spotify Encore secondary pill: 32px, 1px grey border, bold 14px label; disabled rows do not click.
@@ -1019,19 +1148,52 @@ fn output_row(
         .when(selected, |d| d.child(glyph("added-circle", 16., ACCENT)))
 }
 
-// Scrobbling rows under the Connected section heading: footer, one card per service, and any error.
-fn scrobbling(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Vec<AnyElement> {
-    let state = &app.bridge.state;
-    let lastfm = state.scrobbling.lastfm.as_ref().map(|a| (a.user.clone(), a.waiting.len()));
-    let listenbrainz = state.scrobbling.listenbrainz.as_ref().map(|a| (a.user.clone(), a.waiting.len()));
-    let form = state.scrobble_form.clone();
-    let mut rows = vec![detail(text("common-scrobble-footer")).into_any_element()];
-    for (service, name, id, account, help, fields) in [
+// Connected apps rows under the heading: the footer, one row per service, and any error.
+// Signing in opens `scrobble_dialog`, so the page itself holds no text fields.
+fn scrobbling(state: &State, cx: &mut Cx<'_>) -> Vec<Row> {
+    let heading = text("common-scrobble");
+    let mut rows = vec![plain(heading, detail(text("common-scrobble-footer")))];
+    for (name, id, account, help) in [
         (
-            Service::LastFm,
             "Last.fm",
             "lastfm",
-            lastfm,
+            state.scrobbling.lastfm.as_ref().map(|a| (a.user.clone(), a.waiting.len())),
+            "common-scrobble-lastfm-detail",
+        ),
+        (
+            "ListenBrainz",
+            "listenbrainz",
+            state.scrobbling.listenbrainz.as_ref().map(|a| (a.user.clone(), a.waiting.len())),
+            "common-scrobble-listenbrainz-detail",
+        ),
+    ] {
+        let (description, control) = match account {
+            Some((user, count)) => {
+                let status = if count == 0 {
+                    localized!("common-scrobble-signed", user = user)
+                } else {
+                    localized!("common-scrobble-signed-waiting", user = user, count = count)
+                };
+                (status, secondary(format!("scrobble:{id}-out"), text("common-scrobble-sign-out"), false, cx).into_any_element())
+            }
+            None => (
+                text(help).to_owned(),
+                secondary(format!("scrobble-open:{id}"), text("common-scrobble-connect"), false, cx).into_any_element(),
+            ),
+        };
+        rows.push(labeled(name, &description, control));
+    }
+    rows.extend(state.scrobble_form.error.as_ref().map(|error| plain(heading, detail(format!("{}: {error}", text("common-scrobble-failed"))))));
+    rows
+}
+
+// Sign-in dialog for one service: its help, the fields to type, and cancel or connect.
+pub(super) fn scrobble_dialog(app: &mut SurcoApp, service: Service, window: &mut Window, cx: &mut Cx<'_>) -> impl IntoElement {
+    let form = app.bridge.state.scrobble_form.clone();
+    let (name, id, help, fields) = match service {
+        Service::LastFm => (
+            "Last.fm",
+            "lastfm",
             "common-scrobble-lastfm-detail",
             vec![
                 ("scrobble-key", form.key.as_str(), "common-scrobble-key", false),
@@ -1040,69 +1202,55 @@ fn scrobbling(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Vec<A
                 ("scrobble-password", form.password.as_str(), "common-scrobble-password", true),
             ],
         ),
-        (
-            Service::ListenBrainz,
+        Service::ListenBrainz => (
             "ListenBrainz",
             "listenbrainz",
-            listenbrainz,
             "common-scrobble-listenbrainz-detail",
             vec![("scrobble-token", form.token.as_str(), "common-scrobble-token", true)],
         ),
-    ] {
-        let mut card = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(div().text_base().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(name))
-            .child(detail(text(help)));
-        if let Some((user, count)) = account {
-            let status = if count == 0 {
-                localized!("common-scrobble-signed", user = user)
-            } else {
-                localized!("common-scrobble-signed-waiting", user = user, count = count)
-            };
-            card = card
-                .child(div().text_sm().text_color(rgb(ACCENT)).child(status))
-                .child(row().child(secondary(format!("scrobble:{id}-out"), text("common-scrobble-sign-out"), false, cx)));
-        } else {
-            let missing = fields.iter().any(|(_, value, _, _)| value.trim().is_empty());
-            for (field, value, label, secret) in fields {
-                let entity = app.text_input(field, value, text(label), window, cx);
-                if secret {
-                    entity.update(cx, |state, cx| state.set_masked(true, window, cx));
-                }
-                card = card
-                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(text(label)))
-                    .child(
-                        div()
-                            .h(px(40.))
-                            .px_3()
-                            .flex()
-                            .items_center()
-                            .rounded(px(CONTROL_RADIUS))
-                            .bg(rgba(encore::BACKGROUND_TINTED_BASE))
-                            .child(Input::new(&entity).appearance(false)),
-                    );
-            }
-            card = card.child(
-                row().child(
+    };
+    let missing = fields.iter().any(|(_, value, _, _)| value.trim().is_empty());
+    let mut dialog = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(div().text_size(px(20.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(name))
+        .child(detail(text(help)));
+    for (field, value, label, secret) in fields {
+        let entity = app.text_input(field, value, text(label), window, cx);
+        if secret {
+            entity.update(cx, |state, cx| state.set_masked(true, window, cx));
+        }
+        dialog = dialog
+            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(text(label)))
+            .child(
+                div()
+                    .h(px(40.))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .rounded(px(CONTROL_RADIUS))
+                    .bg(rgba(encore::BACKGROUND_TINTED_BASE))
+                    .child(Input::new(&entity).appearance(false)),
+            );
+    }
+    let busy = form.busy == Some(service);
+    dialog
+        .child(
+            row()
+                .gap_2()
+                .justify_end()
+                .child(secondary("scrobble-dismiss", text("common-cancel"), false, cx))
+                .child(
                     primary_button(
                         format!("scrobble:{id}"),
-                        text(if form.busy == Some(service) {
-                            "common-scrobble-connecting"
-                        } else {
-                            "common-scrobble-connect"
-                        }),
+                        text(if busy { "common-scrobble-connecting" } else { "common-scrobble-connect" }),
                         cx,
                     )
                     .disabled(missing || form.busy.is_some()),
                 ),
-            );
-        }
-        rows.push(card.into_any_element());
-    }
-    rows.extend(form.error.map(|error| detail(format!("{}: {error}", text("common-scrobble-failed"))).into_any_element()));
-    rows
+        )
+        .children(form.error.map(|error| detail(format!("{}: {error}", text("common-scrobble-failed")))))
 }
 
 // Update rows under the About heading: the version line, then any release notes and update actions.
@@ -1148,30 +1296,7 @@ fn updates(state: &State, cx: &mut Cx<'_>) -> Vec<AnyElement> {
 
 pub(super) fn notes(state: &State, cx: &mut Cx<'_>) -> Div {
     let header = if crate::ui::mobile_layout() {
-        div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .child(
-                Button::new("mobile-patches-back")
-                    .text()
-                    .size(px(crate::ui::mobile::TOUCH_TARGET))
-                    .p_0()
-                    .rounded_full()
-                    .accessibility_label(text("common-back"))
-                    .child(glyph("chevron-left", 20., TEXT_PRIMARY))
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: "back".into() }, cx);
-                    })),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(24.))
-                    .font_weight(FontWeight::BOLD)
-                    .child(text("common-patches")),
-            )
+        back_header("mobile-patches-back", text("common-patches"), cx)
     } else {
         title(text("common-patches"))
     };
@@ -1201,7 +1326,7 @@ pub(super) fn notes(state: &State, cx: &mut Cx<'_>) -> Div {
     }
 }
 
-fn render_note(note: &Note, _cx: &mut Cx<'_>) -> Div {
+pub(super) fn render_note(note: &Note, _cx: &mut Cx<'_>) -> Div {
     match note {
         Note::Text(text) => detail(text.clone()),
         Note::Picture(url) => row().child(url_button(url, text("desktop-see-release"), url)),
@@ -1209,7 +1334,7 @@ fn render_note(note: &Note, _cx: &mut Cx<'_>) -> Div {
     }
 }
 
-fn url_button(id: &str, label: &str, url: &str) -> Button {
+pub(super) fn url_button(id: &str, label: &str, url: &str) -> Button {
     let url = url.to_owned();
     Button::new(id.to_owned())
         .small()

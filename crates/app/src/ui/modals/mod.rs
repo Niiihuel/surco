@@ -85,6 +85,8 @@ enum Overlay {
     CoverView,
     PlaylistPicker,
     AddSongs,
+    Scrobble,
+    SettingsChoice,
 }
 
 fn entrance_duration(motion: bool, popover: bool) -> Option<Duration> {
@@ -140,6 +142,8 @@ fn active_overlay(state: &State) -> Option<Overlay> {
         (state.replay_story.is_some(), Overlay::Story),
         (state.sharing.is_some(), Overlay::Share),
         (state.handoff.is_some(), Overlay::Handoff),
+        (state.scrobble_open.is_some(), Overlay::Scrobble),
+        (state.settings_choice.is_some() && state.mobile, Overlay::SettingsChoice),
         (
             state.importing.is_some() || (state.import_run.is_some() && !state.import_hidden),
             Overlay::Import,
@@ -172,6 +176,7 @@ fn overlay_dismiss(overlay: Overlay, state: &State) -> Option<&'static str> {
         Overlay::Handoff => Some("handoff-close"),
         Overlay::Import => Some(if state.importing.is_some() { "import-cancel" } else { "import-hide" }),
         Overlay::Welcome => Some("welcome-close"),
+        Overlay::Scrobble => Some("scrobble-dismiss"),
         Overlay::Invite => Some("room-invite-close"),
         Overlay::Story => Some("story-close:outside"),
         _ => None,
@@ -206,6 +211,14 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
 
     if overlay == Overlay::Sleep {
         return Some(render_sleep_popover(app, window, cx));
+    }
+
+    // The phone's choice for a setting: a bottom sheet of radio rows that closes on the pick.
+    if overlay == Overlay::SettingsChoice {
+        let choice = app.bridge.state.settings_choice.clone().unwrap_or_default();
+        let body = settings::choice_sheet_body(&app.bridge.state, &choice, cx).unwrap_or_else(div);
+        return Some(sheet::render("settings-choice", body, Some("settings-choice-dismiss"), SheetSize::Content,
+            app.bridge.state.motion, window, cx));
     }
 
     if overlay == Overlay::MobileQueue {
@@ -301,8 +314,12 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
                     .child(primary_button("welcome-import", text("common-welcome-import"), cx)),
             ),
         Overlay::Invite => rooms::invite(&app.bridge.state, cx),
+        Overlay::Scrobble => match app.bridge.state.scrobble_open {
+            Some(service) => div().child(settings::scrobble_dialog(app, service, window, cx)),
+            None => div(),
+        },
         Overlay::Account | Overlay::Output | Overlay::Sleep | Overlay::MobileQueue | Overlay::TrackMenu | Overlay::Profile
-        | Overlay::LibraryCreate | Overlay::PlaylistCreate | Overlay::PlaylistEdit | Overlay::Delete | Overlay::CoverMenu | Overlay::CoverView | Overlay::PlaylistPicker | Overlay::AddSongs => unreachable!(),
+        | Overlay::LibraryCreate | Overlay::PlaylistCreate | Overlay::PlaylistEdit | Overlay::Delete | Overlay::CoverMenu | Overlay::CoverView | Overlay::PlaylistPicker | Overlay::AddSongs | Overlay::SettingsChoice => unreachable!(),
     };
 
     if crate::ui::mobile_layout() && !matches!(overlay, Overlay::Crop) {
@@ -313,6 +330,7 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
             Overlay::Handoff => "handoff-sheet",
             Overlay::Welcome => "welcome-sheet",
             Overlay::Invite => "invite-sheet",
+            Overlay::Scrobble => "scrobble-sheet",
             _ => unreachable!(),
         };
         return Some(sheet::render(
@@ -336,7 +354,7 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
 
     let card = div()
         .id(format!("desktop-modal:{overlay:?}"))
-        .w(px(520.0))
+        .w(px(if overlay == Overlay::Scrobble { 420.0 } else { 520.0 }))
         .max_w_full()
         .max_h(px(640.0))
         // Spotify's dialog: #282828, 8px corners, no border, a deep shadow.

@@ -1746,6 +1746,10 @@ pub struct State {
     /// that travels to another device: they are credentials.
     pub scrobbling: crate::scrobble::Accounts,
     pub scrobble_form: ScrobbleForm,
+    /// The service whose sign-in dialog is open, if any.
+    pub scrobble_open: Option<crate::scrobble::Service>,
+    /// The phone's choice sheet for the setting whose select id this is, if it is open.
+    pub settings_choice: Option<String>,
     /// How loud what the microphone hears is, and for how long it has, while it listens.
     pub hearing: Option<(f32, f32)>,
     /// The song last named, none when it was not known, or why it could not be asked.
@@ -2188,6 +2192,8 @@ picking_playlist: false,
             story_moment: None,
             scrobbling: crate::scrobble::Accounts::default(),
             scrobble_form: ScrobbleForm::default(),
+            scrobble_open: None,
+            settings_choice: None,
             hearing: None,
             recognized: None,
             room: None,
@@ -3123,6 +3129,16 @@ impl State {
     fn handle(&mut self, action: &UiAction) -> Vec<Command> {
         // A choice in the account's menu closes it.
         if let UiAction::Clicked { id } = action {
+            if let Some(select) = id.strip_prefix("settings-choice:") {
+                self.settings_choice = Some(select.to_owned());
+                return Vec::new();
+            }
+            if id == "settings-choice-dismiss" {
+                self.settings_choice = None;
+                return Vec::new();
+            }
+            // Picking an option in the choice sheet, or anything else, closes it.
+            self.settings_choice = None;
             if id.starts_with("account-") || id == "settings" || id == "replay" { self.account_open = false; }
             if id.starts_with("playlist-") { self.page_more_open = false; }
             if id.starts_with("panel-go:") { self.panel_more_open = false; }
@@ -4553,6 +4569,18 @@ impl State {
                 self.query = format!("{} {}", found.title, found.artist);
                 self.search()
             }
+            "scrobble-open:lastfm" => {
+                self.scrobble_open = Some(crate::scrobble::Service::LastFm);
+                Vec::new()
+            }
+            "scrobble-open:listenbrainz" => {
+                self.scrobble_open = Some(crate::scrobble::Service::ListenBrainz);
+                Vec::new()
+            }
+            "scrobble-dismiss" => {
+                self.scrobble_open = None;
+                Vec::new()
+            }
             "scrobble:listenbrainz" => {
                 use crate::scrobble::{Service, SignIn};
                 let form = &mut self.scrobble_form;
@@ -5241,11 +5269,13 @@ impl State {
                         self.scrobbling.listenbrainz = Some(account);
                         self.scrobble_form.token.clear();
                         self.scrobble_form.error = None;
+                        self.scrobble_open = None;
                     }
                     Ok(crate::scrobble::Account::LastFm(account)) => {
                         self.scrobbling.lastfm = Some(account);
                         // The password is not kept, typed or otherwise.
                         self.scrobble_form = ScrobbleForm::default();
+                        self.scrobble_open = None;
                     }
                     Err(why) => {
                         self.scrobble_form.password.clear();
@@ -6306,6 +6336,17 @@ mod tests {
         assert!(state.scrobbling.lastfm.as_ref().unwrap().waiting.is_empty());
         click(&mut state, "scrobble:lastfm-out");
         assert!(state.scrobbling.lastfm.is_none());
+    }
+
+    #[test]
+    fn scrobble_sign_in_opens_and_dismisses_as_a_dialog() {
+        let mut state = State::default();
+        assert!(click(&mut state, "scrobble-open:lastfm").is_empty());
+        assert_eq!(state.scrobble_open, Some(crate::scrobble::Service::LastFm));
+        assert!(click(&mut state, "scrobble-dismiss").is_empty());
+        assert_eq!(state.scrobble_open, None);
+        click(&mut state, "scrobble-open:listenbrainz");
+        assert_eq!(state.scrobble_open, Some(crate::scrobble::Service::ListenBrainz));
     }
 
     #[test]
@@ -7602,6 +7643,19 @@ mod tests {
         state.apply(Event::OutputFailed("No audio output".into()));
         assert_eq!(state.output_notice.as_deref(), Some("No audio output"));
         assert_eq!(click(&mut state, "setting:output:speakers"), vec![Command::Output(Some("speakers".into()))], "a failed output can be retried");
+    }
+
+    #[test]
+    fn a_settings_choice_sheet_closes_on_its_pick_or_dismiss() {
+        let mut state = State::default();
+        click(&mut state, "settings-choice:setting:quality");
+        assert_eq!(state.settings_choice.as_deref(), Some("setting:quality"));
+        assert_eq!(click(&mut state, "setting:quality:low"), vec![Command::Quality(64_000)]);
+        assert_eq!(state.settings.quality, Quality::Low);
+        assert_eq!(state.settings_choice, None, "a pick closes the sheet");
+        click(&mut state, "settings-choice:setting:quality");
+        click(&mut state, "settings-choice-dismiss");
+        assert_eq!(state.settings_choice, None, "dismiss closes the sheet");
     }
 
     #[test]
