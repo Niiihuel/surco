@@ -279,6 +279,8 @@ def main():
                 info = plistlib.loads(package.read("Payload/Surco.app/Info.plist"))
                 if info["CFBundleIdentifier"] != BUNDLE_ID or int(re.search(r"\d+", info["DTSDKName"])[0]) != 26:
                     raise RuntimeError("Exported IPA has the wrong bundle ID or SDK")
+                if "Payload/Surco.app/Assets.car" not in package.namelist():
+                    raise RuntimeError("Exported IPA has no compiled asset catalog, so App Store Connect rejects its icons")
             if args.upload:
                 upload_env = {**public_env, "API_PRIVATE_KEYS_DIR": str(private)}
                 auth = ["-f", str(ipa), "-t", "ios", "--apiKey", values["APP_STORE_CONNECT_KEY_ID"],

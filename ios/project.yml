@@ -24,8 +24,8 @@ targets:
       - path: LaunchScreen.storyboard
         type: file
         buildPhase: resources
+      # Default type, so actool compiles it into Assets.car with the app icons.
       - path: Assets.xcassets
-        type: folder
         buildPhase: resources
       - path: PrivacyInfo.xcprivacy
         type: file
