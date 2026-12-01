@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.0.0
+
+### Added
+
+- Android system playback controls through a Media3 session: the notification shade, the lock
+  screen, headphone and car buttons, and the islands of Samsung's Now Bar and Xiaomi's
+  HyperOS show what plays with its cover, seek bar and controls. Music pauses for calls and
+  resumes after them, pauses when headphones are unplugged, and keeps playing with the screen
+  off. The media notification carries Surco's own icon.
+- A Video quality setting for songs with a video, from 360p up to 1080p, with an Automatic
+  choice that asks for 1080p on desktop and 720p on phones.
+- "Your Updates" in the desktop account menu, like Spotify's: a new Surco version with its notes
+  and the download or restart action, or "You're all caught up". A dot on the avatar marks a
+  pending update, replacing the update pill in the top bar.
+- Search in the style of Spotify's: partial names, typos and autocomplete completions find the
+  right artist, album or song, and matches already in your library are blended in.
+
+### Changed
+
+- Settings follow Spotify's layout. On desktop the sections come in Spotify's order with every
+  control at the end of its row; on phones a list of categories opens each page, and choices
+  open a sheet of options instead of a dropdown. Last.fm and ListenBrainz sign-in moved out of
+  the page into its own dialog.
+- On phones, importing a playlist opens as a bottom sheet, and onboarding can receive a library
+  by scanning a QR code.
+
+### Fixed
+
+- A failed self-update no longer leaves the desktop app without its executable.
+
 ## 0.19.0
 
 ### Added
