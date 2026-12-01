@@ -139,10 +139,73 @@ fn splash(app: &mut SurcoApp, window: &mut Window) -> Option<Div> {
         .child(img(SPLASH_IMAGE.clone()).w(px(SPLASH_LOGO)).h(px(SPLASH_LOGO))))
 }
 
+const PAGE_SHIFT: f32 = 48.;
+const PAGE_MOTION: Duration = Duration::from_millis(260);
+
+/// The pages the phone has shown, newest last, and when the current one came in.
+#[derive(Default)]
+struct PageMotion {
+    history: Vec<Page>,
+    /// When the page changed, and its direction: +1 pushed from the right, -1 back from the left.
+    started: Option<(Instant, f32)>,
+}
+
+impl PageMotion {
+    /// Follows the page on screen; returns the (offset, opacity) of the slide while it runs.
+    fn step(&mut self, page: &Page, animate: bool, now: Instant) -> Option<(f32, f32)> {
+        if self.history.last() != Some(page) {
+            // A tab is not a place to travel to, and the first screen has nowhere to come from.
+            // Coming back (to a deeper page or a tab's root) slides in from the left first.
+            let root = matches!(page, Page::Search | Page::Browse | Page::Library);
+            if self.history.len() >= 2 && self.history[self.history.len() - 2] == *page {
+                self.history.pop();
+                self.started = Some((now, -1.));
+            } else if root || self.history.is_empty() {
+                self.history = vec![page.clone()];
+                self.started = None;
+            } else {
+                self.history.push(page.clone());
+                if self.history.len() > 8 {
+                    self.history.remove(0);
+                }
+                self.started = Some((now, 1.));
+            }
+        }
+        let (start, direction) = self.started.filter(|_| animate)?;
+        let t = now.duration_since(start).as_secs_f32() / PAGE_MOTION.as_secs_f32();
+        if t >= 1. {
+            self.started = None;
+            return None;
+        }
+        // Material's emphasized ease-out, with the fade done by 70% of the way.
+        let ease = 1. - (1. - t).powi(3);
+        Some((direction * PAGE_SHIFT * (1. - ease), (t / 0.7).min(1.)))
+    }
+}
+
+/// The page content, sliding in from the side it came from (Material's shared axis X).
+fn paged(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+    let state = &app.bridge.state;
+    let animate = state.motion && !state.settings.reduce_motion;
+    let page = state.page.clone();
+    let motion = window.use_keyed_state("mobile-page-motion", cx, |_, _| RefCell::new(PageMotion::default()));
+    let slide = motion.read(cx).borrow_mut().step(&page, animate, Instant::now());
+    let body = content(app, window, cx);
+    // Always wrapped, so the tree (and the stage's scroll position) keeps its shape.
+    let wrap = div().flex().flex_col().flex_1().min_h_0();
+    match slide {
+        Some((shift, fade)) => {
+            window.request_animation_frame();
+            wrap.relative().left(px(shift)).opacity(fade).child(body)
+        }
+        None => wrap.child(body),
+    }
+}
+
 fn browse(app: &mut SurcoApp, top: f32, bottom: f32, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
     let state = &app.bridge.state;
     if state.page == Page::Lyrics {
-        return content(app, window, cx);
+        return paged(app, window, cx);
     }
     let home = state.at_home() && !on_search_tab(app);
     let top_gap = if home || edge_to_edge_page(&state.page) { 0. } else { top };
@@ -150,7 +213,7 @@ fn browse(app: &mut SurcoApp, top: f32, bottom: f32, window: &mut Window, cx: &m
     let (selecting, has_mini) = (app.bridge.state.selecting.is_some(), mini.is_some());
     div().relative().size_full().flex().flex_col()
         .child(div().h(px(top_gap)).flex_shrink_0())
-        .child(content(app, window, cx))
+        .child(paged(app, window, cx))
         .child(navigation_scrim(bottom, mini.is_some()))
         .when(selecting, |d| d.child(pages::select_bar(app, bottom.max(8.) + TAB_HEIGHT + if has_mini { MINI_HEIGHT + 8. } else { 8. }, cx)))
         .child(div().absolute().bottom_0().left_0().right_0().flex().flex_col()
