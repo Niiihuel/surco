@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.0.2
+
+### Added
+
+- Scan a handoff code with the phone's camera: Android opens Google's code scanner and iOS a
+  full-screen scanner, and a `surco://` code read by the system camera opens in Surco too.
+- A new "Move to another device" dialog in Spotify's style: the QR and the code side by side
+  on desktop, scanning first on phones, and chips that check what goes along.
+- A drifting wall of genres and real artists' photos on the first-run welcome.
+- A living, liquid background on the library's import card that follows the pointer.
+- On iPhone, text fields use the phone's own keyboard and editing: selection handles, the
+  edit menu with cut, copy, paste and select all, autocorrect and dictation.
+
+### Changed
+
+- Importing a list finds more of its songs (on three Spotify playlists: 49 of 50, 50 of 50
+  and 191 of 230, up from 48, 47 and 171) and no longer takes a live, slowed or sped-up cut
+  for the studio recording.
+- Play or pause a song from its number in a list, and from a recent search's cover without
+  closing the search.
+
+### Fixed
+
+- Phones no longer hold the splash for five seconds on the first run, and the iPhone's two
+  splash screens draw the logo at the same size.
+
 ## 1.0.1
 
 ### Fixed
