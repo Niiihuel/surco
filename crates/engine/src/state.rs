@@ -2226,6 +2226,63 @@ impl State {
         vec![Command::Search(query)]
     }
 
+    /// Matching artists, albums, and tracks already in the user's library (followed artists,
+    /// saved albums, liked songs, playlists, and offline downloads).
+    fn local_search_results(&self, query: &str) -> Found {
+        use surco_core::search::{match_score, rank_found};
+        const MIN_SCORE: f32 = 420.0;
+
+        let mut local = Found::default();
+        for entry in self.collection.kept.iter().chain(&self.collection.recent) {
+            match entry {
+                Entry::Artist(artist) if match_score(query, &artist.name) >= MIN_SCORE => {
+                    local.artists.push(artist.clone());
+                }
+                Entry::Album(album) => {
+                    let s = match_score(query, &album.title).max(
+                        album
+                            .artist
+                            .as_deref()
+                            .map_or(0.0, |a| match_score(query, &format!("{} {a}", album.title)) * 0.92),
+                    );
+                    if s >= MIN_SCORE {
+                        local.albums.push(album.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        let all_tracks = self
+            .collection
+            .liked
+            .iter()
+            .chain(&self.saved)
+            .chain(self.collection.playlists.iter().flat_map(|p| p.tracks.iter()));
+        for track in all_tracks {
+            let s = match_score(query, &track.title)
+                .max(match_score(query, &track.artist) * 0.88)
+                .max(match_score(query, &format!("{} {}", track.title, track.artist)) * 0.95);
+            if s >= MIN_SCORE {
+                local.tracks.push(track.clone());
+            }
+        }
+        rank_found(query, &mut local, &[]);
+        local
+    }
+
+    /// Blends strong matches from the user's own library into remote search results so
+    /// followed artists, liked songs, and offline tracks surface like Spotify's unified search.
+    fn blend_local_search(&mut self, query: &str) {
+        let local = self.local_search_results(query);
+        if local.artists.is_empty() && local.tracks.is_empty() && local.albums.is_empty() {
+            return;
+        }
+        self.found.artists.extend(local.artists);
+        self.found.tracks.extend(local.tracks);
+        self.found.albums.extend(local.albums);
+        surco_core::search::rank_found(query, &mut self.found, &[]);
+    }
+
     pub fn can_go_back(&self) -> bool {
         !self.history.is_empty()
     }
@@ -4905,7 +4962,9 @@ impl State {
                 }
                 if self.submitted.as_deref() == Some(&query) {
                     self.searching = false;
+                    self.search_error = None;
                     self.found = found;
+                    self.blend_local_search(&query);
                     let found = &self.found;
                     let covers = covers_of(&found.tracks)
                         .chain(found.artists.iter().map(|artist| &artist.artwork_url))
@@ -4982,8 +5041,19 @@ impl State {
             }
             Event::SearchFailed { query, message } if self.submitted.as_deref() == Some(&query) => {
                 self.searching = false;
-                self.search_error = Some(message);
-                Vec::new()
+                let local = self.local_search_results(&query);
+                if local.tracks.is_empty() && local.artists.is_empty() && local.albums.is_empty() {
+                    self.search_error = Some(message);
+                    Vec::new()
+                } else {
+                    self.search_error = None;
+                    self.found = local;
+                    let found = &self.found;
+                    let covers = covers_of(&found.tracks)
+                        .chain(found.artists.iter().map(|artist| &artist.artwork_url))
+                        .chain(found.albums.iter().map(|album| &album.artwork_url));
+                    cover_requests(&mut self.covers, covers)
+                }
             }
             Event::Library { saved, saving, bytes } => {
                 self.saved = saved;

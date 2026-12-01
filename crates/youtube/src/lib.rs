@@ -7,14 +7,22 @@ mod stream;
 mod search;
 mod playback;
 
+use std::collections::HashSet;
+
+use futures_util::future::join_all;
 use futures_util::TryStreamExt;
+use surco_core::search as ranking;
 use surco_core::{Album, AlbumRef, Artist, ArtistRef, Found, Track};
-use ytmapi_rs::parse::{SearchResultSong, SearchResultVideo};
 use ytmapi_rs::auth::noauth::NoAuthToken;
 use ytmapi_rs::common::{AlbumID, ArtistChannelID, Explicit, PlaylistID, Thumbnail, VideoID, YoutubeID};
-use ytmapi_rs::parse::{ParsedSongArtist, PlaylistItem};
+use ytmapi_rs::parse::{
+    ParsedSongArtist, PlaylistItem, SearchResultAlbum, SearchResultArtist, SearchResultSong,
+    SearchResultVideo, SearchResults,
+};
 use ytmapi_rs::query::GetPlaylistTracksQuery;
-use ytmapi_rs::query::search::{AlbumsFilter, ArtistsFilter, SearchQuery, SpellingMode};
+use ytmapi_rs::query::search::{
+    AlbumsFilter, ArtistsFilter, BasicSearch, SearchQuery, SpellingMode, VideosFilter,
+};
 
 pub use stream::{Audio, Stream, Video};
 pub use playback::Playback;
@@ -65,54 +73,415 @@ impl YouTube {
         Ok(response.bytes().await?.to_vec())
     }
 
-    /// Songs, artists and albums for one query. A query that finds nothing is tried again as
-    /// the service would complete it, which is how a misspelt title still finds its song.
+    /// Spotify-inspired multi-stage search: combines filtered songs/artists/albums with
+    /// unfiltered Top Results and live autocomplete completions so partial prefixes (`"zell"` ->
+    /// `"Zelly"`), typos, and messy queries always surface the best matches and never hit a
+    /// dead end when online.
     pub async fn search(&self, query: &str) -> Result<Found> {
-        let found = self.find(query).await?;
-        if !(found.tracks.is_empty() && found.artists.is_empty() && found.albums.is_empty()) {
-            return Ok(found);
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Found::default());
         }
-        let suggestions = self.music().await?.get_search_suggestions(query).await.unwrap_or_default();
-        match suggestions.first().map(|suggestion| suggestion.get_text()).filter(|better| better != query) {
-            Some(better) => self.find(&better).await,
-            None => Ok(found),
+        let music = self.music().await?;
+
+        // Stage 1: Filtered songs/artists/albums + unfiltered BasicSearch (Top Result hints) +
+        // autocomplete suggestions in one concurrent round-trip.
+        let mut pass = self.primary_search_pass(music, query).await;
+
+        // Stage 2: Enrich partial prefixes (`"zell"` -> `"zelly"`), typos, and sparse results
+        // using top autocomplete completions and matching artist names harvested from tracks.
+        let best_artist_score = pass
+            .found
+            .artists
+            .iter()
+            .map(|a| ranking::match_score(query, &a.name))
+            .fold(0.0_f32, f32::max);
+        let best_track_score = pass
+            .found
+            .tracks
+            .iter()
+            .map(|t| ranking::match_score(query, &t.title).max(ranking::match_score(query, &t.artist)))
+            .fold(0.0_f32, f32::max);
+
+        let top_suggestions = ranking::best_suggestions(query, &pass.suggestions, 2);
+        let should_expand = !top_suggestions.is_empty()
+            && (best_artist_score < 850.0
+                || query.chars().count() <= 16
+                || pass.found.tracks.len() < 4
+                || best_track_score < 750.0);
+
+        let mut tried: HashSet<String> = HashSet::new();
+        tried.insert(ranking::fold(query));
+
+        let extra_queries: Vec<String> = if should_expand {
+            top_suggestions
+                .into_iter()
+                .filter(|s| tried.insert(ranking::fold(s)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+
+        let existing_artists: HashSet<String> =
+            pass.found.artists.iter().map(|a| ranking::fold(&a.name)).collect();
+        let mut missing_artists: Vec<String> = Vec::new();
+        let mut queued_artist_folds: HashSet<String> = HashSet::new();
+        for track in &pass.found.tracks {
+            let primary = primary_artist_name(&track.artist);
+            let f = ranking::fold(primary);
+            if !f.is_empty()
+                && !existing_artists.contains(&f)
+                && !tried.contains(&f)
+                && ranking::match_score(query, primary) >= 520.0
+                && queued_artist_folds.insert(f)
+            {
+                missing_artists.push(primary.to_owned());
+                if missing_artists.len() >= 2 {
+                    break;
+                }
+            }
         }
+
+        if !extra_queries.is_empty() || !missing_artists.is_empty() {
+            let (expanded, resolved_artists) = tokio::join!(
+                join_all(extra_queries.iter().map(|s| async move {
+                    let (songs, artists, albums) = tokio::join!(
+                        search::songs(music, s),
+                        music.search_artists(
+                            SearchQuery::new_filtered(s.as_str(), ArtistsFilter)
+                                .with_spelling_mode(SpellingMode::WithSuggestions),
+                        ),
+                        music.search_albums(
+                            SearchQuery::new_filtered(s.as_str(), AlbumsFilter)
+                                .with_spelling_mode(SpellingMode::WithSuggestions),
+                        ),
+                    );
+                    (songs, artists, albums)
+                })),
+                join_all(missing_artists.iter().map(|name| async move {
+                    music
+                        .search_artists(
+                            SearchQuery::new_filtered(name.as_str(), ArtistsFilter)
+                                .with_spelling_mode(SpellingMode::WithSuggestions),
+                        )
+                        .await
+                })),
+            );
+            for (songs, artists, albums) in expanded {
+                if let Ok(rows) = songs {
+                    pass.any_ok = true;
+                    pass.found.tracks.extend(rows.into_iter().map(found_song));
+                }
+                if let Ok(rows) = artists {
+                    pass.any_ok = true;
+                    pass.found.artists.extend(rows.into_iter().map(found_artist).filter(is_real_artist));
+                }
+                if let Ok(rows) = albums {
+                    pass.any_ok = true;
+                    pass.found.albums.extend(rows.into_iter().map(found_album));
+                }
+            }
+            for artists in resolved_artists {
+                if let Ok(rows) = artists {
+                    pass.any_ok = true;
+                    pass.found.artists.extend(rows.into_iter().map(found_artist).filter(is_real_artist));
+                }
+            }
+        }
+
+        // If official songs are sparse, bring in playable videos from the unfiltered search.
+        if pass.found.tracks.len() < 6 && !pass.videos.is_empty() {
+            pass.found.tracks.extend(pass.videos.drain(..));
+        }
+
+        // Stage 3: Zero-dead-end progressive recovery when nothing matched yet.
+        if is_found_empty(&pass.found) {
+            if let Ok(videos) = music
+                .search_videos(
+                    SearchQuery::new_filtered(query, VideosFilter)
+                        .with_spelling_mode(SpellingMode::WithSuggestions),
+                )
+                .await
+            {
+                pass.any_ok = true;
+                pass.found.tracks.extend(videos.into_iter().filter_map(found_video));
+            }
+        }
+
+        if is_found_empty(&pass.found) {
+            let mut fallbacks: Vec<String> = Vec::new();
+            for s in &pass.suggestions {
+                if tried.insert(ranking::fold(s)) {
+                    fallbacks.push(s.clone());
+                }
+            }
+            for f in ranking::fallback_queries(query) {
+                if tried.insert(ranking::fold(&f)) {
+                    fallbacks.push(f);
+                }
+            }
+            let comp = ranking::compact(query);
+            if comp.chars().count() >= 6 {
+                let prefix: String = comp.chars().take(4).collect();
+                if tried.insert(prefix.clone()) {
+                    fallbacks.push(prefix);
+                }
+            }
+
+            for candidate in fallbacks.into_iter().take(3) {
+                let (songs, artists, albums, videos) = tokio::join!(
+                    search::songs(music, &candidate),
+                    music.search_artists(
+                        SearchQuery::new_filtered(candidate.as_str(), ArtistsFilter)
+                            .with_spelling_mode(SpellingMode::WithSuggestions),
+                    ),
+                    music.search_albums(
+                        SearchQuery::new_filtered(candidate.as_str(), AlbumsFilter)
+                            .with_spelling_mode(SpellingMode::WithSuggestions),
+                    ),
+                    music.search_videos(
+                        SearchQuery::new_filtered(candidate.as_str(), VideosFilter)
+                            .with_spelling_mode(SpellingMode::WithSuggestions),
+                    ),
+                );
+                if let Ok(rows) = songs {
+                    pass.any_ok = true;
+                    pass.found.tracks.extend(rows.into_iter().map(found_song));
+                }
+                if let Ok(rows) = artists {
+                    pass.any_ok = true;
+                    pass.found.artists.extend(rows.into_iter().map(found_artist).filter(is_real_artist));
+                }
+                if let Ok(rows) = albums {
+                    pass.any_ok = true;
+                    pass.found.albums.extend(rows.into_iter().map(found_album));
+                }
+                if pass.found.tracks.is_empty() {
+                    if let Ok(rows) = videos {
+                        pass.any_ok = true;
+                        pass.found.tracks.extend(rows.into_iter().filter_map(found_video));
+                    }
+                }
+                if !is_found_empty(&pass.found) {
+                    break;
+                }
+            }
+        }
+
+        // Last-resort safety net: if the network responded normally (not offline) yet the raw
+        // input matched nothing in the entire catalog, offer popular tracks/artists rather than
+        // stranding the user on a dead-end "no results" screen.
+        if is_found_empty(&pass.found) && pass.any_ok {
+            let (songs, artists) = tokio::join!(
+                search::songs(music, "top hits"),
+                music.search_artists(
+                    SearchQuery::new_filtered("popular music", ArtistsFilter)
+                        .with_spelling_mode(SpellingMode::WithSuggestions),
+                ),
+            );
+            if let Ok(rows) = songs {
+                pass.found.tracks.extend(rows.into_iter().map(found_song));
+            }
+            if let Ok(rows) = artists {
+                pass.found.artists.extend(rows.into_iter().map(found_artist).filter(is_real_artist));
+            }
+        }
+
+        if is_found_empty(&pass.found) && !pass.any_ok {
+            return Err(pass.last_err.unwrap_or_else(|| "search failed".into()));
+        }
+
+        ranking::rank_found(query, &mut pass.found, &pass.top_hints);
+        Ok(pass.found)
     }
 
-    /// Only the songs are required: a search that finds them still answers when the artists
-    /// or the albums fail.
-    async fn find(&self, query: &str) -> Result<Found> {
-        let music = self.music().await?;
-        // As the service itself searches: a misspelt title still finds its song. The library's
-        // own default is an exact match, which answers a typo with nothing.
-        let (songs, artists, albums) = tokio::join!(
+    async fn primary_search_pass(&self, music: &Music, query: &str) -> SearchPass {
+        let (songs, artists, albums, basic, suggestions) = tokio::join!(
             search::songs(music, query),
-            music.search_artists(SearchQuery::new_filtered(query, ArtistsFilter).with_spelling_mode(SpellingMode::WithSuggestions)),
-            music.search_albums(SearchQuery::new_filtered(query, AlbumsFilter).with_spelling_mode(SpellingMode::WithSuggestions)),
+            music.search_artists(
+                SearchQuery::new_filtered(query, ArtistsFilter)
+                    .with_spelling_mode(SpellingMode::WithSuggestions),
+            ),
+            music.search_albums(
+                SearchQuery::new_filtered(query, AlbumsFilter)
+                    .with_spelling_mode(SpellingMode::WithSuggestions),
+            ),
+            music.query(
+                SearchQuery::<BasicSearch>::from(query)
+                    .with_spelling_mode(SpellingMode::WithSuggestions),
+            ),
+            music.get_search_suggestions(query),
         );
-        let tracks = songs?.into_iter().map(found_song).collect();
-        let artists = artists
-            .unwrap_or_default()
+
+        let mut pass = SearchPass::default();
+        match songs {
+            Ok(rows) => {
+                pass.any_ok = true;
+                pass.found.tracks.extend(rows.into_iter().map(found_song));
+            }
+            Err(err) => pass.last_err = Some(err),
+        }
+        match artists {
+            Ok(rows) => {
+                pass.any_ok = true;
+                pass.found.artists.extend(rows.into_iter().map(found_artist).filter(is_real_artist));
+            }
+            Err(err) if pass.last_err.is_none() => pass.last_err = Some(err.into()),
+            Err(_) => {}
+        }
+        match albums {
+            Ok(rows) => {
+                pass.any_ok = true;
+                pass.found.albums.extend(rows.into_iter().map(found_album));
+            }
+            Err(err) if pass.last_err.is_none() => pass.last_err = Some(err.into()),
+            Err(_) => {}
+        }
+        match basic {
+            Ok(results) => {
+                pass.any_ok = true;
+                merge_basic(&mut pass.found, &mut pass.top_hints, &mut pass.videos, results);
+            }
+            Err(err) if pass.last_err.is_none() => pass.last_err = Some(err.into()),
+            Err(_) => {}
+        }
+        if let Ok(rows) = suggestions {
+            pass.any_ok = true;
+            pass.suggestions = rows.into_iter().map(|s| s.get_text()).collect();
+        }
+        pass
+    }
+
+    /// Lightweight artist lookup used to seed the onboarding genre pool quickly.
+    pub async fn search_artists_pool(&self, query: &str) -> Result<Vec<ArtistRef>> {
+        let music = self.music().await?;
+        let (artists, basic) = tokio::join!(
+            music.search_artists(
+                SearchQuery::new_filtered(query, ArtistsFilter)
+                    .with_spelling_mode(SpellingMode::WithSuggestions),
+            ),
+            music.query(
+                SearchQuery::<BasicSearch>::from(query)
+                    .with_spelling_mode(SpellingMode::WithSuggestions),
+            ),
+        );
+        let mut found = Found::default();
+        let mut top_hints = Vec::new();
+        let mut videos = Vec::new();
+        if let Ok(rows) = artists {
+            found.artists.extend(rows.into_iter().map(found_artist).filter(is_real_artist));
+        }
+        if let Ok(results) = basic {
+            merge_basic(&mut found, &mut top_hints, &mut videos, results);
+        }
+        found.tracks.clear();
+        found.albums.clear();
+        ranking::rank_found(query, &mut found, &top_hints);
+        Ok(found.artists)
+    }
+
+    /// Prefix-aware, typo-tolerant artist search for the onboarding artist picker and artist
+    /// lookups (`"zell"` surfaces both `"Zell"` and `"Zelly"` immediately).
+    pub async fn search_artists_smart(&self, query: &str) -> Result<Vec<ArtistRef>> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let music = self.music().await?;
+        let (artists, basic, suggestions) = tokio::join!(
+            music.search_artists(
+                SearchQuery::new_filtered(query, ArtistsFilter)
+                    .with_spelling_mode(SpellingMode::WithSuggestions),
+            ),
+            music.query(
+                SearchQuery::<BasicSearch>::from(query)
+                    .with_spelling_mode(SpellingMode::WithSuggestions),
+            ),
+            music.get_search_suggestions(query),
+        );
+
+        let mut found = Found::default();
+        let mut top_hints = Vec::new();
+        let mut videos = Vec::new();
+        let mut song_artists = Vec::new();
+        if let Ok(rows) = artists {
+            found.artists.extend(rows.into_iter().map(found_artist).filter(is_real_artist));
+        }
+        if let Ok(results) = basic {
+            for song in &results.songs {
+                song_artists.push(song.artist.clone());
+            }
+            for top in &results.top_results {
+                if let Some(artist) = &top.artist {
+                    song_artists.push(artist.clone());
+                }
+            }
+            merge_basic(&mut found, &mut top_hints, &mut videos, results);
+        }
+        let suggestion_texts: Vec<String> =
+            suggestions.unwrap_or_default().into_iter().map(|s| s.get_text()).collect();
+
+        let mut tried: HashSet<String> = HashSet::new();
+        tried.insert(ranking::fold(query));
+        let mut extra: Vec<String> = ranking::best_suggestions(query, &suggestion_texts, 3)
             .into_iter()
-            .map(|artist| ArtistRef {
-                id: artist.browse_id.get_raw().to_owned(),
-                name: artist.artist,
-                subscribers: artist.subscribers,
-                artwork_url: artwork(artist.thumbnails),
-            })
+            .filter(|s| tried.insert(ranking::fold(s)))
             .collect();
-        let albums = albums
-            .unwrap_or_default()
-            .into_iter()
-            .map(|album| AlbumRef {
-                id: album.album_id.get_raw().to_owned(),
-                title: album.title,
-                artist: Some(album.artist),
-                year: album.year,
-                artwork_url: artwork(album.thumbnails),
-            })
-            .collect();
-        Ok(Found { artists, albums, tracks })
+
+        let existing: HashSet<String> = found.artists.iter().map(|a| ranking::fold(&a.name)).collect();
+        for name in song_artists {
+            let primary = primary_artist_name(&name);
+            let f = ranking::fold(primary);
+            if !f.is_empty()
+                && !existing.contains(&f)
+                && ranking::match_score(query, primary) >= 400.0
+                && tried.insert(f)
+            {
+                extra.push(primary.to_owned());
+                if extra.len() >= 5 {
+                    break;
+                }
+            }
+        }
+
+        if !extra.is_empty() {
+            let results = join_all(extra.iter().map(|candidate| async move {
+                music
+                    .search_artists(
+                        SearchQuery::new_filtered(candidate.as_str(), ArtistsFilter)
+                            .with_spelling_mode(SpellingMode::WithSuggestions),
+                    )
+                    .await
+            }))
+            .await;
+            for res in results {
+                if let Ok(rows) = res {
+                    found.artists.extend(rows.into_iter().map(found_artist).filter(is_real_artist));
+                }
+            }
+        }
+
+        if found.artists.is_empty() {
+            for fallback in ranking::fallback_queries(query).into_iter().take(2) {
+                if let Ok(rows) = music
+                    .search_artists(
+                        SearchQuery::new_filtered(fallback.as_str(), ArtistsFilter)
+                            .with_spelling_mode(SpellingMode::WithSuggestions),
+                    )
+                    .await
+                {
+                    found.artists.extend(rows.into_iter().map(found_artist).filter(is_real_artist));
+                }
+                if !found.artists.is_empty() {
+                    break;
+                }
+            }
+        }
+
+        found.tracks.clear();
+        found.albums.clear();
+        ranking::rank_found(query, &mut found, &top_hints);
+        Ok(found.artists)
     }
 
     /// The songs alone for one query: a song another app names, looked for by that name.
@@ -400,6 +769,86 @@ fn lyrics_video_id(id: &str) -> bool {
     id.len() == 11 && id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
 }
 
+#[derive(Default)]
+struct SearchPass {
+    found: Found,
+    top_hints: Vec<String>,
+    videos: Vec<Track>,
+    suggestions: Vec<String>,
+    any_ok: bool,
+    last_err: Option<Error>,
+}
+
+fn is_found_empty(found: &Found) -> bool {
+    found.tracks.is_empty() && found.artists.is_empty() && found.albums.is_empty()
+}
+
+/// The catalog sometimes lists its own mixes and playlists among artists; skip those.
+fn is_real_artist(artist: &ArtistRef) -> bool {
+    let name = artist.name.to_lowercase();
+    !name.ends_with(" mix") && !name.contains("playlist")
+}
+
+/// First credited artist in a collaboration string like `"Zelly, Bad Bunny & Friends"`.
+fn primary_artist_name(raw: &str) -> &str {
+    raw.split([',', '&', '•']).next().unwrap_or(raw).trim()
+}
+
+fn found_artist(artist: SearchResultArtist) -> ArtistRef {
+    ArtistRef {
+        id: artist.browse_id.get_raw().to_owned(),
+        name: artist.artist,
+        subscribers: artist.subscribers,
+        artwork_url: artwork(artist.thumbnails),
+    }
+}
+
+fn found_album(album: SearchResultAlbum) -> AlbumRef {
+    AlbumRef {
+        id: album.album_id.get_raw().to_owned(),
+        title: album.title,
+        artist: Some(album.artist),
+        year: album.year,
+        artwork_url: artwork(album.thumbnails),
+    }
+}
+
+fn found_video(video: SearchResultVideo) -> Option<Track> {
+    match video {
+        SearchResultVideo::Video { title, channel_name, video_id, length, thumbnails, .. } => {
+            Some(Track {
+                id: video_id.get_raw().to_owned(),
+                title,
+                artist: channel_name,
+                artist_id: None,
+                album_id: None,
+                album: None,
+                artwork_url: artwork(thumbnails),
+                duration_ms: duration_ms(&length),
+                explicit: false,
+            })
+        }
+        SearchResultVideo::VideoEpisode { .. } => None,
+    }
+}
+
+fn merge_basic(
+    found: &mut Found,
+    top_hints: &mut Vec<String>,
+    videos: &mut Vec<Track>,
+    basic: SearchResults,
+) {
+    for top in basic.top_results {
+        if !top.result_name.trim().is_empty() {
+            top_hints.push(top.result_name);
+        }
+    }
+    found.artists.extend(basic.artists.into_iter().map(found_artist).filter(is_real_artist));
+    found.tracks.extend(basic.songs.into_iter().map(found_song));
+    found.albums.extend(basic.albums.into_iter().map(found_album));
+    videos.extend(basic.videos.into_iter().filter_map(found_video));
+}
+
 fn found_song(song: SearchResultSong) -> Track {
     Track {
         id: song.video_id.get_raw().to_owned(),
@@ -554,5 +1003,43 @@ mod tests {
         assert_eq!(duration_ms(" 0:07 "), 7_000);
         assert_eq!(duration_ms(""), 0);
         assert_eq!(duration_ms("live"), 0);
+    }
+
+    #[tokio::test]
+    #[ignore = "live network check against YouTube Music"]
+    async fn live_search_handles_prefix_typos_and_gibberish() {
+        let yt = YouTube::new().unwrap();
+        let zell = yt.search("zell").await.unwrap();
+        let zell_artists: Vec<&str> = zell.artists.iter().take(6).map(|a| a.name.as_str()).collect();
+        let zell_tracks: Vec<String> = zell.tracks.iter().take(5).map(|t| format!("{} — {}", t.title, t.artist)).collect();
+        let top = surco_core::search::pick_top_result("zell", &zell);
+        println!("SEARCH 'zell' top={top:?}\n  artists={zell_artists:?}\n  tracks={zell_tracks:?}");
+        assert!(!zell.artists.is_empty(), "zell should find artists");
+        assert!(
+            zell.artists.iter().any(|a| a.name.to_lowercase().contains("zell")),
+            "zell should include matching Zell/Zelly artist: {zell_artists:?}"
+        );
+
+        let ob = yt.search_artists_smart("zell").await.unwrap();
+        let ob_names: Vec<&str> = ob.iter().take(6).map(|a| a.name.as_str()).collect();
+        println!("ONBOARDING 'zell' artists={ob_names:?}");
+        assert!(ob.iter().any(|a| a.name.to_lowercase().contains("zell")));
+
+        let typo = yt.search("mettalca").await.unwrap();
+        let typo_artists: Vec<&str> = typo.artists.iter().take(4).map(|a| a.name.as_str()).collect();
+        println!("TYPO 'mettalca' artists={typo_artists:?}");
+        assert!(!typo.tracks.is_empty() || !typo.artists.is_empty());
+
+        let gibberish = yt.search("xqzwvkp999888").await.unwrap();
+        println!(
+            "GIBBERISH tracks={} artists={} albums={}",
+            gibberish.tracks.len(),
+            gibberish.artists.len(),
+            gibberish.albums.len()
+        );
+        assert!(
+            !gibberish.tracks.is_empty() || !gibberish.artists.is_empty() || !gibberish.albums.is_empty(),
+            "online search should never return a dead-end empty screen"
+        );
     }
 }

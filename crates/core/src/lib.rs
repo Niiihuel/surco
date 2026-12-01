@@ -5,6 +5,7 @@ mod catalog;
 pub mod discover;
 pub mod lyrics;
 mod queue;
+pub mod search;
 mod track;
 pub mod transfer;
 

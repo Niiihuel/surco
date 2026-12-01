@@ -795,11 +795,17 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
         (Command::FindArtists { key, queries }, Ok(shared)) => {
             let shared = shared.clone();
             tokio::spawn(async move {
-                let found = join_all(queries.iter().map(|query| shared.youtube.search(query))).await;
-                // shortcut: the catalog lists its own mixes and playlists among artists; told
-                // apart by name until it says what each is.
-                let artist = |artist: &ArtistRef| { let name = artist.name.to_lowercase(); !name.ends_with(" mix") && !name.contains("playlist") };
-                let lists: Vec<Vec<ArtistRef>> = found.into_iter().map(|found| found.map(|found| found.artists.into_iter().filter(artist).collect()).unwrap_or_default()).collect();
+                let lists: Vec<Vec<ArtistRef>> = if key.starts_with("search:") {
+                    join_all(queries.iter().map(|query| async {
+                        shared.youtube.search_artists_smart(query).await.unwrap_or_default()
+                    }))
+                    .await
+                } else {
+                    join_all(queries.iter().map(|query| async {
+                        shared.youtube.search_artists_pool(query).await.unwrap_or_default()
+                    }))
+                    .await
+                };
                 // A turn each, so that no genre leads the picker.
                 let mut artists: Vec<ArtistRef> = Vec::new();
                 for rank in 0..lists.iter().map(Vec::len).max().unwrap_or(0) {

@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui_kit::{prelude::*, *};
+use surco_core::search::{pick_top_result, TopPick};
 use surco_core::Track;
 use surco_engine::i18n;
 use surco_engine::state::{SearchFilter, Searched, SEARCH_CARD_PREVIEW, SEARCH_SONGS_PREVIEW, SEARCH_TOP_SONGS};
@@ -119,158 +120,239 @@ pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Co
     };
 
     // Top result and the first four songs share a row when the pane has room.
-    if filter == SearchFilter::All && !found.tracks.is_empty() {
-        let top = &found.tracks[0];
-        let art = app.cover(top.artwork_url.as_deref());
-        let hover = app.card_hover_progress("search-top-result", Instant::now());
-        let top_bg = if hover > 0.01 {
-            let mix = hover;
-            let c = (0x18 as f32 + (0x28 - 0x18) as f32 * mix).round() as u32;
-            rgb((c << 16) | (c << 8) | c)
-        } else {
-            rgb(0x181818)
-        };
-        let is_cur = is_current_track(&app.bridge.state, &top.id);
-        let top_play_action = if is_cur && playing_now {
-            "play-pause"
-        } else {
-            "track:0"
-        };
-        let top_card = div()
-            .id("search-top-result")
-            .relative()
-            .w_full()
-            .min_h(px(224.))
-            .p_5()
-            .rounded(px(PANEL_RADIUS))
-            .bg(top_bg)
-            .cursor_pointer()
-            .flex()
-            .flex_col()
-            .justify_between()
-            .gap_4()
-            .on_hover(cx.listener(|app, entered: &bool, _, cx| {
-                app.set_card_hover("search-top-result", *entered, cx);
-            }))
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: "track:0".into() }, cx);
-            }))
-            .child(
-                div()
-                    .size(px(92.))
-                    .rounded(px(CONTROL_RADIUS))
-                    .overflow_hidden()
-                    .shadow_xl()
-                    .child(cover(art, px(92.))),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .min_w_0()
-                    .gap_1p5()
-                    .pr(px(56.))
-                    .child(
-                        div()
-                            .id("search-top-title")
-                            .font_family(DISPLAY_FONT)
-                            .text_size(px(28.))
-                            .line_height(px(34.))
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .text_color(rgb(TEXT_PRIMARY))
-                            .hover(|s| s.underline())
-                            .truncate()
-                            .child(top.title.clone()),
+    if filter == SearchFilter::All {
+        if let Some(pick) = pick_top_result(&app.bridge.state.query, &found) {
+            let hover = app.card_hover_progress("search-top-result", Instant::now());
+            let top_bg = if hover > 0.01 {
+                let mix = hover;
+                let c = (0x18 as f32 + (0x28 - 0x18) as f32 * mix).round() as u32;
+                rgb((c << 16) | (c << 8) | c)
+            } else {
+                rgb(0x181818)
+            };
+
+            let (art_url, circular, title, card_action, play_action, is_cur, subtitle_el) = match pick {
+                TopPick::Artist(idx) => {
+                    let artist = &found.artists[idx];
+                    let sub = div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_sm()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .child(text("common-artist")),
+                        );
+                    (
+                        artist.artwork_url.clone(),
+                        true,
+                        artist.name.clone(),
+                        format!("artist:{idx}"),
+                        format!("tile-play:artist:{idx}"),
+                        false,
+                        sub,
                     )
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .text_sm()
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .text_color(rgb(TEXT_SECONDARY))
-                                    .child(songs_label),
-                            )
+                }
+                TopPick::Album(idx) => {
+                    let album = &found.albums[idx];
+                    let mut sub = div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_sm()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .child(text("common-album")),
+                        );
+                    if let Some(artist) = album.artist.as_ref().filter(|a| !a.is_empty()) {
+                        sub = sub
                             .child(div().flex_shrink_0().text_color(rgb(TEXT_SECONDARY)).child("•"))
                             .child(
                                 div()
-                                    .id("search-top-artist")
                                     .min_w_0()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .cursor_pointer()
-                                    .hover(|s| s.underline())
                                     .truncate()
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                    .on_click(cx.listener(|app, _, _, cx| {
-                                        cx.stop_propagation();
-                                        app.dispatch(
-                                            UiAction::Clicked {
-                                                id: "do:artist:track:0".into(),
-                                            },
-                                            cx,
-                                        );
-                                    }))
-                                    .child(top.artist.clone()),
-                            ),
-                    ),
-            )
-            .when(hover > 0.01 || (is_cur && playing_now), |d| {
-                let opacity = if is_cur && playing_now { 1.0 } else { hover };
-                let bottom = 12.0 + 8.0 * opacity;
-                d.child(
-                    div()
-                        .id("search-top-play")
-                        .absolute()
-                        .right_5()
-                        .bottom(px(bottom))
-                        .size(px(encore::CONTROL_BASE))
-                        .rounded_full()
-                        .bg(rgb(ACCENT))
-                        .hover(|s| s.bg(rgb(ACCENT_HOVER)))
-                        .shadow_xl()
-                        .opacity(opacity)
+                                    .child(artist.clone()),
+                            );
+                    }
+                    (
+                        album.artwork_url.clone(),
+                        false,
+                        album.title.clone(),
+                        format!("album:{idx}"),
+                        format!("tile-play:album:{idx}"),
+                        false,
+                        sub,
+                    )
+                }
+                TopPick::Track(idx) => {
+                    let top = &found.tracks[idx];
+                    let is_cur = is_current_track(&app.bridge.state, &top.id);
+                    let artist_click = format!("do:artist:track:{idx}");
+                    let sub = div()
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            cx.stop_propagation();
-                            app.dispatch(
-                                UiAction::Clicked {
-                                    id: top_play_action.into(),
-                                },
-                                cx,
-                            );
-                        }))
-                        .child(glyph(
-                            if is_cur && playing_now { "pause" } else { "play" },
-                            18.,
-                            BG_CANVAS,
-                        )),
-                )
-            });
+                        .gap_2()
+                        .text_sm()
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .child(songs_label),
+                        )
+                        .child(div().flex_shrink_0().text_color(rgb(TEXT_SECONDARY)).child("•"))
+                        .child(
+                            div()
+                                .id("search-top-artist")
+                                .min_w_0()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .cursor_pointer()
+                                .hover(|s| s.underline())
+                                .truncate()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |app, _, _, cx| {
+                                    cx.stop_propagation();
+                                    app.dispatch(
+                                        UiAction::Clicked {
+                                            id: artist_click.clone(),
+                                        },
+                                        cx,
+                                    );
+                                }))
+                                .child(top.artist.clone()),
+                        );
+                    let play_id = if is_cur && playing_now {
+                        "play-pause".to_owned()
+                    } else {
+                        format!("track:{idx}")
+                    };
+                    (
+                        top.artwork_url.clone(),
+                        false,
+                        top.title.clone(),
+                        format!("track:{idx}"),
+                        play_id,
+                        is_cur,
+                        sub,
+                    )
+                }
+            };
 
-        let top: Vec<(usize, Track)> = found.tracks.iter().take(SEARCH_TOP_SONGS).cloned().enumerate().collect();
-        let top_songs = songs_list(app, &top, "track", "top", window, cx);
+            let art = app.cover(art_url.as_deref());
+            let mut artwork_box = div().size(px(92.)).overflow_hidden().shadow_xl();
+            artwork_box = if circular {
+                artwork_box.rounded_full()
+            } else {
+                artwork_box.rounded(px(CONTROL_RADIUS))
+            };
+            let artwork_box = artwork_box.child(cover(art, px(92.)));
 
-        page = page.child(
-            top_results_layout()
+            let top_card = div()
+                .id("search-top-result")
+                .relative()
+                .w_full()
+                .min_h(px(224.))
+                .p_5()
+                .rounded(px(PANEL_RADIUS))
+                .bg(top_bg)
+                .cursor_pointer()
+                .flex()
+                .flex_col()
+                .justify_between()
+                .gap_4()
+                .on_hover(cx.listener(|app, entered: &bool, _, cx| {
+                    app.set_card_hover("search-top-result", *entered, cx);
+                }))
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: card_action.clone() }, cx);
+                }))
+                .child(artwork_box)
                 .child(
-                    top_result_column()
-                        .child(section_heading(top_label))
-                        .child(top_card),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .min_w_0()
+                        .gap_1p5()
+                        .pr(px(56.))
+                        .child(
+                            div()
+                                .id("search-top-title")
+                                .font_family(DISPLAY_FONT)
+                                .text_size(px(28.))
+                                .line_height(px(34.))
+                                .font_weight(FontWeight::EXTRA_BOLD)
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .hover(|s| s.underline())
+                                .truncate()
+                                .child(title),
+                        )
+                        .child(subtitle_el),
                 )
-                .child(
+                .when(hover > 0.01 || (is_cur && playing_now), |d| {
+                    let opacity = if is_cur && playing_now { 1.0 } else { hover };
+                    let bottom = 12.0 + 8.0 * opacity;
+                    let play_action = play_action.clone();
+                    d.child(
+                        div()
+                            .id("search-top-play")
+                            .absolute()
+                            .right_5()
+                            .bottom(px(bottom))
+                            .size(px(encore::CONTROL_BASE))
+                            .rounded_full()
+                            .bg(rgb(ACCENT))
+                            .hover(|s| s.bg(rgb(ACCENT_HOVER)))
+                            .shadow_xl()
+                            .opacity(opacity)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                cx.stop_propagation();
+                                app.dispatch(
+                                    UiAction::Clicked {
+                                        id: play_action.clone(),
+                                    },
+                                    cx,
+                                );
+                            }))
+                            .child(glyph(
+                                if is_cur && playing_now { "pause" } else { "play" },
+                                18.,
+                                BG_CANVAS,
+                            )),
+                    )
+                });
+
+            let mut layout = top_results_layout().child(
+                top_result_column()
+                    .child(section_heading(top_label))
+                    .child(top_card),
+            );
+            if !found.tracks.is_empty() {
+                let top: Vec<(usize, Track)> =
+                    found.tracks.iter().take(SEARCH_TOP_SONGS).cloned().enumerate().collect();
+                let top_songs = songs_list(app, &top, "track", "top", window, cx);
+                layout = layout.child(
                     top_songs_column()
-                        .child(preview_heading(text("common-songs-heading"),
-                            (found.tracks.len() > SEARCH_TOP_SONGS).then_some("search-songs"), app, cx))
+                        .child(preview_heading(
+                            text("common-songs-heading"),
+                            (found.tracks.len() > SEARCH_TOP_SONGS).then_some("search-songs"),
+                            app,
+                            cx,
+                        ))
                         .child(top_songs),
-                ),
-        );
+                );
+            }
+            page = page.child(layout);
+        }
     } else if matches!(filter, SearchFilter::Tracks) && !found.tracks.is_empty() {
         let rows_data: Vec<(usize, surco_core::Track)> = found.tracks.iter().take(SEARCH_SONGS_PREVIEW).cloned().enumerate().collect();
         let list = songs_list(app, &rows_data, "track", "preview", window, cx);
