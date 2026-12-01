@@ -402,7 +402,7 @@ fn pill_chip(
         .child(label)
 }
 
-/// Spotify's "Create your first playlist" style card; Surco's icon sits clipped at its corner.
+/// Spotify's "Create your first playlist" style card, with Surco's icon beside its button.
 fn import_card(cx: &mut Context<SurcoApp>) -> Div {
     static APP_ICON: OnceLock<Arc<Image>> = OnceLock::new();
     let icon = APP_ICON
@@ -470,16 +470,10 @@ fn import_card(cx: &mut Context<SurcoApp>) -> Div {
                     app.dispatch(UiAction::Clicked { id: "import-open".into() }, cx);
                 }))
                 .child(text("desktop-import-card-cta"));
-            if phone {
-                div().flex().items_center().justify_between().gap_3().child(action)
-                    .child(img(icon.clone()).size(px(touch)).flex_shrink_0().rounded(px(12.)))
-                    .into_any_element()
-            } else {
-                action.into_any_element()
-            }
+            // The icon sits beside the button, inside the card, so it never covers it.
+            div().flex().items_center().justify_between().gap_3().child(action)
+                .child(img(icon).size(px(if phone { touch } else { 40. })).flex_shrink_0().rounded(px(12.)))
         })
-        .when(!phone, |d| d.child(img(icon).absolute().right(px(-8.)).bottom(px(-16.))
-            .size(px(72.)).rounded(px(16.))))
 }
 
 /// Three soft purple bands sweeping from the left edge toward the icon at the bottom right.
