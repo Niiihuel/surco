@@ -445,8 +445,74 @@ fn render_account_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) 
         .when(has_plays, |d| d.child(popover_item("replay", "replay", "Replay", cx)))
         .child(div().my(px(4.)).h(px(1.)).bg(rgba(0xFFFFFF1A)))
         .child(popover_item("account-handoff", "handoff", text("desktop-handoff"), cx))
-        .child(popover_item("together", "together", text("common-together"), cx));
-    floating(app, "account-popover", "account-dismiss", |s| s.top(px(58.)).right(px(14.)).w(px(212.)), items, window, cx)
+        .child(popover_item("together", "together", text("common-together"), cx))
+        // The phone installs its updates from its store, so only the desktop has news of them.
+        .when(!app.bridge.state.mobile, |d| d.child(div().my(px(4.)).h(px(1.)).bg(rgba(0xFFFFFF1A))).child(your_updates(app, cx)));
+    floating(app, "account-popover", "account-dismiss", |s| s.top(px(58.)).right(px(14.)).w(px(280.)), items, window, cx)
+}
+
+// Spotify's "Your Updates" section: Surco's own app updates, shown under the account menu.
+fn your_updates(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
+    let body = if app.bridge.state.update.is_some() {
+        update_card(app, cx)
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_2()
+            .pt_4()
+            .child(glyph("check", 32., TEXT_PRIMARY))
+            .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(text("desktop-caught-up")))
+            .child(detail(text("desktop-caught-up-detail")).text_center())
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .px_3()
+        .pt_3()
+        .pb_4()
+        .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(text("desktop-your-updates")))
+        .child(body)
+}
+
+// The pending release: its version, first notes, and the action matching the download state.
+fn update_card(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
+    let state = &app.bridge.state;
+    let Some(release) = &state.update else { return div() };
+    let card = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(ACCENT))
+                .child(localized!("desktop-update-toast", version = release.version.as_str())),
+        )
+        .children(release.notes.iter().take(3).map(|note| settings::render_note(note, cx)));
+    let action = match &state.updating {
+        Updating::Idle => update_actions(release.program.is_some(), &release.page, cx),
+        Updating::Fetching(fraction) => div().flex().flex_col().gap_2().child(detail(text("desktop-downloading"))).child(meter(*fraction)),
+        Updating::Ready => row().child(primary_button("update-restart", text("desktop-restart-now"), cx)),
+        Updating::Failed(why) => div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(detail(localized!("desktop-update-failed-why", why = why.as_str())))
+            .child(update_actions(release.program.is_some(), &release.page, cx)),
+    };
+    card.child(action)
+}
+
+fn update_actions(has_program: bool, page: &str, cx: &mut Cx<'_>) -> Div {
+    let install = if has_program {
+        primary_button("update-get", text("desktop-update"), cx)
+    } else {
+        settings::url_button("update-release", text("desktop-download"), page)
+    };
+    row().child(install).child(settings::url_button("update-page", text("desktop-see-release"), page))
 }
 
 fn render_output_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {

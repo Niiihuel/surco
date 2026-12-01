@@ -7,13 +7,16 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use surco_engine::{state::Page, UiAction};
+use surco_engine::{
+    state::Page,
+    UiAction,
+};
 
 use crate::host::SurcoApp;
 use crate::icons::{glyph, icon_btn_at, with_tooltip};
 use crate::theme::{
-    encore, ACCENT_AVATAR, BG_CANVAS, BG_ELEVATED, BG_HOVER, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY,
+    encore, ACCENT, ACCENT_AVATAR, BG_CANVAS, BG_ELEVATED, BG_HOVER, TEXT_MUTED,
+    TEXT_PRIMARY, TEXT_SECONDARY,
 };
 
 use super::{menu, text};
@@ -399,9 +402,16 @@ pub(super) fn render(
             ),
         avatar_tip,
     );
+    let avatar = div()
+        .relative()
+        .flex_shrink_0()
+        .child(avatar)
+        .when(app.bridge.state.update.is_some(), |d| {
+            d.child(div().absolute().top(px(0.)).right(px(0.)).size(px(8.)).rounded_full().bg(rgb(ACCENT)))
+        });
 
     let right = div()
-        .w(px(184.))
+        .min_w(px(184.))
         .flex_shrink_0()
         .flex()
         .items_center()

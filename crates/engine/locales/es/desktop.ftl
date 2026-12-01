@@ -524,3 +524,6 @@ desktop-month-10 = octubre
 desktop-month-11 = noviembre
 desktop-month-12 = diciembre
 desktop-related-videos = Videos musicales relacionados
+desktop-your-updates = Tus avisos
+desktop-caught-up = Ya estás al día
+desktop-caught-up-detail = Acá vas a ver cuándo sale una versión nueva de Surco y qué trae.
