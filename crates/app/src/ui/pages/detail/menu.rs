@@ -91,7 +91,7 @@ pub(super) fn trigger(state: &State, cx: &Context<SurcoApp>) -> Option<impl Into
     let artist = matches!(expected, Target::Artist(_));
     let profile = matches!(expected, Target::Profile);
     let playlist = matches!(expected, Target::Playlist(_));
-    let rows: Vec<menu::Item> = match state.page {
+    let mut rows: Vec<menu::Item> = match state.page {
         // A playlist's options are the library's, as its row in the library has them.
         Page::Playlist(id) => sidebar::playlist_menu(state, id),
         _ => actions(state).into_iter().map(|action @ (id, label)| {
@@ -105,6 +105,10 @@ pub(super) fn trigger(state: &State, cx: &Context<SurcoApp>) -> Option<impl Into
             }).icon(action_icon(action))
         }).collect(),
     };
+    // A phone's menu sheet takes a leading heading as its bold title.
+    if profile && crate::ui::mobile_layout() {
+        rows.insert(0, menu::Item::heading(state.profile.shown().to_owned()));
+    }
     if rows.is_empty() {
         return None;
     }

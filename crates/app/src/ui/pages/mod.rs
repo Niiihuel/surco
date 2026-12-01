@@ -330,7 +330,7 @@ pub(super) fn hero_play_button(
         .flex()
         .items_center()
         .justify_center()
-        .tooltip(crate::icons::spotify_tip(tip.clone().into()))
+        .when(!crate::ui::mobile_layout(), |d| d.tooltip(crate::icons::spotify_tip(tip.clone().into())))
         .on_click(cx.listener(move |app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: id.into() }, cx);
         }))

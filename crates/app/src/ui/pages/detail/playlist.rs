@@ -1381,7 +1381,7 @@ fn track_row(
                 .cursor_pointer()
                 .when(menu_open, |d| d.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
                 .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)))
-                .tooltip(crate::icons::spotify_tip(text("common-song-options").into()))
+                .when(!crate::ui::mobile_layout(), |d| d.tooltip(crate::icons::spotify_tip(text("common-song-options").into())))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |app, event: &MouseDownEvent, _, cx| {

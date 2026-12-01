@@ -34,7 +34,7 @@ pub(super) fn bottom_clearance(state: &State) -> f32 {
 
 fn edge_to_edge_page(page: &Page) -> bool {
     matches!(page, Page::Artist(_) | Page::Album(_) | Page::Song(_) | Page::Mix(_) |
-        Page::Liked | Page::Downloads | Page::Playlist(_) | Page::Loading(_) | Page::Lyrics)
+        Page::Liked | Page::Downloads | Page::Playlist(_) | Page::Loading(_) | Page::Lyrics | Page::Profile)
 }
 
 pub(super) fn detail_art_size(width: f32) -> f32 {
@@ -277,7 +277,8 @@ fn content(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) 
             .overflow_y_scroll()
             // A sideways swipe (a shelf, the chips) never scrolls the page down.
             .restrict_scroll_to_axis()
-            .px(px(GUTTER))
+            // The profile's tinted header runs edge to edge; it keeps its own gutter inside.
+            .when(app.bridge.state.page != Page::Profile, |d| d.px(px(GUTTER)))
             .child(page.w_full().min_w_0().pb(px(bottom_clearance(&app.bridge.state) + 16.))),
     )
 }

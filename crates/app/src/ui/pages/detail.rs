@@ -5,6 +5,7 @@ mod playlist;
 pub(crate) use playlist::select_bar;
 
 use gpui_kit::{
+    base::ElementExt,
     prelude::*,
     *,
 };
@@ -16,7 +17,7 @@ use surco_engine::UiAction;
 use crate::host::SurcoApp;
 use crate::icons::{glyph, icon_btn};
 use crate::ui::modals::{localization_args, localized};
-use crate::ui::mobile::TOUCH_TARGET;
+use crate::ui::mobile::{detail_back, TOUCH_TARGET};
 use crate::theme::{
     BG_ELEVATED, BG_SURFACE, DISPLAY_FONT, PANEL_RADIUS,
     TEXT_PRIMARY, TEXT_SECONDARY,
@@ -575,7 +576,12 @@ pub(super) fn render_account_pages(
             let avatar = if f32::from(window.viewport_size().width) < 1280. { 192. } else { 232. };
             let stats = profile_stats(playlists.len(), following.len());
 
-            let mut body = div().px_6().pb_10().flex().flex_col().gap_10();
+            let phone = crate::ui::mobile_layout();
+            let inset = if phone { 16. } else { 24. };
+            let mut body = div().px(px(inset)).pb_10().flex().flex_col().gap_10();
+            if phone {
+                body = body.child(profile_phone_playlists(app, &profile, &playlists, cx));
+            }
 
             if !summary.top_artists.is_empty() {
                 let mut shelf = div().flex().flex_wrap().gap_3();
@@ -599,7 +605,7 @@ pub(super) fn render_account_pages(
                 body = body.child(profile_heading("desktop-profile-top-tracks", true)).child(track_table(app, None, &rows_data, table, 0., width - 48., cx));
             }
 
-            if !playlists.is_empty() {
+            if !phone && !playlists.is_empty() {
                 let mut shelf = div().flex().flex_wrap().gap_3();
                 for (index, playlist) in playlists.iter().enumerate() {
                     let art_url = playlist
@@ -633,6 +639,11 @@ pub(super) fn render_account_pages(
                     ));
                 }
                 body = body.child(profile_heading("desktop-profile-following-section", false)).child(shelf);
+            }
+
+            if phone {
+                let header = profile_phone_header(app, &profile, tint, art, stats, cx);
+                return div().flex().flex_col().child(header).child(body);
             }
 
             // Spotify's 232px band behind the action bar: the picture's tint fading into the page.
@@ -1051,4 +1062,215 @@ fn profile_hero(
         .items_end()
         .child(face)
         .child(info)
+}
+
+/// Spotify's phone profile header: the tint fading to black behind the back button, the identity and the actions.
+fn profile_phone_header(
+    app: &SurcoApp,
+    profile: &surco_engine::state::Profile,
+    tint: Option<surco_engine::Color>,
+    art: Option<std::sync::Arc<Image>>,
+    stats: Vec<String>,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    let top = tint.map_or(0x535353, |c| (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b));
+    let face = match art {
+        Some(image) => img(image).size(px(128.)).flex_shrink_0().rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+        None => div()
+            .size(px(128.))
+            .flex_shrink_0()
+            .rounded_full()
+            .bg(rgb(0x282828))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(glyph("profile", 56., TEXT_SECONDARY))
+            .into_any_element(),
+    };
+    // Tapping the photo lifts it into the change-photo viewer, from where it sits.
+    let face = div()
+        .id("profile-page-photo")
+        .size(px(128.))
+        .flex_shrink_0()
+        .cursor_pointer()
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: "profile-cover-menu".into() }, cx);
+        }))
+        .child(face)
+        .on_prepaint(|bounds, _, _| crate::ui::modals::remember_origin(bounds));
+    let info = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_size(px(28.))
+                .line_height(px(34.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(TEXT_PRIMARY))
+                .line_clamp(2)
+                .child(profile.shown().to_owned()),
+        )
+        .when(!stats.is_empty(), |d| {
+            d.child(div().text_size(px(13.)).text_color(rgba(0xFFFFFFB3)).child(stats.join(" • ")))
+        });
+    let edit = div()
+        .id("profile-edit-pill")
+        .h(px(32.))
+        .px_4()
+        .flex()
+        .items_center()
+        .rounded_full()
+        .border_1()
+        .border_color(rgba(0xFFFFFF80))
+        .cursor_pointer()
+        .text_size(px(14.))
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(TEXT_PRIMARY))
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: "profile-edit".into() }, cx);
+        }))
+        .child(text("mobile-profile-edit"));
+    // No profile share action exists yet, so the row has no share icon.
+    let actions = div()
+        .mt_6()
+        .flex()
+        .items_center()
+        .gap_4()
+        .child(edit)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .child(phone_icon("profile-settings", "settings", "settings", cx))
+                .children(menu::trigger(&app.bridge.state, cx)),
+        );
+    div()
+        .relative()
+        .w_full()
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .px_4()
+        .pt(px(crate::safe_area().0 + 72.))
+        .pb_4()
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(rgb(top), 0.),
+                    linear_color_stop(rgb(0x121212), 0.45),
+                )),
+        )
+        .child(div().absolute().top(px(4.)).left_0().child(detail_back(cx)))
+        .child(div().flex().items_end().gap_4().child(face).child(info))
+        .child(actions)
+}
+
+/// A phone's tappable glyph, the size of its touch target.
+fn phone_icon(id: &'static str, icon: &'static str, action: &'static str, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(px(TOUCH_TARGET))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: action.into() }, cx);
+        }))
+        .child(glyph(icon, 24., TEXT_PRIMARY))
+}
+
+/// The phone profile's playlists: each opens, and its "..." has the library's menu for it.
+fn profile_phone_playlists(
+    app: &mut SurcoApp,
+    profile: &surco_engine::state::Profile,
+    playlists: &[surco_engine::state::Playlist],
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    let mut rows = div().flex().flex_col();
+    for (index, list) in playlists.iter().enumerate() {
+        let art_url = list.picture.as_deref().or_else(|| list.cover().map(String::as_str));
+        let art = app.cover(art_url);
+        let open = format!("playlist:{index}");
+        let key = format!("playlist:{}", list.id);
+        let id = list.id;
+        let subtitle = format!("{} • {}", localized!("common-songs", count = list.tracks.len()), profile.shown());
+        rows = rows.child(
+            div()
+                .id(SharedString::from(open.clone()))
+                .flex()
+                .items_center()
+                .gap_3()
+                .py_2()
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: open.clone().into() }, cx);
+                }))
+                .child(cover(art, px(56.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(div().text_size(px(16.)).text_color(rgb(TEXT_PRIMARY)).truncate().child(list.name.clone()))
+                        .child(div().text_size(px(13.)).text_color(rgb(TEXT_SECONDARY)).truncate().child(subtitle)),
+                )
+                .child(
+                    div()
+                        .id(SharedString::from(format!("profile-playlist-more:{index}")))
+                        .size(px(TOUCH_TARGET))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            let items = crate::ui::sidebar::playlist_menu(&app.bridge.state, id);
+                            crate::ui::menu::open_context(app, key.clone().into(), event.position(), items, window, cx);
+                        }))
+                        .child(glyph("more", 20., TEXT_SECONDARY)),
+                ),
+        );
+    }
+    let heading = div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(
+            div()
+                .text_size(px(22.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(TEXT_PRIMARY))
+                .child(text("desktop-playlists")),
+        )
+        .child(
+            div()
+                .id("profile-manage")
+                .flex()
+                .items_center()
+                .gap_1()
+                .cursor_pointer()
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: "mobile-library".into() }, cx);
+                }))
+                .child(glyph("pencil", 16., TEXT_PRIMARY))
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .child(text("mobile-profile-manage")),
+                ),
+        );
+    div().flex().flex_col().gap_3().child(heading).child(rows)
 }

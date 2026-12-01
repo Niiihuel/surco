@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    component::{button::{Button, ButtonVariants}, hover_card::HoverCard, Placement},
+    component::{button::{Button, ButtonVariants}, Placement},
     prelude::*,
     *,
 };
@@ -680,7 +680,7 @@ fn mode(
     selected: bool,
     disabled: bool,
     cx: &mut Context<SurcoApp>,
-) -> HoverCard {
+) -> AnyElement {
     tip_at(
         chrome_button(id, icon, selected, disabled).when(!disabled, |d| {
             d.on_click(cx.listener(move |app, _, _, cx| {

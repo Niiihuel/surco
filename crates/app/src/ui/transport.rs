@@ -3,7 +3,6 @@ use std::time::Instant;
 use gpui_kit::{
     base::{Slider as BaseSlider, SliderIndicator, SliderThumb, SliderTrack},
     component::{
-        hover_card::HoverCard,
         slider::{SliderEvent, SliderState},
         Placement,
     },
@@ -137,7 +136,7 @@ fn transport_icon(
     disabled: bool,
     dot: bool,
     cx: &mut Context<SurcoApp>,
-) -> HoverCard {
+) -> AnyElement {
     let tint = if disabled {
         rgb(TEXT_MUTED)
     } else if active {

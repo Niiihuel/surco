@@ -303,6 +303,20 @@ pub(crate) fn tip_at(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
     placement: Placement,
+) -> AnyElement {
+    // A phone has no hover: a touch must not leave a desktop tip hanging over the page.
+    if crate::ui::mobile_layout() {
+        return trigger.into_any_element();
+    }
+    hover_tip(trigger, id, text, placement).into_any_element()
+}
+
+/// The desktop tip card itself, for callers that style its trigger wrapper.
+pub(crate) fn hover_tip(
+    trigger: impl IntoElement + 'static,
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    placement: Placement,
 ) -> HoverCard {
     let text = text.into();
     let above = placement == Placement::Top;

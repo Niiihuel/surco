@@ -7,7 +7,6 @@ use std::{
 
 use gpui_kit::{
     component::{
-        hover_card::HoverCard,
         input::Input,
         scroll::ScrollableElement,
         Placement,
@@ -280,7 +279,7 @@ pub(super) fn render(
 }
 
 /// An open sort menu closes before the action runs.
-fn ghost_btn(id: &'static str, icon: &'static str, tip: &'static str, cx: &mut Context<SurcoApp>) -> HoverCard {
+fn ghost_btn(id: &'static str, icon: &'static str, tip: &'static str, cx: &mut Context<SurcoApp>) -> AnyElement {
     tip_at(
         div()
             .id(id)
@@ -356,7 +355,7 @@ fn create_pill(cx: &mut Context<SurcoApp>) -> Stateful<Div> {
         .child(div().text_sm().font_weight(FontWeight::BOLD).child(text("desktop-create")))
 }
 
-fn clear_filters(cx: &mut Context<SurcoApp>) -> HoverCard {
+fn clear_filters(cx: &mut Context<SurcoApp>) -> AnyElement {
     tip_at(
         div()
             .id("filter:all")
@@ -1103,7 +1102,7 @@ fn setting_row(id: String, label: &'static str, selected: bool, cx: &mut Context
 }
 
 /// One of the four view choices in the popover's row.
-fn view_cell(value: LibraryView, selected: bool, cx: &mut Context<SurcoApp>) -> HoverCard {
+fn view_cell(value: LibraryView, selected: bool, cx: &mut Context<SurcoApp>) -> AnyElement {
     let action = format!("library-view:{}", value.slug());
     let tip_id = format!("tip:{action}");
     let icon = match value {
@@ -1112,8 +1111,7 @@ fn view_cell(value: LibraryView, selected: bool, cx: &mut Context<SurcoApp>) -> 
         LibraryView::CompactGrid => "view-compact-grid",
         LibraryView::Grid => "view-grid",
     };
-    tip_at(
-        div()
+    let cell_trigger = div()
             .id(SharedString::from(action.clone()))
             .flex_1()
             .h(px(40.))
@@ -1124,13 +1122,19 @@ fn view_cell(value: LibraryView, selected: bool, cx: &mut Context<SurcoApp>) -> 
             .when(selected, |d| d.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
             .cursor_pointer()
             .on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)))
-            .child(glyph(icon, 16., if selected { encore::TEXT_BRIGHT_ACCENT } else { TEXT_SECONDARY })),
+            .child(glyph(icon, 16., if selected { encore::TEXT_BRIGHT_ACCENT } else { TEXT_SECONDARY }));
+    if crate::ui::mobile_layout() {
+        return cell_trigger.into_any_element();
+    }
+    crate::icons::hover_tip(
+        cell_trigger,
         tip_id,
         value.label(),
         Placement::Top,
     )
     // The popover row lays cells out with flex_1; the card's trigger wrapper must take that share.
     .trigger_style(StyleRefinement::default().flex_1())
+    .into_any_element()
 }
 
 /// How a library item is drawn: a row, or a tile in one of the grids.

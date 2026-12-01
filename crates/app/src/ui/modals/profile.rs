@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 use surco_engine::UiAction;
 
-use crate::{host::SurcoApp, icons::glyph, ui::{menu, text}};
+use crate::{host::SurcoApp, icons::glyph, theme::ACCENT, ui::{menu, text}};
 
 use super::{input, Cx, SheetSize};
 
@@ -21,13 +21,13 @@ const ERROR: u32 = 0xF15E6C;
 
 pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {
     let draft = app.bridge.state.profile_draft.clone().unwrap_or_default();
+    if crate::ui::mobile_layout() {
+        return phone(app, &draft, window, cx);
+    }
     let picture_name = app.bridge.state.profile.picture.clone();
     let has_picture = picture_name.is_some();
     let picture = app.cover(picture_name.as_deref());
     let blank = draft.trim().is_empty();
-    let mobile = crate::ui::mobile_layout();
-    // On phones the picture is changed from the "Change image" sheet, not a file dialog.
-    let photo_id: &'static str = if mobile { "profile-cover-menu" } else { "profile-picture" };
 
     let avatar = div()
         .relative()
@@ -36,7 +36,6 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .rounded_full()
         .overflow_hidden()
         .bg(rgb(0x333333))
-        .when(mobile, |d| d.on_prepaint(|bounds, _, _| super::remember_origin(bounds)))
         .group("profile-modal-avatar")
         .child(match picture {
             Some(image) => img(image).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
@@ -64,7 +63,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .gap_2()
                 .cursor_pointer()
                 .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: photo_id.into() }, cx);
+                    app.dispatch(UiAction::Clicked { id: "profile-picture".into() }, cx);
                 }))
                 .child(glyph("pencil", 32., WHITE))
                 .child(div().text_sm().text_color(rgb(WHITE)).child(text("desktop-choose-photo"))),
@@ -76,30 +75,6 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .right_2()
                 .child(photo_menu(has_picture, cx)),
         );
-    let avatar = if mobile {
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_2()
-            .child(avatar)
-            .child(
-                div()
-                    .id("profile-change-photo")
-                    .py_1()
-                    .cursor_pointer()
-                    .text_size(px(14.))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(WHITE))
-                    .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: "profile-cover-menu".into() }, cx);
-                    }))
-                    .child(text("mobile-change-image")),
-            )
-            .into_any_element()
-    } else {
-        avatar.into_any_element()
-    };
 
     let field = input(app, "profile-name", &draft, "desktop-profile-name-placeholder", window, cx).appearance(false);
     let name = div()
@@ -194,13 +169,6 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .child(text("desktop-profile-details-detail")),
         );
 
-    if crate::ui::mobile_layout() {
-        let content = div().id("profile-sheet-body").min_h_0().overflow_y_scroll()
-            .flex().flex_col().child(header).child(body);
-    return super::sheet::render("profile-sheet", content, Some("profile-cancel"), SheetSize::Content,
-            app.bridge.state.motion, window, cx);
-    }
-
     let dialog = div()
         .id("profile-details")
         .w(px(524.))
@@ -242,6 +210,159 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     )
 }
 
+/// The phone's "Edit profile" sheet, Spotify's: a full-height sheet with the picture and the name.
+fn phone(app: &mut SurcoApp, draft: &str, window: &mut Window, cx: &mut Cx<'_>) -> Div {
+    let saved = app.bridge.state.profile.name.clone();
+    let picture_name = app.bridge.state.profile.picture.clone();
+    let picture = app.cover(picture_name.as_deref());
+    let blank = draft.trim().is_empty();
+    // Save only lights up once the name differs from the saved one.
+    let changed = !blank && draft != saved;
+
+    let circle = div()
+        .relative()
+        .size(px(150.))
+        .flex_shrink_0()
+        .on_prepaint(|bounds, _, _| super::remember_origin(bounds))
+        .child(match picture {
+            Some(image) => img(image).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+            None => div()
+                .size_full()
+                .rounded_full()
+                .bg(rgb(0x282828))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(glyph("profile", 72., 0xB3B3B3))
+                .into_any_element(),
+        });
+    let badge = div()
+        .absolute()
+        .bottom_0()
+        .right_0()
+        .size(px(32.))
+        .rounded(px(8.))
+        .bg(rgb(WHITE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(glyph("pencil", 16., 0x000000));
+    let avatar = div()
+        .id("profile-edit-avatar")
+        .relative()
+        .size(px(150.))
+        .cursor_pointer()
+        .child(circle)
+        .child(badge)
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: "profile-cover-menu".into() }, cx);
+        }));
+
+    let field = input(app, "profile-name", draft, "desktop-profile-name-placeholder", window, cx).appearance(false);
+    let name = div()
+        .mx_6()
+        .mt_6()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .py_3()
+                .border_b_1()
+                .border_color(rgba(0xFFFFFF1F))
+                .child(
+                    div()
+                        .w(px(96.))
+                        .flex_shrink_0()
+                        .text_size(px(15.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(text("mobile-profile-name")),
+                )
+                .child(div().flex_1().min_w_0().text_size(px(15.)).child(field.w_full())),
+        )
+        .when(blank, |d| {
+            d.child(div().pt_2().text_sm().text_color(rgb(ERROR)).child(text("desktop-profile-name-required")))
+        });
+
+    let close = div()
+        .id("profile-edit-close")
+        .size(px(40.))
+        .rounded_full()
+        .bg(rgba(0xFFFFFF1A))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.dispatch(UiAction::Clicked { id: "profile-cancel".into() }, cx);
+        }))
+        .child(glyph("close", 20., WHITE));
+    let save = div()
+        .id("profile-save")
+        .h(px(36.))
+        .px_4()
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(14.))
+        .font_weight(FontWeight::BOLD)
+        .bg(rgba(0x1DB95440))
+        .text_color(rgba(0x000000B3))
+        .when(changed, |d| {
+            d.bg(rgb(ACCENT))
+                .text_color(rgb(0x000000))
+                .cursor_pointer()
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: "profile-save".into() }, cx);
+                }))
+        })
+        .child(text("desktop-save"));
+    let top = div()
+        .h(px(56.))
+        .px_4()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(close)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .justify_center()
+                .text_size(px(16.))
+                .font_weight(FontWeight::BOLD)
+                .child(text("mobile-profile-edit-title")),
+        )
+        .child(save);
+
+    let content = div()
+        .id("profile-sheet-body")
+        .size_full()
+        .min_h_0()
+        .overflow_y_scroll()
+        .flex()
+        .flex_col()
+        .text_color(rgb(WHITE))
+        .child(top)
+        .child(div().mt(px(32.)).flex().justify_center().child(avatar))
+        .child(name)
+        .child(
+            div()
+                .mt_auto()
+                .px_6()
+                .pb_6()
+                .pt_4()
+                .text_size(px(12.))
+                .text_color(rgb(0xB3B3B3))
+                .child(text("desktop-profile-details-detail")),
+        );
+    let motion = app.bridge.state.motion;
+    super::sheet::render("profile-edit-sheet", content, Some("profile-cancel"), SheetSize::Full, motion, window, cx)
+}
+
 /// The round "..." over the picture: choose a photo, or remove the one there is.
 fn photo_menu(has_picture: bool, cx: &Cx<'_>) -> impl IntoElement {
     let button = Button::new("profile-photo-options")
@@ -253,13 +374,11 @@ fn photo_menu(has_picture: bool, cx: &Cx<'_>) -> impl IntoElement {
         .bg(rgba(0x000000B3))
         .child(glyph("more", 20., WHITE))
         .accessibility_label(text("common-options"));
-    let mobile = crate::ui::mobile_layout();
-    let mut items = vec![menu::Item::new(text("desktop-choose-photo"), move |app, cx| {
-        app.dispatch(UiAction::Clicked { id: if mobile { "profile-cover-menu" } else { "profile-picture" }.into() }, cx);
+    let mut items = vec![menu::Item::new(text("desktop-choose-photo"), |app, cx| {
+        app.dispatch(UiAction::Clicked { id: "profile-picture".into() }, cx);
     })
     .icon("surco/picture.svg")];
-    // On phones removing the picture lives in the "Change image" sheet.
-    if has_picture && !mobile {
+    if has_picture {
         items.push(menu::Item::new(text("desktop-remove-photo"), |app, cx| {
             app.dispatch(UiAction::Clicked { id: "profile-picture-remove".into() }, cx);
         })

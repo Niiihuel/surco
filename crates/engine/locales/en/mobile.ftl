@@ -225,3 +225,7 @@ mobile-refresh = Refresh
 mobile-recommended = Recommended songs
 mobile-cover-change = Change cover image
 mobile-photo-change = Change photo
+mobile-profile-edit = Edit
+mobile-profile-manage = Manage
+mobile-profile-edit-title = Edit profile
+mobile-profile-name = Name
