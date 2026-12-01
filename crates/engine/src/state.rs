@@ -1193,6 +1193,20 @@ impl Collection {
         }
     }
 
+    /// Moves a track of a list from one place to another, the others keeping their order.
+    fn move_track(&mut self, playlist: u64, from: usize, to: usize) {
+        if let Some(list) = self.playlists.iter_mut().find(|list| list.id == playlist) {
+            if from < list.tracks.len() {
+                list.added.resize(list.tracks.len(), 0);
+                let track = list.tracks.remove(from);
+                let added = list.added.remove(from);
+                let to = to.min(list.tracks.len());
+                list.tracks.insert(to, track);
+                list.added.insert(to, added);
+            }
+        }
+    }
+
     /// Marks a track as liked, or takes the mark off one that had it.
     /// Pins a row of the library after the ones already pinned, or lets it go.
     fn pin(&mut self, key: &str) {
@@ -1522,6 +1536,8 @@ pub struct State {
     pub playlist_find_due: Option<(String, Instant)>,
     /// The find section was shut by its close button, which hides an empty playlist's section too.
     pub playlist_find_shut: bool,
+    /// The phone's sheet of songs to add: Suggested (0), Liked Songs (1) or Recently played (2).
+    pub playlist_find_tab: u8,
     /// The menu of the orders a page's tracks can take is open.
     pub sort_open: bool,
     /// The widths the page's track table drew its columns at.
@@ -1530,6 +1546,10 @@ pub struct State {
     pub selected_row: Option<String>,
     /// The rows a phone's select mode has picked, by id; `None` when the page is not selecting.
     pub selecting: Option<Vec<String>>,
+    /// The "Add to playlist" sheet is open over a phone's select mode.
+    pub picking_playlist: bool,
+    /// The phone's playlist page is in edit mode: its songs can be reordered and removed.
+    pub editing_playlist: bool,
     /// The column boundary or header being dragged.
     column_drag: Option<ColumnDrag>,
     /// The row whose menu of actions is open.
@@ -2099,10 +2119,13 @@ impl Default for State {
             playlist_find_found: Vec::new(),
             playlist_find_due: None,
             playlist_find_shut: false,
+            playlist_find_tab: 0,
             sort_open: false,
             shown_widths: ShownWidths::default(),
             selected_row: None,
             selecting: None,
+picking_playlist: false,
+            editing_playlist: false,
             column_drag: None,
             lyrics: None,
             lyric_shown: None,
@@ -2190,6 +2213,8 @@ impl State {
             (self.page_sort, self.sort_open, self.track_window) = (None, false, None);
             self.selected_row = None;
             self.selecting = None;
+            self.editing_playlist = false;
+            self.picking_playlist = false;
         }
         self.page = Page::Search;
         self.history.clear();
@@ -2525,6 +2550,8 @@ impl State {
         (self.page_sort, self.sort_open) = (None, false);
         self.selected_row = None;
         self.selecting = None;
+        self.editing_playlist = false;
+        self.picking_playlist = false;
         self.playlist_find = None;
         self.playlist_find_shut = false;
         self.clear_playlist_find();
@@ -2891,7 +2918,12 @@ impl State {
     }
 
     pub fn update(&mut self, action: &UiAction) -> Vec<Command> {
+        let before = self.page.clone();
         let mut commands = self.handle(action);
+        // Arriving at a playlist asks once for the songs that go with it (its "Recommended" shelf).
+        if self.page != before {
+            commands.extend(self.ask_suggested());
+        }
         // A mixed list plays with crossfades when the setting has none; the next playback from
         // elsewhere gets the setting back.
         if commands.iter().any(|command| matches!(command, Command::PlayList { .. })) {
@@ -3347,6 +3379,34 @@ impl State {
                         }
                         Vec::new()
                     }
+                    // The phone's sheet: its tabs, and a song of one tab added once to the playlist.
+                    "pl-find-tab" => {
+                        self.playlist_find_tab = rest.parse::<u8>().ok().filter(|tab| *tab <= 2)?;
+                        Vec::new()
+                    }
+                    "pl-find-add-track" => {
+                        let (tab, index) = rest.split_once(':')?;
+                        let (tab, index) = (tab.parse::<u8>().ok()?, index.parse::<usize>().ok()?);
+                        let track = match tab {
+                            0 => self.suggestions().get(index).map(|track| (*track).clone()),
+                            1 => self.collection.liked.get(index).cloned(),
+                            2 => self.collection.heard.get(index).cloned(),
+                            _ => None,
+                        };
+                        if let (Some(playlist), Some(track)) = (self.playlist_find, track) {
+                            if !self.collection.playlist(playlist).is_some_and(|list| list.tracks.iter().any(|held| held.id == track.id)) {
+                                self.collection.add(playlist, track);
+                            }
+                        }
+                        // A suggestion taken leaves room on the shelf, as on the desktop.
+                        if tab == 0 {
+                            let mut commands = self.ask_more_suggested();
+                            commands.extend(self.suggested_covers());
+                            commands
+                        } else {
+                            Vec::new()
+                        }
+                    }
                     "pl-add-to" => {
                         let (source, target) = rest.split_once(':')?;
                         let (source, target) = (number(source)?, number(target)?);
@@ -3387,6 +3447,7 @@ impl State {
             "pl-find" => {
                 self.playlist_find = (self.playlist_find != Some(id)).then_some(id);
                 self.playlist_find_shut = false;
+                self.playlist_find_tab = 0;
                 self.clear_playlist_find();
                 Vec::new()
             }
@@ -3675,6 +3736,36 @@ impl State {
                 self.selected_row = None;
                 Vec::new()
             }
+            // A playlist's edit mode reorders and removes its own songs, so it takes the order back.
+            "edit-mode" => {
+                if matches!(self.page, Page::Playlist(_)) {
+                    self.page_sort = None;
+                    self.editing_playlist = true;
+                }
+                Vec::new()
+            }
+            "edit-done" => {
+                self.editing_playlist = false;
+                Vec::new()
+            }
+            _ if id.starts_with("edit-remove:") => {
+                let index = &id["edit-remove:".len()..];
+                if self.editing_playlist && self.page_sort.is_none() && self.page_search.trim().is_empty() {
+                    return self.act("remove", &format!("page-track:{index}"));
+                }
+                Vec::new()
+            }
+            _ if id.starts_with("edit-move:") => {
+                let mut places = id["edit-move:".len()..].split(':').map(|place| place.parse::<usize>().ok());
+                if let (Some(Some(from)), Some(Some(to))) = (places.next(), places.next()) {
+                    if let Page::Playlist(playlist) = self.page {
+                        if self.editing_playlist && self.page_sort.is_none() && self.page_search.trim().is_empty() {
+                            self.collection.move_track(playlist, from, to);
+                        }
+                    }
+                }
+                Vec::new()
+            }
             // A phone's select mode: its rows are picked, then one action takes them all.
             "select-mode" => {
                 self.selecting = Some(Vec::new());
@@ -3707,9 +3798,29 @@ impl State {
                 for row in &rows { self.act("remove", row); }
                 Vec::new()
             }
+            // "Add to playlist" opens its picker over the picked rows, if there are any.
+            "select-add" => {
+                self.picking_playlist = self.selecting.as_ref().is_some_and(|rows| !rows.is_empty());
+                Vec::new()
+            }
+            "picker-close" => {
+                self.picking_playlist = false;
+                Vec::new()
+            }
+            // A new list takes the picked rows in the page's order, and opens as the others do.
+            "picker-new" => {
+                let rows = self.selected_in_page_order();
+                self.selecting = None;
+                self.picking_playlist = false;
+                let id = self.collection.create(Draft { name: self.collection.numbered_name(false), ..Draft::default() });
+                for row in &rows { self.act(&format!("add-{id}"), row); }
+                self.go(Page::Playlist(id));
+                return self.page_covers();
+            }
             _ if id.starts_with("select-add:") => {
                 let rows = self.selected_in_page_order();
                 self.selecting = None;
+                self.picking_playlist = false;
                 let add = format!("add-{}", &id["select-add:".len()..]);
                 for row in &rows { self.act(&add, row); }
                 Vec::new()
@@ -5826,6 +5937,16 @@ mod tests {
         Found { tracks: ids.iter().map(|id| track(id)).collect(), ..Found::default() }
     }
 
+    #[test]
+    fn a_track_moves_within_its_playlist() {
+        let mut collection = Collection::default();
+        let id = collection.create(Draft { name: "list".into(), ..Draft::default() });
+        for id_ in ["a", "b", "c"] { collection.add(id, track(id_)); }
+        collection.move_track(id, 0, 2);
+        let ids: Vec<&str> = collection.playlist(id).unwrap().tracks.iter().map(|track| track.id.as_str()).collect();
+        assert_eq!(ids, ["b", "c", "a"]);
+    }
+
     fn album(id: &str, artist_id: Option<&str>) -> Album {
         Album {
             id: id.into(),
@@ -6201,6 +6322,38 @@ mod tests {
     }
 
     #[test]
+    fn the_add_to_playlist_picker_adds_the_picked_rows_and_closes_everything() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let source = state.collection.playlists[0].id;
+        click(&mut state, "create:playlist");
+        let target = state.collection.playlists[0].id;
+        for song in ["a", "b"] { state.collection.add(source, track(song)); }
+        state.page = Page::Playlist(source);
+
+        click(&mut state, "select-mode");
+        click(&mut state, "select-add");
+        assert!(!state.picking_playlist, "nothing picked, no picker");
+        click(&mut state, "select-toggle:page-track:1");
+        click(&mut state, "select-add");
+        assert!(state.picking_playlist);
+        click(&mut state, &format!("select-add:{target}"));
+        assert_eq!(state.collection.playlist(target).unwrap().tracks, vec![track("b")]);
+        assert!(!state.picking_playlist && state.selecting.is_none());
+
+        click(&mut state, "select-mode");
+        click(&mut state, "select-toggle:page-track:0");
+        click(&mut state, "select-add");
+        assert_eq!(click(&mut state, "picker-close"), Vec::new());
+        assert!(!state.picking_playlist);
+        click(&mut state, "select-add");
+        click(&mut state, "picker-new");
+        let made = state.collection.playlists[0].clone();
+        assert_eq!((made.tracks.clone(), state.page.clone()), (vec![track("a")], Page::Playlist(made.id)));
+        assert!(!state.picking_playlist && state.selecting.is_none());
+    }
+
+    #[test]
     fn a_playlists_menu_queues_adds_moves_pins_and_shares_it() {
         let mut state = State::default();
         click(&mut state, "create:playlist");
@@ -6362,6 +6515,25 @@ mod tests {
         click(&mut state, "pl-find-close");
         assert_eq!(state.playlist_find, None);
         assert!(state.playlist_find_found.is_empty());
+    }
+
+    #[test]
+    fn the_phone_sheet_adds_a_liked_song_to_the_playlist_once() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let id = state.collection.playlists[0].id;
+        state.collection.liked = vec![track("liked-1"), track("liked-2")];
+        click(&mut state, &format!("pl-find:{id}"));
+        assert_eq!(state.playlist_find_tab, 0);
+        click(&mut state, "pl-find-tab:1");
+        assert_eq!(state.playlist_find_tab, 1);
+        click(&mut state, "pl-find-add-track:1:0");
+        let ids: Vec<&str> = state.collection.playlist(id).unwrap().tracks.iter().map(|track| track.id.as_str()).collect();
+        assert_eq!(ids, ["liked-1"]);
+        click(&mut state, "pl-find-add-track:1:0");
+        assert_eq!(state.collection.playlist(id).unwrap().tracks.len(), 1, "a song already held is not added again");
+        click(&mut state, &format!("pl-find:{id}"));
+        assert_eq!(state.playlist_find_tab, 0, "the sheet opens on its first tab");
     }
 
     #[test]
