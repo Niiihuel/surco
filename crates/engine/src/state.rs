@@ -3027,7 +3027,7 @@ impl State {
     fn handle(&mut self, action: &UiAction) -> Vec<Command> {
         // A choice in the account's menu closes it.
         if let UiAction::Clicked { id } = action {
-            if id.starts_with("account-") || id == "settings" { self.account_open = false; }
+            if id.starts_with("account-") || id == "settings" || id == "replay" { self.account_open = false; }
             if id.starts_with("playlist-") { self.page_more_open = false; }
             if id.starts_with("panel-go:") { self.panel_more_open = false; }
         }
@@ -7313,6 +7313,16 @@ mod tests {
         state.show(PlayerView { upcoming: vec![track("a"), track("b")], ..PlayerView::default() });
         assert_eq!(click(&mut state, "do:unqueue:upcoming:1"), vec![Command::Unqueue(1)]);
         assert_eq!((greeting(7), greeting(15), greeting(23), greeting(3)), ("Buenos días", "Buenas tardes", "Buenas noches", "Buenas noches"));
+    }
+
+    #[test]
+    fn choosing_replay_from_the_account_menu_closes_it() {
+        let mut state = State::default();
+        click(&mut state, "account");
+        state.account_open = true;
+        click(&mut state, "replay");
+        assert!(!state.account_open);
+        assert_eq!(state.page, Page::Replay);
     }
 
     #[test]

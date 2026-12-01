@@ -32,10 +32,12 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
     let period = app.bridge.state.replay_period;
     let summary = app.bridge.state.replay();
 
+    let phone = crate::ui::mobile_layout();
     let header = div()
         .w_full()
         .flex()
-        .items_end()
+        .when(phone, |d| d.items_center())
+        .when(!phone, |d| d.items_end())
         .justify_between()
         .gap_4()
         .child(
@@ -43,11 +45,12 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
                 .flex()
                 .flex_col()
                 .gap_1()
+                .when(phone, |d| d.flex_1().min_w_0())
                 .child(
                     div()
                         .font_family(DISPLAY_FONT)
-                        .text_size(px(48.))
-                        .line_height(px(54.))
+                        .when(phone, |d| d.text_size(px(34.)).line_height(px(40.)).font_weight(FontWeight::BOLD))
+                        .when(!phone, |d| d.text_size(px(48.)).line_height(px(54.)))
                         .text_color(rgb(TEXT_PRIMARY))
                         .child(text("common-replay")),
                 )
@@ -57,6 +60,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
             d.child(
                 div()
                     .id("replay-story")
+                    .when(phone, |d| d.flex_shrink_0())
                     .px_5()
                     .py_2p5()
                     .rounded_full()
@@ -78,12 +82,20 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
             )
         });
 
-    let periods = row().gap_2().children(Period::ALL.into_iter().map(|choice| {
+    let periods = div()
+        .id("replay-periods")
+        .flex()
+        .items_center()
+        .gap_2()
+        .when(!phone, |d| d.flex_wrap())
+        .when(phone, |d| d.w_full().overflow_x_scroll().restrict_scroll_to_axis())
+        .children(Period::ALL.into_iter().map(|choice| {
         let selected = choice == period;
         let id = format!("replay-period:{}", choice.slug());
         let action = id.clone();
         div()
             .id(SharedString::from(id))
+            .when(phone, |d| d.flex_shrink_0())
             .px_4()
             .py_1p5()
             .rounded_full()
@@ -107,6 +119,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
         .flex()
         .flex_col()
         .gap_5()
+        .when(phone, |d| d.gap_3())
         .child(header)
         .child(periods);
 
@@ -136,25 +149,17 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
     page = page.child(minutes_poster(&summary));
 
     // 2. Paired Top Songs (COAL) & Top Artists (LAVENDER) posters
-    page = page.child(
-        div()
-            .w_full()
-            .flex()
-            .gap_4()
-            .child(div().flex_1().min_w_0().child(songs_poster(&summary, false, app, cx)))
-            .child(div().flex_1().min_w_0().child(artists_poster(&summary, false, app, cx))),
-    );
+    page = page.children(card_row(vec![
+        slot(songs_poster(&summary, false, app, cx)),
+        slot(artists_poster(&summary, false, app, cx)),
+    ]));
 
     // 3. Paired Top Artist #1 Spotlight Deck (YELLOW) & Shareable Summary Poster (COAL)
     if !summary.top_artists.is_empty() {
-        page = page.child(
-            div()
-                .w_full()
-                .flex()
-                .gap_4()
-                .child(div().flex_1().min_w_0().child(top_artist_spotlight(&summary, app, cx)))
-                .child(div().flex_1().min_w_0().child(summary_poster(&summary, app))),
-        );
+        page = page.children(card_row(vec![
+            slot(top_artist_spotlight(&summary, app, cx)),
+            slot(summary_poster(&summary, app)),
+        ]));
     }
 
     // 4. Interactive GPU Stacked AreaChart for 24-hour listening patterns (CREAM poster)
@@ -163,7 +168,7 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
     // 5. Facts / Highlights Bento Row (Streak, Busiest Day, On Repeat)
     let fact_cards = facts_row(&summary, app);
     if !fact_cards.is_empty() {
-        page = page.child(div().w_full().flex().gap_4().children(fact_cards));
+        page = page.children(card_row(fact_cards));
     }
 
     page
@@ -256,6 +261,21 @@ pub(super) fn story(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
         )
 }
 
+/// Desktop lays a group of cards out in one row; phones stack them as full-width cards.
+fn card_row(cards: Vec<Div>) -> Vec<Div> {
+    if crate::ui::mobile_layout() {
+        cards
+    } else {
+        vec![div().w_full().flex().gap_4().children(cards)]
+    }
+}
+
+/// A card's slot in `card_row`: an equal-width column on desktop, full width on phones.
+fn slot(card: Div) -> Div {
+    let slot = div().child(card);
+    if crate::ui::mobile_layout() { slot.w_full() } else { slot.flex_1().min_w_0() }
+}
+
 fn poster(bg_hex: u32) -> Div {
     div()
         .relative()
@@ -344,8 +364,8 @@ fn minutes_poster(summary: &Summary) -> Div {
         .child(
             div()
                 .font_family(DISPLAY_FONT)
-                .text_size(px(76.))
-                .line_height(px(82.))
+                .text_size(px(if crate::ui::mobile_layout() { 56. } else { 76. }))
+                .line_height(px(if crate::ui::mobile_layout() { 62. } else { 82. }))
                 .text_color(rgb(LAVENDER))
                 .child(grouped(summary.minutes)),
         )
@@ -452,6 +472,7 @@ fn ranked_row(
     share: f32,
     cx: &mut Cx<'_>,
 ) -> Stateful<Div> {
+    let phone = crate::ui::mobile_layout();
     let click_id = action_id.clone();
     let frame_box = div()
         .size(px(48.))
@@ -484,9 +505,10 @@ fn ranked_row(
         }))
         .child(
             div()
-                .w(px(36.))
+                .w(px(if phone { 32. } else { 36. }))
                 .font_family(DISPLAY_FONT)
                 .text_xl()
+                .when(phone, |d| d.font_weight(FontWeight::BOLD).whitespace_nowrap().flex_shrink_0())
                 .text_color(rgb(ink))
                 .child(format!("{:02}", index + 1)),
         )
@@ -502,6 +524,7 @@ fn ranked_row(
                     div()
                         .font_family(DISPLAY_FONT)
                         .text_sm()
+                        .when(phone, |d| d.text_size(px(15.)))
                         .text_color(rgb(ink))
                         .truncate()
                         .child(title),
@@ -509,6 +532,7 @@ fn ranked_row(
                 .child(
                     div()
                         .text_xs()
+                        .when(phone, |d| d.text_size(px(13.)))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(rgb(ink))
                         .opacity(0.8)
@@ -537,6 +561,7 @@ fn top_artist_spotlight(summary: &Summary, app: &mut SurcoApp, cx: &mut Cx<'_>) 
         return poster(YELLOW);
     };
     let art = app.cover(artist.track.artwork_url.as_deref());
+    let (ring, photo) = if crate::ui::mobile_layout() { (200., 192.) } else { (148., 140.) };
     poster(YELLOW)
         .items_center()
         .justify_between()
@@ -547,12 +572,12 @@ fn top_artist_spotlight(summary: &Summary, app: &mut SurcoApp, cx: &mut Cx<'_>) 
         ))
         .child(
             div()
-                .size(px(148.))
+                .size(px(ring))
                 .p(px(4.))
                 .rounded_full()
                 .bg(rgb(CREAM))
                 .shadow_xl()
-                .child(div().size_full().rounded_full().overflow_hidden().child(cover(art, px(140.)))),
+                .child(div().size_full().rounded_full().overflow_hidden().child(cover(art, px(photo)))),
         )
         .child(
             div()
@@ -833,14 +858,14 @@ fn hours_graph_poster(summary: &Summary, period: Period) -> Div {
             div().text_base().font_weight(FontWeight::MEDIUM).text_color(rgb(COAL)).child(text(part))
         }))
         .child(legend)
-        .child(div().w_full().h(px(230.)).text_color(rgb(COAL)).child(chart))
+        .child(div().w_full().h(px(if crate::ui::mobile_layout() { 220. } else { 230. })).text_color(rgb(COAL)).child(chart))
 }
 
 fn facts_row(summary: &Summary, app: &mut SurcoApp) -> Vec<Div> {
     let mut cards = Vec::new();
     if summary.streak > 1 {
         cards.push(
-            div().flex_1().min_w_0().child(
+            slot(
                 poster(COAL)
                     .items_center()
                     .child(
@@ -863,7 +888,7 @@ fn facts_row(summary: &Summary, app: &mut SurcoApp) -> Vec<Div> {
     }
     if let Some((day, mins)) = summary.busiest_day {
         cards.push(
-            div().flex_1().min_w_0().child(
+            slot(
                 poster(CREAM)
                     .items_center()
                     .child(
@@ -895,7 +920,7 @@ fn facts_row(summary: &Summary, app: &mut SurcoApp) -> Vec<Div> {
     if let Some((track, times)) = &summary.on_repeat {
         let art = app.cover(track.artwork_url.as_deref());
         cards.push(
-            div().flex_1().min_w_0().child(
+            slot(
                 poster(LAVENDER)
                     .items_center()
                     .child(
