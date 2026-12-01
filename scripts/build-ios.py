@@ -224,7 +224,9 @@ def main():
     # Keep rustc's output beside DerivedData so a cached Cargo build can reuse it.
     native_flags = output / "native-static-libs.txt"
     mobile_dir = ROOT / "crates" / "mobile"
-    run(["cargo", "rustc", "--locked", "--release", "--lib", "--target", target,
+    # Only the archive Xcode links: the cdylib Android needs cannot link here, because the
+    # Objective-C half (SurcoMedia.m and the app's bridge) is only added by Xcode.
+    run(["cargo", "rustc", "--locked", "--release", "--lib", "--crate-type", "staticlib", "--target", target,
          "--target-dir", str(mobile_dir / "target"), "--", "--print", f"native-static-libs={native_flags}"],
         env, logs / "cargo.log", cwd=mobile_dir, timeout=3600)
     archive = mobile_dir / "target" / target / "release" / "libsurco_mobile.a"
