@@ -3,23 +3,23 @@
 //! stacked `AreaChart` for 24-hour listening stats, highlights bento, and Story viewer.
 
 use gpui_kit::component::chart::AreaChart;
-use surco_engine::replay::{self, Period, Step, Summary};
+use surco_engine::replay::{self, Period, Summary};
 
 use crate::icons::glyph;
 use super::*;
 
-// Spotify Wrapped / Surco editorial poster palette (matching original wrapped.rs).
-const COAL: u32 = 0x272727;
-const CREAM: u32 = 0xEFEFEA;
-const YELLOW: u32 = 0xDAB503;
-const LAVENDER: u32 = 0x9691FF;
-const RED: u32 = 0xFF4834;
-const GREEN: u32 = 0x95C90D;
+// Spotify Wrapped 2025 editorial poster palette.
+const COAL: u32 = 0x1E1E1E;
+const CREAM: u32 = 0xF2F1EB;
+const YELLOW: u32 = 0xE5C11B;
+const LAVENDER: u32 = 0x9B93FF;
+const RED: u32 = 0xFF4B33;
+const GREEN: u32 = 0xB7EE38;
 
-const CHART_COLORS: [u32; 4] = [LAVENDER, RED, YELLOW, GREEN];
+pub(super) const CHART_COLORS: [u32; 4] = [LAVENDER, RED, YELLOW, GREEN];
 
 #[derive(Clone)]
-struct HourPoint {
+pub(super) struct HourPoint {
     label: SharedString,
     s0: f64,
     s1: f64,
@@ -172,93 +172,6 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
     }
 
     page
-}
-
-pub(super) fn story(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
-    let Some(story) = app.bridge.state.replay_story else {
-        return column();
-    };
-    let period = app.bridge.state.replay_period;
-    let summary = app.bridge.state.replay();
-    let cards = summary.story();
-
-    let progress_bars = div().w_full().flex().gap_1p5().children((0..cards.len()).map(|i| {
-        div()
-            .flex_1()
-            .h(px(3.5))
-            .rounded_full()
-            .bg(if i <= story.step { rgb(TEXT_PRIMARY) } else { rgba(0xFFFFFF33) })
-    }));
-
-    let slide = match cards.get(story.step) {
-        Some(Step::Intro) => poster(COAL)
-            .items_center()
-            .py_10()
-            .child(block_badge(text("common-replay"), COAL, YELLOW))
-            .child(
-                div()
-                    .font_family(DISPLAY_FONT)
-                    .text_size(px(36.))
-                    .text_color(rgb(CREAM))
-                    .text_center()
-                    .child(text("common-replay-intro")),
-            )
-            .child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(rgb(LAVENDER))
-                    .child(format!(
-                        "{} {}",
-                        grouped(summary.plays as u64),
-                        localized!("common-replay-plays", count = summary.plays)
-                    )),
-            ),
-        Some(Step::Minutes) => minutes_poster(&summary),
-        Some(Step::TopArtist) => top_artist_spotlight(&summary, app, cx),
-        Some(Step::Songs) => songs_poster(&summary, true, app, cx),
-        Some(Step::Artists) => artists_poster(&summary, true, app, cx),
-        Some(Step::Hours) => hours_graph_poster(&summary, period),
-        Some(Step::Facts) => {
-            let cards = facts_row(&summary, app);
-            div().flex().flex_col().gap_3().children(cards)
-        }
-        Some(Step::Tops) => summary_poster(&summary, app),
-        None => poster(COAL).child(detail(text("common-replay-empty"))),
-    };
-
-    column()
-        .gap_3()
-        .child(progress_bars)
-        .child(
-            row()
-                .justify_between()
-                .child(div().font_family(DISPLAY_FONT).text_lg().child(text("common-replay")))
-                .child(button("story-close", text("common-close"), cx)),
-        )
-        .child(slide)
-        .child(
-            actions()
-                .child(button("story-back", text("common-back"), cx).disabled(story.step == 0))
-                .child(button(
-                    "story-pause",
-                    text(if story.paused.is_some() {
-                        "common-replay-story-go-on"
-                    } else {
-                        "common-replay-story-hold"
-                    }),
-                    cx,
-                ))
-                .child(primary_button(
-                    "story-next",
-                    text(if story.step + 1 < cards.len() {
-                        "desktop-next"
-                    } else {
-                        "common-close"
-                    }),
-                    cx,
-                )),
-        )
 }
 
 /// Desktop lays a group of cards out in one row; phones stack them as full-width cards.
@@ -723,8 +636,12 @@ fn summary_poster(summary: &Summary, app: &mut SurcoApp) -> Div {
         )
 }
 
-/// Interactive GPU-rendered multi-series stacked `AreaChart` on CREAM editorial poster!
-fn hours_graph_poster(summary: &Summary, period: Period) -> Div {
+/// Shared GPU-rendered multi-series stacked `AreaChart` for 24-hour listening stats.
+pub(super) fn hours_area_chart(
+    summary: &Summary,
+    period: Period,
+    chart_id: &'static str,
+) -> (Vec<String>, impl IntoElement) {
     let mut series_names: Vec<String> = summary
         .hours_of
         .iter()
@@ -762,7 +679,7 @@ fn hours_graph_poster(summary: &Summary, period: Period) -> Div {
     }
 
     let mut chart = AreaChart::new(data)
-        .id("replay-hours-area-chart")
+        .id(chart_id)
         .appear(true)
         .appear_key(period.slug())
         .x(|p: &HourPoint| p.label.clone())
@@ -779,8 +696,8 @@ fn hours_graph_poster(summary: &Summary, period: Period) -> Div {
             .stroke(c)
             .fill(linear_gradient(
                 180.0,
-                linear_color_stop(rgba(0x95C90DAA), 0.0),
-                linear_color_stop(rgba(0x95C90D18), 1.0),
+                linear_color_stop(rgba(0xB7EE38AA), 0.0),
+                linear_color_stop(rgba(0xB7EE3818), 1.0),
             ))
             .natural()
             .name(text("common-replay-everyone-else"));
@@ -792,8 +709,8 @@ fn hours_graph_poster(summary: &Summary, period: Period) -> Div {
             .stroke(c)
             .fill(linear_gradient(
                 180.0,
-                linear_color_stop(rgba(0xDAB503BB), 0.0),
-                linear_color_stop(rgba(0xDAB50320), 1.0),
+                linear_color_stop(rgba(0xE5C11BBB), 0.0),
+                linear_color_stop(rgba(0xE5C11B20), 1.0),
             ))
             .natural()
             .name(summary.top_artists[2].track.artist.clone());
@@ -805,8 +722,8 @@ fn hours_graph_poster(summary: &Summary, period: Period) -> Div {
             .stroke(c)
             .fill(linear_gradient(
                 180.0,
-                linear_color_stop(rgba(0xFF4834BB), 0.0),
-                linear_color_stop(rgba(0xFF483420), 1.0),
+                linear_color_stop(rgba(0xFF4B33BB), 0.0),
+                linear_color_stop(rgba(0xFF4B3320), 1.0),
             ))
             .natural()
             .name(summary.top_artists[1].track.artist.clone());
@@ -818,8 +735,8 @@ fn hours_graph_poster(summary: &Summary, period: Period) -> Div {
             .stroke(c)
             .fill(linear_gradient(
                 180.0,
-                linear_color_stop(rgba(0x9691FFCC), 0.0),
-                linear_color_stop(rgba(0x9691FF24), 1.0),
+                linear_color_stop(rgba(0x9B93FFCC), 0.0),
+                linear_color_stop(rgba(0x9B93FF24), 1.0),
             ))
             .natural()
             .name(summary.top_artists[0].track.artist.clone());
@@ -829,12 +746,19 @@ fn hours_graph_poster(summary: &Summary, period: Period) -> Div {
             .stroke(rgb(LAVENDER))
             .fill(linear_gradient(
                 180.0,
-                linear_color_stop(rgba(0x9691FFCC), 0.0),
-                linear_color_stop(rgba(0x9691FF24), 1.0),
+                linear_color_stop(rgba(0x9B93FFCC), 0.0),
+                linear_color_stop(rgba(0x9B93FF24), 1.0),
             ))
             .natural()
             .name(text("common-replay-when"));
     }
+
+    (series_names, chart)
+}
+
+/// Interactive GPU-rendered multi-series stacked `AreaChart` on CREAM editorial poster!
+fn hours_graph_poster(summary: &Summary, period: Period) -> Div {
+    let (series_names, chart) = hours_area_chart(summary, period, "replay-hours-area-chart");
 
     let legend = div().flex().flex_wrap().gap_4().children(
         series_names.into_iter().enumerate().map(|(i, name)| {
@@ -952,7 +876,7 @@ fn facts_row(summary: &Summary, app: &mut SurcoApp) -> Vec<Div> {
     cards
 }
 
-fn grouped(value: u64) -> String {
+pub(super) fn grouped(value: u64) -> String {
     let digits = value.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, ch) in digits.chars().rev().enumerate() {

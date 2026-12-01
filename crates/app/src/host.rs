@@ -677,6 +677,23 @@ impl SurcoApp {
         // Plain Space toggles play/pause only when no text input is focused.
         let any_input_focused = self.search.focus_handle(cx).is_focused(window)
             || self.inputs.values().any(|i| i.focus_handle(cx).is_focused(window));
+        if self.bridge.state.replay_story.is_some() && !any_input_focused && !mods.control && !mods.alt && !mods.platform {
+            match ks.key.as_str() {
+                "right" => {
+                    self.dispatch(UiAction::Clicked { id: "story-next".into() }, cx);
+                    return true;
+                }
+                "left" => {
+                    self.dispatch(UiAction::Clicked { id: "story-back".into() }, cx);
+                    return true;
+                }
+                "space" => {
+                    self.dispatch(UiAction::Clicked { id: "story-pause".into() }, cx);
+                    return true;
+                }
+                _ => {}
+            }
+        }
         if !any_input_focused && ks.key == "space" && !mods.control && !mods.alt && !mods.platform {
             self.dispatch(UiAction::Clicked { id: "play-pause".into() }, cx);
             return true;

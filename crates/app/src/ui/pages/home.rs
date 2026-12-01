@@ -2,7 +2,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc, time::Instant};
 
 use chrono::{Datelike, Timelike, Weekday};
 use gpui_kit::{component::button::{Button, ButtonVariants}, prelude::*, *};
-use surco_engine::state::{greeting, Entry, MixKind, HOME_CARD_PREVIEW, HOME_RELEASE_PREVIEW};
+use surco_engine::state::{greeting, Entry, MixKind, Page, HOME_CARD_PREVIEW, HOME_RELEASE_PREVIEW};
 use surco_engine::{i18n, UiAction};
 
 use crate::host::SurcoApp;
@@ -1330,6 +1330,8 @@ fn mobile_home_header(
     let image = app.cover(picture.as_deref());
     let touch = px(crate::ui::mobile::TOUCH_TARGET);
     let side_insets = window.insets().safe_area;
+    let has_news = app.bridge.state.has_news();
+    let at_news = app.bridge.state.page == Page::News;
     let avatar = div().size(px(32.)).rounded_full().overflow_hidden().bg(rgb(ACCENT_AVATAR))
         .flex().items_center().justify_center()
         .child(match image {
@@ -1345,7 +1347,7 @@ fn mobile_home_header(
     ).absolute().inset_0();
     div().id("mobile-home-header").absolute().top_0().left_0().right_0()
         .h(px(safe_top + MOBILE_HEADER_ROW)).pt(px(safe_top))
-        .pl(side_insets.left.max(px(8.))).pr(side_insets.right.max(px(16.)))
+        .pl(side_insets.left.max(px(8.))).pr(side_insets.right.max(px(8.)))
         .flex().items_center().gap_1().block_mouse_except_scroll()
         .child(background)
         .child(Button::new("mobile-home-account").text().size(touch).p_0().flex_shrink_0()
@@ -1355,6 +1357,27 @@ fn mobile_home_header(
             })))
         .child(div().id("mobile-home-filters").flex_1().min_w_0().overflow_x_scroll().restrict_scroll_to_axis()
             .child(category_pills(available, selected, "mobile-home-pill", cx)))
+        .child(Button::new("mobile-home-news").text().size(touch).p_0().flex_shrink_0()
+            .accessibility_label(text("desktop-news"))
+            .child(
+                div()
+                    .relative()
+                    .child(glyph(if at_news { "bell-fill" } else { "bell" }, 22., TEXT_PRIMARY))
+                    .when(has_news, |d| {
+                        d.child(
+                            div()
+                                .absolute()
+                                .top(px(-2.))
+                                .right(px(-2.))
+                                .size(px(8.))
+                                .rounded_full()
+                                .bg(rgb(ACCENT_AVATAR)),
+                        )
+                    }),
+            )
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: "news".into() }, cx);
+            })))
 }
 
 fn category_pills(

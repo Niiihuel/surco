@@ -55,6 +55,49 @@ pub(crate) fn haptic() {
     }
 }
 
+fn launch(cx: &mut gpui_kit::App, dir: PathBuf) -> gpui_kit::Result<()> {
+    gpui_kit::init(cx);
+    theme::install(cx)?;
+    gpui_kit::open_window(window_options(cx), cx, |window, cx| {
+        let mut bridge = host::HostBridge::restore(FileStorage::open(surco_engine::paths::storage_path(&dir)));
+        bridge.state.mobile = ui::mobile_layout();
+        let app = cx.new(|cx| host::SurcoApp::new(bridge, dir.join("offline"), window, cx));
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            // The window close button minimizes instead of quitting when the setting is on.
+            let weak = app.downgrade();
+            window.on_window_should_close(cx, move |window, cx| {
+                let minimize = weak.read_with(cx, |app, _| app.bridge.state.settings.close_minimizes).unwrap_or(false);
+                if minimize {
+                    window.minimize_window();
+                }
+                !minimize
+            });
+            // Autostart passes `--minimized` so the window opens in the background.
+            if std::env::args().any(|arg| arg == "--minimized") {
+                window.minimize_window();
+            }
+        }
+        app
+    })?;
+    cx.activate(true);
+    Ok(())
+}
+
+/// Starts Surco for a host that drives its own run loop (iOS / UIKit), returning the handle
+/// that keeps GPUI's application state alive after the launch callback returns.
+#[cfg(target_os = "ios")]
+pub fn start_embedded(application: Application, dir: PathBuf) -> gpui_kit::ApplicationHandle {
+    application
+        .with_assets(icons::SurcoAssets)
+        .with_quit_mode(QuitMode::LastWindowClosed)
+        .run_embedded(move |cx| {
+            if let Err(error) = launch(cx, dir) {
+                eprintln!("surco: {error}");
+            }
+        })
+}
+
 /// Runs Surco on `application`, keeping its files in `dir`. The phones pass the application
 /// their platform layer built; on them the window fills the screen.
 pub fn run_with(application: Application, dir: PathBuf) -> Result<(), Box<dyn std::error::Error>> {
@@ -64,34 +107,7 @@ pub fn run_with(application: Application, dir: PathBuf) -> Result<(), Box<dyn st
         .with_assets(icons::SurcoAssets)
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(move |cx| {
-            gpui_kit::init(cx);
-            *startup.borrow_mut() = (|| -> gpui_kit::Result<()> {
-                theme::install(cx)?;
-                gpui_kit::open_window(window_options(cx), cx, |window, cx| {
-                    let mut bridge = host::HostBridge::restore(FileStorage::open(surco_engine::paths::storage_path(&dir)));
-                    bridge.state.mobile = ui::mobile_layout();
-                    let app = cx.new(|cx| host::SurcoApp::new(bridge, dir.join("offline"), window, cx));
-                    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-                    {
-                        // The window close button minimizes instead of quitting when the setting is on.
-                        let weak = app.downgrade();
-                        window.on_window_should_close(cx, move |window, cx| {
-                            let minimize = weak.read_with(cx, |app, _| app.bridge.state.settings.close_minimizes).unwrap_or(false);
-                            if minimize {
-                                window.minimize_window();
-                            }
-                            !minimize
-                        });
-                        // Autostart passes `--minimized` so the window opens in the background.
-                        if std::env::args().any(|arg| arg == "--minimized") {
-                            window.minimize_window();
-                        }
-                    }
-                    app
-                })?;
-                cx.activate(true);
-                Ok(())
-            })();
+            *startup.borrow_mut() = launch(cx, dir);
             if startup.borrow().is_err() {
                 cx.quit();
             }

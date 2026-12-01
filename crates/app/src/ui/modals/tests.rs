@@ -1,5 +1,5 @@
 use surco_engine::{
-    backend::Command,
+    backend::{Command, Release},
     player::SleepAfter,
     state::{Confirm, Handoff, Page, Playlist, PlaylistEdit, State, EQUALIZER_DB},
     UiAction,
@@ -8,6 +8,7 @@ use surco_engine::{
 use super::{
     active_overlay, encore, entrance_duration,
     equalizer::gain_fraction,
+    overlay_dismiss,
     sleep_options,
     track_menu::{
         can_remove_from_playlist, flyout_actions, flyout_left, matching_playlists, track_menu_position, FlyoutAction,
@@ -195,4 +196,33 @@ fn desktop_equalizer_fraction_round_trips_through_engine_for_each_gain() {
         assert_eq!(state.equalizer.bands_db[0], gain as f32);
         assert_eq!(state.equalizer.preamp_db, gain as f32);
     }
+}
+
+#[test]
+fn import_overlay_dismisses_with_cancel_or_hide() {
+    let mut state = State::default();
+    state.importing = Some(String::new());
+    assert_eq!(active_overlay(&state), Some(Overlay::Import));
+    assert_eq!(overlay_dismiss(Overlay::Import, &state), Some("import-cancel"));
+
+    state.importing = None;
+    state.import_run = Some(("https://open.spotify.com/playlist/123".into(), None));
+    assert_eq!(active_overlay(&state), Some(Overlay::Import));
+    assert_eq!(overlay_dismiss(Overlay::Import, &state), Some("import-hide"));
+}
+
+#[test]
+fn mandatory_update_overlay_takes_priority_and_is_not_dismissible() {
+    let mut state = State::default();
+    state.confirm = Some(Confirm::ClearDownloads);
+    state.importing = Some(String::new());
+    state.update = Some(Release {
+        version: "99.0.0".into(),
+        page: "https://example.com/releases/99".into(),
+        program: Some(("https://example.com/surco".into(), "https://example.com/SHA256SUMS".into())),
+        mandatory: true,
+        notes: Vec::new(),
+    });
+    assert_eq!(active_overlay(&state), Some(Overlay::MandatoryUpdate));
+    assert_eq!(overlay_dismiss(Overlay::MandatoryUpdate, &state), None);
 }

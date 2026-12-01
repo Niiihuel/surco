@@ -13,6 +13,7 @@ mod playlist_picker;
 mod profile;
 mod recognize;
 mod replay;
+mod replay_story;
 mod rooms;
 mod settings;
 mod sheet;
@@ -37,7 +38,7 @@ use gpui_kit::{
 };
 use surco_engine::{
     i18n,
-    state::{Page, State},
+    state::{Page, State, Updating},
     UiAction,
 };
 
@@ -60,6 +61,7 @@ pub(crate) fn render_page(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Overlay {
+    MandatoryUpdate,
     Confirm,
     TrackMenu,
     Crop,
@@ -127,6 +129,10 @@ fn fade_in(
 
 fn active_overlay(state: &State) -> Option<Overlay> {
     [
+        (
+            state.update.as_ref().is_some_and(|release| release.mandatory),
+            Overlay::MandatoryUpdate,
+        ),
         (state.confirm.is_some(), Overlay::Confirm),
         (state.menu.is_some(), Overlay::TrackMenu),
         (state.cropping.is_some(), Overlay::Crop),
@@ -159,15 +165,30 @@ fn active_overlay(state: &State) -> Option<Overlay> {
     .find_map(|(shown, overlay)| shown.then_some(overlay))
 }
 
+fn overlay_dismiss(overlay: Overlay, state: &State) -> Option<&'static str> {
+    match overlay {
+        Overlay::Confirm => Some("confirm-cancel"),
+        Overlay::Share => Some("share-close"),
+        Overlay::Handoff => Some("handoff-close"),
+        Overlay::Import => Some(if state.importing.is_some() { "import-cancel" } else { "import-hide" }),
+        Overlay::Welcome => Some("welcome-close"),
+        Overlay::Invite => Some("room-invite-close"),
+        Overlay::Story => Some("story-close:outside"),
+        _ => None,
+    }
+}
+
 pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Option<Div> {
     let overlay = match active_overlay(&app.bridge.state) {
         Some(overlay) => overlay,
         None if app.bridge.state.import_hidden && app.bridge.state.import_run.is_some() => {
+            let top = if crate::ui::mobile_layout() { crate::safe_area().0 + 12. } else { 12. };
             return Some(
                 div()
                     .absolute()
                     .right_3()
-                    .top_3()
+                    .top(px(top))
+                    .occlude()
                     .child(primary_button("import-show", text("desktop-import-running"), cx)),
             );
         }
@@ -204,6 +225,11 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
     // The first run is a screen of its own, not a dialog over the home.
     if overlay == Overlay::Onboarding {
         return Some(onboarding::screen(app, window, cx));
+    }
+
+    // Your Replay story is a full-screen Instagram Stories–style experience (9:16 card on desktop).
+    if overlay == Overlay::Story {
+        return Some(replay_story::render(app, window, cx));
     }
 
     if overlay == Overlay::TrackMenu {
@@ -252,21 +278,13 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
         return Some(playlist_picker::render(app, window, cx));
     }
 
-    let dismiss_id: Option<&'static str> = match overlay {
-        Overlay::Confirm => Some("confirm-cancel"),
-        Overlay::Share => Some("share-close"),
-        Overlay::Handoff => Some("handoff-close"),
-        Overlay::Welcome => Some("welcome-close"),
-        Overlay::Invite => Some("room-invite-close"),
-        Overlay::Story => Some("story-close:outside"),
-        _ => None,
-    };
+    let dismiss_id = overlay_dismiss(overlay, &app.bridge.state);
 
     let dialog = match overlay {
+        Overlay::MandatoryUpdate => render_mandatory_update(&app.bridge.state, cx),
         Overlay::Confirm => crop::confirm(&app.bridge.state, cx),
         Overlay::Crop => crop::render(app, cx),
-        Overlay::Onboarding => div(),
-        Overlay::Story => replay::story(app, cx),
+        Overlay::Onboarding | Overlay::Story => div(),
         Overlay::Share => crop::share(app, window, cx),
         Overlay::Handoff => handoff::render(app, window, cx),
         Overlay::Import => import::render(app, window, cx),
@@ -283,8 +301,9 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
         | Overlay::LibraryCreate | Overlay::PlaylistCreate | Overlay::PlaylistEdit | Overlay::Delete | Overlay::CoverMenu | Overlay::CoverView | Overlay::PlaylistPicker | Overlay::AddSongs => unreachable!(),
     };
 
-    if crate::ui::mobile_layout() && !matches!(overlay, Overlay::Crop | Overlay::Story) {
+    if crate::ui::mobile_layout() && !matches!(overlay, Overlay::Crop) {
         let id = match overlay {
+            Overlay::MandatoryUpdate => "mandatory-update-sheet",
             Overlay::Confirm => "confirm-sheet",
             Overlay::Share => "share-sheet",
             Overlay::Handoff => "handoff-sheet",
@@ -293,8 +312,23 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
             Overlay::Invite => "invite-sheet",
             _ => unreachable!(),
         };
-        return Some(sheet::render(id, div().id(format!("{id}-body")).min_h_0().overflow_y_scroll().p_5().child(dialog),
-            dismiss_id, SheetSize::Content, app.bridge.state.motion, window, cx));
+        return Some(sheet::render(
+            id,
+            div()
+                .id(format!("{id}-body"))
+                .min_h_0()
+                .overflow_y_scroll()
+                .px_5()
+                .pb_5()
+                .when(dismiss_id.is_some(), |d| d.pt_2())
+                .when(dismiss_id.is_none(), |d| d.pt_5())
+                .child(dialog),
+            dismiss_id,
+            SheetSize::Content,
+            app.bridge.state.motion,
+            window,
+            cx,
+        ));
     }
 
     let card = div()
@@ -497,6 +531,64 @@ fn localized_menu_item(id: String, label: impl Into<SharedString>, cx: &mut Cx<'
 
 fn column() -> Div {
     div().flex().flex_col().gap_3()
+}
+
+fn render_mandatory_update(state: &State, cx: &mut Cx<'_>) -> Div {
+    let Some(release) = &state.update else { return column() };
+    let version = release.version.as_str();
+    let (about, primary, progress): (String, Option<(&'static str, &'static str, bool)>, Option<f32>) =
+        match &state.updating {
+            Updating::Idle if release.program.is_some() => (
+                localized!("desktop-update-mandatory-install", version = version),
+                Some(("update-get", text("desktop-update-now"), true)),
+                None,
+            ),
+            Updating::Idle => (
+                localized!("desktop-update-mandatory-download", version = version),
+                Some(("update-get", text("desktop-download"), true)),
+                None,
+            ),
+            Updating::Fetching(done) => (
+                localized!("desktop-update-downloading-version", version = version),
+                Some(("update-get", text("desktop-downloading"), false)),
+                Some(done.clamp(0.0, 1.0)),
+            ),
+            Updating::Ready => (
+                localized!("desktop-update-installed", version = version),
+                Some(("update-restart", text("desktop-restart-now"), true)),
+                None,
+            ),
+            Updating::Failed(why) => (
+                localized!("desktop-update-failed-why", why = why.as_str()),
+                Some(("update-get", text("common-retry"), true)),
+                None,
+            ),
+        };
+    let release_link = Button::new("update-page")
+        .ghost()
+        .small()
+        .rounded_full()
+        .font_weight(FontWeight::BOLD)
+        .label(text("desktop-see-release"))
+        .on_click({
+            let url = release.page.clone();
+            move |_, _, cx| cx.open_url(&url)
+        });
+    column()
+        .gap_4()
+        .child(title(text("desktop-update-mandatory")))
+        .child(detail(about))
+        .when_some(progress, |view, done| {
+            view.child(meter(done))
+                .child(detail(localized!("common-percent", percent = format!("{:.0}", done * 100.0))))
+        })
+        .child(
+            actions()
+                .child(release_link)
+                .when_some(primary, |row, (id, label, enabled)| {
+                    row.child(primary_button(id, label, cx).disabled(!enabled))
+                }),
+        )
 }
 fn row() -> Div {
     div().flex().items_center().flex_wrap().gap_2()

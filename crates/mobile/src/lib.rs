@@ -96,3 +96,128 @@ fn read_uri(uri: &str) -> Result<Vec<u8>, String> {
     unsafe { std::fs::File::from_raw_fd(fd) }.read_to_end(&mut bytes).map_err(|error| error.to_string())?;
     Ok(bytes)
 }
+
+#[cfg(target_os = "ios")]
+extern crate gpui_mobile;
+
+#[cfg(target_os = "ios")]
+mod ios {
+    use std::ffi::{c_char, c_void, CStr, CString};
+    use std::path::PathBuf;
+
+    extern "C" {
+        fn surco_ios_log(message: *const c_char);
+        fn surco_ios_share(text: *const c_char) -> i32;
+        fn surco_ios_pick_picture(camera: i32, length: *mut usize) -> *mut u8;
+        fn surco_ios_free(ptr: *mut u8);
+    }
+
+    static LOGGER: NsLogLogger = NsLogLogger;
+
+    struct NsLogLogger;
+
+    impl log::Log for NsLogLogger {
+        fn enabled(&self, metadata: &log::Metadata) -> bool {
+            metadata.level() <= log::Level::Info
+        }
+
+        fn log(&self, record: &log::Record) {
+            if self.enabled(record.metadata()) {
+                log_message(&format!("[{}] {}: {}", record.level(), record.target(), record.args()));
+            }
+        }
+
+        fn flush(&self) {}
+    }
+
+    fn log_message(message: &str) {
+        let sanitized;
+        let c_str = match CString::new(message) {
+            Ok(text) => text,
+            Err(_) => {
+                sanitized = message.replace('\0', " ");
+                CString::new(sanitized).unwrap_or_default()
+            }
+        };
+        // SAFETY: `c_str` is a valid NUL-terminated UTF-8 string for the duration of the call.
+        unsafe { surco_ios_log(c_str.as_ptr()) };
+    }
+
+    thread_local! {
+        // UIKit owns the event loop; keep GPUI's Application alive after startup returns.
+        static APP: std::cell::RefCell<Option<gpui_kit::ApplicationHandle>> = const {
+            std::cell::RefCell::new(None)
+        };
+    }
+
+    #[no_mangle]
+    pub extern "C" fn surco_ios_start(data_dir: *const c_char) -> *mut c_void {
+        let _ = log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Info));
+        std::panic::set_hook(Box::new(|info| log_message(&format!("surco panic: {info}"))));
+
+        if data_dir.is_null() {
+            log::error!("iOS gave no data directory");
+            return std::ptr::null_mut();
+        }
+        // SAFETY: Objective-C passes a valid NUL-terminated filesystem path.
+        let dir = PathBuf::from(unsafe { CStr::from_ptr(data_dir) }.to_string_lossy().into_owned());
+        if dir.as_os_str().is_empty() {
+            log::error!("iOS gave an empty data directory");
+            return std::ptr::null_mut();
+        }
+
+        let app_ptr = gpui_mobile::ios::ffi::gpui_ios_initialize();
+        if app_ptr.is_null() {
+            log::error!("gpui_ios_initialize returned null");
+            return std::ptr::null_mut();
+        }
+
+        surco_app::set_safe_area(|| {
+            let (top, bottom, _, _) = gpui_mobile::safe_area_insets();
+            (top, bottom)
+        });
+        surco_app::set_share(share_text);
+        surco_app::set_haptic(|| {
+            let _ = gpui_mobile::packages::vibration::haptic_feedback(
+                gpui_mobile::packages::vibration::HapticFeedback::Light,
+            );
+        });
+        surco_app::surco_engine::backend::set_pick_picture(pick_picture);
+
+        let platform = gpui_mobile::ios::current_platform(false);
+        let handle = surco_app::start_embedded(gpui_kit::Application::with_platform(platform), dir);
+        APP.with(|slot| *slot.borrow_mut() = Some(handle));
+
+        gpui_mobile::ios::ffi::gpui_ios_did_finish_launching(app_ptr);
+        gpui_mobile::ios::set_status_bar_style(gpui_mobile::StatusBarContentStyle::Light);
+        app_ptr
+    }
+
+    fn share_text(text: &str) -> Result<(), String> {
+        let text = CString::new(text).map_err(|error| error.to_string())?;
+        // SAFETY: `text` is a valid NUL-terminated UTF-8 string for the duration of the call.
+        if unsafe { surco_ios_share(text.as_ptr()) } != 0 {
+            Ok(())
+        } else {
+            Err("iOS could not open the share sheet".into())
+        }
+    }
+
+    /// A photo from the phone's own picker, or the camera's, as its bytes.
+    fn pick_picture(camera: bool) -> Option<Vec<u8>> {
+        let mut length = 0usize;
+        // SAFETY: `length` is valid for writes; non-null pointers from `surco_ios_pick_picture`
+        // point to `length` bytes allocated with `malloc` and freed via `surco_ios_free`.
+        let ptr = unsafe { surco_ios_pick_picture(i32::from(camera), &mut length) };
+        if ptr.is_null() {
+            return None;
+        }
+        let bytes = if length > 0 {
+            Some(unsafe { std::slice::from_raw_parts(ptr, length) }.to_vec())
+        } else {
+            None
+        };
+        unsafe { surco_ios_free(ptr) };
+        bytes
+    }
+}

@@ -2557,6 +2557,10 @@ impl State {
         self.editing_playlist = false;
         self.picking_playlist = false;
         self.cover_view = None;
+        if page != Page::Replay {
+            self.replay_story = None;
+            self.story_moment = None;
+        }
         self.playlist_find = None;
         self.playlist_find_shut = false;
         self.clear_playlist_find();
@@ -4508,6 +4512,18 @@ impl State {
                     }
                 }
             }
+            "story-hold" => {
+                let Some(story) = self.replay_story.as_mut() else { return Vec::new() };
+                if story.paused.is_some() { return Vec::new(); }
+                story.paused = Some(Instant::now());
+                if self.player.playing { vec![Command::PlayPause] } else { Vec::new() }
+            }
+            "story-release" => {
+                let Some(story) = self.replay_story.as_mut() else { return Vec::new() };
+                let Some(paused) = story.paused.take() else { return Vec::new() };
+                story.since += Instant::now().duration_since(paused);
+                if !self.player.playing && self.story_moment.is_some() { vec![Command::PlayPause] } else { Vec::new() }
+            }
             // The face in front goes behind the others, the next comes forward. In the story its
             // step is held while it is looked at, as it is for a song chosen from a list.
             "replay-deck" => {
@@ -6223,6 +6239,12 @@ mod tests {
         assert_eq!(click(&mut state, "story-pause"), vec![Command::PlayPause]);
         assert!(state.replay_story.is_some_and(|story| story.paused.is_some()));
         click(&mut state, "story-pause");
+        // Press-and-hold pauses idempotently and release resumes cleanly.
+        assert_eq!(click(&mut state, "story-hold"), vec![Command::PlayPause]);
+        assert!(click(&mut state, "story-hold").is_empty());
+        assert!(state.replay_story.is_some_and(|story| story.paused.is_some()));
+        assert!(click(&mut state, "story-release").is_empty());
+        assert!(state.replay_story.is_some_and(|story| story.paused.is_none()));
         // A song chosen from a list holds the step while it is heard, its sound let alone.
         assert!(matches!(click(&mut state, "story-song:0").as_slice(), [Command::Preview { track, .. }] if track.id == "a"));
         assert!(state.replay_story.is_some_and(|story| story.paused.is_some()));

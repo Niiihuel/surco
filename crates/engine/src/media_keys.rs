@@ -22,6 +22,10 @@ pub enum Key {
 
 pub enum MediaEvent {
     Key(Key),
+    #[cfg(target_os = "ios")]
+    Session(crate::ios_media::SessionEvent),
+    #[cfg(target_os = "ios")]
+    Artwork { track_id: String, url: String },
 }
 
 impl Key {
@@ -42,6 +46,8 @@ impl Key {
 pub struct MediaKeys {
     #[cfg(target_os = "linux")]
     controls: Option<souvlaki::MediaControls>,
+    #[cfg(target_os = "ios")]
+    ios: crate::ios_media::Controls,
     /// What the desktop was last told: the track, whether it plays, and the second it is at.
     shown: (Option<String>, bool, u64),
 }
@@ -75,17 +81,23 @@ impl MediaKeys {
                 attached.ok().map(|()| controls)
             })
         };
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(target_os = "ios")]
+        let ios = crate::ios_media::Controls::start(press);
+        #[cfg(not(any(target_os = "linux", target_os = "ios")))]
         drop(press);
         Self {
             #[cfg(target_os = "linux")]
             controls,
+            #[cfg(target_os = "ios")]
+            ios,
             shown: (None, false, 0),
         }
     }
 
     /// Tells the desktop what plays. Called on every change of the player; it speaks up once a second at most.
     pub fn show(&mut self, view: &PlayerView) {
+        #[cfg(target_os = "ios")]
+        self.ios.show(view);
         let shown = (view.current.as_ref().map(|track| track.id.clone()), view.playing, view.position.max(0.0) as u64);
         if shown == self.shown {
             return;

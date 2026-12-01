@@ -216,8 +216,20 @@ fn browse(app: &mut SurcoApp, top: f32, bottom: f32, window: &mut Window, cx: &m
         .child(paged(app, window, cx))
         .child(navigation_scrim(bottom, mini.is_some()))
         .when(selecting, |d| d.child(pages::select_bar(app, bottom.max(8.) + TAB_HEIGHT + if has_mini { MINI_HEIGHT + 8. } else { 8. }, cx)))
-        .child(div().absolute().bottom_0().left_0().right_0().flex().flex_col()
-            .children(mini).child(tabs(app, bottom, cx)))
+        .child(
+            div()
+                .id("mobile-bottom-bar")
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .flex()
+                .flex_col()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .children(mini)
+                .child(tabs(app, bottom, cx)),
+        )
 }
 
 fn navigation_scrim(safe_bottom: f32, has_mini_player: bool) -> Div {
@@ -396,6 +408,7 @@ fn mini_player(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
                 .bg(rgb(shade(tint, 3)))
                 .cursor_pointer()
                 .on_click(cx.listener(|app, _, window, cx| {
+                    cx.stop_propagation();
                     app.root_focus.focus(window, cx);
                     app.dispatch(UiAction::Clicked { id: "mobile-playing".into() }, cx);
                 }))
@@ -426,34 +439,50 @@ fn mini_player(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
     )
 }
 
-fn tabs(app: &SurcoApp, bottom: f32, cx: &mut Context<SurcoApp>) -> Div {
+fn tabs(app: &SurcoApp, bottom: f32, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
     let state = &app.bridge.state;
     let search = on_search_tab(app);
     let home = state.page == Page::Search && !search;
     let library = state.page == Page::Library;
+    let inset_bottom = bottom.max(8.);
     div()
+        .id("mobile-tab-bar")
         .flex()
         .flex_shrink_0()
-        .pt_1()
-        .h(px(TAB_HEIGHT + bottom.max(8.)))
-        .pb(px(bottom.max(8.)))
-        .child(tab("tab-home", if home { "home-fill" } else { "home" }, text("mobile-tab-home"), home, "home", cx))
-        .child(tab("tab-search", "search", text("common-search"), search, "mobile-search", cx))
-        .child(tab("tab-library", "library", text("common-library"), library, "mobile-library", cx))
+        .h(px(TAB_HEIGHT + inset_bottom))
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(tab("tab-home", if home { "home-fill" } else { "home" }, text("mobile-tab-home"), home, "home", inset_bottom, cx))
+        .child(tab("tab-search", "search", text("common-search"), search, "mobile-search", inset_bottom, cx))
+        .child(tab("tab-library", "library", text("common-library"), library, "mobile-library", inset_bottom, cx))
 }
 
-fn tab(id: &'static str, icon: &'static str, label: &'static str, active: bool, action: &'static str, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+fn tab(
+    id: &'static str,
+    icon: &'static str,
+    label: &'static str,
+    active: bool,
+    action: &'static str,
+    inset_bottom: f32,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
     let color = if active { TEXT_PRIMARY } else { 0xB3B3B3 };
     div()
         .id(id)
         .flex_1()
+        .h_full()
+        .pt_1()
+        .pb(px(inset_bottom))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .gap_1()
         .cursor_pointer()
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |app, _, _, cx| {
+            cx.stop_propagation();
             app.dispatch(UiAction::Clicked { id: action.into() }, cx);
         }))
         .child(glyph(icon, 24., color))

@@ -174,24 +174,26 @@ fn resize_handle(id: &'static str, cx: &mut Context<SurcoApp>) -> Stateful<Div> 
 
 fn toast_banner(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
     let state = &app.bridge.state;
-    let (message, action_btn): (String, Option<(&'static str, &'static str)>) =
+    let mandatory_open = state.update.as_ref().is_some_and(|rel| rel.mandatory);
+    let (message, action_btn, is_update): (String, Option<(&'static str, &'static str)>, bool) =
         if let Some(err) = &state.save_error {
-            (err.clone(), None)
+            (err.clone(), None, false)
         } else if let Some((notice, at)) = &state.skip_notice {
             if at.elapsed().as_secs() < 5 {
-                (notice.clone(), None)
+                (notice.clone(), None, false)
             } else {
                 return None;
             }
         } else if state.list_copied.is_some() {
-            (text("common-link-copied").to_owned(), None)
+            (text("common-link-copied").to_owned(), None, false)
         } else if state.list_exported.is_some() {
-            (text("desktop-songs-copied").to_owned(), None)
-        } else if state.update_toast {
+            (text("desktop-songs-copied").to_owned(), None, false)
+        } else if state.update_toast && !mandatory_open {
             if let Some(rel) = &state.update {
                 (
                     format!("Surco {} · {}", rel.version, text("desktop-update-available")),
                     Some(("update-toast", text("desktop-update-see"))),
+                    true,
                 )
             } else {
                 return None;
@@ -200,16 +202,24 @@ fn toast_banner(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
             return None;
         };
 
+    let phone = mobile_layout();
+    let bottom = if phone { mobile::bottom_clearance(state) + 12. } else { 86. };
+
     Some(
         div()
             .absolute()
-            .bottom(px(86.))
+            .bottom(px(bottom))
             .left_0()
             .right_0()
+            .when(phone, |d| d.px_3())
             .flex()
             .justify_center()
             .child(
                 div()
+                    .id("toast-banner")
+                    .occlude()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .when(phone, |d| d.w_full().max_w(px(460.)))
                     .px_4()
                     .py_2()
                     .rounded(px(encore::RADIUS_LG))
@@ -217,15 +227,15 @@ fn toast_banner(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
                     .shadow_xl()
                     .flex()
                     .items_center()
-                    .gap_3()
+                    .gap_2()
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(rgb(TEXT_PRIMARY))
-                    .child(message)
+                    .child(div().when(phone, |d| d.flex_1().min_w_0()).child(message))
                     .when_some(action_btn, |d, (id, label)| {
                         d.child(button(id, label, cx))
                     })
-                    .when(state.update_toast, |d| {
+                    .when(is_update, |d| {
                         d.child(button("update-toast-close", "×", cx))
                     }),
             ),

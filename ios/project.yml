@@ -1,0 +1,88 @@
+name: Surco
+options:
+  bundleIdPrefix: io.github.niiihuel
+  deploymentTarget:
+    iOS: "16.0"
+  xcodeVersion: "16.0"
+  generateEmptyDirectories: true
+  createIntermediateGroups: true
+
+targets:
+  Surco:
+    type: application
+    platform: iOS
+    sources:
+      - path: main.m
+        type: file
+        buildPhase: sources
+      - path: SurcoMedia.m
+        type: file
+        buildPhase: sources
+      - path: gpui_ios.h
+        type: file
+        buildPhase: headers
+      - path: LaunchScreen.storyboard
+        type: file
+        buildPhase: resources
+      - path: Assets.xcassets
+        type: folder
+        buildPhase: resources
+      - path: PrivacyInfo.xcprivacy
+        type: file
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.niiihuel.surco
+        PRODUCT_NAME: Surco
+        INFOPLIST_FILE: Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        MARKETING_VERSION: "0.18.0"
+        CURRENT_PROJECT_VERSION: "1"
+        CLANG_ENABLE_MODULES: YES
+        CLANG_ENABLE_OBJC_ARC: YES
+        ENABLE_BITCODE: NO
+        # Disable Xcode 16 debug dylib executor — we statically link
+        # the Rust library, so the dynamic loader approach fails on device.
+        ENABLE_DEBUG_DYLIB: NO
+        DEAD_CODE_STRIPPING: NO
+        ARCHS: "arm64"
+        HEADER_SEARCH_PATHS:
+          - "$(PROJECT_DIR)"
+        OTHER_LDFLAGS:
+          - "-lc++"
+          - "-ObjC"
+          - "-framework UIKit"
+          - "-framework Metal"
+          - "-framework MetalKit"
+          - "-framework QuartzCore"
+          - "-framework CoreGraphics"
+          - "-framework CoreText"
+          - "-framework CoreFoundation"
+          - "-framework Foundation"
+          - "-framework Security"
+          - "-framework SystemConfiguration"
+          - "-framework AudioToolbox"
+          - "-framework AVFoundation"
+          - "-framework AVFAudio"
+          - "-framework MediaPlayer"
+          - "-framework CoreMedia"
+          - "-framework Photos"
+          - "-framework PhotosUI"
+          - "-framework UniformTypeIdentifiers"
+      configs:
+        Debug:
+          GCC_OPTIMIZATION_LEVEL: "0"
+          DEBUG_INFORMATION_FORMAT: "dwarf-with-dsym"
+        Release:
+          GCC_OPTIMIZATION_LEVEL: "s"
+          DEBUG_INFORMATION_FORMAT: "dwarf-with-dsym"
+
+schemes:
+  Surco:
+    build:
+      targets:
+        Surco: all
+    archive:
+      config: Release

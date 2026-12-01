@@ -27,7 +27,10 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
             let go = div().id("import-go").mt_1().h(px(48.)).w_full().rounded_full().flex().items_center().justify_center()
                 .bg(rgb(ACCENT)).text_color(rgb(0x000000)).font_weight(FontWeight::BOLD).text_size(px(16.)).child(text("common-import"));
             let go = if empty { go.opacity(0.4) } else {
-                go.cursor_pointer().on_click(cx.listener(|app, _, _, cx| app.dispatch(UiAction::Clicked { id: "import-go".into() }, cx)))
+                go.cursor_pointer().on_click(cx.listener(|app, _, window, cx| {
+                    app.root_focus.focus(window, cx);
+                    app.dispatch(UiAction::Clicked { id: "import-go".into() }, cx);
+                }))
             };
             return column().gap_4()
                 .child(div().font_weight(FontWeight::BOLD).text_size(px(22.)).child(text("desktop-import-title")))
@@ -47,6 +50,27 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .child(primary_button("import-go", text("common-import"), cx).disabled(link.trim().is_empty())));
     }
     let Some((_, error)) = &state.import_run else { return column() };
+    if mobile_layout() {
+        if let Some(error) = error {
+            return column().gap_4()
+                .child(div().font_weight(FontWeight::BOLD).text_size(px(22.)).child(text("desktop-import-failed")))
+                .child(detail(error.clone()))
+                .child(
+                    div().flex().flex_col().gap_2().mt_1()
+                        .child(mobile_import_pill("import-retry", text("common-retry"), true, cx))
+                        .child(mobile_import_pill("import-hide", text("common-close"), false, cx)),
+                );
+        }
+        return column().gap_4()
+            .child(div().font_weight(FontWeight::BOLD).text_size(px(22.)).child(text("desktop-import-running")))
+            .when_some(state.import_progress, |view, (done, of)| {
+                view.child(meter(done as f32 / of.max(1) as f32))
+                    .child(detail(localized!("desktop-import-searching", done = done, of = of)))
+            })
+            .when(state.import_progress.is_none(), |view| view.child(detail(text("desktop-import-reading"))))
+            .child(detail(text("desktop-import-wait")))
+            .child(mobile_import_pill("import-hide", text("desktop-import-hide"), false, cx));
+    }
     if let Some(error) = error {
         return column().child(title(text("desktop-import-failed"))).child(detail(error.clone()))
             .child(actions().child(button("import-hide", text("common-close"), cx))
@@ -60,4 +84,23 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .when(state.import_progress.is_none(), |view| view.child(detail(text("desktop-import-reading"))))
         .child(detail(text("desktop-import-wait")))
         .child(actions().child(button("import-hide", text("desktop-import-hide"), cx)))
+}
+
+fn mobile_import_pill(id: &'static str, label: &'static str, primary: bool, cx: &mut Cx<'_>) -> Stateful<Div> {
+    let (bg, fg) = if primary { (ACCENT, 0x000000) } else { (0x2A2A2A, TEXT_PRIMARY) };
+    div()
+        .id(id)
+        .h(px(48.))
+        .w_full()
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .bg(rgb(bg))
+        .text_color(rgb(fg))
+        .font_weight(FontWeight::BOLD)
+        .text_size(px(16.))
+        .child(label)
+        .on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: id.into() }, cx)))
 }

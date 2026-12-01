@@ -229,7 +229,8 @@ pub(crate) fn render(
         .occlude()
         .bg(rgba(0x00000099).opacity(scrim))
         .when(dismiss.is_some(), |d| {
-            d.on_click(cx.listener(move |app, _, _, cx| {
+            d.on_click(cx.listener(move |app, _, window, cx| {
+                app.root_focus.focus(window, cx);
                 let mut state = entity.read(cx).borrow_mut();
                 let now = Instant::now();
                 let height = state
@@ -340,8 +341,14 @@ fn drag_handle(
                 } else {
                     return;
                 }
+                let closing_now = state.closing;
                 drop(state);
-                let _ = app.update(cx, |_, cx| cx.notify());
+                let _ = app.update(cx, |app, cx| {
+                    if closing_now {
+                        app.root_focus.focus(window, cx);
+                    }
+                    cx.notify();
+                });
                 cx.stop_propagation();
             });
         },

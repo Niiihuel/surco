@@ -596,16 +596,46 @@ pub fn spawn(wake: Wake, library: PathBuf) -> (UnboundedSender<Command>, Receive
                 let mut player = Player::default();
                 let pressed = inputs.clone();
                 let mut keys = MediaKeys::start(move |event| drop(pressed.send(Input::Media(event))));
+                #[cfg(target_os = "ios")]
+                let mut session = IosSession::default();
                 loop {
+                    #[cfg(target_os = "ios")]
+                    let mut explicit_playback = false;
                     let effects = tokio::select! {
                         command = inbox.recv() => match command {
-                            Some(command) => handle(&shared, &reply, &mut player, command),
+                            Some(command) => {
+                                #[cfg(target_os = "ios")]
+                                if transport_decision(&command) {
+                                    session.lifecycle.user_decision();
+                                    explicit_playback = true;
+                                }
+                                handle(&shared, &reply, &mut player, command)
+                            },
                             None => return,
                         },
                         Some(input) = inbox_own.recv() => match input {
                             Input::Engine(event) => player.engine(event),
                             Input::Media(MediaEvent::Key(key)) => {
+                                #[cfg(target_os = "ios")]
+                                {
+                                    session.lifecycle.user_decision();
+                                    explicit_playback = true;
+                                }
                                 key.command(&player.view()).map(|command| player.command(command)).unwrap_or_default()
+                            },
+                            #[cfg(target_os = "ios")]
+                            Input::Media(MediaEvent::Session(event)) => session.event(&shared, &mut player, event),
+                            #[cfg(target_os = "ios")]
+                            Input::Media(MediaEvent::Artwork { track_id, url }) => {
+                                if let Ok(shared) = &shared {
+                                    let shared = shared.clone();
+                                    tokio::spawn(async move {
+                                        if let Some(bytes) = cover_bytes(&shared, &url).await.filter(|bytes| bytes.len() <= 16 * 1024 * 1024) {
+                                            crate::ios_media::artwork(&track_id, &url, &bytes);
+                                        }
+                                    });
+                                }
+                                Vec::new()
                             },
                             Input::Radio { seed, tracks } => {
                                 player.radio(&seed, tracks);
@@ -627,6 +657,11 @@ pub fn spawn(wake: Wake, library: PathBuf) -> (UnboundedSender<Command>, Receive
                         },
                     };
                     for effect in effects {
+                        #[cfg(target_os = "ios")]
+                        let effect = match session.effect(&shared, &mut player, effect, explicit_playback) {
+                            Some(effect) => effect,
+                            None => continue,
+                        };
                         match (&shared, effect) {
                             (Ok(shared), effect) => run(shared, effect),
                             // Nothing can play: the track fails with the reason the backend did not start.
@@ -846,7 +881,7 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
             #[cfg(target_os = "android")]
             crate::android_system::scan_code();
             #[cfg(target_os = "ios")]
-            crate::ios_ui::scan_code(&t!("native-scan-hint"), &t!("common-close"), &t!("native-camera-denied"), &t!("native-camera-denied-detail"), &t!("native-open-settings"), &t!("common-cancel"));
+            crate::ios_system::scan_code();
         }
         (Command::FetchArtwork(url), Ok(shared)) => {
             let shared = shared.clone();

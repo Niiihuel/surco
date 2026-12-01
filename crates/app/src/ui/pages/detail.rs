@@ -6,12 +6,15 @@ pub(crate) use playlist::select_bar;
 
 use gpui_kit::{
     base::ElementExt,
+    component::button::{Button, ButtonVariants},
     prelude::*,
     *,
 };
+use surco_engine::backend::Release;
 use surco_engine::i18n;
 use surco_core::ArtistRef;
-use surco_engine::state::{large_cover, Entry, MixKind, Page};
+use surco_engine::state::{large_cover, Entry, MixKind, Page, State, Updating};
+use surco_engine::update::Note;
 use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
@@ -554,6 +557,7 @@ pub(super) fn render_account_pages(
     window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> Div {
+    let phone = crate::ui::mobile_layout();
     match &app.bridge.state.page {
         Page::Profile => {
             let profile = app.bridge.state.profile.clone();
@@ -576,7 +580,6 @@ pub(super) fn render_account_pages(
             let avatar = if f32::from(window.viewport_size().width) < 1280. { 192. } else { 232. };
             let stats = profile_stats(playlists.len(), following.len());
 
-            let phone = crate::ui::mobile_layout();
             let inset = if phone { 16. } else { 24. };
             let mut body = div().px(px(inset)).pb_10().flex().flex_col().gap_10();
             if phone {
@@ -675,73 +678,94 @@ pub(super) fn render_account_pages(
         }
         Page::News => {
             let news = app.bridge.state.collection.news.clone();
-            let update = app.bridge.state.update.clone();
+            let update_card = app
+                .bridge
+                .state
+                .update
+                .as_ref()
+                .map(|rel| render_update_card(&app.bridge.state, rel, phone, cx));
             let music_state = window.use_keyed_state("news-filter-music", cx, |_, _| false);
             let music_on = *music_state.read(cx);
             let mut view = div().flex().flex_col();
 
-            if let Some(rel) = update {
-                view = view.child(
-                    div()
-                        .mb_8()
-                        .flex()
-                        .items_center()
-                        .gap_4()
-                        .py_3()
-                        .px_4()
-                        .rounded(px(4.))
-                        .bg(rgb(0x0D72EA))
-                        .child(glyph("info", 24., 0xFFFFFF))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_base()
-                                .text_color(rgb(0xFFFFFF))
-                                .child(localized!("desktop-update-toast", version = rel.version.as_str())),
-                        )
-                        .child(
-                            div()
-                                .id("update-get")
-                                .h(px(32.))
-                                .px_4()
-                                .rounded_full()
-                                .flex()
-                                .items_center()
-                                .bg(rgb(0xFFFFFF))
-                                .text_sm()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(rgb(0x000000))
-                                .cursor_pointer()
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.dispatch(UiAction::Clicked { id: "update-get".into() }, cx);
-                                }))
-                                .child(text("desktop-update")),
-                        ),
-                );
+            let patches = if phone {
+                div()
+                    .id("news-patches")
+                    .min_h(px(40.))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: "patches".into() }, cx);
+                    }))
+                    .child(text("common-patches"))
+            } else {
+                div()
+                    .id("news-patches")
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(rgb(TEXT_PRIMARY)).underline())
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: "patches".into() }, cx);
+                    }))
+                    .child(text("common-patches"))
+            };
+
+            let header = if phone {
+                div()
+                    .mb_2()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        Button::new("mobile-news-back")
+                            .text()
+                            .size(px(TOUCH_TARGET))
+                            .p_0()
+                            .rounded_full()
+                            .accessibility_label(text("common-back"))
+                            .child(glyph("chevron-left", 20., TEXT_PRIMARY))
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.dispatch(UiAction::Clicked { id: "back".into() }, cx);
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(24.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(text("desktop-news")),
+                    )
+                    .child(patches)
+            } else {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_size(px(32.)).font_weight(FontWeight::BOLD).child(text("desktop-news")))
+                    .child(patches)
+            };
+
+            if phone {
+                view = view
+                    .child(header)
+                    .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-news-subtitle")))
+                    .when_some(update_card, |view, card| view.child(div().mt_4().child(card)));
+            } else {
+                view = view
+                    .children(update_card)
+                    .child(header)
+                    .child(div().mt_1().text_base().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-news-subtitle")));
             }
 
-            let patches = div()
-                .id("news-patches")
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(TEXT_SECONDARY))
-                .cursor_pointer()
-                .hover(|s| s.text_color(rgb(TEXT_PRIMARY)).underline())
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: "patches".into() }, cx);
-                }))
-                .child(text("common-patches"));
             view = view
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(div().text_size(px(32.)).font_weight(FontWeight::BOLD).child(text("desktop-news")))
-                        .child(patches),
-                )
-                .child(div().mt_1().text_base().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-news-subtitle")))
                 .child(
                     div().mt_4().flex().child(
                         div()
@@ -770,7 +794,7 @@ pub(super) fn render_account_pages(
 
             if news.is_empty() {
                 view = view.child(
-                    div().mt(px(64.)).w_full().flex().justify_center().child(
+                    div().mt(px(if phone { 32. } else { 64. })).w_full().flex().justify_center().child(
                         div()
                             .max_w(px(640.))
                             .flex()
@@ -778,7 +802,12 @@ pub(super) fn render_account_pages(
                             .items_center()
                             .gap_4()
                             .text_center()
-                            .child(div().text_size(px(32.)).font_weight(FontWeight::BOLD).child(text("desktop-news-empty-title")))
+                            .child(
+                                div()
+                                    .text_size(px(if phone { 22. } else { 32. }))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child(text("desktop-news-empty-title")),
+                            )
                             .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).child(text("desktop-news-empty-detail"))),
                     ),
                 );
@@ -816,22 +845,34 @@ pub(super) fn render_account_pages(
                         format!("{} • {}", text("common-album"), album.year)
                     };
                     let row = SharedString::from(format!("news-row:{index}"));
+                    let play_button = div()
+                        .id(SharedString::from(format!("news-play:{index}")))
+                        .size(px(if phone { 36. } else { 32. }))
+                        .rounded_full()
+                        .bg(rgb(0xFFFFFF))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            cx.stop_propagation();
+                            app.dispatch(UiAction::Clicked { id: format!("tile-play:news:{index}") }, cx);
+                        }))
+                        .child(glyph("play", 14., 0x000000));
                     list = list.child(
                         div()
                             .id(row.clone())
                             .group(row.clone())
                             .flex()
                             .items_center()
-                            .gap_6()
-                            .px_4()
-                            .py_4()
-                            .rounded(px(8.))
+                            .when(phone, |d| d.gap_3().px_0().py_3())
+                            .when(!phone, |d| d.gap_6().px_4().py_4().rounded(px(8.)).hover(|s| s.bg(rgba(0xFFFFFF1A))))
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgba(0xFFFFFF1A)))
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 app.dispatch(UiAction::Clicked { id: format!("news:{index}") }, cx);
                             }))
-                            .child(cover(art, px(112.)).shadow_lg())
+                            .child(cover(art, px(if phone { 64. } else { 112. })).when(!phone, |c| c.shadow_lg()))
                             .child(
                                 div()
                                     .flex_1()
@@ -846,7 +887,7 @@ pub(super) fn render_account_pages(
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(rgb(TEXT_PRIMARY))
                                             .truncate()
-                                            .hover(|s| s.underline())
+                                            .when(!phone, |d| d.hover(|s| s.underline()))
                                             .child(album.title.clone()),
                                     )
                                     .child(
@@ -857,31 +898,17 @@ pub(super) fn render_account_pages(
                                             .child(album.artist.clone().unwrap_or_default()),
                                     ),
                             )
-                            .child(
+                            .child(if phone {
+                                div().flex_shrink_0().child(play_button)
+                            } else {
                                 div()
                                     .flex()
                                     .items_center()
                                     .gap_8()
                                     .opacity(0.)
                                     .group_hover(row.clone(), |s| s.opacity(1.))
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("news-play:{index}")))
-                                            .size(px(32.))
-                                            .rounded_full()
-                                            .bg(rgb(0xFFFFFF))
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .cursor_pointer()
-                                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                            .on_click(cx.listener(move |app, _, _, cx| {
-                                                cx.stop_propagation();
-                                                app.dispatch(UiAction::Clicked { id: format!("tile-play:news:{index}") }, cx);
-                                            }))
-                                            .child(glyph("play", 14., 0x000000)),
-                                    ),
-                            ),
+                                    .child(play_button)
+                            }),
                     );
                 }
                 view = view.child(list);
@@ -932,6 +959,188 @@ pub(super) fn render_account_pages(
         }
         _ => div(),
     }
+}
+
+fn render_update_card(state: &State, rel: &Release, phone: bool, cx: &mut Context<SurcoApp>) -> Div {
+    let version = rel.version.as_str();
+    let (heading, subtitle, action, progress): (String, String, Option<(&'static str, &'static str)>, Option<f32>) =
+        match &state.updating {
+            Updating::Idle => (
+                text("desktop-update-available").to_owned(),
+                localized!("desktop-update-current", version = version, current = env!("CARGO_PKG_VERSION")),
+                Some(("update-get", text(if rel.program.is_some() { "desktop-update" } else { "desktop-download" }))),
+                None,
+            ),
+            Updating::Fetching(done) if *done >= 1.0 => (
+                localized!("desktop-update-installing", version = version),
+                text("desktop-update-moment").to_owned(),
+                None,
+                Some(1.0),
+            ),
+            Updating::Fetching(done) => (
+                localized!("desktop-update-downloading", version = version),
+                text("desktop-update-keep-listening").to_owned(),
+                None,
+                Some(done.clamp(0.0, 1.0)),
+            ),
+            Updating::Ready => (
+                localized!("desktop-update-ready", version = version),
+                text("desktop-update-restart-detail").to_owned(),
+                Some(("update-restart", text("desktop-restart-now"))),
+                None,
+            ),
+            Updating::Failed(why) => (
+                text("desktop-update-failed").to_owned(),
+                why.clone(),
+                Some(("update-get", text("common-retry"))),
+                None,
+            ),
+        };
+
+    let primary_pill = |(id, label): (&'static str, &'static str), full_width: bool| {
+        div()
+            .id(id)
+            .h(px(if full_width { 44. } else { 36. }))
+            .when(full_width, |d| d.w_full())
+            .px_4()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgb(0xFFFFFF))
+            .text_sm()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(0x000000))
+            .cursor_pointer()
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: id.into() }, cx);
+            }))
+            .child(label)
+    };
+
+    let url_pill = |id: SharedString, label: &'static str, url: String, full_width: bool| {
+        div()
+            .id(id)
+            .h(px(if full_width { 40. } else { 32. }))
+            .when(full_width, |d| d.w_full())
+            .px_4()
+            .rounded_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgba(0xFFFFFF24))
+            .hover(|s| s.bg(rgba(0xFFFFFF36)))
+            .text_sm()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(0xFFFFFF))
+            .cursor_pointer()
+            .on_click(move |_, _, cx| cx.open_url(&url))
+            .child(label)
+    };
+
+    let mut card = div()
+        .mb(px(if phone { 16. } else { 32. }))
+        .p_4()
+        .rounded(px(12.))
+        .bg(rgb(0x0D72EA))
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            div()
+                .flex()
+                .items_start()
+                .gap_3()
+                .child(div().pt(px(2.)).flex_shrink_0().child(glyph("info", 22., 0xFFFFFF)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(rgb(0xFFFFFF)).child(heading))
+                        .child(div().text_sm().text_color(rgba(0xFFFFFFE0)).child(subtitle)),
+                )
+                .when(!phone, |d| {
+                    d.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(url_pill("update-page".into(), text("desktop-see-release"), rel.page.clone(), false))
+                            .when_some(action, |row, act| row.child(primary_pill(act, false))),
+                    )
+                }),
+        );
+
+    if let Some(done) = progress {
+        card = card.child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .h(px(6.))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(rgba(0xFFFFFF3D))
+                        .child(div().h_full().rounded_full().bg(rgb(0xFFFFFF)).w(relative(done))),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgba(0xFFFFFFE0))
+                        .child(localized!("common-percent", percent = format!("{:.0}", done * 100.0))),
+                ),
+        );
+    }
+
+    if !rel.notes.is_empty() {
+        let mut notes = div().flex().flex_col().gap_1p5();
+        for (index, note) in rel.notes.iter().enumerate() {
+            match note {
+                Note::Text(line) => {
+                    notes = notes.child(div().text_sm().text_color(rgba(0xFFFFFFCC)).child(line.clone()));
+                }
+                Note::Picture(url) => {
+                    notes = notes.child(div().flex().child(url_pill(
+                        SharedString::from(format!("update-note-pic:{index}")),
+                        text("desktop-see-release"),
+                        url.clone(),
+                        false,
+                    )));
+                }
+                Note::Video(url) => {
+                    notes = notes.child(div().flex().child(url_pill(
+                        SharedString::from(format!("update-note-vid:{index}")),
+                        text("common-watch-video"),
+                        url.clone(),
+                        false,
+                    )));
+                }
+            }
+        }
+        card = card.child(notes);
+    }
+
+    if phone {
+        card = card.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .pt_1()
+                .when_some(action, |col, act| col.child(primary_pill(act, true)))
+                .child(url_pill("update-page".into(), text("desktop-see-release"), rel.page.clone(), true)),
+        );
+    }
+
+    card
 }
 
 /// The tint of a picture's wash, or the fallback colour while it has none.

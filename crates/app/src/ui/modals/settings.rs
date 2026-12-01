@@ -1147,6 +1147,34 @@ fn updates(state: &State, cx: &mut Cx<'_>) -> Vec<AnyElement> {
 }
 
 pub(super) fn notes(state: &State, cx: &mut Cx<'_>) -> Div {
+    let header = if crate::ui::mobile_layout() {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                Button::new("mobile-patches-back")
+                    .text()
+                    .size(px(crate::ui::mobile::TOUCH_TARGET))
+                    .p_0()
+                    .rounded_full()
+                    .accessibility_label(text("common-back"))
+                    .child(glyph("chevron-left", 20., TEXT_PRIMARY))
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: "back".into() }, cx);
+                    })),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(24.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(text("common-patches")),
+            )
+    } else {
+        title(text("common-patches"))
+    };
     let mut page = div()
         .w_full()
         .max_w(px(860.))
@@ -1154,7 +1182,7 @@ pub(super) fn notes(state: &State, cx: &mut Cx<'_>) -> Div {
         .flex()
         .flex_col()
         .gap_4()
-        .child(title(text("common-patches")))
+        .child(header)
         .child(detail(text("common-patches-detail")));
     match &state.patches {
         Some(Ok(patches)) => {
