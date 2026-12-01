@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.1
+
+### Fixed
+
+- Songs play again on desktop and phones. YouTube started resetting the HTTP/2 request that
+  opens a stream, so no song could start; streams are now fetched over HTTP/1.1.
+- The import card in Your Library no longer lets Surco's icon cover the Import library button
+  or spill out of its corner.
+- The iPhone build carries its app icons, so App Store Connect accepts it for TestFlight.
+
 ## 1.0.0
 
 ### Added
