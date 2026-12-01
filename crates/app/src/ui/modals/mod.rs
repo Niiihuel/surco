@@ -1,5 +1,6 @@
 //! Desktop dialogs, anchored Spotify popover menus, and secondary tools backed by engine state.
 
+mod add_songs;
 mod cover_menu;
 mod crop;
 mod equalizer;
@@ -7,6 +8,7 @@ mod handoff;
 mod import;
 mod onboarding;
 mod playlist;
+mod playlist_picker;
 mod profile;
 mod recognize;
 mod replay;
@@ -76,6 +78,8 @@ enum Overlay {
     Welcome,
     Invite,
     CoverMenu,
+    PlaylistPicker,
+    AddSongs,
 }
 
 fn entrance_duration(motion: bool, popover: bool) -> Option<Duration> {
@@ -133,10 +137,12 @@ fn active_overlay(state: &State) -> Option<Overlay> {
         ),
         (state.creating.is_some() && crate::ui::mobile_layout(), Overlay::PlaylistCreate),
         (state.create_menu_open && crate::ui::mobile_layout(), Overlay::LibraryCreate),
+        (state.playlist_find.is_some() && crate::ui::mobile_layout(), Overlay::AddSongs),
         (state.playlist_edit.is_some(), Overlay::PlaylistEdit),
         (state.confirm_delete.is_some(), Overlay::Delete),
         // The photo sheet stands over the profile editor it was opened from.
         (state.cover_menu.is_some(), Overlay::CoverMenu),
+        (state.picking_playlist, Overlay::PlaylistPicker),
         (state.profile_draft.is_some(), Overlay::Profile),
         (state.account_open, Overlay::Account),
         (state.output_open || state.device_open, Overlay::Output),
@@ -222,8 +228,16 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
         return Some(playlist::delete(app, window, cx));
     }
 
+    if overlay == Overlay::AddSongs {
+        return Some(add_songs::render(app, window, cx));
+    }
+
     if overlay == Overlay::CoverMenu {
         return Some(cover_menu::render(app, window, cx));
+    }
+
+    if overlay == Overlay::PlaylistPicker {
+        return Some(playlist_picker::render(app, window, cx));
     }
 
     let dismiss_id: Option<&'static str> = match overlay {
@@ -254,7 +268,7 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
             ),
         Overlay::Invite => rooms::invite(&app.bridge.state, cx),
         Overlay::Account | Overlay::Output | Overlay::Sleep | Overlay::MobileQueue | Overlay::TrackMenu | Overlay::Profile
-        | Overlay::LibraryCreate | Overlay::PlaylistCreate | Overlay::PlaylistEdit | Overlay::Delete | Overlay::CoverMenu => unreachable!(),
+        | Overlay::LibraryCreate | Overlay::PlaylistCreate | Overlay::PlaylistEdit | Overlay::Delete | Overlay::CoverMenu | Overlay::PlaylistPicker | Overlay::AddSongs => unreachable!(),
     };
 
     if crate::ui::mobile_layout() && !matches!(overlay, Overlay::Crop | Overlay::Story) {
