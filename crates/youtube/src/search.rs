@@ -9,8 +9,11 @@ use super::{Music, Result};
 type SongsQuery<'a> = SearchQuery<'a, FilteredSearch<SongsFilter>>;
 
 pub(super) async fn songs(music: &Music, text: &str) -> Result<Vec<SearchResultSong>> {
-    let query = SearchQuery::new_filtered(text, SongsFilter)
-        .with_spelling_mode(SpellingMode::WithSuggestions);
+    songs_with_spelling(music, text, SpellingMode::WithSuggestions).await
+}
+
+pub(super) async fn songs_with_spelling(music: &Music, text: &str, spelling: SpellingMode) -> Result<Vec<SearchResultSong>> {
+    let query = SearchQuery::new_filtered(text, SongsFilter).with_spelling_mode(spelling);
     let raw = music.raw_json_query::<SongsQuery<'_>>(&query).await?;
     parse_response(&raw, &query)
 }

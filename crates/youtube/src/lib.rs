@@ -490,6 +490,18 @@ impl YouTube {
         Ok(songs.into_iter().map(found_song).collect())
     }
 
+    /// Songs for the literal spelling of an artist and title.
+    pub async fn songs_exact(&self, query: &str) -> Result<Vec<Track>> {
+        let songs = search::songs_with_spelling(self.music().await?, query, ytmapi_rs::query::search::SpellingMode::ExactMatch).await?;
+        Ok(songs.into_iter().map(found_song).collect())
+    }
+
+    /// Public music videos for an import that found no catalog song.
+    pub async fn videos(&self, query: &str) -> Result<Vec<Track>> {
+        let videos = self.music().await?.search_videos(query).await?;
+        Ok(videos.into_iter().filter_map(found_video).collect())
+    }
+
     /// One of the service's playlists by its id: its name, and what it lists in order.
     pub async fn playlist_named(&self, id: &str) -> Result<(String, Vec<Track>)> {
         let id = playlist_browse_id(id);

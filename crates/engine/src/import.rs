@@ -62,27 +62,55 @@ pub async fn list(youtube: &YouTube, link: &str, told: &(dyn Fn(usize, usize) + 
     Ok((name, tracks, missed))
 }
 
-/// The song wanted, as the catalog has it, asked for one way after another until one
-/// finds it; Err when the catalog answered none of them. A search that fails is made once
-/// more: among hundreds, some do. One that fails again is an answer the catalog worded in
-/// a way that cannot be read, and the next way of asking may get another.
+/// The song wanted, as the catalog has it: the best answer to every way of asking, unless one
+/// is sure enough to stop at; then the same asked without spelling suggestions; and last, a
+/// video that names it exactly. Err when the catalog answered none of them. A search that
+/// fails is made once more: among hundreds, some do.
 async fn find(youtube: &YouTube, song: &Wanted) -> Result<Option<Track>, ()> {
     let mut answered = false;
-    for query in song.queries() {
-        let answers = match youtube.songs(&query).await {
+    let mut kept: Option<(f32, Track)> = None;
+    let queries = song.queries();
+    for query in &queries {
+        let answers = match youtube.songs(query).await {
             Ok(answers) => answers,
             Err(_) => {
                 tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-                let Ok(answers) = youtube.songs(&query).await else { continue };
+                let Ok(answers) = youtube.songs(query).await else { continue };
                 answers
             }
         };
         answered = true;
-        if let Some(track) = transfer::pick(song, &answers) {
-            return Ok(Some(track.clone()));
+        if keep(&mut kept, song, &answers) {
+            break;
+        }
+    }
+    if kept.is_none() {
+        for query in song.exact_queries() {
+            let Ok(answers) = youtube.songs_exact(&query).await else { continue };
+            answered = true;
+            if keep(&mut kept, song, &answers) {
+                break;
+            }
+        }
+    }
+    if let Some((_, track)) = kept {
+        return Ok(Some(track));
+    }
+    if song.duration_ms > 0 && !song.artist.trim().is_empty() {
+        if let Ok(answers) = youtube.videos(&queries[0]).await {
+            return Ok(transfer::best_video(song, &answers).map(|(_, track)| track.clone()));
         }
     }
     if answered { Ok(None) } else { Err(()) }
+}
+
+/// Keeps the best of `answers` when it beats what was kept; true once it is sure enough to stop.
+fn keep(kept: &mut Option<(f32, Track)>, song: &Wanted, answers: &[Track]) -> bool {
+    let Some((score, track)) = transfer::best(song, answers) else { return false };
+    if kept.as_ref().is_none_or(|(best, _)| score > *best) {
+        *kept = Some((score, track.clone()));
+    }
+    score >= transfer::SURE
 }
 
 /// Where the secret Spotify's web player proves itself with is kept, by its version, by
@@ -270,3 +298,4 @@ mod tests {
         assert_eq!(apple("<html></html>"), None);
     }
 }
+
