@@ -318,7 +318,6 @@ async fn take(mut stream: tokio::net::TcpStream, path: String, received: Arc<imp
 
 /// The inbox a television's code names, read by a phone's camera: its address, or None for
 /// any other link.
-#[cfg(any(target_os = "ios", target_os = "android", test))]
 pub fn inbox_of(link: &str) -> Option<String> {
     let encoded = link.trim().strip_prefix(INBOX)?;
     let address = percent_encoding::percent_decode_str(encoded).decode_utf8().ok()?;

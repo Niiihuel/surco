@@ -210,6 +210,186 @@ uint8_t *surco_ios_pick_picture(int camera, size_t *length) {
     }
 }
 
+@interface SurcoScannerController : UIViewController <AVCaptureMetadataOutputObjectsDelegate>
+@end
+
+@implementation SurcoScannerController {
+    AVCaptureSession *_session;
+    BOOL _handled;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = UIColor.blackColor;
+
+    NSError *error = nil;
+    AVCaptureDevice *device = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo];
+    AVCaptureDeviceInput *input = device ? [AVCaptureDeviceInput deviceInputWithDevice:device error:&error] : nil;
+    AVCaptureSession *session = [AVCaptureSession new];
+    AVCaptureMetadataOutput *output = [AVCaptureMetadataOutput new];
+    if (!input || ![session canAddInput:input] || ![session canAddOutput:output]) {
+        NSLog(@"Surco could not set up the QR scanner: %@", error);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self dismissViewControllerAnimated:NO completion:nil];
+        });
+        return;
+    }
+    [session addInput:input];
+    [session addOutput:output];
+    // The types must be set after the output has joined the session.
+    output.metadataObjectTypes = @[AVMetadataObjectTypeQRCode];
+    [output setMetadataObjectsDelegate:self queue:dispatch_get_main_queue()];
+    _session = session;
+
+    AVCaptureVideoPreviewLayer *preview = [AVCaptureVideoPreviewLayer layerWithSession:session];
+    preview.videoGravity = AVLayerVideoGravityResizeAspectFill;
+    preview.frame = self.view.bounds;
+    preview.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
+    [self.view.layer addSublayer:preview];
+
+    UIView *guide = [UIView new];
+    guide.translatesAutoresizingMaskIntoConstraints = NO;
+    guide.layer.borderColor = UIColor.whiteColor.CGColor;
+    guide.layer.borderWidth = 2;
+    guide.layer.cornerRadius = 16;
+    [self.view addSubview:guide];
+
+    UILabel *title = [UILabel new];
+    title.translatesAutoresizingMaskIntoConstraints = NO;
+    title.text = @"Escaneá el código de Surco";
+    title.textColor = UIColor.whiteColor;
+    title.font = [UIFont boldSystemFontOfSize:17];
+    title.textAlignment = NSTextAlignmentCenter;
+    [self.view addSubview:title];
+
+    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    close.translatesAutoresizingMaskIntoConstraints = NO;
+    [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
+    close.tintColor = UIColor.whiteColor;
+    [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:close];
+
+    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [guide.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [guide.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
+        [guide.widthAnchor constraintEqualToConstant:240],
+        [guide.heightAnchor constraintEqualToConstant:240],
+        [title.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [title.topAnchor constraintEqualToAnchor:safe.topAnchor constant:16],
+        [close.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:8],
+        [close.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
+        [close.widthAnchor constraintEqualToConstant:44],
+        [close.heightAnchor constraintEqualToConstant:44],
+    ]];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    AVCaptureSession *session = _session;
+    if (!session) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        if (!session.running) [session startRunning];
+    });
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self stopSession];
+}
+
+- (void)stopSession {
+    AVCaptureSession *session = _session;
+    if (!session) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        if (session.running) [session stopRunning];
+    });
+}
+
+- (void)closeTapped {
+    if (_handled) return;
+    _handled = YES;
+    [self stopSession];
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)captureOutput:(AVCaptureOutput *)output
+didOutputMetadataObjects:(NSArray<__kindof AVMetadataObject *> *)metadataObjects
+        fromConnection:(AVCaptureConnection *)connection {
+    if (_handled) return;
+    NSString *value = nil;
+    for (AVMetadataObject *object in metadataObjects) {
+        if (![object isKindOfClass:AVMetadataMachineReadableCodeObject.class]) continue;
+        NSString *candidate = ((AVMetadataMachineReadableCodeObject *)object).stringValue;
+        if ([candidate hasPrefix:@"surco://"]) {
+            value = candidate;
+            break;
+        }
+    }
+    if (!value) return;
+
+    _handled = YES;
+    [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
+    [self stopSession];
+    [self dismissViewControllerAnimated:YES completion:^{
+        gpui_ios_handle_open_url((__bridge void *)value);
+    }];
+}
+
+@end
+
+static void SurcoPresentScanner(void) {
+    UIViewController *top = SurcoTopController();
+    if (!top || [top isKindOfClass:SurcoScannerController.class]) return;
+    SurcoScannerController *scanner = [SurcoScannerController new];
+    scanner.modalPresentationStyle = UIModalPresentationFullScreen;
+    [top presentViewController:scanner animated:YES completion:nil];
+}
+
+static void SurcoPresentCameraDenied(void) {
+    UIViewController *top = SurcoTopController();
+    if (!top) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Cámara desactivada"
+                                                                   message:@"Permití la cámara para Surco en Ajustes para escanear el código."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Ajustes"
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        NSURL *settings = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
+        [UIApplication.sharedApplication openURL:settings options:@{} completionHandler:nil];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cancelar" style:UIAlertActionStyleCancel handler:nil]];
+    [top presentViewController:alert animated:YES completion:nil];
+}
+
+void surco_ios_scan_code(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (![AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeVideo]) {
+            NSLog(@"Surco QR scanner: no camera on this device");
+            return;
+        }
+        switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo]) {
+            case AVAuthorizationStatusAuthorized:
+                SurcoPresentScanner();
+                break;
+            case AVAuthorizationStatusNotDetermined:
+                [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (granted) {
+                            SurcoPresentScanner();
+                        } else {
+                            SurcoPresentCameraDenied();
+                        }
+                    });
+                }];
+                break;
+            default:
+                SurcoPresentCameraDenied();
+                break;
+        }
+    });
+}
+
 @interface SurcoAppDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic, assign) void *gpuiApp;

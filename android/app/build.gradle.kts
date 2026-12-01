@@ -62,6 +62,8 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     // The system's media controls, lock screen and the phones' islands read this session.
     implementation("androidx.media3:media3-session:1.11.1")
+    // The QR scanner's Code Scanner UI (SurcoScanner), drawn by Play services.
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // Unversioned here: the version is the one Cargo.lock pins, see below.
     implementation("org.rustls:rustls-platform-verifier")
 }

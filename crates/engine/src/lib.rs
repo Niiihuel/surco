@@ -8,8 +8,6 @@ mod android_system;
 mod android_media;
 #[cfg(any(target_os = "ios", test))]
 pub mod ios_media;
-#[cfg(target_os = "ios")]
-mod ios_system;
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 mod now_playing;
 pub mod backend;

@@ -2442,9 +2442,21 @@ impl State {
         commands
     }
 
+    /// Opens a handoff link the system opened the app with; any other link is ignored, and so
+    /// is the one already open: iOS hands a link that launched the app over twice.
+    pub fn open_link(&mut self, link: &str) -> Vec<Command> {
+        let link = link.trim();
+        if self.handoff.as_ref().is_some_and(|handoff| handoff.address == link) {
+            return Vec::new();
+        }
+        if link.starts_with("surco://receive") || link.starts_with("surco://send") {
+            return self.receive_from(link);
+        }
+        Vec::new()
+    }
+
     /// Opens the handoff on what another device serves at `link`, as the code a phone's camera
     /// reads hands it over, and asks for it.
-    #[cfg(any(target_os = "ios", target_os = "android", test))]
     pub fn receive_from(&mut self, link: &str) -> Vec<Command> {
         // A television's code asks to be sent the account: what goes is chosen here.
         if let Some(to) = handoff::inbox_of(link) {
@@ -5235,6 +5247,7 @@ impl State {
                 covers
             }
             Event::ArtistsFound { key, artists } => self.onboarding_found(&key, artists),
+            Event::Link(link) => self.open_link(&link),
             Event::Room(view) => {
                 // One left meanwhile stays left; one that could not be entered is said so.
                 if self.room_wanted {
@@ -7158,6 +7171,17 @@ mod tests {
         let commands = state.receive_from("surco://receive?from=http%3A%2F%2F10.0.0.2%3A4000%2Fabc1");
         assert_eq!(commands, vec![Command::Fetch("http://10.0.0.2:4000/abc1".into())]);
         assert!(state.handoff.as_ref().is_some_and(|handoff| handoff.receiving && handoff.fetching));
+    }
+
+    #[test]
+    fn a_link_the_system_opens_the_app_with_is_read_only_when_it_is_a_handoff() {
+        let mut state = State::default();
+        let commands = state.apply(Event::Link("surco://receive?from=http%3A%2F%2F10.0.0.2%3A4000%2Fabc1".into()));
+        assert_eq!(commands, vec![Command::Fetch("http://10.0.0.2:4000/abc1".into())]);
+        assert!(state.apply(Event::Link("surco://receive?from=http%3A%2F%2F10.0.0.2%3A4000%2Fabc1".into())).is_empty(), "the same link twice is fetched once");
+        let mut other = State::default();
+        assert!(other.apply(Event::Link("https://example.com".into())).is_empty());
+        assert!(other.handoff.is_none());
     }
 
     #[test]

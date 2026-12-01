@@ -293,6 +293,8 @@ pub enum Event {
     Pushed(Result<(), String>),
     /// The artists found for the picker, under the key they were asked for with.
     ArtistsFound { key: String, artists: Vec<ArtistRef> },
+    /// A `surco://` link the system opened the app with.
+    Link(String),
     SearchResults { query: String, found: Found },
     SearchFailed { query: String, message: String },
     Opened { target: Target, result: Result<Content, String> },
@@ -358,6 +360,8 @@ enum Input {
     Radio { seed: String, tracks: Vec<Track> },
     /// A command for the player from elsewhere than the window: a room's.
     Command(Box<Command>),
+    /// A link the system opened the app with, from a camera or the scanner.
+    Link(String),
     /// The recording that determines where segments are timed for the track.
     SegmentSource { generation: u64, track_id: String, source_id: String },
     /// The SponsorBlock segments of the recording that supplies the audio.
@@ -594,6 +598,13 @@ pub fn spawn(wake: Wake, library: PathBuf) -> (UnboundedSender<Command>, Receive
             let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("a tokio runtime");
             runtime.block_on(async move {
                 let (inputs, mut inbox_own) = unbounded_channel();
+                {
+                    let mut links = LINKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+                    links.0 = Some(inputs.clone());
+                    for link in links.1.drain(..) {
+                        let _ = inputs.send(Input::Link(link));
+                    }
+                }
                 let shared = start(reply.clone(), inputs.clone(), library, player_view_own).map(Arc::new);
                 if let Ok(shared) = &shared {
                     shared.announce();
@@ -642,6 +653,10 @@ pub fn spawn(wake: Wake, library: PathBuf) -> (UnboundedSender<Command>, Receive
                                 }
                                 Vec::new()
                             },
+                            Input::Link(link) => {
+                                reply(Event::Link(link));
+                                Vec::new()
+                            }
                             Input::Radio { seed, tracks } => {
                                 player.radio(&seed, tracks);
                                 Vec::new()
@@ -890,10 +905,7 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
         (Command::Fetch(_), Err(message)) => reply(Event::Fetched(Err(message.clone()))),
         (Command::StopServing, Err(_)) => {}
         (Command::ScanCode, _) => {
-            #[cfg(target_os = "android")]
-            crate::android_system::scan_code();
-            #[cfg(target_os = "ios")]
-            crate::ios_system::scan_code();
+            if let Some(scan) = SCAN_CODE.get() { scan() }
         }
         (Command::FetchArtwork(url), Ok(shared)) => {
             let shared = shared.clone();
@@ -2171,6 +2183,28 @@ static PICK_PICTURE: std::sync::OnceLock<fn(bool) -> Option<Vec<u8>>> = std::syn
 
 pub fn set_pick_picture(pick: fn(bool) -> Option<Vec<u8>>) {
     let _ = PICK_PICTURE.set(pick);
+}
+
+static SCAN_CODE: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
+
+/// The phone's own code scanner, handed in by its platform layer. It opens the scanner and
+/// returns at once; the code read comes back as a link through [`open_link`].
+pub fn set_scan_code(scan: fn()) {
+    let _ = SCAN_CODE.set(scan);
+}
+
+static LINKS: std::sync::Mutex<(Option<UnboundedSender<Input>>, Vec<String>)> = std::sync::Mutex::new((None, Vec::new()));
+
+/// A link the system opened the app with (a `surco://` handoff code from a camera or the
+/// scanner), kept until the worker runs.
+pub fn open_link(link: String) {
+    let mut links = LINKS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match &links.0 {
+        Some(inputs) => {
+            let _ = inputs.send(Input::Link(link));
+        }
+        None => links.1.push(link),
+    }
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
