@@ -247,6 +247,14 @@ impl SurcoApp {
         cx: &mut Context<Self>,
     ) -> Self {
         i18n::set(bridge.state.settings.language.unwrap_or_else(Language::system));
+        // Capture our executable path at startup before any self-update replaces it on disk.
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        if let Some(exe) = surco_engine::update::running() {
+            #[cfg(windows)]
+            let _ = std::fs::remove_file(exe.with_extension("old"));
+            #[cfg(not(windows))]
+            let _ = exe;
+        }
         let (wake, wakes) = async_channel::bounded(1);
         let signal = wake.clone();
         let (commands, events, player) = backend::spawn(
@@ -735,6 +743,19 @@ impl SurcoApp {
                 self.send(cmds);
             }
         }
+        if std::mem::take(&mut self.bridge.state.restart) {
+            self.flush(true);
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if let Some(exe) = surco_engine::update::running()
+                .map(PathBuf::from)
+                .or_else(|| std::env::current_exe().ok())
+            {
+                if let Err(error) = std::process::Command::new(&exe).spawn() {
+                    eprintln!("Could not restart Surco ({}): {error}", exe.display());
+                }
+            }
+            cx.quit();
+        }
     }
 
     fn pump(&mut self, cx: &mut Context<Self>) -> Option<Duration> {
@@ -769,6 +790,11 @@ impl SurcoApp {
         }
         if self.bridge.state.playlist_find_due.as_ref().is_some_and(|(_, due)| *due <= now) {
             let commands = self.bridge.state.find_tick(now);
+            self.send(commands);
+            changed = true;
+        }
+        if self.bridge.state.onboarding_search_due().is_some_and(|due| due <= now) {
+            let commands = self.bridge.state.onboarding_tick(now);
             self.send(commands);
             changed = true;
         }
@@ -814,6 +840,7 @@ impl SurcoApp {
             self.bridge.save_due,
             state.search_due.as_ref().map(|(_, due)| *due),
             state.playlist_find_due.as_ref().map(|(_, due)| *due),
+            state.onboarding_search_due(),
             animating.then_some(now + ANIMATION_TICK),
             state.player.playing.then_some(now + PLAYBACK_TICK),
         ]

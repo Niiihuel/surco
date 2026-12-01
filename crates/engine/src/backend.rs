@@ -1673,6 +1673,7 @@ async fn install_update(shared: &Shared, release: &Release) -> Result<(), String
     if !update::matches(&bytes, &sum) {
         return Err(t!("backend-update-mismatch").into_owned());
     }
+    (shared.reply)(Event::UpdateProgress(1.0));
     put_in_place(bytes).await
 }
 

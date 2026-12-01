@@ -4041,9 +4041,23 @@ impl State {
                 let covers: Vec<Option<String>> = self.collection.news.iter().map(|(album, _)| album.artwork_url.clone()).collect();
                 cover_requests(&mut self.covers, &covers)
             }
-            // The card of a later version leads to what is new, where what it brings is said.
-            "update-toast" if self.page != Page::News => self.click("news"),
-            "update-toast" | "update-toast-close" => {
+            // The card of a later version leads straight to What's New, closing any popover or
+            // full-screen mode that could obscure it, and never toggling back away from News.
+            "update-toast" => {
+                self.account_open = false;
+                self.output_open = false;
+                self.device_open = false;
+                self.sleep_open = false;
+                self.cinema = false;
+                self.cinema_rendition = false;
+                self.update_toast = false;
+                if self.page != Page::News {
+                    self.click("news")
+                } else {
+                    Vec::new()
+                }
+            }
+            "update-toast-close" => {
                 self.update_toast = false;
                 Vec::new()
             }
@@ -5086,11 +5100,16 @@ impl State {
             // One that had to be taken starts as soon as it is in place.
             Event::UpdateInstalled => {
                 self.updating = Updating::Ready;
-                self.restart = self.update.as_ref().is_some_and(|release| release.mandatory);
+                let mandatory = self.update.as_ref().is_some_and(|release| release.mandatory);
+                self.restart = mandatory;
+                if !mandatory {
+                    self.update_toast = true;
+                }
                 Vec::new()
             }
             Event::UpdateFailed(why) => {
                 self.updating = Updating::Failed(why);
+                self.update_toast = true;
                 Vec::new()
             }
             // What plays and what is made ready after it are all a player names.
@@ -7858,6 +7877,48 @@ mod tests {
         assert_eq!(click(&mut state, "update-get").len(), 1);
         state.apply(Event::UpdateInstalled);
         assert!(state.restart);
+    }
+
+    #[test]
+    fn update_toast_clears_popovers_stays_on_news_and_rearms_when_ready() {
+        let mut state = State::default();
+        let release = Release {
+            version: "9.2.0".into(),
+            page: "https://example/releases/9.2".into(),
+            program: Some(("https://example/bin".into(), "https://example/sums".into())),
+            mandatory: false,
+            notes: Vec::new(),
+        };
+        state.apply(Event::Update(release));
+        state.account_open = true;
+        state.cinema = true;
+        click(&mut state, "update-toast");
+        assert_eq!(state.page, Page::News);
+        assert!(!state.account_open && !state.cinema && !state.update_toast);
+        // Clicking the persistent top-bar update pill again while already on News must not toggle away.
+        click(&mut state, "update-toast");
+        assert_eq!(state.page, Page::News);
+        // Finishing download re-surfaces the toast so the user can restart immediately.
+        click(&mut state, "update-get");
+        state.apply(Event::UpdateInstalled);
+        assert!(state.update_toast && state.updating == Updating::Ready && !state.restart);
+    }
+
+    #[test]
+    fn offline_search_falls_back_to_matching_local_library() {
+        let mut state = State::default();
+        state.collection.toggle(Entry::Artist(ArtistRef {
+            id: "zelly-id".into(),
+            name: "Zelly".into(),
+            subscribers: None,
+            artwork_url: None,
+        }));
+        state.query = "zell".into();
+        state.search();
+        state.apply(Event::SearchFailed { query: "zell".into(), message: "offline".into() });
+        assert!(state.search_error.is_none());
+        assert_eq!(state.found.artists.len(), 1);
+        assert_eq!(state.found.artists[0].name, "Zelly");
     }
 
     /// The footage of a song whose video lasts `longer_ms` more than it does.

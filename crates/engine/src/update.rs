@@ -138,9 +138,16 @@ pub fn install(program: &[u8], running: &Path) -> std::io::Result<()> {
     {
         let old = running.with_extension("old");
         let _ = fs::remove_file(&old);
-        fs::rename(running, &old)?;
+        if let Err(err) = fs::rename(running, &old) {
+            let _ = fs::remove_file(&fresh);
+            return Err(err);
+        }
     }
-    fs::rename(&fresh, running)
+    if let Err(err) = fs::rename(&fresh, running) {
+        let _ = fs::remove_file(&fresh);
+        return Err(err);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

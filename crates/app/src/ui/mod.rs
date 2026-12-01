@@ -173,37 +173,149 @@ fn resize_handle(id: &'static str, cx: &mut Context<SurcoApp>) -> Stateful<Div> 
 }
 
 fn toast_banner(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
+    use surco_engine::state::Updating;
+
     let state = &app.bridge.state;
     let mandatory_open = state.update.as_ref().is_some_and(|rel| rel.mandatory);
-    let (message, action_btn, is_update): (String, Option<(&'static str, &'static str)>, bool) =
-        if let Some(err) = &state.save_error {
-            (err.clone(), None, false)
-        } else if let Some((notice, at)) = &state.skip_notice {
-            if at.elapsed().as_secs() < 5 {
-                (notice.clone(), None, false)
-            } else {
-                return None;
-            }
-        } else if state.list_copied.is_some() {
-            (text("common-link-copied").to_owned(), None, false)
-        } else if state.list_exported.is_some() {
-            (text("desktop-songs-copied").to_owned(), None, false)
-        } else if state.update_toast && !mandatory_open {
-            if let Some(rel) = &state.update {
-                (
-                    format!("Surco {} · {}", rel.version, text("desktop-update-available")),
-                    Some(("update-toast", text("desktop-update-see"))),
-                    true,
-                )
-            } else {
-                return None;
-            }
+    let (message, action_btn, body_action, is_update, bg_color): (
+        String,
+        Option<(&'static str, &'static str)>,
+        Option<&'static str>,
+        bool,
+        u32,
+    ) = if let Some(err) = &state.save_error {
+        (err.clone(), None, None, false, 0x2E77D0)
+    } else if let Some((notice, at)) = &state.skip_notice {
+        if at.elapsed().as_secs() < 5 {
+            (notice.clone(), None, None, false, 0x2E77D0)
         } else {
             return None;
+        }
+    } else if state.list_copied.is_some() {
+        (text("common-link-copied").to_owned(), None, None, false, 0x2E77D0)
+    } else if state.list_exported.is_some() {
+        (text("desktop-songs-copied").to_owned(), None, None, false, 0x2E77D0)
+    } else if state.update_toast && !mandatory_open {
+        let Some(rel) = &state.update else {
+            return None;
         };
+        match &state.updating {
+            Updating::Ready => (
+                format!("Surco {} · {}", rel.version, text("desktop-update-restart-detail")),
+                Some(("update-restart", text("desktop-restart-now"))),
+                Some("update-restart"),
+                true,
+                0x168A41,
+            ),
+            Updating::Fetching(done) => {
+                let pct = (done.clamp(0.0, 1.0) * 100.0).round() as u32;
+                (
+                    format!("Surco {} · {pct}%", rel.version),
+                    Some(("update-toast", text("desktop-update-see"))),
+                    Some("update-toast"),
+                    true,
+                    0x0D72EA,
+                )
+            }
+            Updating::Failed(_) => (
+                format!("Surco {} · {}", rel.version, text("desktop-update-failed")),
+                Some(("update-toast", text("desktop-update-see"))),
+                Some("update-toast"),
+                true,
+                0x0D72EA,
+            ),
+            Updating::Idle => (
+                format!("Surco {} · {}", rel.version, text("desktop-update-available")),
+                Some(("update-toast", text("desktop-update-see"))),
+                Some("update-toast"),
+                true,
+                0x0D72EA,
+            ),
+        }
+    } else {
+        return None;
+    };
 
     let phone = mobile_layout();
     let bottom = if phone { mobile::bottom_clearance(state) + 12. } else { 86. };
+
+    let mut banner = div()
+        .id("toast-banner")
+        .occlude()
+        .when(phone, |d| d.w_full().max_w(px(460.)))
+        .pl_4()
+        .pr(px(if is_update { 10. } else { 16. }))
+        .py_2()
+        .rounded(px(encore::RADIUS_LG))
+        .bg(rgb(bg_color))
+        .shadow_xl()
+        .flex()
+        .items_center()
+        .gap_3()
+        .text_sm()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(TEXT_PRIMARY));
+
+    if let Some(action) = body_action {
+        banner = banner
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |app, _, _, cx| {
+                cx.stop_propagation();
+                app.dispatch(UiAction::Clicked { id: action.into() }, cx);
+            }));
+    } else {
+        banner = banner.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    }
+
+    banner = banner
+        .child(div().when(phone, |d| d.flex_1().min_w_0()).child(message))
+        .when_some(action_btn, |d, (id, label)| {
+            d.child(
+                div()
+                    .id(SharedString::from(format!("toast-action:{id}")))
+                    .flex_shrink_0()
+                    .h(px(28.))
+                    .px_3()
+                    .rounded_full()
+                    .bg(rgb(0xFFFFFF))
+                    .hover(|s| s.bg(rgb(0xE8E8E8)))
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(0x000000))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.dispatch(UiAction::Clicked { id: id.into() }, cx);
+                    }))
+                    .child(label),
+            )
+        })
+        .when(is_update, |d| {
+            d.child(
+                div()
+                    .id("toast-action:update-toast-close")
+                    .flex_shrink_0()
+                    .size(px(26.))
+                    .rounded_full()
+                    .bg(rgba(0xFFFFFF1F))
+                    .hover(|s| s.bg(rgba(0xFFFFFF38)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.dispatch(UiAction::Clicked { id: "update-toast-close".into() }, cx);
+                    }))
+                    .child(crate::icons::glyph("close", 12., TEXT_PRIMARY)),
+            )
+        });
 
     Some(
         div()
@@ -214,31 +326,7 @@ fn toast_banner(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
             .when(phone, |d| d.px_3())
             .flex()
             .justify_center()
-            .child(
-                div()
-                    .id("toast-banner")
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .when(phone, |d| d.w_full().max_w(px(460.)))
-                    .px_4()
-                    .py_2()
-                    .rounded(px(encore::RADIUS_LG))
-                    .bg(rgb(0x2E77D0))
-                    .shadow_xl()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(rgb(TEXT_PRIMARY))
-                    .child(div().when(phone, |d| d.flex_1().min_w_0()).child(message))
-                    .when_some(action_btn, |d, (id, label)| {
-                        d.child(button(id, label, cx))
-                    })
-                    .when(is_update, |d| {
-                        d.child(button("update-toast-close", "×", cx))
-                    }),
-            ),
+            .child(banner),
     )
 }
 
