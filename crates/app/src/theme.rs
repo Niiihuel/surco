@@ -102,7 +102,6 @@ pub const ACCENT_AVATAR: u32 = 0x149B88;
 pub const TEXT_PRIMARY: u32 = encore::TEXT_BASE;
 pub const TEXT_SECONDARY: u32 = encore::TEXT_SUBDUED;
 pub const TEXT_MUTED: u32 = encore::ESSENTIAL_SUBDUED;
-pub const BORDER: u32 = encore::DECORATIVE_SUBDUED;
 pub const PANEL_RADIUS: f32 = encore::RADIUS_XL;
 pub const CONTROL_RADIUS: f32 = encore::RADIUS_BASE;
 pub const UI_FONT: FontFamily = FontFamily(&UI_FAMILY, "Figtree");

@@ -128,6 +128,11 @@ impl HostBridge {
         commands.extend(state.collection_covers());
         commands.extend(state.ask_picks());
         commands.extend(state.ask_news());
+        // A first start goes through its steps: a name, then genres and artists that the home's
+        // picks start from.
+        if state.first_run() {
+            commands.extend(state.begin_onboarding(false));
+        }
         commands
     }
 
@@ -187,6 +192,20 @@ impl ArtworkCache {
     }
 }
 
+/// Shows the engine's `value` in a field, unless a keyboard is still composing a word in it:
+/// composed text reaches the engine only once committed, so until then it would be erased.
+pub(crate) fn sync_input(input: &Entity<InputState>, value: &str, window: &mut Window, cx: &mut gpui_kit::App) {
+    use gpui_kit::EntityInputHandler;
+    if input.read(cx).value().as_ref() == value {
+        return;
+    }
+    input.update(cx, |input, cx| {
+        if input.marked_text_range(window, cx).is_none() {
+            input.set_value(value.to_owned(), window, cx);
+        }
+    });
+}
+
 pub(crate) struct SurcoApp {
     pub(crate) bridge: HostBridge,
     pub(crate) search: Entity<InputState>,
@@ -194,9 +213,18 @@ pub(crate) struct SurcoApp {
     pub(crate) volume: Entity<SliderState>,
     pub(crate) video: crate::video_surface::VideoSurface,
     pub(crate) menu_anchor: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+    pub(crate) track_menu_section: Option<crate::ui::modals::TrackMenuSection>,
     pub(crate) popup_menu: Option<crate::ui::menu::Menu>,
     pub(crate) lyrics_expanded: bool,
     pub(crate) lyrics_cover: bool,
+    pub(crate) mobile_player_scroll: gpui_kit::ScrollHandle,
+    /// When the splash began, until the first screen's images are in and it fades out.
+    pub(crate) splash: Option<Instant>,
+    /// When the splash's wait ended, so its fade can run from there.
+    pub(crate) splash_done: Option<Instant>,
+    /// Held by the window itself when no field is, so keys still reach the app: Android's Back
+    /// arrives as escape, and unheard it closes the app.
+    pub(crate) root_focus: gpui_kit::FocusHandle,
     shelf_scrolls: HashMap<String, gpui_kit::ScrollHandle>,
     shelf_scroll_anims: HashMap<String, CardHoverTransition>,
     hover_transitions: HashMap<String, CardHoverTransition>,
@@ -263,7 +291,9 @@ impl SurcoApp {
             let overlay_escape = key.key == "escape"
                 && owner.read_with(cx, |app, _| {
                     let state = &app.bridge.state;
-                    state.menu.is_some() || state.cinema || (state.lyrics_open()
+                    state.menu.is_some() || (state.mobile && (state.creating.is_some()
+                        || state.queue_open || state.sleep_open || state.device_open || state.output_open))
+                        || state.cinema || (!state.mobile && state.lyrics_open()
                         && (app.lyrics_expanded || app.lyrics_cover || window.is_fullscreen()))
                 }).unwrap_or(false);
             if !crate::ui::is_search_shortcut(key) && !overlay_escape {
@@ -291,9 +321,14 @@ impl SurcoApp {
             volume,
             video: crate::video_surface::VideoSurface::default(),
             menu_anchor: None,
+            track_menu_section: None,
             popup_menu: None,
             lyrics_expanded: false,
             lyrics_cover: false,
+            mobile_player_scroll: gpui_kit::ScrollHandle::new(),
+            splash: Some(Instant::now()),
+            splash_done: None,
+            root_focus: cx.focus_handle(),
             shelf_scrolls: HashMap::new(),
             shelf_scroll_anims: HashMap::new(),
             hover_transitions: HashMap::new(),
@@ -349,10 +384,7 @@ impl SurcoApp {
             self.inputs.insert(id.to_owned(), input.clone());
             input
         };
-        if entity.read(cx).value().as_ref() != value {
-            let val = value.to_owned();
-            entity.update(cx, |input, cx| input.set_value(val, window, cx));
-        }
+        sync_input(&entity, value, window, cx);
         entity
     }
 
@@ -455,7 +487,16 @@ impl SurcoApp {
     }
 
     pub(crate) fn dispatch(&mut self, action: UiAction, cx: &mut Context<Self>) {
+        // The phone's sheet for a popup menu closes it once it has slid away.
+        if matches!(&action, UiAction::Clicked { id } if id == "popup-menu-close") {
+            self.popup_menu = None;
+            cx.notify();
+            return;
+        }
         if let UiAction::Clicked { id } = &action {
+            if id == "mobile-playing" && self.bridge.state.page != surco_engine::state::Page::Playing {
+                self.mobile_player_scroll.set_offset(gpui_kit::Point::default());
+            }
             if self.bridge.state.lyrics_open() {
                 match id.as_str() {
                     "lyrics-mode" | "lyrics-cover" | "lyrics-expand" => {
@@ -481,6 +522,7 @@ impl SurcoApp {
         let commands = self.bridge.dispatch(&action);
         if self.bridge.state.menu.is_none() {
             self.menu_anchor = None;
+            self.track_menu_section = None;
         }
         if !self.bridge.state.lyrics_open() {
             self.lyrics_expanded = false;
@@ -525,13 +567,25 @@ impl SurcoApp {
             } else if s.playlist_edit.is_some() {
                 Some("pl-edit-cancel")
             } else if s.menu.is_some() {
+                if self.track_menu_section.take().is_some() {
+                    self.root_focus.focus(window, cx);
+                    cx.notify();
+                    return true;
+                }
                 Some("menu-close")
+            } else if s.creating.is_some() && crate::ui::mobile_layout() {
+                self.root_focus.focus(window, cx);
+                Some("playlist-cancel")
             } else if s.account_open {
                 Some("account-dismiss")
             } else if s.device_open {
                 Some("device-dismiss")
             } else if s.output_open {
                 Some("setting:output-dismiss")
+            } else if s.sleep_open {
+                Some("sleep-dismiss")
+            } else if s.mobile && s.queue_open {
+                Some("queue-dismiss")
             } else if s.cropping.is_some() {
                 Some("crop-cancel")
             } else if s.sharing.is_some() {
@@ -552,7 +606,7 @@ impl SurcoApp {
             if let Some(id) = dismiss {
                 self.dispatch(UiAction::Clicked { id: id.into() }, cx);
                 return true;
-            } else if s.lyrics_open() && window.is_fullscreen() {
+            } else if !s.mobile && s.lyrics_open() && window.is_fullscreen() {
                 window.toggle_fullscreen();
                 return true;
             } else if s.lyrics_open() && self.lyrics_expanded {
@@ -646,6 +700,11 @@ impl SurcoApp {
     fn handle_side_effects(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = self.bridge.state.copy.take() {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+        }
+        // Without a system share sheet the text goes to the clipboard instead.
+        if let Some(text) = self.bridge.state.share_out.take().filter(|text| !crate::share(text)) {
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
+            self.bridge.state.copied = true;
         }
         if let Some(url) = self.bridge.state.open_url.take() {
             cx.open_url(&url);
@@ -767,6 +826,7 @@ impl Drop for SurcoApp {
 
 impl Render for SurcoApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.video.prepare_draw(window);
         crate::ui::render(self, window, cx)
     }
 }

@@ -181,9 +181,13 @@ pub(super) fn render(
         cx,
     );
     let sort_trigger = sort_view(sort, view, menu_open, !(searching || wide), cx);
-    let import = shown_import.then(|| import_card(cx));
+    let phone = super::mobile_layout();
+    let import = shown_import.then(|| {
+        let card = import_card(cx);
+        if phone { div().w_full().min_w_0().px_4().child(card) } else { card.mx_4() }
+    });
     let hover = window.use_keyed_state("library-chrome-hover", cx, |_, _| false);
-    app.set_card_hover(COLLAPSE_HOVER, !wide && *hover.read(cx), cx);
+    app.set_card_hover(COLLAPSE_HOVER, !phone && !wide && *hover.read(cx), cx);
     let collapse = app.card_hover_progress(COLLAPSE_HOVER, now);
 
     let header = div()
@@ -192,7 +196,7 @@ pub(super) fn render(
         .px_4()
         .flex()
         .items_center()
-        .when(!wide && collapse > 0., |d| {
+        .when(!phone && !wide && collapse > 0., |d| {
             d.child(
                 div()
                     .relative()
@@ -217,11 +221,15 @@ pub(super) fn render(
                 .child(text("common-library")),
         )
         .when(wide, |d| d.child(create_anchor("create-trigger:pill", create_pill(cx), window, cx)))
-        .when(!wide, |d| d.child(create_anchor("create-trigger:button", create_button(cx, create_open), window, cx)))
-        .child(if wide {
-            ghost_btn("library-expand", "minimize", text("desktop-library-collapse"), cx)
-        } else {
-            ghost_btn("library-expand", "library-expand", text("desktop-library-expand"), cx)
+        .when(!wide && !phone, |d| d.child(create_anchor("create-trigger:button", create_button(cx, create_open), window, cx)))
+        .when(phone, |d| d.child(create_face(super::mobile::TOUCH_TARGET, 24., cx)))
+        // A phone's library already fills the screen: nothing to widen.
+        .when(!super::mobile_layout(), |d| {
+            d.child(if wide {
+                ghost_btn("library-expand", "minimize", text("desktop-library-collapse"), cx)
+            } else {
+                ghost_btn("library-expand", "library-expand", text("desktop-library-expand"), cx)
+            })
         });
 
     // Wide: chips, search and sort share one row. Normal: chips, then the search and sort row.
@@ -258,15 +266,16 @@ pub(super) fn render(
                 .size_full()
                 .flex()
                 .flex_col()
-                .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
+                .when(!phone, |d| d.on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
                     hover.update(cx, |show, _| *show = *hovered);
                     cx.notify();
-                }))
+                })))
                 .child(header)
                 .child(chip_row)
                 .children(import)
                 .children(search_row)
-                .child(div().min_h_0().flex_1().px_2().overflow_y_scrollbar().child(folders).child(rows)),
+                .child(div().min_h_0().flex_1().px_2().overflow_y_scrollbar().child(folders).child(rows)
+                    .when(phone, |d| d.child(div().h(px(super::mobile::bottom_clearance(&app.bridge.state)))))),
         )
 }
 
@@ -400,14 +409,16 @@ fn import_card(cx: &mut Context<SurcoApp>) -> Div {
     let icon = APP_ICON
         .get_or_init(|| Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../../assets/icon-rounded.png").to_vec())))
         .clone();
+    let phone = super::mobile_layout();
+    let touch = super::mobile::TOUCH_TARGET;
     div()
         .relative()
         .overflow_hidden()
         .flex_shrink_0()
-        .mx_4()
         .mb_4()
         .min_h(px(118.))
         .max_w(px(480.))
+        .when(phone, |d| d.w_full().min_w_0())
         .p_4()
         .rounded(px(16.))
         .bg(linear_gradient(
@@ -422,7 +433,7 @@ fn import_card(cx: &mut Context<SurcoApp>) -> Div {
                 .absolute()
                 .top_0()
                 .right_0()
-                .size(px(40.))
+                .size(px(if phone { touch } else { 40. }))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -438,13 +449,14 @@ fn import_card(cx: &mut Context<SurcoApp>) -> Div {
                 .flex_col()
                 .text_sm()
                 .text_color(rgb(TEXT_PRIMARY))
-                .child(div().font_weight(FontWeight::BOLD).pr_4().child(text("desktop-import-card-title")))
+                .child(div().font_weight(FontWeight::BOLD).pr(px(if phone { touch - 8. } else { 16. })).child(text("desktop-import-card-title")))
                 .child(div().pb_4().child(text("desktop-import-card-detail"))),
         )
-        .child(
-            div()
+        .child({
+            let action = div()
                 .id("import-open")
-                .h(px(32.))
+                .h(px(if phone { touch } else { 32. }))
+                .min_w_0()
                 .px_4()
                 .flex()
                 .items_center()
@@ -458,16 +470,17 @@ fn import_card(cx: &mut Context<SurcoApp>) -> Div {
                 .on_click(cx.listener(|app, _, _, cx| {
                     app.dispatch(UiAction::Clicked { id: "import-open".into() }, cx);
                 }))
-                .child(text("desktop-import-card-cta")),
-        )
-        .child(
-            img(icon)
-                .absolute()
-                .right(px(-8.))
-                .bottom(px(-16.))
-                .size(px(72.))
-                .rounded(px(16.)),
-        )
+                .child(text("desktop-import-card-cta"));
+            if phone {
+                div().flex().items_center().justify_between().gap_3().child(action)
+                    .child(img(icon.clone()).size(px(touch)).flex_shrink_0().rounded(px(12.)))
+                    .into_any_element()
+            } else {
+                action.into_any_element()
+            }
+        })
+        .when(!phone, |d| d.child(img(icon).absolute().right(px(-8.)).bottom(px(-16.))
+            .size(px(72.)).rounded(px(16.))))
 }
 
 /// Three soft purple bands sweeping from the left edge toward the icon at the bottom right.
@@ -536,6 +549,12 @@ pub(crate) fn create_overlay(app: &SurcoApp, window: &mut Window, cx: &mut Conte
     .with_priority(POPUP_PRIORITY)))
 }
 
+pub(crate) fn mobile_create_panel(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
+    div().flex().flex_col().px_3()
+        .child(div().px_2().pb_2().text_xl().font_weight(FontWeight::BOLD).child(text("desktop-create")))
+        .children(create_rows(app, cx))
+}
+
 /// Spotify's create menu: a playlist, a mixed playlist (Beta), a separator, and a folder.
 fn create_panel(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
     menu::surface()
@@ -543,7 +562,12 @@ fn create_panel(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
         .w(px(360.))
         .p_1()
         .occlude()
-        .child(create_row(
+        .children(create_rows(app, cx))
+}
+
+fn create_rows(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Vec<AnyElement> {
+    vec![
+        create_row(
             app,
             "create:playlist",
             "create-playlist",
@@ -551,8 +575,8 @@ fn create_panel(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
             "desktop-lib-create-playlist-detail",
             false,
             cx,
-        ))
-        .child(create_row(
+        ).into_any_element(),
+        create_row(
             app,
             "create:mixed",
             "create-mixed",
@@ -560,10 +584,10 @@ fn create_panel(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
             "desktop-lib-create-mixed-detail",
             true,
             cx,
-        ))
+        ).into_any_element(),
         // Inset 16px from the panel's edge, which the panel's own 4px padding already covers.
-        .child(div().mx_3().my_1().h(px(1.)).bg(rgba(0xFFFFFF1A)))
-        .child(create_row(
+        div().mx_3().my_1().h(px(1.)).bg(rgba(0xFFFFFF1A)).into_any_element(),
+        create_row(
             app,
             "create:folder",
             "create-folder",
@@ -571,7 +595,8 @@ fn create_panel(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
             "desktop-lib-create-folder-detail",
             false,
             cx,
-        ))
+        ).into_any_element(),
+    ]
 }
 
 /// Linear blend of two 0xRRGGBB colours.

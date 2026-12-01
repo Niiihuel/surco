@@ -8,6 +8,7 @@ pub(crate) mod modals;
 pub(crate) mod pages;
 pub(crate) mod skeleton;
 mod layout;
+mod mobile;
 mod right_panel;
 mod sidebar;
 mod top_bar;
@@ -26,7 +27,16 @@ use crate::{host::SurcoApp, theme::*};
 pub(crate) use top_bar::{is_search_shortcut, search_input, subscribe_search};
 pub(crate) use transport::{slider, subscribe_slider};
 
+/// Phones lay Surco out as Spotify's mobile app; `SURCO_MOBILE=1` shows that layout on a desktop.
+pub(crate) fn mobile_layout() -> bool {
+    static MOBILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *MOBILE.get_or_init(|| cfg!(any(target_os = "android", target_os = "ios")) || std::env::var_os("SURCO_MOBILE").is_some())
+}
+
 pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+    if mobile_layout() {
+        return mobile::render(app, window, cx);
+    }
     let width = f32::from(window.viewport_size().width);
     if app.bridge.state.cinema {
         return div()
@@ -47,10 +57,7 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     }
 
     let query = &app.bridge.state.query;
-    if app.search.read(cx).value().as_ref() != query {
-        app.search
-            .update(cx, |input, cx| input.set_value(query.clone(), window, cx));
-    }
+    crate::host::sync_input(&app.search, &query.clone(), window, cx);
 
     let lyrics_expanded = app.bridge.state.lyrics_open() && app.lyrics_expanded;
     let layout = layout::PanelLayout::new(width, &app.bridge.state, lyrics_expanded, Instant::now());
@@ -232,9 +239,12 @@ pub(crate) fn button(
 ) -> Button {
     let id = id.into();
     let action = id.to_string();
+    // Spotify's secondary action: bold white text, a pill only on hover.
     Button::new(id)
         .ghost()
         .small()
+        .rounded_full()
+        .font_weight(FontWeight::BOLD)
         .label(label)
         .on_click(cx.listener(move |app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
@@ -248,9 +258,15 @@ pub(crate) fn primary_button(
 ) -> Button {
     let id = id.into();
     let action = id.to_string();
+    // Spotify's main action: a green pill with bold black text.
     Button::new(id)
         .primary()
         .small()
+        .rounded_full()
+        .px_5()
+        .bg(rgb(ACCENT))
+        .text_color(rgb(0x000000))
+        .font_weight(FontWeight::BOLD)
         .label(label)
         .on_click(cx.listener(move |app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
@@ -461,7 +477,16 @@ pub(crate) fn cover(image: Option<std::sync::Arc<Image>>, size: Pixels) -> Div {
         .overflow_hidden()
         .bg(rgb(BG_ELEVATED))
         // GPUI clips children to rectangles, so the image carries the radius itself.
-        .children(image.map(|image| img(image).size_full().object_fit(ObjectFit::Cover).rounded(px(CONTROL_RADIUS))))
+        .children(image.map(|image| fade_in(img(image.clone()).size_full().object_fit(ObjectFit::Cover).rounded(px(CONTROL_RADIUS)), &image)))
+}
+
+/// Fades artwork in the first time it renders; the id is the picture's own, so a new picture fades again.
+pub(crate) fn fade_in(img: Img, image: &Image) -> AnimationElement<Img> {
+    img.with_animation(
+        SharedString::from(format!("cover-fade:{}", image.id)),
+        Animation::new(std::time::Duration::from_millis(240)).with_easing(ease_out_quint()),
+        |img, t| img.opacity(t),
+    )
 }
 
 pub(crate) fn format_time(seconds: f64) -> String {

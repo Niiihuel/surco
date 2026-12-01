@@ -3,11 +3,11 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui_kit::RenderImage;
+use gpui_kit::{RenderImage, Window};
 use image::{Frame, RgbaImage};
 use smallvec::smallvec;
 use surco_engine::clip::{Fit, Screen, Showing};
-use surco_engine::state::State;
+use surco_engine::state::{Page, State};
 use surco_engine::{SurfaceFrame, Wake};
 
 const ACTIVE_PACE: Duration = Duration::from_millis(33);
@@ -18,6 +18,8 @@ pub struct VideoSurface {
     screen: Option<Screen>,
     frame: Option<Arc<RenderImage>>,
     backdrop: Option<Arc<RenderImage>>,
+    painted_frame: Option<Arc<RenderImage>>,
+    painted_backdrop: Option<Arc<RenderImage>>,
 }
 
 impl VideoSurface {
@@ -32,7 +34,11 @@ impl VideoSurface {
             return had_any;
         };
 
-        let fit = fit_for(showing, state.right_width);
+        let fit = if state.mobile && state.page == Page::Playing && showing != Showing::Large {
+            Fit::Cover { width: 288., height: 512. }
+        } else {
+            fit_for(showing, state.right_width)
+        };
         let pace = if showing != Showing::Large && state.peeks() {
             PEEK_PACE
         } else {
@@ -74,6 +80,21 @@ impl VideoSurface {
 
     pub fn backdrop(&self) -> Option<Arc<RenderImage>> {
         self.backdrop.clone()
+    }
+
+    pub fn prepare_draw(&mut self, window: &mut Window) {
+        retire_image(&mut self.painted_frame, &self.frame, window);
+        retire_image(&mut self.painted_backdrop, &self.backdrop, window);
+    }
+}
+
+fn retire_image(painted: &mut Option<Arc<RenderImage>>, next: &Option<Arc<RenderImage>>, window: &mut Window) {
+    if painted.as_ref().zip(next.as_ref()).is_some_and(|(left, right)| Arc::ptr_eq(left, right)) {
+        return;
+    }
+    // Streamed images have a fresh atlas key for each frame. Release the last drawn image.
+    if let Some(previous) = std::mem::replace(painted, next.clone()) {
+        let _ = window.drop_image(previous);
     }
 }
 

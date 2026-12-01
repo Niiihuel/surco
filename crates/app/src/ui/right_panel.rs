@@ -945,7 +945,7 @@ fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>)
 
 /// Spotify's "Related music videos": a heading, then two 16:9 clips side by side, each with its
 /// title and artist under it. A click plays the artist's videos from that one on.
-fn related_videos(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>) -> Option<Div> {
+pub(super) fn related_videos(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>) -> Option<Div> {
     let videos: Vec<surco_core::Track> = app.bridge.state.related_videos().into_iter().take(2).cloned().collect();
     if videos.is_empty() {
         return None;
@@ -1072,6 +1072,17 @@ fn render_queue_panel(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
             cx,
         ));
 
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(div().min_h_0().flex_1().overflow_y_scrollbar().child(queue_body(app, cx)))
+}
+
+pub(super) fn queue_body(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
+    let phone = super::mobile_layout();
+    let touch = super::mobile::TOUCH_TARGET;
     let mut body = div().px_4().pb_4().flex().flex_col().gap_3();
 
     if let Some(current) = app.bridge.state.current().cloned() {
@@ -1151,6 +1162,7 @@ fn render_queue_panel(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
                             .flex()
                             .items_center()
                             .gap_2p5()
+                            .when(phone, |d| d.min_h(px(touch)))
                             .cursor_pointer()
                             .on_click(cx.listener(move |app, _, _, cx| {
                                 app.dispatch(UiAction::Clicked { id: play_id.clone() }, cx);
@@ -1172,7 +1184,7 @@ fn render_queue_panel(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
                         text("common-remove"),
                         Placement::Left,
                         13.,
-                        24.,
+                        if phone { touch } else { 24. },
                         false,
                         false,
                         cx,
@@ -1181,12 +1193,7 @@ fn render_queue_panel(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         }
     }
 
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(div().min_h_0().flex_1().overflow_y_scrollbar().child(body))
+    body
 }
 
 /// Listen-together activity, in Spotify's "Listening activity" layout: the room's people, what they

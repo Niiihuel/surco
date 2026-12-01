@@ -19,6 +19,7 @@ const HEART_FILL_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width=
 const MUSIC_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 12V3.5l7-1.25V10.5"/><circle cx="4.25" cy="12" r="1.75"/><circle cx="11.25" cy="10.5" r="1.75"/></svg>"#;
 const SORT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h7.5M2.5 12h4.5"/></svg>"#;
 const CLOCK_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg>"#;
+const CHEVRON_DOWN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 5.5 8 11l5.5-5.5"/></svg>"#;
 const MORE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><circle cx="3" cy="8" r="1.35"/><circle cx="8" cy="8" r="1.35"/><circle cx="13" cy="8" r="1.35"/></svg>"#;
 const CARET_RIGHT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M5 14l6-6-6-6z"/></svg>"#;
 const DISC_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="6"/><circle cx="8" cy="8" r="2"/></svg>"#;
@@ -27,7 +28,7 @@ const QUEUE_ADD_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="
 /// Serves Surco's bundled vector glyphs under `surco/<name>.svg` and falls back to GPUI Kit assets.
 pub struct SurcoAssets;
 
-gpui_kit::assets::icon_assets!(DetailMenuIcons, [UserPlus, UserMinus, Trash]);
+gpui_kit::assets::icon_assets!(DetailMenuIcons, [Copy, UserPlus, UserMinus, Trash]);
 
 fn embedded(name: &str) -> Option<&'static [u8]> {
     Some(match name {
@@ -40,6 +41,7 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
         "browse.svg" => include_bytes!("../assets/icons/glyph/browse.svg"),
         "caret-right.svg" => CARET_RIGHT_SVG,
         "check.svg" => include_bytes!("../assets/icons/glyph/check.svg"),
+        "chevron-down.svg" => CHEVRON_DOWN_SVG,
         "chevron-left.svg" => include_bytes!("../assets/icons/glyph/chevron-left.svg"),
         "chevron-right.svg" => include_bytes!("../assets/icons/glyph/chevron-right.svg"),
         "clock.svg" => CLOCK_SVG,
@@ -172,11 +174,12 @@ impl AssetSource for SurcoAssets {
                 None => Cow::Borrowed(bytes),
             }));
         }
+        let path = if path == "surco/copy.svg" { "icons/copy.svg" } else { path };
         if let Some(bytes) = DetailMenuIcons.load(path)? {
             return Ok(Some(bytes));
         }
         // The complete catalog: `Assets` embeds only the default subset, so menu icons like `icons/lock.svg` were missing.
-        gpui_kit::assets::AllAssets.load(if path == "surco/copy.svg" { "icons/copy.svg" } else { path })
+        gpui_kit::assets::AllAssets.load(path)
     }
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {

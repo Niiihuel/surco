@@ -4,8 +4,10 @@
 use std::time::Duration;
 
 use gpui_kit::{prelude::*, *};
+use surco_engine::backend::Target;
 
 use crate::theme::{encore, BG_ELEVATED, BG_SURFACE, CONTROL_RADIUS, PANEL_RADIUS};
+use crate::host::SurcoApp;
 
 const SHIMMER_DURATION: Duration = Duration::from_secs(2);
 const SHIMMER_BASE: u32 = 0xFFFFFF1A;
@@ -131,7 +133,7 @@ fn shimmer_shape(
         })
 }
 
-fn shimmer_circle(id: impl Into<SharedString>, size: f32, motion: bool) -> Div {
+pub(crate) fn shimmer_circle(id: impl Into<SharedString>, size: f32, motion: bool) -> Div {
     shimmer_box(id, px(size).into(), px(size), size * 0.5, motion)
 }
 
@@ -192,6 +194,47 @@ pub(crate) fn home_shelf_skeleton(
         .gap_2()
         .child(shimmer_box(format!("skel:{prefix}:hdr"), px(262.).into(), px(22.), 11., motion))
         .child(cards)
+}
+
+/// Match the stacked mobile detail pages while the catalog loads.
+pub(super) fn mobile_detail_skeleton(target: &Target, width: f32, motion: bool, cx: &mut Context<SurcoApp>) -> Div {
+    let top = crate::safe_area().0;
+    let artist = matches!(target, Target::Artist(_) | Target::ArtistNamed(_));
+    let song = matches!(target, Target::Song(_));
+    let labels = div().w_full().flex().flex_col().gap_3()
+        .child(shimmer_box("mobile-load-title", relative(0.55).into(), px(if artist { 35. } else { 28. }), 6., motion))
+        .child(shimmer_box("mobile-load-meta", relative(0.34).into(), px(12.), 4., motion));
+    let hero = if artist {
+        div().relative().h(px(264. + top)).flex_shrink_0()
+            .child(shimmer_shape("mobile-load-artist", relative(1.).into(), px(264. + top), 0., rgb(0x27272A), motion))
+            .child(div().absolute().inset_0().bg(linear_gradient(180.,
+                linear_color_stop(rgba(0x12121200), 0.25), linear_color_stop(rgb(BG_SURFACE), 1.))))
+            .child(div().absolute().left_4().right_4().bottom_4().child(labels))
+    } else {
+        let art = super::mobile::detail_art_size(width);
+        div().w_full().px_4().pt(px(top + super::mobile::TOUCH_TARGET)).pb_4()
+            .bg(linear_gradient(180., linear_color_stop(rgb(0x27272A), 0.), linear_color_stop(rgb(BG_SURFACE), 1.)))
+            .flex().flex_col().flex_shrink_0().gap_4()
+            .child(shimmer_cover("mobile-load-cover", px(art), false, motion).mx_auto())
+            .child(labels)
+    };
+    div().size_full().relative().overflow_hidden().flex().flex_col()
+        .child(hero)
+        .child(div().px_4().py_4().flex().items_center().gap_3()
+            .child(shimmer_circle("mobile-load-play", 56., motion))
+            .child(shimmer_circle("mobile-load-shuffle", 28., motion))
+            .child(shimmer_box("mobile-load-action", px(56.).into(), px(28.), 14., motion)))
+        .when(!song, |d| d.child(div().px_4().flex().flex_col().min_w_0()
+            .when(artist, |d| d.child(shimmer_box("mobile-load-section", px(90.).into(), px(22.), 5., motion).mb_2()))
+            .children((0..7).map(|index| {
+                div().w_full().h(px(60.)).flex().items_center().gap_3()
+                    .when(artist, |d| d.child(shimmer_cover(format!("mobile-load-art:{index}"), px(44.), false, motion)))
+                    .child(div().flex_1().min_w_0().flex().flex_col().gap_2()
+                        .child(shimmer_box(format!("mobile-load-track:{index}"), relative(0.74 - (index % 3) as f32 * 0.12).into(), px(13.), 4., motion))
+                        .child(shimmer_box(format!("mobile-load-artist:{index}"), relative(0.38).into(), px(10.), 4., motion)))
+                    .child(shimmer_box(format!("mobile-load-more:{index}"), px(20.).into(), px(4.), 2., motion).mx_3())
+            }))))
+        .child(super::mobile::detail_back(cx))
 }
 
 /// Full Spotify Hero + Action Bar + Tracklist shimmer skeleton for `Page::Loading`.
@@ -321,6 +364,12 @@ pub(crate) fn search_results_skeleton(motion: bool) -> Div {
 
 /// Synced lyrics loading shimmer skeleton: staggered sweeping lyric bars.
 pub(crate) fn lyrics_skeleton(motion: bool) -> Div {
+    if super::mobile_layout() {
+        return div().w_full().flex().flex_col().gap_5().children(
+            [0.84, 0.64, 0.92, 0.57, 0.78, 0.71].into_iter().enumerate()
+                .map(|(index, width)| shimmer_box(format!("mobile-load-lyric:{index}"), relative(width).into(), px(24.), 6., motion)),
+        );
+    }
     let widths = [280., 340., 220., 380., 260., 310., 190., 350.];
     let mut lines = div().flex().flex_col().gap_4().px_4().py_4();
     for (i, w) in widths.into_iter().enumerate() {

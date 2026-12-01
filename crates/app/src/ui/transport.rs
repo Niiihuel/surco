@@ -47,7 +47,7 @@ pub(crate) fn subscribe_slider(
 /// Crisp Spotify-style horizontal slider built on `gpui_base`:
 /// white resting fill that turns Encore `#1ED760` on hover, with a sharp 12px solid white thumb
 /// appearing on hover (matching Spotify Web Player's progress & volume bar).
-pub(super) fn spotify_slider(
+pub(crate) fn spotify_slider(
     group_name: &'static str,
     state: &Entity<SliderState>,
     fraction: f32,
@@ -76,7 +76,7 @@ pub(super) fn spotify_slider(
                         .disabled(disabled)
                         .flex()
                         .items_center()
-                        .h(px(14.))
+                        .h(px(if super::mobile_layout() { super::mobile::TOUCH_TARGET } else { 14. }))
                         .w_full()
                         .when(!disabled, |d| d.cursor_pointer())
                         .child(
@@ -118,8 +118,8 @@ pub(super) fn spotify_slider(
                                                     spread_radius: px(0.),
                                                     inset: false,
                                                 }])
-                                                .opacity(0.)
-                                                .group_hover(group_name, |s| s.opacity(1.))
+                                                // A finger has no hover: on a phone the thumb always shows.
+                                                .when(!super::mobile_layout(), |t| t.opacity(0.).group_hover(group_name, |s| s.opacity(1.)))
                                         }),
                                 ),
                         ),

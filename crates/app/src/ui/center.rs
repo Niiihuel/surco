@@ -1,6 +1,8 @@
 use gpui_kit::{prelude::*, *};
 use surco_engine::state::Page;
 
+use surco_engine::state::State;
+
 use crate::host::SurcoApp;
 use super::{corner_caps, page_scrollbar, pane, smooth_wheel};
 
@@ -10,17 +12,7 @@ pub(super) fn render(
     window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> impl IntoElement {
-    let owns_scroll = matches!(
-        app.bridge.state.page,
-        Page::Lyrics
-            | Page::Artist(_)
-            | Page::Album(_)
-            | Page::Song(_)
-            | Page::Mix(_)
-            | Page::Liked
-            | Page::Downloads
-            | Page::Playlist(_)
-    ) || (matches!(app.bridge.state.page, Page::Search) && app.bridge.state.at_home());
+    let owns_scroll = owns_scroll(&app.bridge.state);
     let full_bleed = matches!(app.bridge.state.page, Page::Search | Page::Profile);
     let content = if matches!(app.bridge.state.page, Page::Lyrics) {
         super::lyrics::render(app, window, cx)
@@ -53,4 +45,19 @@ pub(super) fn render(
         )
         .child(page_scrollbar(format!("{id}-bar"), &handle))
         .child(corner_caps())
+}
+
+/// Home and detail pages own their scroll viewport, so sticky headers stay above it.
+pub(super) fn owns_scroll(state: &State) -> bool {
+    matches!(
+        state.page,
+        Page::Lyrics
+            | Page::Artist(_)
+            | Page::Album(_)
+            | Page::Song(_)
+            | Page::Mix(_)
+            | Page::Liked
+            | Page::Downloads
+            | Page::Playlist(_)
+    ) || (matches!(state.page, Page::Search) && state.at_home())
 }

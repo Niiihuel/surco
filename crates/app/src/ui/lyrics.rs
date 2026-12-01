@@ -1,11 +1,11 @@
-//! The desktop lyrics and artwork stage.
+//! The shared lyric timeline, with separate mobile and desktop presentation.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    component::{hover_card::HoverCard, Placement},
+    component::{button::{Button, ButtonVariants}, hover_card::HoverCard, Placement},
     prelude::*,
     *,
 };
@@ -22,7 +22,7 @@ use surco_engine::{
 use crate::{
     host::SurcoApp,
     icons::{bundled_glyph, glyph, tip_at},
-    theme::{PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY, UI_FONT},
+    theme::{ACCENT, BG_SURFACE, PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY, UI_FONT},
 };
 
 use super::{button, text};
@@ -197,7 +197,8 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         state.wash(target, now, reduce, window)
     };
 
-    let showing_cover = app.lyrics_cover;
+    let phone = super::mobile_layout();
+    let showing_cover = !phone && app.lyrics_cover;
     let body = if showing_cover {
         // The lyric list may reflow while the cover is open.
         let mut state = view.borrow_mut();
@@ -210,6 +211,14 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     } else {
         lyrics_stage(app, &track, &view, wash, now, reduce, window, cx)
     };
+
+    if phone {
+        return div().size_full().flex().flex_col().overflow_hidden().font_family(UI_FONT)
+            .bg(linear_gradient(180., linear_color_stop(wash, 0.), linear_color_stop(rgb(BG_SURFACE), 1.)))
+            .child(mobile_header(app, &track, cx))
+            .child(div().relative().flex_1().min_h_0().overflow_hidden().child(body))
+            .child(super::mobile::lyrics_transport(app, window, cx));
+    }
 
     let fade = {
         let mut state = view.borrow_mut();
@@ -226,6 +235,32 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .child(body)
         .child(scroll_shade(fade))
         .child(header(app, window, cx))
+}
+
+fn mobile_header(app: &mut SurcoApp, track: &Track, cx: &mut Context<SurcoApp>) -> Div {
+    let target = px(super::mobile::TOUCH_TARGET);
+    let action = |id: &'static str, icon, label, color, cx: &Context<SurcoApp>| {
+        Button::new(id).text().size(target).p_0().flex_shrink_0().accessibility_label(label)
+            .child(glyph(icon, 20., color))
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: id.into() }, cx);
+            }))
+    };
+    let top = crate::safe_area().0;
+    let art = app.cover(track.artwork_url.as_deref());
+    let state = &app.bridge.state;
+    div().flex().flex_col().flex_shrink_0().pt(px(top)).px_4().pb_3()
+        .bg(linear_gradient(180., linear_color_stop(rgba(0x00000050), 0.), linear_color_stop(rgba(0x00000000), 1.)))
+        .child(div().flex().items_center().h(px(56.)).gap_2()
+            .child(action("back", "chevron-left", text("common-back"), TEXT_PRIMARY, cx).ml(px(-8.)))
+            .child(super::cover(art, px(36.)).flex_shrink_0())
+            .child(div().flex_1().min_w_0().flex().flex_col()
+                .child(div().text_sm().font_weight(FontWeight::BOLD).truncate().child(track.title.clone()))
+                .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist.clone())))
+            .when(state.translatable(), |d| d.child(action("lyrics-translate", "languages", text("common-translate-lyrics"),
+                if state.settings.translate_lyrics { ACCENT } else { TEXT_PRIMARY }, cx)))
+            .child(action("more:current", "more", text("common-song-options"), TEXT_PRIMARY, cx).mr(px(-8.))))
+        .child(div().pl_2().pt_3().text_xl().font_weight(FontWeight::BOLD).child(text("desktop-lyrics")))
 }
 
 // Eases the scrim toward its target, restarting from the current opacity on a reversal.
@@ -283,16 +318,21 @@ fn lyrics_stage(
     let height = f32::from(viewport.height);
     let width = f32::from(viewport.width);
     // Spotify steps the lyric size at container widths of 800px and 1600px; zero falls back to 32.
-    let size = if width > 1600.0 {
+    let phone = super::mobile_layout();
+    let size = if phone {
+        if width > 0. && width < 365. { 26. } else { 30. }
+    } else if width > 1600.0 {
         64.0
     } else if width > 800.0 {
         48.0
     } else {
         32.0
     };
-    let inset = 64.0;
+    let inset = if phone { 24. } else { 64. };
     let focus = focus_y(height);
-    let scroll_top = if synced {
+    let scroll_top = if phone {
+        16.
+    } else if synced {
         focus - size * LINE_HEIGHT / 2.0
     } else {
         HEADER_HEIGHT + 24.0
@@ -505,9 +545,9 @@ fn lyrics_stage(
         .relative()
         .size_full()
         .child(scroll)
-        .child(super::page_scrollbar("lyrics-scroll-bar", &handle))
+        .when(!phone, |d| d.child(super::page_scrollbar("lyrics-scroll-bar", &handle)))
         .child(after_layout)
-        .when(synced, |d| {
+        .when(synced && !phone, |d| {
             d.child(
                 div()
                     .absolute()
@@ -994,7 +1034,8 @@ fn arm_resume(view: Rc<RefCell<View>>, wait: Duration, cx: &mut Context<SurcoApp
 }
 
 fn focus_y(height: f32) -> f32 {
-    (height * 0.39).max(HEADER_HEIGHT + 52.0)
+    if super::mobile_layout() { (height * 0.24).clamp(72., 148.) }
+    else { (height * 0.39).max(HEADER_HEIGHT + 52.0) }
 }
 
 fn target_y(handle: &ScrollHandle, line: usize) -> Option<f32> {
