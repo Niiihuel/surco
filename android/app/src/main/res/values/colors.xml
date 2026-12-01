@@ -4,4 +4,6 @@
     <color name="gpui_surface">#FF121318</color>
     <!-- Splash background: the icon's own corner color, so the logo square blends in. -->
     <color name="splash_background">#FF121212</color>
+    <!-- Adaptive launcher icon background matching the icon's dark canvas. -->
+    <color name="ic_launcher_background">#FF121212</color>
 </resources>
