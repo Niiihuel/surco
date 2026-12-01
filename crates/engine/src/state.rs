@@ -1528,6 +1528,8 @@ pub struct State {
     pub shown_widths: ShownWidths,
     /// The row of a page's tracks that is selected: its id, as its row names it.
     pub selected_row: Option<String>,
+    /// The rows a phone's select mode has picked, by id; `None` when the page is not selecting.
+    pub selecting: Option<Vec<String>>,
     /// The column boundary or header being dragged.
     column_drag: Option<ColumnDrag>,
     /// The row whose menu of actions is open.
@@ -1553,7 +1555,13 @@ pub struct State {
     pub picture_sizes: HashMap<String, (u32, u32)>,
     /// The track whose share card is open, and whether its link was just copied.
     pub sharing: Option<Track>,
+    /// The picture sheet of a playlist's cover on the phone, open for the list it is of.
+    pub cover_menu: Option<PictureFor>,
     pub copied: bool,
+    /// Whether the open share card carries the lines being sung instead of the sleeve.
+    pub share_lyrics: bool,
+    /// Text for the system's share sheet; the window hands it to the platform.
+    pub share_out: Option<String>,
     /// The playlist whose link was just copied, while its page says so, and the one whose
     /// songs were, as text for another app.
     pub list_copied: Option<u64>,
@@ -2037,7 +2045,10 @@ impl Default for State {
             heard: (0.0, Instant::now()),
             picture_sizes: HashMap::new(),
             sharing: None,
+            cover_menu: None,
             copied: false,
+            share_lyrics: false,
+            share_out: None,
             list_copied: None,
             list_exported: None,
             copy: None,
@@ -2091,6 +2102,7 @@ impl Default for State {
             sort_open: false,
             shown_widths: ShownWidths::default(),
             selected_row: None,
+            selecting: None,
             column_drag: None,
             lyrics: None,
             lyric_shown: None,
@@ -2177,6 +2189,7 @@ impl State {
             if self.page_searching { self.search_page(false); }
             (self.page_sort, self.sort_open, self.track_window) = (None, false, None);
             self.selected_row = None;
+            self.selecting = None;
         }
         self.page = Page::Search;
         self.history.clear();
@@ -2186,6 +2199,10 @@ impl State {
 
     pub fn can_go_back(&self) -> bool {
         !self.history.is_empty()
+    }
+
+    pub fn previous_page(&self) -> Option<&Page> {
+        self.history.last()
     }
 
     pub fn can_go_forward(&self) -> bool {
@@ -2494,6 +2511,9 @@ impl State {
     /// Leaves the current page for another. A page that never loaded is not one to return to.
     fn go(&mut self, page: Page) {
         self.menu = None;
+        if self.mobile {
+            self.queue_open = false;
+        }
         self.list_copied = None;
         self.list_exported = None;
         self.imported = None;
@@ -2504,6 +2524,7 @@ impl State {
         }
         (self.page_sort, self.sort_open) = (None, false);
         self.selected_row = None;
+        self.selecting = None;
         self.playlist_find = None;
         self.playlist_find_shut = false;
         self.clear_playlist_find();
@@ -2758,6 +2779,12 @@ impl State {
         self.current().is_some_and(has) && self.player.upcoming.get(self.player.queued).is_some_and(has)
     }
 
+    /// The rows select mode has picked, in the page's order.
+    fn selected_in_page_order(&self) -> Vec<String> {
+        let picked = self.selecting.as_deref().unwrap_or_default();
+        (0..self.page_tracks().len()).map(|index| format!("page-track:{index}")).filter(|row| picked.contains(row)).collect()
+    }
+
     /// One of the actions of a row's menu.
     fn act(&mut self, action: &str, row: &str) -> Vec<Command> {
         let Some(track) = self.track_at(row).cloned() else { return Vec::new() };
@@ -2786,7 +2813,7 @@ impl State {
             "album" => track.album_id.map(Target::Album).map(|album| self.open(album)).unwrap_or_default(),
             // A track goes into a list that exists, or into one made for it.
             "add-new" => {
-                self.creating = Some(Draft { first: Some(track), ..Draft::default() });
+                self.begin_playlist_draft(Some(track));
                 Vec::new()
             }
             "remove" => {
@@ -3190,6 +3217,16 @@ impl State {
     pub fn library_folders(&self) -> Vec<(&Folder, Vec<&Playlist>)> { self.collection.folder_rows() }
     pub fn root_playlists(&self) -> Vec<&Playlist> { self.collection.root_playlists() }
 
+    fn begin_playlist_draft(&mut self, first: Option<Track>) {
+        let name = if self.mobile {
+            self.focus = Some("playlist-name".into());
+            self.collection.numbered_name(false)
+        } else {
+            String::new()
+        };
+        self.creating = Some(Draft { name, first, ..Draft::default() });
+    }
+
     /// Makes an empty list, first of the library, and opens it: a mixed one plays with crossfades.
     fn new_playlist(&mut self, mixed: bool) -> Vec<Command> {
         let name = self.collection.numbered_name(mixed);
@@ -3247,6 +3284,10 @@ impl State {
         if let Some(kind) = id.strip_prefix("create:") {
             self.create_menu_open = false;
             return Some(match kind {
+                "playlist" if self.mobile => {
+                    self.begin_playlist_draft(None);
+                    Vec::new()
+                }
                 "playlist" => self.new_playlist(false),
                 "mixed" => self.new_playlist(true),
                 "folder" => {
@@ -3634,6 +3675,45 @@ impl State {
                 self.selected_row = None;
                 Vec::new()
             }
+            // A phone's select mode: its rows are picked, then one action takes them all.
+            "select-mode" => {
+                self.selecting = Some(Vec::new());
+                Vec::new()
+            }
+            "select-cancel" => {
+                self.selecting = None;
+                Vec::new()
+            }
+            _ if id.starts_with("select-toggle:") => {
+                let row = &id["select-toggle:".len()..];
+                if let Some(rows) = self.selecting.as_mut() {
+                    match rows.iter().position(|picked| picked == row) {
+                        Some(at) => { rows.remove(at); }
+                        None => rows.push(row.to_owned()),
+                    }
+                }
+                Vec::new()
+            }
+            "select-queue" => {
+                let rows = self.selected_in_page_order();
+                self.selecting = None;
+                rows.iter().flat_map(|row| self.act("queue", row)).collect()
+            }
+            // Last first, so each row's index is still its own when it is taken out.
+            "select-remove" => {
+                let mut rows = self.selected_in_page_order();
+                self.selecting = None;
+                rows.reverse();
+                for row in &rows { self.act("remove", row); }
+                Vec::new()
+            }
+            _ if id.starts_with("select-add:") => {
+                let rows = self.selected_in_page_order();
+                self.selecting = None;
+                let add = format!("add-{}", &id["select-add:".len()..]);
+                for row in &rows { self.act(&add, row); }
+                Vec::new()
+            }
             _ if id.starts_with("tracks:sort:") => {
                 self.page_sort = TableSort::toggled(self.page_sort.take(), &id["tracks:sort:".len()..]);
                 Vec::new()
@@ -3671,11 +3751,18 @@ impl State {
             "queue" | "next-queue" => {
                 self.queue_open = !self.queue_open;
                 self.activity_open = false;
+                if self.mobile {
+                    return self.upcoming_covers();
+                }
                 self.open_side(Side::Right, self.queue_open);
                 let mut commands = self.upcoming_covers();
                 commands.extend(self.ask_clip());
                 commands.extend(self.ask_about());
                 commands
+            }
+            "queue-dismiss" if self.mobile => {
+                self.queue_open = false;
+                Vec::new()
             }
             // The bar's friends button: the same face switch, for the listen-together activity.
             "activity" => {
@@ -3872,6 +3959,7 @@ impl State {
                 }
                 let mut commands = self.ask_lyrics();
                 commands.extend(self.ask_about());
+                commands.extend(self.ask_clip());
                 commands
             }
             // A phone gives it a page; a window, a popover.
@@ -3901,6 +3989,23 @@ impl State {
             }
             "share-close" => {
                 self.sharing = None;
+                self.share_lyrics = false;
+                Vec::new()
+            }
+            "share-tab:song" | "share-tab:lyrics" => {
+                self.share_lyrics = id == "share-tab:lyrics" && !self.share_lines().is_empty();
+                Vec::new()
+            }
+            "share-system" => {
+                self.share_out = self.sharing.as_ref().map(|track| {
+                    let link = share_link(track);
+                    let lines = if self.share_lyrics { self.share_lines() } else { Vec::new() };
+                    if lines.is_empty() {
+                        format!("{} · {}\n{link}", track.title, track.artist)
+                    } else {
+                        format!("{}\n\n{} · {}\n{link}", lines.join("\n"), track.title, track.artist)
+                    }
+                });
                 Vec::new()
             }
             part if part.starts_with("settings-part:") => {
@@ -4100,6 +4205,25 @@ impl State {
                 if let Page::Playlist(id) = self.page {
                     if let Some(playlist) = self.collection.playlist_mut(id) { playlist.picture = None; }
                 }
+                Vec::new()
+            }
+            "pl-cover-menu" => {
+                if let Page::Playlist(id) = self.page { self.cover_menu = Some(PictureFor::Playlist(id)); }
+                Vec::new()
+            }
+            "cover-menu-library" => self.cover_menu.take().map(Command::PickPicture).into_iter().collect(),
+            "cover-menu-camera" => self.cover_menu.take().map(Command::TakePicture).into_iter().collect(),
+            "cover-menu-remove" => {
+                match self.cover_menu.take() {
+                    Some(PictureFor::Playlist(id)) => if let Some(playlist) = self.collection.playlist_mut(id) { playlist.picture = None; },
+                    Some(PictureFor::Profile) => self.profile.picture = None,
+                    None => {}
+                }
+                Vec::new()
+            }
+            "cover-menu-close" => { self.cover_menu = None; Vec::new() }
+            "profile-cover-menu" => {
+                self.cover_menu = Some(PictureFor::Profile);
                 Vec::new()
             }
             "profile-picture" => vec![Command::PickPicture(PictureFor::Profile)],
@@ -4410,7 +4534,7 @@ impl State {
                 vec![Command::Quality(quality.bps())]
             }
             "playlist-new" => {
-                self.creating = Some(Draft::default());
+                self.begin_playlist_draft(None);
                 Vec::new()
             }
             "playlist-kind:normal" | "playlist-kind:collaborative" => {
@@ -4421,6 +4545,7 @@ impl State {
             }
             "playlist-cancel" => {
                 self.creating = None;
+                if self.focus.as_deref() == Some("playlist-name") { self.focus = None; }
                 Vec::new()
             }
             "playlist-create" => {
@@ -5236,7 +5361,9 @@ impl State {
 
     /// Whether what plays is somewhere its video is seen, and the user wants videos.
     fn wants_footage(&self) -> bool {
-        !self.settings.reduce_motion && (self.cinema_rendition || self.settings.clips && (self.cinema || self.shows_playing() || self.peeks()))
+        !self.settings.reduce_motion && (self.cinema_rendition || self.settings.clips && (
+            self.cinema || self.shows_playing() || self.peeks() || self.mobile && self.page == Page::Playing
+        ))
     }
 
     /// A song's footage is looked for once, while it would be seen and the user wants it.
@@ -5374,10 +5501,20 @@ impl State {
         self.covers.contains(url) && !self.artwork.contains_key(url) && !self.missing_covers.contains(url)
     }
 
+    /// Covers asked for that have neither arrived nor failed.
+    pub fn covers_pending(&self) -> usize {
+        self.covers.iter().filter(|url| !self.artwork.contains_key(*url) && !self.missing_covers.contains(*url)).count()
+    }
+
+    /// Whether the first screen's covers are in: some were asked for and none is still coming.
+    pub fn first_covers_in(&self) -> bool {
+        !self.covers.is_empty() && self.covers_pending() == 0
+    }
+
     /// Whether a dialog of the app's own stands over the window, the first run's included:
     /// what offers itself over the window waits for it to close.
     pub fn dialog_open(&self) -> bool {
-        self.replay_story.is_some() || self.room_invite || self.welcome || self.onboarding.is_some() || self.sharing.is_some() || self.creating.is_some() || self.importing.is_some()
+        self.replay_story.is_some() || self.room_invite || self.welcome || self.onboarding.is_some() || self.sharing.is_some() || self.cover_menu.is_some() || self.creating.is_some() || self.importing.is_some()
             || (self.import_run.is_some() && !self.import_hidden) || self.missed_open || self.confirm.is_some() || self.handoff.is_some() || self.profile_draft.is_some() || self.cropping.is_some()
     }
 
@@ -5535,6 +5672,21 @@ impl State {
     }
 
     /// The lines of what plays, when they are known.
+    /// The lines a share card carries: up to four from the one being sung, when the track
+    /// shared is the one playing.
+    pub fn share_lines(&self) -> Vec<String> {
+        if self.sharing.as_ref().map(|track| &track.id) != self.current().map(|track| &track.id) {
+            return Vec::new();
+        }
+        let lines = self.lines();
+        let from = active(lines, self.playhead_ms(Instant::now())).unwrap_or(0);
+        let sung: Vec<String> = lines.iter().skip(from).filter(|line| !line.is_gap()).take(4).map(|line| line.text.clone()).collect();
+        if !sung.is_empty() {
+            return sung;
+        }
+        self.plain_lyrics().iter().filter(|line| !line.trim().is_empty()).take(4).cloned().collect()
+    }
+
     pub fn lines(&self) -> &[Line] {
         match (&self.lyrics, self.current()) {
             (Some((asked, Lyrics::Lines(lines))), Some(track)) if *asked == track.id => lines,
@@ -6003,6 +6155,24 @@ mod tests {
     }
 
     #[test]
+    fn mobile_playlist_creation_suggests_an_unused_name_and_keeps_the_selected_song() {
+        let mut state = State::default();
+        state.mobile = true;
+        let name = |number| t!("desktop-lib-playlist-name", number = number).into_owned();
+        click(&mut state, "create:playlist");
+        assert_eq!(state.creating.as_ref().map(|draft| draft.name.as_str()), Some(name(1).as_str()));
+        assert_eq!(state.focus.as_deref(), Some("playlist-name"));
+        assert!(state.collection.playlists.is_empty());
+        click(&mut state, "playlist-create");
+
+        state.page = Page::Song(track("first"));
+        click(&mut state, "do:add-new:page-track:0");
+        assert_eq!(state.creating.as_ref().map(|draft| draft.name.as_str()), Some(name(2).as_str()));
+        click(&mut state, "playlist-create");
+        assert_eq!(state.collection.playlists[0].tracks, vec![track("first")]);
+    }
+
+    #[test]
     fn a_mixed_list_plays_with_a_crossfade_and_the_setting_comes_back_after() {
         let mut state = State::default();
         click(&mut state, "create:mixed");
@@ -6013,6 +6183,21 @@ mod tests {
         let list = state.collection.playlists[0].id;
         state.collection.add(list, track("b"));
         assert_eq!(click(&mut state, "page-track:0"), vec![Command::Crossfade(0.0), Command::PlayList { tracks: vec![track("b")], index: 0 }]);
+    }
+
+    #[test]
+    fn select_mode_queues_the_picked_rows_in_page_order_and_ends() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let id = state.collection.playlists[0].id;
+        for song in ["a", "b", "c"] { state.collection.add(id, track(song)); }
+        state.page = Page::Playlist(id);
+        click(&mut state, "select-mode");
+        click(&mut state, "select-toggle:page-track:2");
+        click(&mut state, "select-toggle:page-track:0");
+        assert_eq!(state.selecting.as_ref().map(Vec::len), Some(2));
+        assert_eq!(click(&mut state, "select-queue"), vec![Command::Enqueue(track("a")), Command::Enqueue(track("c"))]);
+        assert_eq!(state.selecting, None);
     }
 
     #[test]
@@ -6662,6 +6847,31 @@ mod tests {
     }
 
     #[test]
+    fn the_cover_sheet_takes_a_photo_of_the_playlist_it_is_open_for() {
+        let mut state = State::default();
+        state.collection.playlists.push(Playlist { id: 3, name: "L".into(), collaborative: false, picture: None, description: String::new(), mixed: false, on_profile: true, private: false, excluded_from_taste: false, added: Vec::new(), tracks: vec![track("a")] });
+        state.page = Page::Playlist(3);
+        click(&mut state, "pl-cover-menu");
+        assert!(state.dialog_open(), "the sheet stands over the page");
+        assert_eq!(click(&mut state, "cover-menu-camera"), vec![Command::TakePicture(PictureFor::Playlist(3))]);
+        assert!(state.cover_menu.is_none(), "taken once it is used");
+        assert!(!state.dialog_open());
+    }
+
+    #[test]
+    fn the_cover_sheet_changes_the_profile_picture_too() {
+        let mut state = State::default();
+        click(&mut state, "profile-cover-menu");
+        assert_eq!(click(&mut state, "cover-menu-library"), vec![Command::PickPicture(PictureFor::Profile)]);
+        state.apply(Event::Picture { of: PictureFor::Profile, name: "surco:picture:4".into() });
+        assert!(state.profile.picture.is_some());
+        click(&mut state, "profile-cover-menu");
+        click(&mut state, "cover-menu-remove");
+        assert!(state.profile.picture.is_none(), "removed from the sheet");
+        assert!(state.cover_menu.is_none());
+    }
+
+    #[test]
     fn the_profile_opens_from_the_account_and_its_name_is_saved_trimmed() {
         let mut state = State::default();
         click(&mut state, "account-profile");
@@ -6920,6 +7130,10 @@ mod tests {
         click(&mut state, "share-copy");
         assert_eq!(state.copy.take().as_deref(), Some("https://music.youtube.com/watch?v=b"));
         assert!(state.copied);
+        click(&mut state, "share-system");
+        assert_eq!(state.share_out.take().as_deref(), Some("b · artist\nhttps://music.youtube.com/watch?v=b"));
+        click(&mut state, "share-tab:lyrics");
+        assert!(!state.share_lyrics, "no lines to share, the song stays");
         click(&mut state, "share-close");
         assert!(state.sharing.is_none());
         click(&mut state, "share-copy");
@@ -7622,6 +7836,32 @@ mod tests {
         assert!(commands.iter().any(|command| matches!(command, Command::About(_))));
         let commands = state.show(PlayerView { position: 1.0, ..playing });
         assert!(!commands.iter().any(|command| matches!(command, Command::Lyrics(_) | Command::About(_))));
+    }
+
+    #[test]
+    fn the_mobile_player_shows_footage_without_changing_the_song_and_owns_its_queue() {
+        let mut state = State { mobile: true, panel_open: false, ..State::default() };
+        let song = track("a");
+        assert!(!state.show(playing("a")).contains(&Command::Clip(song.clone())));
+        assert!(click(&mut state, "mobile-playing").contains(&Command::Clip(song.clone())));
+        assert!(!click(&mut state, "mobile-playing").contains(&Command::Clip(song.clone())));
+        state.apply(Event::Clip { track_id: song.id.clone(), footage: Some(footage_of(&song, 30_000)) });
+        assert_eq!(state.screening().map(|(_, _, showing)| showing), Some(Showing::Loop));
+        assert_eq!(state.current(), Some(&song));
+        assert_eq!(state.player.current, Some(song));
+
+        click(&mut state, "setting:clips");
+        assert!(state.screening().is_none());
+        click(&mut state, "setting:clips");
+        assert!(state.screening().is_some());
+
+        click(&mut state, "queue");
+        assert!(state.queue_open && !state.panel_open);
+        click(&mut state, "queue-dismiss");
+        assert!(!state.queue_open);
+        click(&mut state, "back");
+        assert!(state.at_home());
+        assert!(state.screening().is_none());
     }
 
     #[test]

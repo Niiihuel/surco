@@ -73,6 +73,8 @@ pub enum Command {
     FetchArtwork(String),
     /// Ask the user for a picture of their own, from their files, for a list or the account.
     PickPicture(PictureFor),
+    /// The same as `PickPicture`, from the phone's camera rather than its photos.
+    TakePicture(PictureFor),
     /// Keep the square `side` across at `x`, `y` of a picture picked to crop, as the picture of
     /// `of`.
     KeepPicture { of: PictureFor, bytes: Arc<Vec<u8>>, x: u32, y: u32, side: u32 },
@@ -706,14 +708,8 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
             });
         }
         (Command::Open(target), Err(message)) => reply(Event::Opened { target, result: Err(message.clone()) }),
-        (Command::PickPicture(of), Ok(shared)) => {
-            let shared = shared.clone();
-            tokio::spawn(async move {
-                let Some(bytes) = pick_picture().await else { return };
-                // Decoding is slow: off the runtime's two workers. The user crops it next.
-                if let Some(event) = tokio::task::block_in_place(|| picked(of, &bytes)) { (shared.reply)(event); }
-            });
-        }
+        (Command::PickPicture(of), Ok(shared)) => spawn_pick(of, false, shared),
+        (Command::TakePicture(of), Ok(shared)) => spawn_pick(of, true, shared),
         (Command::KeepPicture { of, bytes, x, y, side }, Ok(shared)) => {
             let shared = shared.clone();
             tokio::spawn(async move {
@@ -870,7 +866,7 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
             let dim = { let mut held = shared.volume.lock().unwrap(); held.0 = volume; held.1 };
             drop(shared.audio.set_volume(volume.powf(2.5) * dim, false));
         }
-        (Command::FetchArtwork(_) | Command::PickPicture(_) | Command::KeepPicture { .. } | Command::Volume(_), Err(_)) => {}
+        (Command::FetchArtwork(_) | Command::PickPicture(_) | Command::TakePicture(_) | Command::KeepPicture { .. } | Command::Volume(_), Err(_)) => {}
         (Command::Equalizer(values), _) => equalizer::set_values(values),
         (Command::Mono(on), _) => equalizer::set_mono(on),
         (Command::Normalize(on), _) => equalizer::set_normalize(on),
@@ -1651,7 +1647,7 @@ async fn put_in_place(bytes: Vec<u8>) -> Result<(), String> {
 // start once that space matters.
 #[cfg(target_os = "android")]
 fn android_package() -> Option<std::path::PathBuf> {
-    Some(crate::android::data_dir()?.join("updates").join("surco.apk"))
+    Some(crate::paths::data_dir(crate::storage::APP_ID).ok()?.join("updates").join("surco.apk"))
 }
 
 /// Android installs a package only through its own installer, which asks the user: the
@@ -2072,14 +2068,32 @@ const PICTURE_NAME: &str = "surco:picture:";
 
 /// A picture from the user's files, through the system's own dialog. A phone has its own way.
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-async fn pick_picture() -> Option<Vec<u8>> {
+async fn pick_picture(_camera: bool) -> Option<Vec<u8>> {
     let file = rfd::AsyncFileDialog::new().add_filter(t!("backend-pictures"), &["jpg", "jpeg", "png", "webp"]).pick_file().await?;
     Some(file.read().await)
 }
 
+/// The phone's own photo picker, handed in by its platform layer: it blocks until a photo is
+/// chosen, and gives its bytes, or nothing when the user backs out. `true` takes it with the camera.
+static PICK_PICTURE: std::sync::OnceLock<fn(bool) -> Option<Vec<u8>>> = std::sync::OnceLock::new();
+
+pub fn set_pick_picture(pick: fn(bool) -> Option<Vec<u8>>) {
+    let _ = PICK_PICTURE.set(pick);
+}
+
 #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-async fn pick_picture() -> Option<Vec<u8>> {
-    None
+async fn pick_picture(camera: bool) -> Option<Vec<u8>> {
+    let pick = *PICK_PICTURE.get()?;
+    tokio::task::spawn_blocking(move || pick(camera)).await.ok().flatten()
+}
+
+fn spawn_pick(of: PictureFor, camera: bool, shared: &Arc<Shared>) {
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        let Some(bytes) = pick_picture(camera).await else { return };
+        // Decoding is slow: off the runtime's two workers. The user crops it next.
+        if let Some(event) = tokio::task::block_in_place(|| picked(of, &bytes)) { (shared.reply)(event); }
+    });
 }
 
 /// The middle square of a picture, at most `PICTURE_SIDE` a side, as JPEG.

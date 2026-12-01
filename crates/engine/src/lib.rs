@@ -2,6 +2,8 @@
 //! offline library, state machine, localization, sync, video frame scheduling,
 //! and atomic file persistence.
 
+#[cfg(target_os = "android")]
+mod android_system;
 pub mod backend;
 pub mod clip;
 pub mod handoff;
