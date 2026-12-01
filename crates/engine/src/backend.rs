@@ -166,6 +166,8 @@ pub enum Command {
     Crossfade(f64),
     /// The most bits per second a stream may have, from the next track on.
     Quality(u64),
+    /// The tallest video rendition to fetch for the window.
+    VideoHeight(u64),
     /// Play through this device, or through the system's own when there is none.
     Output(Option<String>),
     /// Ask which devices there are.
@@ -396,6 +398,8 @@ struct Shared {
     handovers: AtomicU64,
     /// The most bits per second a stream is fetched at.
     quality: AtomicU64,
+    /// The tallest video rendition fetched for the window, in lines.
+    video_height: AtomicU64,
     /// The user's volume, and what the sleep timer leaves of it, as the engine is given their product.
     volume: Mutex<(f32, f32)>,
     /// The SponsorBlock categories skipped, and the segments of the videos asked for lately.
@@ -702,6 +706,7 @@ fn start(reply: impl Fn(Event) + Send + Sync + 'static, inputs: UnboundedSender<
         generation: AtomicU64::new(0),
         handovers: AtomicU64::new(0),
         quality: AtomicU64::new(u64::MAX),
+        video_height: AtomicU64::new(1080),
         downloads: Mutex::default(),
         decks: tokio::sync::Mutex::default(),
         inputs,
@@ -957,6 +962,8 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
         (Command::SponsorBlock(_), Err(_)) => {}
         (Command::Quality(bps), Ok(shared)) => shared.quality.store(bps, Ordering::SeqCst),
         (Command::Quality(_), Err(_)) => {}
+        (Command::VideoHeight(height), Ok(shared)) => shared.video_height.store(height, Ordering::SeqCst),
+        (Command::VideoHeight(_), Err(_)) => {}
         (Command::Output(id), Ok(shared)) => {
             #[cfg(target_os = "ios")]
             {
@@ -1777,8 +1784,6 @@ async fn preload(shared: &Arc<Shared>, track: &Track) {
 
 /// The rendition a clip is cut from, by its height, and how long the clip is.
 const CLIP_HEIGHT: u64 = 360;
-/// The lines of the video that fills the window.
-const FILM_HEIGHT: u64 = 720;
 const CLIP_SECONDS: f64 = 8.0;
 
 /// A track's own video, as far as it was found.
@@ -1802,20 +1807,64 @@ async fn footage(shared: &Shared, track: &Track) -> Option<Footage> {
     let stream = shared.youtube.stream(&id).await.ok()?;
     let stream = &stream;
     let film = |height: u64| async move {
-        // Of two renditions as tall, the one with fewer pictures a second: it is decoded on a core.
-        let video = stream.video.iter().filter(|video| video.mime.contains("avc1")).min_by_key(|video| (video.height.abs_diff(height), video.fps))?;
+        let video = rendition(&stream.video, height)?;
         let head = shared.youtube.bytes(&video.url, 0, video.index.1).await.ok()?;
         let header = surco_video::header(head.get(..=usize::try_from(video.init.1).ok()?)?)?;
         let fragments = surco_video::fragments(head.get(usize::try_from(video.index.0).ok()?..)?, video.index.1);
         let (width, height) = (usize::try_from(video.width).ok()?, usize::try_from(video.height).ok()?);
         Some((Film { header, fragments, width, height }, video.url.clone()))
     };
-    let (small, large) = tokio::join!(film(CLIP_HEIGHT), film(FILM_HEIGHT));
+    let (small, large) = tokio::join!(film(CLIP_HEIGHT), film(shared.video_height.load(Ordering::SeqCst)));
     let (small, large) = (small?, large?);
     let (from, to) = surco_video::stretch(&small.0.fragments, CLIP_SECONDS)?;
     let samples = surco_video::samples(&shared.youtube.bytes(&small.1, from, to).await.ok()?, &small.0.header);
     let video = Track { id, duration_ms: (stream.duration_seconds * 1000.0) as u64, ..track.clone() };
     (!samples.is_empty()).then(|| Footage { clip: Clip { parameters: small.0.header.parameters.clone(), samples }, small, large, video })
+}
+
+/// The H.264 rendition to fetch for `height` lines: the tallest at or below it, or the shortest
+/// when none is that short. Of equal height, the one with fewer pictures a second: it is decoded on a core.
+fn rendition(videos: &[surco_youtube::Video], height: u64) -> Option<&surco_youtube::Video> {
+    let avc1 = || videos.iter().filter(|video| video.mime.contains("avc1"));
+    avc1().filter(|video| video.height <= height).max_by_key(|video| (video.height, std::cmp::Reverse(video.fps)))
+        .or_else(|| avc1().min_by_key(|video| (video.height, video.fps)))
+}
+
+#[cfg(test)]
+mod rendition_tests {
+    use super::rendition;
+
+    fn video(height: u64, fps: u64, mime: &str) -> surco_youtube::Video {
+        surco_youtube::Video { itag: 0, mime: mime.into(), width: 0, height, fps, size: 0, init: (0, 0), index: (0, 0), url: format!("{height}-{fps}") }
+    }
+
+    #[test]
+    fn picks_the_tallest_at_or_below_the_target() {
+        let videos = [video(360, 30, "video/mp4; codecs=\"avc1\""), video(480, 30, "video/mp4; codecs=\"avc1\""), video(720, 30, "video/mp4; codecs=\"avc1\"")];
+        assert_eq!(rendition(&videos, 480).unwrap().height, 480, "exact match");
+        assert_eq!(rendition(&videos, 600).unwrap().height, 480, "between two, the lower");
+        assert_eq!(rendition(&videos, 1080).unwrap().height, 720, "above all, the tallest");
+    }
+
+    #[test]
+    fn falls_back_to_the_shortest_when_all_are_taller() {
+        let videos = [video(720, 30, "video/mp4; codecs=\"avc1\""), video(1080, 30, "video/mp4; codecs=\"avc1\"")];
+        assert_eq!(rendition(&videos, 360).unwrap().height, 720);
+    }
+
+    #[test]
+    fn equal_heights_prefer_the_lower_fps() {
+        let videos = [video(720, 60, "video/mp4; codecs=\"avc1\""), video(720, 30, "video/mp4; codecs=\"avc1\"")];
+        assert_eq!(rendition(&videos, 720).unwrap().fps, 30);
+        assert_eq!(rendition(&videos, 100).unwrap().fps, 30, "fallback too");
+    }
+
+    #[test]
+    fn ignores_other_codecs() {
+        let videos = [video(360, 30, "video/mp4; codecs=\"avc1\""), video(720, 30, "video/webm; codecs=\"vp9\"")];
+        assert_eq!(rendition(&videos, 1080).unwrap().height, 360);
+        assert!(rendition(&[video(720, 30, "video/webm; codecs=\"vp9\"")], 720).is_none());
+    }
 }
 
 /// Where lyrics are translated.

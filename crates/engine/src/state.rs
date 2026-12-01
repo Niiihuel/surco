@@ -512,6 +512,8 @@ pub struct Settings {
     /// Seconds a track that ends shares with the next; 0 for none.
     pub crossfade: f32,
     pub quality: Quality,
+    /// How tall the window's video is fetched; it takes effect from the next song.
+    pub video_quality: VideoQuality,
     /// Show a stretch of a song's own video where its cover is while it plays.
     pub clips: bool,
     /// Open the now-playing panel when a click starts playback.
@@ -758,6 +760,39 @@ impl Quality {
     }
 }
 
+/// How tall a song's video is asked for. H.264, the one kind it decodes, goes no higher than 1080 lines.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VideoQuality {
+    #[default]
+    Automatic,
+    Low,
+    Normal,
+    High,
+    Max,
+}
+
+impl VideoQuality {
+    pub const ALL: [(VideoQuality, &'static str, Label); 5] = [
+        (VideoQuality::Automatic, "automatic", Label("state-video-quality-automatic")),
+        (VideoQuality::Low, "low", Label("state-video-quality-low")),
+        (VideoQuality::Normal, "normal", Label("state-video-quality-normal")),
+        (VideoQuality::High, "high", Label("state-video-quality-high")),
+        (VideoQuality::Max, "max", Label("state-video-quality-max")),
+    ];
+
+    /// The lines of video it asks for. Automatic fits the device: a desktop screen can show 1080, while a phone
+    /// gains little past 720 and decodes every picture on its CPU.
+    pub fn height(self) -> u64 {
+        match self {
+            VideoQuality::Automatic => if cfg!(any(target_os = "android", target_os = "ios")) { 720 } else { 1080 },
+            VideoQuality::Low => 360,
+            VideoQuality::Normal => 480,
+            VideoQuality::High => 720,
+            VideoQuality::Max => 1080,
+        }
+    }
+}
+
 /// How loud normalized tracks play: Spotify's references, −11, −14 and −19 LUFS.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Loudness {
@@ -910,7 +945,7 @@ impl State {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { autoplay: true, reduce_motion: false, crossfade: 0.0, quality: Quality::High, clips: true, npv_on_play: true, library_sort: Sort::Recents,library_view: LibraryView::List, mono: false, normalize: true, import_card_dismissed: false, language: None, translate_lyrics: false, welcomed: false, onboarded: false, sponsorblock: crate::sponsorblock::DEFAULT, skip_silence: false, loudness: Loudness::Normal, track_notifications: false, close_minimizes: false, autostart: Autostart::Off, hidden_columns: HiddenColumns::default(), table_columns: TableColumns::default() }
+        Self { autoplay: true, reduce_motion: false, crossfade: 0.0, quality: Quality::High, video_quality: VideoQuality::Automatic, clips: true, npv_on_play: true, library_sort: Sort::Recents,library_view: LibraryView::List, mono: false, normalize: true, import_card_dismissed: false, language: None, translate_lyrics: false, welcomed: false, onboarded: false, sponsorblock: crate::sponsorblock::DEFAULT, skip_silence: false, loudness: Loudness::Normal, track_notifications: false, close_minimizes: false, autostart: Autostart::Off, hidden_columns: HiddenColumns::default(), table_columns: TableColumns::default() }
     }
 }
 
@@ -2391,7 +2426,7 @@ impl State {
         if let Some(settings) = bundle.settings.filter(|_| parts.settings) {
             self.settings = settings;
             if let Some(language) = settings.language { crate::i18n::set(language); }
-            commands.extend([Command::Autoplay(settings.autoplay), Command::Crossfade(f64::from(settings.crossfade)), Command::Quality(settings.quality.bps()), Command::Mono(settings.mono), Command::Normalize(settings.normalize), Command::Loudness(settings.loudness.offset_db()), Command::SponsorBlock(settings.sponsorblock), Command::SkipSilence(settings.skip_silence)]);
+            commands.extend([Command::Autoplay(settings.autoplay), Command::Crossfade(f64::from(settings.crossfade)), Command::Quality(settings.quality.bps()), Command::VideoHeight(settings.video_quality.height()), Command::Mono(settings.mono), Command::Normalize(settings.normalize), Command::Loudness(settings.loudness.offset_db()), Command::SponsorBlock(settings.sponsorblock), Command::SkipSilence(settings.skip_silence)]);
         }
         if let Some(equalizer) = bundle.equalizer.as_deref().filter(|_| parts.equalizer).and_then(equalizer_from) {
             self.equalizer = equalizer;
@@ -4738,6 +4773,11 @@ impl State {
                 let Some((quality, ..)) = Quality::ALL.into_iter().find(|(_, name, _)| id.ends_with(name)) else { return Vec::new() };
                 self.settings.quality = quality;
                 vec![Command::Quality(quality.bps())]
+            }
+            _ if id.starts_with("setting:video-quality:") => {
+                let Some((quality, ..)) = VideoQuality::ALL.into_iter().find(|(_, name, _)| Some(*name) == id.strip_prefix("setting:video-quality:")) else { return Vec::new() };
+                self.settings.video_quality = quality;
+                vec![Command::VideoHeight(quality.height())]
             }
             "playlist-new" => {
                 self.begin_playlist_draft(None);
@@ -7586,6 +7626,10 @@ mod tests {
         assert_eq!(state.output, None);
         assert_eq!(click(&mut state, "setting:quality:normal"), vec![Command::Quality(96_000)]);
         assert_eq!(state.settings.quality, Quality::Normal);
+        assert_eq!(click(&mut state, "setting:video-quality:max"), vec![Command::VideoHeight(1080)]);
+        assert_eq!(state.settings.video_quality, VideoQuality::Max);
+        assert_eq!(click(&mut state, "setting:video-quality:high"), vec![Command::VideoHeight(720)], "exact slug, not a suffix");
+        assert_eq!(state.settings.video_quality, VideoQuality::High);
         assert!(click(&mut state, "downloads-clear").is_empty() && state.confirm.is_none(), "nothing to clear");
         state.apply(Event::Library { saved: vec![track("a"), track("b")], saving: HashSet::new(), bytes: 2048 });
         assert_eq!(state.saved_bytes, 2048);
@@ -7793,6 +7837,7 @@ mod tests {
         assert_eq!(serde_json::from_str::<Settings>(&saved).unwrap().table_columns, state.settings.table_columns);
         let older: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(older.table_columns, TableColumns::default());
+        assert_eq!(older.video_quality, VideoQuality::Automatic);
     }
 
     #[test]
@@ -8548,7 +8593,7 @@ mod tests {
 
     #[test]
     fn labels_named_in_constants_are_in_every_catalog() {
-        let labels = EQUALIZER_PRESETS.iter().map(|preset| preset.1).chain(Quality::ALL.iter().map(|quality| quality.2));
+        let labels = EQUALIZER_PRESETS.iter().map(|preset| preset.1).chain(Quality::ALL.iter().map(|quality| quality.2)).chain(VideoQuality::ALL.iter().map(|quality| quality.2));
         for label in labels {
             for language in Language::ALL {
                 assert_ne!(crate::i18n::text(language, label.0, None), label.0, "{} lacks {}", language.tag(), label.0);
