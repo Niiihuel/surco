@@ -8,6 +8,7 @@ pub(crate) mod modals;
 pub(crate) mod pages;
 pub(crate) mod skeleton;
 mod layout;
+mod liquid;
 mod mobile;
 mod right_panel;
 mod sidebar;
