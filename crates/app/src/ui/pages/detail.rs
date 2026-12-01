@@ -58,17 +58,33 @@ pub(super) fn render_catalog(
             let kept = app.bridge.state.keeps_page();
             let playing_here = playing_now && app.bridge.state.plays_from(&artist.songs);
 
-            let action_bar = div()
-                .px(px(inset))
-                .py_4()
-                .flex()
-                .items_center()
-                .gap_4()
-                .when(phone, |d| d.gap_2().flex_wrap())
-                .child(hero_play_button(artist::play_action(playing_here), playing_here, cx))
-                .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 28., if phone { TOUCH_TARGET } else { 44. }, shuffle, false, cx))
-                .child(crate::ui::follow_pill("artist-follow-pill", "keep", kept, app, cx))
-                .children(menu::trigger(&app.bridge.state, cx));
+            let action_bar = if phone {
+                playlist::phone_row(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(crate::ui::follow_pill("artist-follow-pill", "keep", kept, app, cx))
+                        .children(menu::trigger(&app.bridge.state, cx)),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 28., TOUCH_TARGET, shuffle, false, cx))
+                        .child(hero_play_button(artist::play_action(playing_here), playing_here, cx)),
+                )
+            } else {
+                div()
+                    .px(px(inset))
+                    .py_4()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(hero_play_button(artist::play_action(playing_here), playing_here, cx))
+                    .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 28., 44., shuffle, false, cx))
+                    .child(crate::ui::follow_pill("artist-follow-pill", "keep", kept, app, cx))
+                    .children(menu::trigger(&app.bridge.state, cx))
+            };
 
             let mut body = div().px(px(inset)).pb_6().flex().flex_col().gap_6();
             if !artist.songs.is_empty() {
@@ -163,36 +179,71 @@ pub(super) fn render_catalog(
             let playing_here = playing_now && app.bridge.state.plays_from(&album.tracks);
             let meta = format!("{} · {}", album.artist, tracks_meta(&album.tracks));
 
-            let action_bar = div()
-                .px(px(inset))
-                .py_4()
-                .flex()
-                .items_center()
-                .gap_4()
-                .when(phone, |d| d.gap_2().flex_wrap())
-                .child(hero_play_button("page-play", playing_here, cx))
-                .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., if phone { TOUCH_TARGET } else { 40. }, shuffle, false, cx))
-                .child(icon_btn(
-                    "keep",
-                    if kept { "added-circle" } else { "add-circle" },
-                    if kept { text("desktop-in-library") } else { text("desktop-save") },
-                    24.,
-                    if phone { TOUCH_TARGET } else { 40. },
-                    kept,
-                    false,
-                    cx,
-                ))
-                .child(icon_btn(
-                    "page-download",
-                    if downloaded { "downloaded" } else { "download-circle" },
-                    if downloaded { text("desktop-remove-download") } else { text("desktop-download-offline") },
-                    22.,
-                    if phone { TOUCH_TARGET } else { 40. },
-                    downloaded,
-                    false,
-                    cx,
-                ))
-                .children(menu::trigger(&app.bridge.state, cx));
+            let action_bar = if phone {
+                playlist::phone_row(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(icon_btn(
+                            "keep",
+                            if kept { "added-circle" } else { "add-circle" },
+                            if kept { text("desktop-in-library") } else { text("desktop-save") },
+                            24.,
+                            TOUCH_TARGET,
+                            kept,
+                            false,
+                            cx,
+                        ))
+                        .child(icon_btn(
+                            "page-download",
+                            if downloaded { "downloaded" } else { "download-circle" },
+                            if downloaded { text("desktop-remove-download") } else { text("desktop-download-offline") },
+                            22.,
+                            TOUCH_TARGET,
+                            downloaded,
+                            false,
+                            cx,
+                        ))
+                        .children(menu::trigger(&app.bridge.state, cx)),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., TOUCH_TARGET, shuffle, false, cx))
+                        .child(hero_play_button("page-play", playing_here, cx)),
+                )
+            } else {
+                div()
+                    .px(px(inset))
+                    .py_4()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(hero_play_button("page-play", playing_here, cx))
+                    .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., 40., shuffle, false, cx))
+                    .child(icon_btn(
+                        "keep",
+                        if kept { "added-circle" } else { "add-circle" },
+                        if kept { text("desktop-in-library") } else { text("desktop-save") },
+                        24.,
+                        40.,
+                        kept,
+                        false,
+                        cx,
+                    ))
+                    .child(icon_btn(
+                        "page-download",
+                        if downloaded { "downloaded" } else { "download-circle" },
+                        if downloaded { text("desktop-remove-download") } else { text("desktop-download-offline") },
+                        22.,
+                        40.,
+                        downloaded,
+                        false,
+                        cx,
+                    ))
+                    .children(menu::trigger(&app.bridge.state, cx))
+            };
 
             let rows_data: Vec<(usize, surco_core::Track)> = album.tracks.iter().cloned().enumerate().collect();
             let table = Table { row: "page-track", cover: false, index: true, header: true, sortable: false, albums: false, playlist: None };
@@ -225,34 +276,65 @@ pub(super) fn render_catalog(
                 None => track.artist.clone(),
             };
 
-            let action_bar = div()
-                .px_6()
-                .py_4()
-                .flex()
-                .items_center()
-                .gap_4()
-                .child(hero_play_button("page-play", cur && playing_now, cx))
-                .child(icon_btn(
-                    "do:like:page-track:0",
-                    if liked { "added-circle" } else { "add-circle" },
-                    if liked { text("desktop-remove-like") } else { text("common-like") },
-                    24.,
-                    40.,
-                    liked,
-                    false,
-                    cx,
-                ))
-                .child(icon_btn(
-                    if saved { "do:unsave:page-track:0" } else { "do:save:page-track:0" },
-                    if saved { "downloaded" } else { "download-circle" },
-                    if saved { text("desktop-remove-download") } else { text("desktop-download-offline") },
-                    22.,
-                    40.,
-                    saved,
-                    false,
-                    cx,
-                ))
-                .child(icon_btn("more:page-track:0", "more", text("common-song-options"), 20., 36., false, false, cx));
+            let action_bar = if phone {
+                playlist::phone_row(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .child(icon_btn(
+                            "do:like:page-track:0",
+                            if liked { "added-circle" } else { "add-circle" },
+                            if liked { text("desktop-remove-like") } else { text("common-like") },
+                            24.,
+                            TOUCH_TARGET,
+                            liked,
+                            false,
+                            cx,
+                        ))
+                        .child(icon_btn(
+                            if saved { "do:unsave:page-track:0" } else { "do:save:page-track:0" },
+                            if saved { "downloaded" } else { "download-circle" },
+                            if saved { text("desktop-remove-download") } else { text("desktop-download-offline") },
+                            22.,
+                            TOUCH_TARGET,
+                            saved,
+                            false,
+                            cx,
+                        ))
+                        .child(icon_btn("more:page-track:0", "more", text("common-song-options"), 20., TOUCH_TARGET, false, false, cx)),
+                    div().flex().items_center().gap_2().child(hero_play_button("page-play", cur && playing_now, cx)),
+                )
+            } else {
+                div()
+                    .px_6()
+                    .py_4()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(hero_play_button("page-play", cur && playing_now, cx))
+                    .child(icon_btn(
+                        "do:like:page-track:0",
+                        if liked { "added-circle" } else { "add-circle" },
+                        if liked { text("desktop-remove-like") } else { text("common-like") },
+                        24.,
+                        40.,
+                        liked,
+                        false,
+                        cx,
+                    ))
+                    .child(icon_btn(
+                        if saved { "do:unsave:page-track:0" } else { "do:save:page-track:0" },
+                        if saved { "downloaded" } else { "download-circle" },
+                        if saved { text("desktop-remove-download") } else { text("desktop-download-offline") },
+                        22.,
+                        40.,
+                        saved,
+                        false,
+                        cx,
+                    ))
+                    .child(icon_btn("more:page-track:0", "more", text("common-song-options"), 20., 36., false, false, cx))
+            };
 
             let content = div()
                 .flex()
@@ -287,14 +369,26 @@ pub(super) fn render_catalog(
             let playing_here = playing_now && app.bridge.state.plays_from(&mix.tracks);
             let meta = tracks_meta(&mix.tracks);
 
-            let action_bar = div()
-                .px_6()
-                .py_4()
-                .flex()
-                .items_center()
-                .gap_4()
-                .child(hero_play_button("page-play", playing_here, cx))
-                .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., 40., shuffle, false, cx));
+            let action_bar = if phone {
+                playlist::phone_row(
+                    div(),
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., TOUCH_TARGET, shuffle, false, cx))
+                        .child(hero_play_button("page-play", playing_here, cx)),
+                )
+            } else {
+                div()
+                    .px_6()
+                    .py_4()
+                    .flex()
+                    .items_center()
+                    .gap_4()
+                    .child(hero_play_button("page-play", playing_here, cx))
+                    .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., 40., shuffle, false, cx))
+            };
 
             let rows_data: Vec<(usize, surco_core::Track)> = mix.tracks.iter().cloned().enumerate().collect();
             let table = Table { row: "page-track", cover: true, index: true, header: true, sortable: false, albums: true, playlist: None };

@@ -212,6 +212,8 @@ fn content(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) 
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            // A sideways swipe (a shelf, the chips) never scrolls the page down.
+            .restrict_scroll_to_axis()
             .px(px(GUTTER))
             .child(page.w_full().min_w_0().pb(px(bottom_clearance(&app.bridge.state) + 16.))),
     )

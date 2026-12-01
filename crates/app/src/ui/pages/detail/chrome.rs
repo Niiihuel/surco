@@ -397,6 +397,8 @@ impl DetailChrome {
             .id(self.id.clone())
             .size_full()
             .overflow_y_scroll()
+            // A sideways swipe (a shelf, the chips) never scrolls the page down.
+            .restrict_scroll_to_axis()
             .track_scroll(&self.scroll)
             .child(content.w_full().min_w_0())
             .when(phone, |d| d.child(div().h(px(self.bottom_clearance))));

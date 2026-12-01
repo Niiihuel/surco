@@ -1302,6 +1302,7 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                 .id("home-stage")
                 .size_full()
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .track_scroll(&stage_scroll)
                 .child(content)
                 .when(phone, |d| d.child(div().h(px(crate::ui::mobile::bottom_clearance(&app.bridge.state))))),
