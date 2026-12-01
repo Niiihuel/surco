@@ -3143,6 +3143,7 @@ impl State {
                 self.onboarding_type(value, Instant::now());
                 Vec::new()
             }
+            UiAction::Submitted { id, .. } if id == "onboarding-search" => self.onboarding_submit_search(),
             UiAction::InputChanged { id, value } if id == "room-code" || id == "room-chat" => {
                 if id == "room-code" { self.room_code = shaped_code(value, 12); } else { self.room_chat = value.clone(); }
                 Vec::new()

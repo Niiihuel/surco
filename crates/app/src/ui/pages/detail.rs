@@ -1008,6 +1008,7 @@ fn render_update_card(state: &State, rel: &Release, phone: bool, cx: &mut Contex
             .items_center()
             .justify_center()
             .bg(rgb(0xFFFFFF))
+            .hover(|s| s.bg(rgb(0xE8E8E8)))
             .text_sm()
             .font_weight(FontWeight::BOLD)
             .text_color(rgb(0x000000))

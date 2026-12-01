@@ -88,7 +88,13 @@ pub(super) fn receive(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>, 
     } else {
         button("handoff-fetch", label, cx).disabled(disabled).into_any_element()
     };
-    view.child(field).child(fetch)
+    let mut out = view;
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        out = out
+            .child(pill("handoff-scan", text("common-scan-code"), Tone::Accent, true, cx).w_full())
+            .child(hint(phone, text("desktop-handoff-or-type")));
+    }
+    out.child(field).child(fetch)
 }
 
 fn part_buttons(mut parts: Parts, bundle: Option<&Bundle>, cx: &mut Cx<'_>) -> Div {

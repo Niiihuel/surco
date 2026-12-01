@@ -53,6 +53,10 @@ impl Onboarding {
     pub fn picks(&self, artist: &ArtistRef) -> bool {
         self.picked.iter().any(|picked| picked.id == artist.id)
     }
+
+    pub fn is_searching(&self) -> bool {
+        self.loading || self.search_due.is_some()
+    }
 }
 
 impl State {
@@ -135,7 +139,7 @@ impl State {
                     onboarding.picked.remove(at);
                     return Some(Vec::new());
                 }
-                let Some(artist) = onboarding.shown().iter().find(|shown| shown.id == artist_id).cloned() else { return Some(Vec::new()) };
+                let Some(artist) = onboarding.found.iter().chain(&onboarding.pool).find(|shown| shown.id == artist_id).cloned() else { return Some(Vec::new()) };
                 // One picked from a search joins the pool, where what is like it comes in after it.
                 if !onboarding.pool.iter().any(|offered| offered.id == artist.id) { onboarding.pool.insert(0, artist.clone()); }
                 onboarding.picked.push(artist.clone());
@@ -151,8 +155,25 @@ impl State {
         let Some(onboarding) = self.onboarding.as_mut() else { return };
         onboarding.query = value.to_owned();
         let query = value.trim();
-        if query.is_empty() { onboarding.found.clear(); }
+        if query.is_empty() {
+            onboarding.found.clear();
+            onboarding.loading = false;
+        }
         onboarding.search_due = (!query.is_empty()).then(|| (query.to_owned(), now + ARTIST_SEARCH_DELAY));
+    }
+
+    /// Runs the picker's search immediately (e.g. when Enter/Search is pressed on the keyboard).
+    pub(super) fn onboarding_submit_search(&mut self) -> Vec<Command> {
+        let Some(onboarding) = self.onboarding.as_mut() else { return Vec::new() };
+        let query = onboarding.query.trim().to_owned();
+        onboarding.search_due = None;
+        if query.is_empty() {
+            onboarding.found.clear();
+            onboarding.loading = false;
+            return Vec::new();
+        }
+        onboarding.loading = true;
+        vec![Command::FindArtists { key: format!("search:{query}"), queries: vec![query] }]
     }
 
     /// When the picker's search is due, if it is.
@@ -163,7 +184,7 @@ impl State {
     /// Searches the picker's query once its pause is over.
     pub fn onboarding_tick(&mut self, now: Instant) -> Vec<Command> {
         let Some(onboarding) = self.onboarding.as_mut() else { return Vec::new() };
-        if onboarding.search_due.as_ref().is_none_or(|(_, due)| *due > now) { return Vec::new(); }
+        if onboarding.search_due.as_ref().is_none_or(|(_, due)| *due > now) { return Vec::new() };
         let (query, _) = onboarding.search_due.take().unwrap();
         onboarding.loading = true;
         vec![Command::FindArtists { key: format!("search:{query}"), queries: vec![query] }]
@@ -179,7 +200,7 @@ impl State {
             covers = artists.iter().map(|artist| artist.artwork_url.clone()).collect();
             onboarding.pool = artists;
         } else if let Some(query) = key.strip_prefix("search:") {
-            if onboarding.query.trim() == query {
+            if onboarding.query.trim().eq_ignore_ascii_case(query) {
                 onboarding.loading = false;
                 covers = artists.iter().map(|artist| artist.artwork_url.clone()).collect();
                 onboarding.found = artists;

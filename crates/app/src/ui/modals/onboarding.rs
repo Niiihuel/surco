@@ -27,12 +27,18 @@ pub(super) fn screen(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         return div();
     };
     let (top, bottom) = crate::safe_area();
+    let phone = crate::ui::mobile_layout();
     let body = match ob.step {
         Step::Welcome => welcome(cx),
-        Step::Bring => step(header(text("common-onboarding-bring-title"), cx))
-            .child(lead(text("common-onboarding-bring-detail")))
-            .child(div().flex_1())
-            .child(footer().justify_center().child(pill("account-handoff", text("desktop-handoff"), Pill::White, cx))),
+        Step::Bring => {
+            let receive_ui = div()
+                .pt_2()
+                .pb_6()
+                .child(super::handoff::receive(app, window, cx, phone));
+            step(header(text("common-onboarding-bring-title"), cx))
+                .child(lead(text("common-onboarding-bring-detail")))
+                .child(scroll("onboarding-bring", receive_ui, window, cx))
+        }
         Step::Name => {
             let field = field(app, "onboarding-name", &ob.name, "common-onboarding-name-placeholder", 0x535353, window, cx);
             step(header("", cx))
@@ -53,16 +59,36 @@ pub(super) fn screen(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         Step::Artists => {
             let search = field(app, "onboarding-search", &ob.query, "common-onboarding-search", 0xFFFFFF, window, cx);
             let left = FEWEST_ARTISTS.saturating_sub(ob.picked.len());
-            let shown = if ob.query.trim().is_empty() { &ob.pool } else { &ob.found };
+            let q = ob.query.trim();
+            let searching = ob.is_searching();
+            let local_matches: Vec<_> = if !q.is_empty() && ob.found.is_empty() {
+                let needle = surco_core::discover::plain(q);
+                ob.pool
+                    .iter()
+                    .chain(&ob.picked)
+                    .filter(|a| !needle.is_empty() && surco_core::discover::plain(&a.name).contains(&needle))
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let shown: &[surco_core::ArtistRef] = if q.is_empty() {
+                &ob.pool
+            } else if !ob.found.is_empty() {
+                &ob.found
+            } else {
+                &local_matches
+            };
             let mut grid = div().flex().flex_wrap().pt_2().pb_4();
             for artist in shown {
                 let picked = ob.picked.iter().any(|p| p.id == artist.id);
                 grid = grid.child(artist_tile(app, &artist.id, &artist.name, artist.artwork_url.as_deref(), picked, cx));
             }
-            // While the first artists are on their way, their places shimmer.
-            if ob.loading && shown.is_empty() {
+            // While artists are loading (initial pool or debounced search), show shimmering slots.
+            if searching && (q.is_empty() && ob.pool.is_empty() || !q.is_empty() && ob.found.is_empty()) {
                 let motion = app.bridge.state.motion;
-                for at in 0..12 {
+                let slots = if shown.is_empty() { 12 } else { 6 };
+                for at in 0..slots {
                     grid = grid.child(div().w(relative(1. / 3.)).p_2().flex().flex_col().items_center().gap_2()
                         .child(shimmer_circle(format!("onboarding-wait-{at}"), 96., motion))
                         .child(shimmer_box(format!("onboarding-wait-name-{at}"), px(64.).into(), px(10.), 5., motion)));

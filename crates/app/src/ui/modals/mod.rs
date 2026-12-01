@@ -232,6 +232,10 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
         return Some(replay_story::render(app, window, cx));
     }
 
+    if overlay == Overlay::Import && crate::ui::mobile_layout() {
+        return Some(import::mobile_sheet(app, window, cx));
+    }
+
     if overlay == Overlay::TrackMenu {
         return Some(track_menu::render(app, window, cx));
     }
@@ -307,7 +311,6 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
             Overlay::Confirm => "confirm-sheet",
             Overlay::Share => "share-sheet",
             Overlay::Handoff => "handoff-sheet",
-            Overlay::Import => "import-sheet",
             Overlay::Welcome => "welcome-sheet",
             Overlay::Invite => "invite-sheet",
             _ => unreachable!(),
