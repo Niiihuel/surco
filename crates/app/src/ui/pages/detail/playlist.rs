@@ -1218,8 +1218,8 @@ fn columns_menu(hidden: HiddenColumns, albums: bool, dates: bool) -> Vec<menu::I
 }
 
 /// One track of the table: its place (or play), the cover and title, the album and date added
-/// beside it, and its length, with the like and the menu under the pointer. A click selects it
-/// and a double click plays it.
+/// beside it, and its length, with the like and the menu under the pointer. A click selects it,
+/// a double click plays it, and a click on its place plays or pauses it.
 #[allow(clippy::too_many_arguments)]
 fn track_row(
     row_id: String,
@@ -1240,7 +1240,17 @@ fn track_row(
     let detail_color = if menu_open { TEXT_PRIMARY } else { TEXT_SECONDARY };
     let title_color = if is_current { rgb(encore::TEXT_BRIGHT_ACCENT) } else { rgb(TEXT_PRIMARY) };
 
+    // The place turns into play (or pause, on the song that sounds) under the pointer, and a
+    // click on it plays or pauses at once, as Spotify's does.
+    let toggle_id = row_id.clone();
     let index_cell = div()
+        .id(SharedString::from(format!("track-toggle:{row_id}")))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |app, _, _, cx| {
+            cx.stop_propagation();
+            app.dispatch(UiAction::Clicked { id: toggle_id.clone() }, cx);
+        }))
+        .cursor_pointer()
         .relative()
         .w(px(cols.index))
         .h_full()

@@ -81,7 +81,9 @@ pub(super) fn render(
         let open = row.open_id();
         let remove = row.remove_id();
         let circular = matches!(state.collection.searches.get(row.index), Some(Searched::Entry(Entry::Artist(_))));
-        (open, remove, row.title.to_owned(), row.subtitle, row.artwork.map(str::to_owned), row.playable, circular)
+        let sounding = state.player.playing && matches!(state.collection.searches.get(row.index),
+            Some(Searched::Track { track }) if state.current().is_some_and(|current| current.id == track.id));
+        (open, remove, row.title.to_owned(), row.subtitle, row.artwork.map(str::to_owned), row.playable, circular, sounding)
     }).collect();
 
     let list = div()
@@ -89,7 +91,7 @@ pub(super) fn render(
         .flex_1()
         .min_h_0()
         .overflow_y_scrollbar()
-        .children(rows.into_iter().map(|(open, remove, title, subtitle, artwork, playable, circular)| {
+        .children(rows.into_iter().map(|(open, remove, title, subtitle, artwork, playable, circular, sounding)| {
             let group = SharedString::from(open.clone());
             let image = app.cover(artwork.as_deref());
             // GPUI does not clip children to rounded corners, so the image is rounded itself.
@@ -107,9 +109,17 @@ pub(super) fn render(
                 .child(match image {
                     Some(image) => img(image).size_full().rounded(radius).object_fit(ObjectFit::Cover).into_any_element(),
                     None => glyph(if subtitle.is_none() { "search" } else { "music" }, 20., TEXT_SECONDARY).into_any_element(),
-                })
-                .when(playable, |d| {
-                    d.child(div()
+                });
+            let tile = if playable {
+                // The cover plays or pauses the song in place, and the searches stay open.
+                let toggle = open.clone();
+                tile.id(SharedString::from(format!("{open}:toggle")))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.dispatch(UiAction::Clicked { id: toggle.clone() }, cx);
+                    }))
+                    .child(div()
                         .absolute()
                         .inset_0()
                         .flex()
@@ -118,8 +128,11 @@ pub(super) fn render(
                         .bg(rgba(0x00000080))
                         .opacity(0.)
                         .group_hover(group.clone(), |s| s.opacity(1.))
-                        .child(glyph("play", 20., TEXT_PRIMARY)))
-                });
+                        .child(glyph(if sounding { "pause" } else { "play" }, 20., TEXT_PRIMARY)))
+                    .into_any_element()
+            } else {
+                tile.into_any_element()
+            };
 
             div()
                 .group(group.clone())
