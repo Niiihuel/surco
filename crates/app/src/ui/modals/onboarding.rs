@@ -3,6 +3,7 @@
 //! on a desktop the steps keep a phone's width in the middle of the window.
 
 use std::sync::{Arc, LazyLock};
+use std::time::Instant;
 
 use gpui_kit::{component::input::Input, prelude::*, *};
 use surco_engine::state::onboarding::Step;
@@ -29,7 +30,7 @@ pub(super) fn screen(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     let (top, bottom) = crate::safe_area();
     let phone = crate::ui::mobile_layout();
     let body = match ob.step {
-        Step::Welcome => welcome(cx),
+        Step::Welcome => welcome(app, &ob.wall, window, cx),
         Step::Bring => {
             let receive_ui = div()
                 .pt_2()
@@ -130,24 +131,60 @@ pub(super) fn screen(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .child(div().w_full().max_w(px(520.)).h_full().flex().flex_col().child(body))
 }
 
-// Spotify's start: what one can play laid out large, then the mark, the promise and two pills.
-fn welcome(cx: &mut Cx<'_>) -> Div {
-    let mut wall = div().flex().flex_wrap().justify_center().gap_2().p_2();
-    for (index, (label, _, color)) in BROWSE_GENRES.iter().enumerate() {
-        let round = index % 3 == 1;
-        wall = wall.child(
-            div()
-                .size(px(112.))
-                .flex_shrink_0()
-                .p_3()
-                .when(round, |d| d.rounded_full().items_center().justify_center().flex())
-                .when(!round, |d| d.rounded(px(encore::RADIUS_BASE)))
-                .bg(rgb(*color))
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .child(*label),
-        );
+/// The welcome's wall, after React Bits' Drift Wall: columns of genres and artists' photos that
+/// drift past endlessly, each column at its own pace and the next one the other way.
+const WALL_COLUMNS: usize = 4;
+const WALL_TILE: f32 = 120.;
+const WALL_GAP: f32 = 12.;
+/// Points a second the wall drifts at, before each column's own pace.
+const WALL_SPEED: f32 = 22.;
+static WALL_START: LazyLock<Instant> = LazyLock::new(Instant::now);
+
+/// A tile of the wall: a genre, by its name and colour, or an artist's photo once it is in.
+enum WallTile {
+    Genre(&'static str, u32),
+    Artist(Option<Arc<Image>>),
+}
+
+fn wall(app: &mut SurcoApp, artists: &[surco_core::ArtistRef], window: &mut Window) -> Div {
+    let mut tiles = Vec::new();
+    let mut artists = artists.iter();
+    for (label, _, color) in BROWSE_GENRES {
+        tiles.push(WallTile::Genre(label, *color));
+        if let Some(artist) = artists.next() {
+            tiles.push(WallTile::Artist(app.cover(artist.artwork_url.as_deref())));
+        }
     }
+    let tile = |tile: &WallTile| match tile {
+        WallTile::Genre(label, color) => div().size(px(WALL_TILE)).flex_shrink_0().p_3().rounded(px(encore::RADIUS_BASE)).bg(rgb(*color))
+            .text_sm().font_weight(FontWeight::BOLD).child(*label),
+        // Round, as the picker shows artists; GPUI clips to rectangles, so the photo carries the circle.
+        WallTile::Artist(art) => div().size(px(WALL_TILE)).flex_shrink_0().rounded_full().bg(rgb(encore::BACKGROUND_ELEVATED_BASE))
+            .children(art.clone().map(|art| img(art).size_full().object_fit(ObjectFit::Cover).rounded_full())),
+    };
+    let still = app.bridge.state.settings.reduce_motion;
+    if !still {
+        window.request_animation_frame();
+    }
+    let seconds = if still { 0. } else { WALL_START.elapsed().as_secs_f32() };
+    let mut row = div().absolute().inset_0().flex().justify_center().gap(px(WALL_GAP));
+    for index in 0..WALL_COLUMNS {
+        let column: Vec<_> = tiles.iter().skip(index).step_by(WALL_COLUMNS).collect();
+        // One turn of the column; drawn three times over, it loops without a seam.
+        let turn = (column.len() as f32 * (WALL_TILE + WALL_GAP)).max(1.);
+        // Drift Wall's pace for a column: fixed, from 0.55 to 1.45 of the wall's, by the golden ratio.
+        let pace = 1. + 0.45 * ((index as f32 * 0.618_034 + 0.35).fract() * 2. - 1.);
+        let way = if index % 2 == 0 { 1. } else { -1. };
+        let offset = (turn * (index as f32 * 0.37).fract() + seconds * WALL_SPEED * pace * way).rem_euclid(turn);
+        row = row.child(div().relative().top(px(-offset)).w(px(WALL_TILE)).flex_shrink_0().flex().flex_col().gap(px(WALL_GAP))
+            .children((0..3).flat_map(|_| column.iter().map(|one| tile(one)))));
+    }
+    row
+}
+
+// Spotify's start: what one can play drifting past, then the mark, the promise and two pills.
+fn welcome(app: &mut SurcoApp, artists: &[surco_core::ArtistRef], window: &mut Window, cx: &mut Cx<'_>) -> Div {
+    let wall = wall(app, artists, window);
     div()
         .flex_1()
         .flex()
@@ -159,10 +196,25 @@ fn welcome(cx: &mut Cx<'_>) -> Div {
                 .min_h_0()
                 .overflow_hidden()
                 .child(wall.opacity(0.85))
-                // The wall fades into the page, as Spotify's covers do.
+                // The wall fades into the page at every edge, as Drift Wall's vignette, most at the foot.
                 .child(div().absolute().inset_0().bg(linear_gradient(
                     180.,
                     linear_color_stop(rgba(0x12121200), 0.3),
+                    linear_color_stop(rgb(encore::BACKGROUND_BASE), 1.),
+                )))
+                .child(div().absolute().inset_0().bg(linear_gradient(
+                    180.,
+                    linear_color_stop(rgb(encore::BACKGROUND_BASE), 0.),
+                    linear_color_stop(rgba(0x12121200), 0.18),
+                )))
+                .child(div().absolute().inset_0().bg(linear_gradient(
+                    90.,
+                    linear_color_stop(rgb(encore::BACKGROUND_BASE), 0.),
+                    linear_color_stop(rgba(0x12121200), 0.15),
+                )))
+                .child(div().absolute().inset_0().bg(linear_gradient(
+                    90.,
+                    linear_color_stop(rgba(0x12121200), 0.85),
                     linear_color_stop(rgb(encore::BACKGROUND_BASE), 1.),
                 ))),
         )

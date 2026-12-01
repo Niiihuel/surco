@@ -41,6 +41,8 @@ pub struct Onboarding {
     /// What the query found, in the pool's place while there is one.
     pub found: Vec<ArtistRef>,
     pub loading: bool,
+    /// Artists whose photos drift on the welcome's wall, asked for as the steps open.
+    pub wall: Vec<ArtistRef>,
     search_due: Option<(String, Instant)>,
 }
 
@@ -70,7 +72,10 @@ impl State {
     pub fn begin_onboarding(&mut self, taste_only: bool) -> Vec<Command> {
         let step = if taste_only { Step::Genres } else { Step::Welcome };
         self.onboarding = Some(Onboarding { step, taste_only, name: self.profile.name.clone(), ..Onboarding::default() });
-        Vec::new()
+        if taste_only {
+            return Vec::new();
+        }
+        vec![Command::FindArtists { key: "wall".into(), queries: DEFAULT_TASTE.map(str::to_owned).to_vec() }]
     }
 
     /// The step's clicks, while the steps are open.
@@ -195,7 +200,10 @@ impl State {
     pub(super) fn onboarding_found(&mut self, key: &str, artists: Vec<ArtistRef>) -> Vec<Command> {
         let Some(onboarding) = self.onboarding.as_mut() else { return Vec::new() };
         let mut covers: Vec<Option<String>> = Vec::new();
-        if key == "pool" {
+        if key == "wall" {
+            covers = artists.iter().map(|artist| artist.artwork_url.clone()).collect();
+            onboarding.wall = artists;
+        } else if key == "pool" {
             onboarding.loading = false;
             covers = artists.iter().map(|artist| artist.artwork_url.clone()).collect();
             onboarding.pool = artists;
@@ -264,7 +272,11 @@ mod tests {
     fn a_fresh_start_names_the_account_and_follows_the_artists_picked() {
         let mut state = State::default();
         assert!(state.first_run());
-        state.begin_onboarding(false);
+        let taste: Vec<String> = DEFAULT_TASTE.map(str::to_owned).to_vec();
+        assert_eq!(state.begin_onboarding(false), vec![Command::FindArtists { key: "wall".into(), queries: taste }], "the welcome's wall asks for real artists");
+        state.apply(Event::ArtistsFound { key: "wall".into(), artists: vec![artist("w")] });
+        assert_eq!(state.onboarding.as_ref().unwrap().wall, [artist("w")]);
+        assert!(state.onboarding.as_ref().unwrap().pool.is_empty(), "the wall is not the picker's pool");
         click(&mut state, "onboarding-fresh");
         assert!(click(&mut state, "onboarding-next").is_empty() && state.onboarding.as_ref().unwrap().step == Step::Name, "a name first");
         state.update(&UiAction::InputChanged { id: "onboarding-name".into(), value: "  Nihuel ".into() });
