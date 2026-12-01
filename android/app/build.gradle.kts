@@ -23,9 +23,25 @@ android {
         manifestPlaceholders["nativeLibraryName"] = "surco_mobile"
     }
 
+    // A version takes the place of the one installed only when both carry the same key: the
+    // release workflow passes it, and a build without it is left unsigned.
+    val keystore = providers.environmentVariable("SURCO_KEYSTORE").orNull
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = file(keystore)
+                storeType = "pkcs12"
+                storePassword = providers.environmentVariable("SURCO_KEYSTORE_PASSWORD").get()
+                keyAlias = "surco"
+                keyPassword = storePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
         }
     }
 
