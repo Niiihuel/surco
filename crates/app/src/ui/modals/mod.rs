@@ -1,5 +1,6 @@
 //! Desktop dialogs, anchored Spotify popover menus, and secondary tools backed by engine state.
 
+mod cover_menu;
 mod crop;
 mod equalizer;
 mod handoff;
@@ -11,7 +12,10 @@ mod recognize;
 mod replay;
 mod rooms;
 mod settings;
+mod sheet;
 mod track_menu;
+pub(crate) use track_menu::Flyout as TrackMenuSection;
+pub(crate) use sheet::{render as sheet, SheetSize};
 #[cfg(test)]
 mod tests;
 
@@ -60,14 +64,18 @@ enum Overlay {
     Share,
     Handoff,
     Import,
+    LibraryCreate,
+    PlaylistCreate,
     PlaylistEdit,
     Delete,
     Profile,
     Account,
     Output,
     Sleep,
+    MobileQueue,
     Welcome,
     Invite,
+    CoverMenu,
 }
 
 fn entrance_duration(motion: bool, popover: bool) -> Option<Duration> {
@@ -123,12 +131,17 @@ fn active_overlay(state: &State) -> Option<Overlay> {
             state.importing.is_some() || (state.import_run.is_some() && !state.import_hidden),
             Overlay::Import,
         ),
+        (state.creating.is_some() && crate::ui::mobile_layout(), Overlay::PlaylistCreate),
+        (state.create_menu_open && crate::ui::mobile_layout(), Overlay::LibraryCreate),
         (state.playlist_edit.is_some(), Overlay::PlaylistEdit),
         (state.confirm_delete.is_some(), Overlay::Delete),
+        // The photo sheet stands over the profile editor it was opened from.
+        (state.cover_menu.is_some(), Overlay::CoverMenu),
         (state.profile_draft.is_some(), Overlay::Profile),
         (state.account_open, Overlay::Account),
         (state.output_open || state.device_open, Overlay::Output),
         (state.sleep_open, Overlay::Sleep),
+        (state.mobile && state.queue_open, Overlay::MobileQueue),
         (state.welcome, Overlay::Welcome),
         (state.room_invite && state.room.is_some(), Overlay::Invite),
     ]
@@ -153,21 +166,48 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
 
     // Anchored Spotify-style dropdown popover for top-right Account menu
     if overlay == Overlay::Account {
-        return Some(render_account_popover(app, cx));
+        return Some(render_account_popover(app, window, cx));
     }
 
-    // Anchored bottom-right popover for Audio Output / Connect Device
     if overlay == Overlay::Output {
-        return Some(render_output_popover(app, cx));
+        return Some(render_output_popover(app, window, cx));
     }
 
-    // Anchored bottom-right popover for Sleep Timer
     if overlay == Overlay::Sleep {
-        return Some(render_sleep_popover(app, cx));
+        return Some(render_sleep_popover(app, window, cx));
+    }
+
+    if overlay == Overlay::MobileQueue {
+        let body = div().flex().flex_col().flex_1().min_h_0()
+            .child(div().px_4().pb_3().flex_shrink_0().text_xl().font_weight(FontWeight::BOLD).child(text("desktop-queue")))
+            .child(div().id("mobile-queue-scroll").min_h_0().flex_1().overflow_y_scroll()
+                .child(super::right_panel::queue_body(app, cx)));
+        return Some(sheet::render("mobile-queue", body, Some("queue-dismiss"), SheetSize::Peek(0.62),
+            app.bridge.state.motion, window, cx));
+    }
+
+    // The phone's crop is a screen of its own, the desktop keeps the dialog.
+    if overlay == Overlay::Crop && crate::ui::mobile_layout() {
+        return Some(crop::screen(app, window, cx));
+    }
+
+    // The first run is a screen of its own, not a dialog over the home.
+    if overlay == Overlay::Onboarding {
+        return Some(onboarding::screen(app, window, cx));
     }
 
     if overlay == Overlay::TrackMenu {
         return Some(track_menu::render(app, window, cx));
+    }
+
+    if overlay == Overlay::PlaylistCreate {
+        return Some(playlist::create(app, window, cx));
+    }
+
+    if overlay == Overlay::LibraryCreate {
+        let panel = super::sidebar::mobile_create_panel(app, cx);
+        return Some(sheet::render("library-create-sheet", panel, Some("create-menu-close"), SheetSize::Content,
+            app.bridge.state.motion, window, cx));
     }
 
     if overlay == Overlay::Profile {
@@ -179,7 +219,11 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
     }
 
     if overlay == Overlay::Delete {
-        return Some(playlist::delete(app, cx));
+        return Some(playlist::delete(app, window, cx));
+    }
+
+    if overlay == Overlay::CoverMenu {
+        return Some(cover_menu::render(app, window, cx));
     }
 
     let dismiss_id: Option<&'static str> = match overlay {
@@ -195,9 +239,9 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
     let dialog = match overlay {
         Overlay::Confirm => crop::confirm(&app.bridge.state, cx),
         Overlay::Crop => crop::render(app, cx),
-        Overlay::Onboarding => onboarding::render(app, window, cx),
+        Overlay::Onboarding => div(),
         Overlay::Story => replay::story(app, cx),
-        Overlay::Share => crop::share(app, cx),
+        Overlay::Share => crop::share(app, window, cx),
         Overlay::Handoff => handoff::render(app, window, cx),
         Overlay::Import => import::render(app, window, cx),
         Overlay::Welcome => column()
@@ -209,18 +253,32 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
                     .child(primary_button("welcome-import", text("common-welcome-import"), cx)),
             ),
         Overlay::Invite => rooms::invite(&app.bridge.state, cx),
-        Overlay::Account | Overlay::Output | Overlay::Sleep | Overlay::TrackMenu | Overlay::Profile | Overlay::PlaylistEdit | Overlay::Delete => unreachable!(),
+        Overlay::Account | Overlay::Output | Overlay::Sleep | Overlay::MobileQueue | Overlay::TrackMenu | Overlay::Profile
+        | Overlay::LibraryCreate | Overlay::PlaylistCreate | Overlay::PlaylistEdit | Overlay::Delete | Overlay::CoverMenu => unreachable!(),
     };
+
+    if crate::ui::mobile_layout() && !matches!(overlay, Overlay::Crop | Overlay::Story) {
+        let id = match overlay {
+            Overlay::Confirm => "confirm-sheet",
+            Overlay::Share => "share-sheet",
+            Overlay::Handoff => "handoff-sheet",
+            Overlay::Import => "import-sheet",
+            Overlay::Welcome => "welcome-sheet",
+            Overlay::Invite => "invite-sheet",
+            _ => unreachable!(),
+        };
+        return Some(sheet::render(id, div().id(format!("{id}-body")).min_h_0().overflow_y_scroll().p_5().child(dialog),
+            dismiss_id, SheetSize::Content, app.bridge.state.motion, window, cx));
+    }
 
     let card = div()
         .id(format!("desktop-modal:{overlay:?}"))
         .w(px(520.0))
         .max_w_full()
         .max_h(px(640.0))
-        .rounded(px(PANEL_RADIUS))
-        .border_1()
-        .border_color(rgb(BORDER))
-        .bg(rgb(BG_ELEVATED))
+        // Spotify's dialog: #282828, 8px corners, no border, a deep shadow.
+        .rounded(px(encore::RADIUS_LG))
+        .bg(rgb(encore::BACKGROUND_ELEVATED_HIGHLIGHT))
         .shadow_2xl()
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -261,100 +319,90 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
     Some(div().absolute().inset_0().child(backdrop.child(card)))
 }
 
-fn render_account_popover(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
-    let has_plays = !app.bridge.state.collection.plays.is_empty();
+/// A small panel over the page, closed by a press anywhere else. A desktop anchors it by the
+/// control that opened it (`place`); a phone raises it from the bottom as a sheet, as Spotify's
+/// mobile app does with all of these.
+fn floating(
+    app: &SurcoApp,
+    id: &'static str,
+    dismiss: &'static str,
+    place: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+    content: impl IntoElement,
+    window: &mut Window,
+    cx: &mut Cx<'_>,
+) -> Div {
+    if crate::ui::mobile_layout() {
+        return sheet::render(id, content, Some(dismiss), SheetSize::Content, app.bridge.state.motion, window, cx);
+    }
+    let surface = place(menu::surface().id(id).absolute()).child(content);
+    let surface = surface.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    let surface = fade_in(surface, format!("anim:{id}"), app.bridge.state.motion, true);
+    div().absolute().inset_0().child(
+        div()
+            .id(SharedString::from(format!("{id}-backdrop")))
+            // Occluded, or the press that dismisses also reaches the toggle beneath and reopens it.
+            .occlude()
+            .size_full()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: dismiss.into() }, cx);
+                }),
+            )
+            .child(surface),
+    )
+}
 
-    let popover = menu::surface()
-        .id("account-popover")
-        .absolute()
-        .top(px(58.))
-        .right(px(14.))
-        .w(px(212.))
-        .p(px(4.))
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+fn render_account_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {
+    let has_plays = !app.bridge.state.collection.plays.is_empty();
+    let items = div()
         .flex()
         .flex_col()
+        .p(px(4.))
         .child(popover_item("account-profile", "profile", text("desktop-profile"), cx))
         .child(popover_item("settings", "settings", text("common-settings"), cx))
         .when(has_plays, |d| d.child(popover_item("replay", "replay", "Replay", cx)))
         .child(div().my(px(4.)).h(px(1.)).bg(rgba(0xFFFFFF1A)))
         .child(popover_item("account-handoff", "handoff", text("desktop-handoff"), cx))
         .child(popover_item("together", "together", text("common-together"), cx));
-    let popover = fade_in(popover, "anim:account-popover", app.bridge.state.motion, true);
-
-    div()
-        .absolute()
-        .inset_0()
-        .child(
-            div()
-                .id("account-backdrop")
-                .size_full()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: "account-dismiss".into() }, cx);
-                    }),
-                )
-                .child(popover),
-        )
+    floating(app, "account-popover", "account-dismiss", |s| s.top(px(58.)).right(px(14.)).w(px(212.)), items, window, cx)
 }
 
-fn render_output_popover(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
+fn render_output_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {
     let dismiss = if app.bridge.state.device_open {
         "device-dismiss"
     } else {
         "setting:output-dismiss"
     };
-
-    let popover = menu::surface()
-        .id("output-popover")
-        .absolute()
-        .bottom(px(80.))
-        .right(px(16.))
-        .w(px(340.))
-        .max_h(px(460.))
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    if app.bridge.state.mobile {
+        let body = div().p_4().pt_0().flex().flex_col().min_h_0().gap_3()
+            .child(title(text("desktop-output-device")))
+            .child(div().id("mobile-output-scroll").min_h_0().overflow_y_scroll()
+                .child(settings::outputs(&app.bridge.state, cx)))
+            .child(button("together", text("common-together"), cx).h(px(super::mobile::TOUCH_TARGET)));
+        return sheet::render("mobile-output", body, Some(dismiss), SheetSize::Content, app.bridge.state.motion, window, cx);
+    }
+    let body = div()
+        .id("output-popover-scroll")
+        .max_h(px(456.))
+        .overflow_y_scrollbar()
+        .p_4()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(settings::outputs(&app.bridge.state, cx))
         .child(
             div()
-                .id("output-popover-scroll")
-                .max_h(px(456.))
-                .overflow_y_scrollbar()
-                .p_4()
+                .pt_2()
+                .border_t_1()
+                .border_color(rgb(0x3A3A3A))
                 .flex()
-                .flex_col()
-                .gap_3()
-                .child(settings::outputs(&app.bridge.state, cx))
-                .child(
-                    div()
-                        .pt_2()
-                        .border_t_1()
-                        .border_color(rgb(0x3A3A3A))
-                        .flex()
-                        .justify_between()
-                        .items_center()
-                        .child(button("together", text("common-together"), cx))
-                        .child(button(dismiss, text("common-close"), cx)),
-                ),
+                .justify_between()
+                .items_center()
+                .child(button("together", text("common-together"), cx))
+                .child(button(dismiss, text("common-close"), cx)),
         );
-    let popover = fade_in(popover, "anim:output-popover", app.bridge.state.motion, true);
-
-    div()
-        .absolute()
-        .inset_0()
-        .child(
-            div()
-                .id("output-backdrop")
-                .size_full()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: dismiss.into() }, cx);
-                    }),
-                )
-                .child(popover),
-        )
+    floating(app, "output-popover", dismiss, |s| s.bottom(px(80.)).right(px(16.)).w(px(340.)).max_h(px(460.)), body, window, cx)
 }
 
 fn sleep_options() -> [(&'static str, &'static str); 5] {
@@ -367,19 +415,20 @@ fn sleep_options() -> [(&'static str, &'static str); 5] {
     ]
 }
 
-fn render_sleep_popover(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
-    let mut list = menu::surface()
-        .id("sleep-popover")
-        .absolute()
-        .bottom(px(80.))
-        .right(px(140.))
-        .w(px(230.))
-        .p_1p5()
-        .occlude()
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+fn render_sleep_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {
+    if app.bridge.state.mobile {
+        let body = div().px_4().pb_2().flex().flex_col()
+            .child(title(text("desktop-sleep")))
+            .children(sleep_options().into_iter().map(|(id, label)| {
+                localized_menu_item(id.to_owned(), label, cx).h(px(super::mobile::TOUCH_TARGET))
+            }));
+        return sheet::render("mobile-sleep", body, Some("sleep-dismiss"), SheetSize::Content, app.bridge.state.motion, window, cx);
+    }
+    let mut list = div()
         .flex()
         .flex_col()
         .gap_0p5()
+        .p_1p5()
         .child(
             div()
                 .px_3()
@@ -394,19 +443,7 @@ fn render_sleep_popover(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
     for (id, label) in sleep_options() {
         list = list.child(localized_menu_item(id.to_owned(), label, cx));
     }
-    let popover = fade_in(list, "anim:sleep-popover", app.bridge.state.motion, true);
-    div().absolute().inset_0().child(
-        div()
-            .id("sleep-backdrop")
-            .size_full()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: "sleep-dismiss".into() }, cx);
-                }),
-            )
-            .child(popover),
-    )
+    floating(app, "sleep-popover", "sleep-dismiss", |s| s.bottom(px(80.)).right(px(140.)).w(px(230.)), list, window, cx)
 }
 
 fn popover_item(

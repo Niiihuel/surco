@@ -17,6 +17,7 @@ use gpui_kit::{
     *,
 };
 
+use super::modals::{sheet, SheetSize};
 use crate::{
     host::SurcoApp,
     icons::{glyph, tip_at},
@@ -767,8 +768,16 @@ mod aim_tests {
 
 pub(crate) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Option<Div> {
     let menu = app.popup_menu.as_ref()?;
+    if crate::ui::mobile_layout() {
+        return Some(render_sheet(app, menu, window, cx));
+    }
     let viewport = window.viewport_size();
-    let height = (viewport.height - px(24.)).max(px(0.));
+    let height = (viewport.height - px(24.)).min(px(if crate::ui::mobile_layout() { 360. } else { 440. })).max(px(0.));
+    // Phones keep the top of the panel below the status bar; desktop has no safe area.
+    let margin = Edges {
+        top: px(crate::safe_area().0) + MARGIN,
+        ..Edges::all(MARGIN)
+    };
     let anchor = menu.anchor;
     let selected = menu.selection;
     let open = menu.open.as_ref();
@@ -847,6 +856,7 @@ pub(crate) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Context<Surco
         .max_h(height)
         .p_1()
         .overflow_y_scroll()
+        .restrict_scroll_to_axis()
         .track_scroll(&menu.scroll)
         .children(rows);
 
@@ -872,7 +882,7 @@ pub(crate) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Context<Surco
             let cell = menu.rows[parent].get();
             panel = panel.child(deferred(
                 anchored()
-                    .snap_to_window_with_margin(MARGIN)
+                    .snap_to_window_with_margin(margin)
                     .attach(cell, Anchor::TopRight)
                     .offset(point(SUBMENU_GAP, px(0.)))
                     .child(sub),
@@ -881,7 +891,7 @@ pub(crate) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Context<Surco
         }
     }
 
-    let anchored = anchored().snap_to_window_with_margin(MARGIN);
+    let anchored = anchored().snap_to_window_with_margin(margin);
     let anchored = match anchor {
         AnchorAt::Trigger(bounds) => anchored
             .attach(bounds, Anchor::BottomLeft)
@@ -911,6 +921,162 @@ pub(crate) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Context<Surco
             .child(pointer)
             .child(deferred(anchored.child(panel)).with_priority(POPUP_PRIORITY)),
     )
+}
+
+/// Phones: the menu is a bottom sheet of full-width rows. A submenu replaces the rows, behind a
+/// back row. Tapping outside the sheet closes the menu, as a scrim tap does.
+fn render_sheet(app: &SurcoApp, menu: &Menu, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+    let mut header = None;
+    let mut rows: Vec<AnyElement> = Vec::new();
+    if let Some(open) = menu.open.as_ref() {
+        let parent = open.index;
+        let label = menu.items.get(parent).map(|item| item.label.clone()).unwrap_or_default();
+        rows.push(
+            row_base(SharedString::from("sheet-back"), true)
+                .min_h(px(52.))
+                .px_4()
+                .py_0()
+                .gap_4()
+                .text_size(px(16.))
+                .on_click(cx.listener(|app, _, window, cx| close_submenu(app, window, cx)))
+                .child(glyph("chevron-left", 22., TEXT_PRIMARY).flex_shrink_0())
+                .child(div().flex_1().min_w_0().truncate().child(label))
+                .into_any_element(),
+        );
+        if let Some(input) = &open.query {
+            rows.push(
+                div()
+                    .px_4()
+                    .py_2()
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .h(px(40.))
+                            .px_3()
+                            .gap_2()
+                            .rounded(px(encore::RADIUS_BASE))
+                            .bg(rgba(encore::BACKGROUND_TINTED_BASE))
+                            .flex()
+                            .items_center()
+                            .text_sm()
+                            .child(svg().path("surco/search.svg").size(px(16.)).flex_shrink_0().text_color(rgb(0xB3B3B3)))
+                            .child(div().flex_1().min_w_0().child(Input::new(input).appearance(false))),
+                    )
+                    .into_any_element(),
+            );
+        }
+        let query = open.query.as_ref().map(|input| input.read(cx).value().to_string()).unwrap_or_default();
+        for (child, item) in submenu_rows(menu, parent, &query) {
+            if item.separator {
+                rows.push(sheet_rule());
+            }
+            rows.push(
+                sheet_row(SharedString::from(format!("sheet:{parent}:{child}")), &item)
+                    .on_click(cx.listener(move |app, _, window, cx| choose_sub(app, parent, child, window, cx)))
+                    .into_any_element(),
+            );
+        }
+    } else {
+        for (index, item) in menu.items.iter().enumerate() {
+            if item.heading && index == 0 {
+                header = Some(
+                    div()
+                        .px_4()
+                        .pt_4()
+                        .pb_2()
+                        .text_size(px(16.))
+                        .font_weight(FontWeight::BOLD)
+                        .child(item.label.clone()),
+                );
+                continue;
+            }
+            if item.separator {
+                rows.push(sheet_rule());
+            }
+            if item.heading {
+                rows.push(
+                    div()
+                        .px_4()
+                        .pt_3()
+                        .pb_1()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(0xB3B3B3))
+                        .child(item.label.clone())
+                        .into_any_element(),
+                );
+                continue;
+            }
+            rows.push(
+                sheet_row(SharedString::from(format!("sheet:{index}")), item)
+                    .on_click(cx.listener(move |app, _, window, cx| choose(app, index, window, cx)))
+                    .into_any_element(),
+            );
+        }
+    }
+
+    let content = div()
+        .id("menu-sheet-panel")
+        .track_focus(&menu.focus)
+        .on_key_down(cx.listener(handle_key))
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .children(header)
+        .child(
+            div()
+                .id("menu-sheet-scroll")
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .children(rows),
+        );
+    sheet("menu-sheet", content, Some("popup-menu-close"), SheetSize::Content, app.bridge.state.motion, window, cx)
+}
+
+/// A phone row: Spotify's 52px row with a 16px gutter, a 22px icon and a 16px label.
+fn sheet_row(id: SharedString, item: &Item) -> Stateful<Div> {
+    let enabled = !item.disabled;
+    let checked = item.checked == Some(true);
+    row_base(id, enabled)
+        .min_h(px(52.))
+        .px_4()
+        .py_0()
+        .gap_4()
+        .text_size(px(16.))
+        .when(!enabled, |d| d.opacity(0.4))
+        .role(if item.checked.is_some() { Role::MenuItemRadio } else { Role::MenuItem })
+        .aria_label(item.label.clone())
+        .when_some(item.icon, |d, path| {
+            d.child(svg().path(path).size(px(22.)).flex_shrink_0().text_color(rgba(0xFFFFFFE6)))
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .when(item.active || (item.checkbox && checked), |d| d.text_color(rgb(ACCENT)))
+                .child(item.label.clone()),
+        )
+        .when(item.checkbox, |d| d.child(check_box(checked)))
+        .when(!item.checkbox && checked, |d| d.child(glyph("check", 18., encore::TEXT_BRIGHT_ACCENT)))
+        .when(item.submenu.is_some(), |d| d.child(glyph("caret-right", 18., TEXT_PRIMARY).flex_shrink_0()))
+}
+
+fn sheet_rule() -> AnyElement {
+    div().my_2().h(px(1.)).w_full().flex_shrink_0().bg(rgba(0xFFFFFF1A)).into_any_element()
+}
+
+/// Phones: the back row closes the submenu that replaced the rows.
+fn close_submenu(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) {
+    let field = submenu_field_focused(app, window, cx);
+    let Some(menu) = &mut app.popup_menu else { return };
+    if field {
+        menu.focus.focus(window, cx);
+    }
+    menu.open = None;
+    cx.notify();
 }
 
 /// The panel of an open submenu: its search field fixed on top, then its rows in a list that

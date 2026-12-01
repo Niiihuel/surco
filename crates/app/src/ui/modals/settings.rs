@@ -165,6 +165,7 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
     let settings = state.settings;
     let motion = settings.reduce_motion;
     let mut sections = Vec::new();
+    let phone = crate::ui::mobile_layout();
 
     if want(SettingsPart::Display) {
         sections.push(section(
@@ -242,19 +243,23 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
         let npv = spotify_switch("setting:npv-on-play", "setting:npv-on-play".into(), settings.npv_on_play, motion, window, cx);
         sections.push(section(
             part_label(SettingsPart::Display),
-            vec![
-                labeled(text("desktop-npv-on-play"), "", npv),
-                labeled("Canvas", text("desktop-canvas-detail"), canvas),
-                toggle_row("setting:track-notifications", "desktop-track-notifications", "", settings.track_notifications, motion, window, cx),
-                toggle_row("setting:motion", "desktop-reduce-motion", "desktop-reduce-motion-detail", settings.reduce_motion, motion, window, cx),
-                toggle_row("setting:library-panel", "desktop-show-library-setting", "desktop-show-library-detail", state.library_open, motion, window, cx),
-                toggle_row("setting:player-panel", "desktop-now-playing", "desktop-show-now-playing-detail", state.panel_open, motion, window, cx),
-                labeled(
+            // The phone has no side panels or desktop notifications to set.
+            [
+                (!phone).then(|| labeled(text("desktop-npv-on-play"), "", npv)),
+                Some(labeled("Canvas", text("desktop-canvas-detail"), canvas)),
+                (!phone).then(|| toggle_row("setting:track-notifications", "desktop-track-notifications", "", settings.track_notifications, motion, window, cx)),
+                Some(toggle_row("setting:motion", "desktop-reduce-motion", "desktop-reduce-motion-detail", settings.reduce_motion, motion, window, cx)),
+                (!phone).then(|| toggle_row("setting:library-panel", "desktop-show-library-setting", "desktop-show-library-detail", state.library_open, motion, window, cx)),
+                (!phone).then(|| toggle_row("setting:player-panel", "desktop-now-playing", "desktop-show-now-playing-detail", state.panel_open, motion, window, cx)),
+                Some(labeled(
                     text("common-onboarding-genres"),
                     text("common-onboarding-genres-detail"),
                     secondary("onboarding-taste", text("common-onboarding-genres"), false, cx),
-                ),
-            ],
+                )),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
         ));
     }
 
@@ -387,7 +392,7 @@ fn sections(app: &mut SurcoApp, part: Option<SettingsPart>, window: &mut Window,
         sections.push(section(heading, connected.into_iter().map(|element| plain(heading, element)).collect()));
     }
 
-    if want(SettingsPart::Display) {
+    if want(SettingsPart::Display) && !phone {
         sections.push(section(
             text("desktop-startup-window"),
             vec![
@@ -477,17 +482,21 @@ fn setting_row(
     control: impl IntoElement,
 ) -> Div {
     let description = description.into();
+    // On a phone the control keeps its own width and drops under the words when they need the room.
+    let phone = crate::ui::mobile_layout();
     div()
         .w_full()
         .min_h(px(40.))
         .py(px(2.))
         .flex()
         .items_center()
-        .gap_6()
+        .when(phone, |d| d.flex_wrap().gap_x_4().gap_y_2())
+        .when(!phone, |d| d.gap_6())
         .child(
             div()
                 .flex_1()
-                .min_w_0()
+                .when(phone, |d| d.min_w(px(176.)))
+                .when(!phone, |d| d.min_w_0())
                 .flex()
                 .flex_col()
                 .gap_1()
@@ -498,7 +507,8 @@ fn setting_row(
         )
         .child(
             div()
-                .w(relative(0.3333))
+                .when(phone, |d| d.ml_auto())
+                .when(!phone, |d| d.w(relative(0.3333)))
                 .flex_shrink_0()
                 .flex()
                 .justify_end()
@@ -628,7 +638,7 @@ fn select(
     let button = Button::new(id)
         .ghost()
         .h(px(32.))
-        .min_w(px(160.))
+        .min_w(px(if crate::ui::mobile_layout() { 128. } else { 160. }))
         .px(px(12.))
         .gap_2()
         .rounded(px(CONTROL_RADIUS))
@@ -938,8 +948,9 @@ pub(super) fn outputs(state: &State, cx: &mut Cx<'_>) -> Div {
                 .flex()
                 .items_center()
                 .justify_between()
-                .child(detail(text("desktop-output-device-detail")))
-                .child(secondary("setting:outputs-refresh", text("desktop-refresh-outputs"), state.outputs_loading, cx)),
+                .gap_3()
+                .child(div().flex_1().min_w_0().child(detail(text("desktop-output-device-detail"))))
+                .child(secondary("setting:outputs-refresh", text("desktop-refresh-outputs"), state.outputs_loading, cx).flex_shrink_0()),
         );
 
     if state.outputs_loading {
@@ -990,7 +1001,7 @@ fn output_row(
     div()
         .id(id)
         .w_full()
-        .h(px(40.))
+        .h(px(if crate::ui::mobile_layout() { crate::ui::mobile::TOUCH_TARGET } else { 40. }))
         .px_3()
         .rounded(px(encore::RADIUS_LG))
         .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
@@ -1003,7 +1014,8 @@ fn output_row(
         .on_click(cx.listener(move |app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
         }))
-        .child(label.into())
+        .gap_2()
+        .child(div().flex_1().min_w_0().truncate().child(label.into()))
         .when(selected, |d| d.child(glyph("added-circle", 16., ACCENT)))
 }
 

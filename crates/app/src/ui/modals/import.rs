@@ -1,5 +1,7 @@
 use surco_engine::state::ImportSource;
 
+use crate::ui::mobile_layout;
+
 use super::*;
 
 pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {
@@ -7,6 +9,34 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     if let Some(link) = state.importing.clone() {
         let source = state.import_source;
         let unknown = state.import_unknown;
+        if mobile_layout() {
+            let empty = link.trim().is_empty();
+            let chips = row().children(ImportSource::ALL.into_iter().map(|choice| {
+                let id = format!("import-source:{}", choice.slug());
+                let (bg, fg) = if choice == source { (TEXT_PRIMARY, BG_SURFACE) } else { (0x2A2A2A, TEXT_PRIMARY) };
+                let action = id.clone();
+                div().id(id).h(px(32.)).px_3().rounded_full().flex().items_center().cursor_pointer()
+                    .bg(rgb(bg)).text_sm().text_color(rgb(fg)).child(choice.name())
+                    .on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)))
+            }));
+            let field = div().flex().items_center().h(px(48.)).pl_3().pr_1().rounded(px(8.)).bg(rgb(0x2A2A2A))
+                .child(div().flex_1().min_w_0().child(input(app, "import-link", &link, "desktop-import-link-placeholder", window, cx).appearance(false)))
+                .child(div().id("import-paste").h(px(40.)).px_3().rounded_full().flex().items_center().cursor_pointer()
+                    .font_weight(FontWeight::BOLD).text_sm().text_color(rgb(TEXT_PRIMARY)).child(text("mobile-paste"))
+                    .on_click(cx.listener(|app, _, _, cx| app.dispatch(UiAction::PasteRequested { id: "import-link".into() }, cx))));
+            let go = div().id("import-go").mt_1().h(px(48.)).w_full().rounded_full().flex().items_center().justify_center()
+                .bg(rgb(ACCENT)).text_color(rgb(0x000000)).font_weight(FontWeight::BOLD).text_size(px(16.)).child(text("common-import"));
+            let go = if empty { go.opacity(0.4) } else {
+                go.cursor_pointer().on_click(cx.listener(|app, _, _, cx| app.dispatch(UiAction::Clicked { id: "import-go".into() }, cx)))
+            };
+            return column().gap_4()
+                .child(div().font_weight(FontWeight::BOLD).text_size(px(22.)).child(text("desktop-import-title")))
+                .child(detail(text("desktop-import-detail")))
+                .child(chips)
+                .child(field)
+                .when(unknown, |view| view.child(div().text_size(px(13.)).text_color(rgb(0xF15E6C)).child(text("desktop-import-unknown-detail"))))
+                .child(go);
+        }
         return column().child(title(text("desktop-import-title")))
             .child(detail(text("desktop-import-detail")))
             .child(row().children(ImportSource::ALL.into_iter().map(|choice|

@@ -13,7 +13,7 @@ use surco_engine::UiAction;
 
 use crate::{host::SurcoApp, icons::glyph, ui::{menu, text}};
 
-use super::{input, Cx};
+use super::{input, Cx, SheetSize};
 
 const WHITE: u32 = 0xFFFFFF;
 const ERROR: u32 = 0xF15E6C;
@@ -24,6 +24,9 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     let has_picture = picture_name.is_some();
     let picture = app.cover(picture_name.as_deref());
     let blank = draft.trim().is_empty();
+    let mobile = crate::ui::mobile_layout();
+    // On phones the picture is changed from the "Change image" sheet, not a file dialog.
+    let photo_id: &'static str = if mobile { "profile-cover-menu" } else { "profile-picture" };
 
     let avatar = div()
         .relative()
@@ -58,8 +61,8 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .justify_center()
                 .gap_2()
                 .cursor_pointer()
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: "profile-picture".into() }, cx);
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: photo_id.into() }, cx);
                 }))
                 .child(glyph("pencil", 32., WHITE))
                 .child(div().text_sm().text_color(rgb(WHITE)).child(text("desktop-choose-photo"))),
@@ -71,6 +74,30 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .right_2()
                 .child(photo_menu(has_picture, cx)),
         );
+    let avatar = if mobile {
+        div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_2()
+            .child(avatar)
+            .child(
+                div()
+                    .id("profile-change-photo")
+                    .py_1()
+                    .cursor_pointer()
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(WHITE))
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: "profile-cover-menu".into() }, cx);
+                    }))
+                    .child(text("mobile-change-image")),
+            )
+            .into_any_element()
+    } else {
+        avatar.into_any_element()
+    };
 
     let field = input(app, "profile-name", &draft, "desktop-profile-name-placeholder", window, cx).appearance(false);
     let name = div()
@@ -165,6 +192,13 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .child(text("desktop-profile-details-detail")),
         );
 
+    if crate::ui::mobile_layout() {
+        let content = div().id("profile-sheet-body").min_h_0().overflow_y_scroll()
+            .flex().flex_col().child(header).child(body);
+    return super::sheet::render("profile-sheet", content, Some("profile-cancel"), SheetSize::Content,
+            app.bridge.state.motion, window, cx);
+    }
+
     let dialog = div()
         .id("profile-details")
         .w(px(524.))
@@ -217,11 +251,13 @@ fn photo_menu(has_picture: bool, cx: &Cx<'_>) -> impl IntoElement {
         .bg(rgba(0x000000B3))
         .child(glyph("more", 20., WHITE))
         .accessibility_label(text("common-options"));
-    let mut items = vec![menu::Item::new(text("desktop-choose-photo"), |app, cx| {
-        app.dispatch(UiAction::Clicked { id: "profile-picture".into() }, cx);
+    let mobile = crate::ui::mobile_layout();
+    let mut items = vec![menu::Item::new(text("desktop-choose-photo"), move |app, cx| {
+        app.dispatch(UiAction::Clicked { id: if mobile { "profile-cover-menu" } else { "profile-picture" }.into() }, cx);
     })
     .icon("surco/picture.svg")];
-    if has_picture {
+    // On phones removing the picture lives in the "Change image" sheet.
+    if has_picture && !mobile {
         items.push(menu::Item::new(text("desktop-remove-photo"), |app, cx| {
             app.dispatch(UiAction::Clicked { id: "profile-picture-remove".into() }, cx);
         })
