@@ -1,13 +1,13 @@
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Instant};
 
-use gpui_kit::{prelude::*, *};
+use gpui_kit::{component::button::{Button, ButtonVariants}, prelude::*, *};
 use surco_engine::{Color, UiAction};
 
 use crate::{
     host::SurcoApp,
     icons::glyph,
     theme::{encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_SURFACE, DISPLAY_FONT, PANEL_RADIUS, TEXT_PRIMARY},
-    ui::{page_scrollbar, smooth_wheel, text},
+    ui::{mobile::detail_back, mobile_layout, page_scrollbar, smooth_wheel, text},
 };
 
 fn passed_action_bar(action_bottom: Pixels, viewport_top: Pixels) -> bool {
@@ -53,6 +53,11 @@ fn title_cover(scrolled: Pixels, height: Pixels) -> f32 {
     smoothstep(((scrolled - start) / start).clamp(0., 1.))
 }
 
+/// Phone bar opacity: zero until the action bar passes the top, fully opaque 64px of scroll later.
+fn phone_header_fade(action_bottom: Pixels, viewport_top: Pixels) -> f32 {
+    ((viewport_top - action_bottom) / px(64.)).clamp(0., 1.)
+}
+
 pub(super) fn artist_hero(
     title: String,
     subscribers: Option<String>,
@@ -60,14 +65,16 @@ pub(super) fn artist_hero(
     tint: Option<Color>,
     reduce_motion: bool,
 ) -> Div {
+    let phone = mobile_layout();
     let wash = tinted_surface(tint);
-    let top_corners = Corners { top_left: px(PANEL_RADIUS), top_right: px(PANEL_RADIUS), ..Corners::default() };
+    let radius = px(if phone { 0. } else { PANEL_RADIUS });
+    let top_corners = Corners { top_left: radius, top_right: radius, ..Corners::default() };
     div()
         .relative()
         .w_full()
-        .h(px(ARTIST_HERO_HEIGHT))
+        .h(px(if phone { 264. + crate::safe_area().0 } else { ARTIST_HERO_HEIGHT }))
         .flex_shrink_0()
-        .rounded_t(px(PANEL_RADIUS))
+        .rounded_t(radius)
         .overflow_hidden()
         .bg(wash)
         .when_some(art, |d, image| {
@@ -76,11 +83,11 @@ pub(super) fn artist_hero(
                     .absolute()
                     .inset_0()
                     .size_full()
-                    .rounded_t(px(PANEL_RADIUS))
+                    .rounded_t(radius)
                     .object_fit(ObjectFit::Cover),
             )
             .child(
-                div().absolute().inset_0().rounded_t(px(PANEL_RADIUS)).bg(linear_gradient(
+                div().absolute().inset_0().rounded_t(radius).bg(linear_gradient(
                     180.,
                     linear_color_stop(rgba(0x00000005), 0.),
                     linear_color_stop(rgba(0x00000085), 1.),
@@ -121,24 +128,26 @@ pub(super) fn artist_hero(
                 .left_6()
                 .right_6()
                 .bottom_6()
+                .when(phone, |d| d.left_4().right_4().bottom_4())
                 .flex()
                 .flex_col()
                 .gap_2()
                 .text_color(rgb(TEXT_PRIMARY))
-                .child(
+                .when(!phone, |d| d.child(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::BOLD)
                         .text_color(rgba(0xFFFFFFE6))
                         .child(text("common-artist")),
-                )
+                ))
                 .child(
                     div()
                         .font_family(DISPLAY_FONT)
-                        .text_size(px(80.))
-                        .line_height(px(86.))
+                        .text_size(px(if phone { 38. } else { 80. }))
+                        .line_height(px(if phone { 42. } else { 86. }))
                         .font_weight(FontWeight::EXTRA_BOLD)
-                        .truncate()
+                        .when(phone, |d| d.line_clamp(2))
+                        .when(!phone, |d| d.truncate())
                         .child(title),
                 )
                 .when_some(subscribers.filter(|value| !value.trim().is_empty()), |d, value| {
@@ -203,24 +212,30 @@ pub(in crate::ui::pages) struct DetailChrome {
     /// Stuck flag plus the instant it last flipped, which drives the header fade.
     stuck: Rc<Cell<(bool, Instant)>>,
     scroll: ScrollHandle,
+    bottom_clearance: f32,
     /// Whether a track table's head is stuck under the page header, as measured last frame.
     table_stuck: Rc<Cell<bool>>,
+    /// Phone bar opacity from the scroll position, as measured last frame.
+    fade: Rc<Cell<f32>>,
     /// The stuck copy of a table head, drawn above the content and below the page header.
     sticky: Option<AnyElement>,
 }
 
 impl DetailChrome {
-    pub(super) fn new(id: String, window: &mut Window, cx: &mut Context<SurcoApp>) -> Self {
+    pub(super) fn new(id: String, app: &SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Self {
         let id = SharedString::from(id);
         let state = window.use_keyed_state(id.clone(), cx, |_, _| Rc::new(Cell::new((false, Instant::now()))));
         let scroll = window.use_keyed_state(SharedString::from(format!("{id}-scroll")), cx, |_, _| ScrollHandle::default());
         let table = window.use_keyed_state(SharedString::from(format!("{id}-table")), cx, |_, _| Rc::new(Cell::new(false)));
+        let fade = window.use_keyed_state(SharedString::from(format!("{id}-fade")), cx, |_, _| Rc::new(Cell::new(0.)));
         Self {
             id,
             action_bottom: Rc::new(Cell::new(None)),
             stuck: state.read(cx).clone(),
             scroll: scroll.read(cx).clone(),
+            bottom_clearance: if mobile_layout() { crate::ui::mobile::bottom_clearance(&app.bridge.state) } else { 0. },
             table_stuck: table.read(cx).clone(),
+            fade: fade.read(cx).clone(),
             sticky: None,
         }
     }
@@ -269,10 +284,12 @@ impl DetailChrome {
     }
 
     pub(super) fn track_action_bar(&self, bar: Div) -> Div {
-        let action_bottom = self.action_bottom.clone();
+        let (action_bottom, scroll) = (self.action_bottom.clone(), self.scroll.clone());
         bar.relative().child(
             canvas(
-                move |bounds, _, _| action_bottom.set(Some(bounds.bottom())),
+                // Kept against the page's content, not the window: a bar flung out of view stops
+                // being measured, and its last place must still follow the scroll.
+                move |bounds, _, _| action_bottom.set(Some(bounds.bottom() - scroll.offset().y)),
                 |_, _, _, _| {},
             )
             .absolute()
@@ -292,9 +309,12 @@ impl DetailChrome {
         window: &mut Window,
         cx: &mut Context<SurcoApp>,
     ) -> Div {
+        let phone = mobile_layout();
+        let top = if phone { crate::safe_area().0 } else { 0. };
         // Spotify motion: 0.3s, cubic-bezier(.3,0,0,1) approximated by an ease-out cubic.
         let (stuck, flipped_at) = self.stuck.get();
-        let eased = if reduce_motion {
+        let fade = self.fade.get();
+        let eased = if reduce_motion || phone {
             1.
         } else {
             let t = (flipped_at.elapsed().as_secs_f32() / 0.3).min(1.);
@@ -303,7 +323,7 @@ impl DetailChrome {
             }
             1. - (1. - t).powi(3)
         };
-        let opacity = if stuck { eased } else { 1. - eased };
+        let opacity = if phone { fade } else if stuck { eased } else { 1. - eased };
         let header = (opacity > 0.).then(|| {
             let action = sticky_play_action(playing_here);
             let label = if playing_here {
@@ -311,9 +331,10 @@ impl DetailChrome {
             } else {
                 text("common-play")
             };
+            let play = if phone { 40. } else { encore::CONTROL_BASE };
             let button = div()
                 .id("sticky-page-play")
-                .size(px(encore::CONTROL_BASE))
+                .size(px(play))
                 .flex_shrink_0()
                 .rounded_full()
                 .bg(rgb(ACCENT))
@@ -328,31 +349,47 @@ impl DetailChrome {
                     app.dispatch(UiAction::Clicked { id: action.into() }, cx);
                 }))
                 .child(glyph(if playing_here { "pause" } else { "play" }, 18., BG_CANVAS));
+            let bar = if phone { 56. } else { encore::TOP_BAR_HEIGHT };
             let header = div()
                 .id("sticky-detail-header")
                 .absolute()
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(px(encore::TOP_BAR_HEIGHT))
-                .rounded_t(px(PANEL_RADIUS))
-                .px_6()
+                .h(px(bar + top))
+                .rounded_t(px(if phone { 0. } else { PANEL_RADIUS }))
+                .when(phone, |d| d.pl(px(4.)).pr(px(8.)).pt(px(top)))
+                .when(!phone, |d| d.px_6())
+                // Only a mostly-visible bar blocks taps; a fading one lets them through.
+                .when(phone && opacity >= 0.5, |d| d.occlude())
                 .bg(tinted_surface(tint))
                 .flex()
                 .items_center()
                 .gap_4()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
-                .child(button)
-                .child(
-                    div()
-                        .min_w_0()
-                        .text_size(px(24.))
-                        .line_height(px(28.))
-                        .font_weight(FontWeight::BOLD)
-                        .truncate()
-                        .child(title),
-                );
+                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation());
+            let title = div()
+                .min_w_0()
+                .when(phone, |d| d.flex_1().text_center().text_size(px(16.)).line_height(px(20.)))
+                .when(!phone, |d| d.text_size(px(24.)).line_height(px(28.)))
+                .font_weight(FontWeight::BOLD)
+                .truncate()
+                .child(title);
+            let header = if phone {
+                let back = Button::new("sticky-detail-back")
+                    .text()
+                    .size(px(48.))
+                    .p_0()
+                    .rounded_full()
+                    .accessibility_label(text("common-back"))
+                    .child(glyph("chevron-left", 20., TEXT_PRIMARY))
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: "back".into() }, cx);
+                    }));
+                header.child(back).child(title).child(button)
+            } else {
+                header.child(button).child(title)
+            };
             header.opacity(opacity).into_any_element()
         });
 
@@ -361,7 +398,8 @@ impl DetailChrome {
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(content.w_full().min_w_0());
+            .child(content.w_full().min_w_0())
+            .when(phone, |d| d.child(div().h(px(self.bottom_clearance))));
         let wheel = (!reduce_motion).then(|| smooth_wheel(self.id.clone(), self.scroll.clone(), window, cx));
         div()
             .relative()
@@ -384,10 +422,17 @@ impl DetailChrome {
                 // Read after the scrollable child has applied its current offset to the marker.
                 canvas(
                     move |bounds, window, _| {
-                        if let Some(bottom) = self.action_bottom.get() {
-                            let stuck = passed_action_bar(bottom, bounds.top());
+                        if let Some(bottom) = self.action_bottom.get().map(|bottom| bottom + self.scroll.offset().y) {
+                            let viewport_top = bounds.top() + px(top);
+                            let stuck = passed_action_bar(bottom, viewport_top);
                             if self.stuck.get().0 != stuck {
                                 self.stuck.set((stuck, Instant::now()));
+                                window.on_next_frame(|window, _| window.refresh());
+                                window.request_animation_frame();
+                            }
+                            let fade = phone_header_fade(bottom, viewport_top);
+                            if phone && self.fade.get() != fade {
+                                self.fade.set(fade);
                                 window.on_next_frame(|window, _| window.refresh());
                                 window.request_animation_frame();
                             }
@@ -401,6 +446,14 @@ impl DetailChrome {
                 .size(px(0.)),
             )
             .children(header)
+            .when(phone && top > 0., |d| d.child(div().absolute().top_0().left_0().right_0()
+                .h(px(top + 36.)).bg(linear_gradient(180.,
+                    linear_color_stop(rgba(0x000000A0), 0.),
+                    linear_color_stop(rgba(0x00000000), 1.)))))
+            // The floating back button fades out under the bar as the bar fades in.
+            .when(phone && fade < 1., |d| {
+                d.child(div().absolute().inset_0().opacity(1. - fade).child(detail_back(cx)))
+            })
     }
 }
 
@@ -408,10 +461,21 @@ impl DetailChrome {
 mod tests {
     use gpui_kit::px;
 
-    use super::{hero_photo_fade, passed_action_bar, sticky_play_action, title_cover};
+    use super::{hero_photo_fade, passed_action_bar, phone_header_fade, sticky_play_action, title_cover};
 
     fn near(a: f32, b: f32) -> bool {
         (a - b).abs() < 1e-4
+    }
+
+    #[test]
+    fn phone_header_fades_in_over_64px_after_the_action_bar_passes_the_top() {
+        // The action bar's bottom sits `past` px above the viewport top once it has scrolled past.
+        let fade_at = |past: f32| phone_header_fade(px(80. - past), px(80.));
+        assert_eq!(fade_at(-10.), 0.);
+        assert_eq!(fade_at(0.), 0.);
+        assert!(near(fade_at(32.), 0.5));
+        assert_eq!(fade_at(64.), 1.);
+        assert_eq!(fade_at(200.), 1.);
     }
 
     #[test]

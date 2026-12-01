@@ -112,7 +112,9 @@ pub(super) fn trigger(state: &State, cx: &Context<SurcoApp>) -> Option<impl Into
         .ghost()
         .small()
         .rounded_full()
-        .size(px(if artist { 44. } else if profile || playlist { 32. } else { 36. }))
+        .size(px(if crate::ui::mobile_layout() {
+            crate::ui::mobile::TOUCH_TARGET
+        } else if artist { 44. } else if profile || playlist { 32. } else { 36. }))
         .p_0()
         .child(glyph("more", if artist { 26. } else { 20. }, TEXT_SECONDARY))
         .accessibility_label(text("common-options"));

@@ -1,6 +1,8 @@
 mod detail;
+pub(crate) use detail::select_bar;
 mod home;
 mod search;
+pub(crate) use search::{render_browse, BROWSE_GENRES};
 mod section;
 
 use std::time::Duration;
@@ -46,7 +48,11 @@ pub(crate) fn render_page(
         }
         Page::Loading(target) => {
             let round = matches!(target, Target::Artist(_));
-            Some(skeleton::detail_page_skeleton(round, app.bridge.state.motion))
+            Some(if super::mobile_layout() {
+                skeleton::mobile_detail_skeleton(target, width, app.bridge.state.motion, cx)
+            } else {
+                skeleton::detail_page_skeleton(round, app.bridge.state.motion)
+            })
         }
         Page::Failed(_, message) => {
             let msg = message.clone();
@@ -223,6 +229,7 @@ pub(super) fn hero_header(
     fallback_icon: Option<&'static str>,
 ) -> Div {
     let compact = width < 540.;
+    let phone = super::mobile_layout();
     let top_color = tint.map_or(rgba(0x3B3E44CC), |c| {
         rgba(
             ((u32::from(c.r)) << 24)
@@ -233,7 +240,7 @@ pub(super) fn hero_header(
     });
 
     let art_tile = div()
-        .size(px(if compact { 128. } else { 192. }))
+        .size(px(if phone { super::mobile::detail_art_size(width) } else if compact { 128. } else { 192. }))
         .flex_shrink_0()
         .overflow_hidden()
         .shadow_2xl()
@@ -264,7 +271,8 @@ pub(super) fn hero_header(
         .flex()
         .items_end()
         .gap(px(if compact { 16. } else { 24. }))
-        .child(art_tile)
+        .when(phone, |d| d.flex_col().items_stretch().pt(px(super::mobile::TOUCH_TARGET + crate::safe_area().0)))
+        .child(art_tile.when(phone, |d| d.mx_auto()))
         .child(
             div()
                 .flex_1()
@@ -272,13 +280,13 @@ pub(super) fn hero_header(
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(
+                .when(!phone, |d| d.child(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::BOLD)
                         .text_color(rgb(TEXT_PRIMARY))
                         .child(eyebrow.into()),
-                )
+                ))
                 .child(
                     div()
                         .text_size(px(if compact { 32. } else { 46. }))

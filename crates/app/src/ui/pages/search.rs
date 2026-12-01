@@ -22,7 +22,7 @@ use crate::ui::{cover, text};
 use super::{is_current_track, media_card, section::preview_heading, section_heading};
 use super::detail::{track_table, Table};
 
-const BROWSE_GENRES: &[(&str, &str, u32)] = &[
+pub(crate) const BROWSE_GENRES: &[(&str, &str, u32)] = &[
     ("Rock", "rock", 0xE91429),
     ("Pop", "pop", 0x148A08),
     ("Electronic", "electronic", 0x0D73EC),
@@ -368,7 +368,7 @@ fn top_results_column(preferred_width: f32, grow: f32) -> Div {
         .min_w_0()
 }
 
-pub(super) fn render_browse(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
+pub(crate) fn render_browse(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     let recent: Vec<(usize, String)> = app
         .bridge
         .state
@@ -473,60 +473,80 @@ pub(super) fn render_browse(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
             .child(row);
     }
 
-    let mut genres = div().flex().flex_wrap().gap_4();
+    // Spotify's browse tiles: two columns on a phone, the name bold at the top left and,
+    // where Spotify tilts a cover, a record half out of the corner.
+    let phone = crate::ui::mobile_layout();
+    let mut genres = div().flex().flex_wrap().when(phone, |d| d.mx(px(-6.))).when(!phone, |d| d.gap_4());
     for (label, slug, color_hex) in BROWSE_GENRES {
         let id = format!("browse:{slug}");
         let action = id.clone();
-        genres = genres.child(
-            div()
-                .id(SharedString::from(id))
-                .relative()
-                .w(px(210.))
-                .max_w_full()
-                .h(px(124.))
-                .p_4()
-                .rounded(px(PANEL_RADIUS))
-                .overflow_hidden()
-                .bg(rgb(*color_hex))
-                .hover(|s| s.opacity(0.92))
-                .cursor_pointer()
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
-                }))
-                .child(
-                    div()
-                        .pr_10()
-                        .font_family(DISPLAY_FONT)
-                        .text_size(px(20.))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .child(*label),
-                )
-                .child(
-                    div()
-                        .absolute()
-                        .right(px(-14.))
-                        .bottom(px(-14.))
-                        .size(px(84.))
-                        .rounded(px(CONTROL_RADIUS))
-                        .bg(rgba(0x00000038))
-                        .shadow_lg()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(glyph("music", 34., TEXT_PRIMARY)),
-                ),
-        );
+        let tile = div()
+            .id(SharedString::from(id))
+            .relative()
+            .h(px(if phone { 100. } else { 124. }))
+            .p_4()
+            .rounded(px(PANEL_RADIUS))
+            .overflow_hidden()
+            .bg(rgb(*color_hex))
+            .hover(|s| s.opacity(0.92))
+            .cursor_pointer()
+            .on_click(cx.listener(move |app, _, _, cx| {
+                app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+            }))
+            .child(
+                div()
+                    .pr_10()
+                    .text_size(px(if phone { 16. } else { 20. }))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(TEXT_PRIMARY))
+                    .child(*label),
+            )
+            .child(record(*color_hex, if phone { 72. } else { 88. }).absolute().right(px(-18.)).bottom(px(-18.)));
+        genres = genres.child(if phone { div().w(relative(0.5)).p(px(6.)).child(tile) } else { div().w(px(210.)).max_w_full().child(tile) });
     }
 
     page.child(
         div()
-            .text_2xl()
-            .font_family(DISPLAY_FONT)
+            .when(phone, |d| d.text_base())
+            .when(!phone, |d| d.text_2xl().font_family(DISPLAY_FONT))
             .font_weight(FontWeight::BOLD)
             .child(browse_heading),
     )
     .child(genres)
+}
+
+/// A record: black vinyl, a groove ring and a label in the tile's own colour.
+fn record(label: u32, size: f32) -> Div {
+    let ring = |fraction: f32| {
+        div()
+            .absolute()
+            .size(px(size * fraction))
+            .left(px(size * (1. - fraction) / 2.))
+            .top(px(size * (1. - fraction) / 2.))
+            .rounded_full()
+            .border_1()
+            .border_color(rgba(0xFFFFFF14))
+    };
+    div()
+        .size(px(size))
+        .rounded_full()
+        .bg(rgb(0x111111))
+        .shadow_lg()
+        .child(ring(0.82))
+        .child(ring(0.64))
+        .child(
+            div()
+                .absolute()
+                .size(px(size * 0.36))
+                .left(px(size * 0.32))
+                .top(px(size * 0.32))
+                .rounded_full()
+                .bg(rgb(label))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(div().size(px(size * 0.07)).rounded_full().bg(rgb(0x111111))),
+        )
 }
 
 #[cfg(test)]

@@ -92,7 +92,7 @@ pub(super) fn discography(
         div()
             .id(SharedString::from(format!("artist-discog-strip:{}", artist.id)))
             .w_full()
-            .overflow_x_scroll()
+            .overflow_x_scroll().restrict_scroll_to_axis()
             .flex()
             .flex_nowrap()
             .gap_3()
@@ -177,21 +177,20 @@ pub(super) fn about_card(
                         .child(
                             div()
                                 .absolute()
-                                .left_0()
-                                .right_0()
-                                .bottom_0()
-                                .h(px(260.))
+                                .inset_0()
                                 .rounded_b(px(encore::RADIUS_XL))
                                 .bg(linear_gradient(
                                     180.,
-                                    linear_color_stop(rgba(0x00000000), 0.),
-                                    linear_color_stop(rgba(0x000000EC), 1.),
+                                    linear_color_stop(rgba(0x00000000), 0.35),
+                                    linear_color_stop(rgba(0x000000D9), 1.),
                                 )),
                         )
                     })
                     .child(
                         div()
                             .relative()
+                            .w_full()
+                            .min_w_0()
                             .p_6()
                             .flex()
                             .flex_col()
@@ -200,7 +199,14 @@ pub(super) fn about_card(
                             .when_some(subscribers_line, |d, sub| {
                                 d.child(div().text_base().font_weight(FontWeight::BOLD).child(sub))
                             })
-                            .child(div().text_sm().line_height(px(21.)).text_color(rgba(0xFFFFFFE6)).child(preview)),
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .line_height(px(21.))
+                                    .line_clamp(3)
+                                    .text_color(rgba(0xFFFFFFE6))
+                                    .child(preview),
+                            ),
                     ),
             ),
     )
@@ -279,7 +285,7 @@ fn card_strip(artist_id: &str, kind: &str, cards: Vec<Stateful<Div>>) -> Statefu
     div()
         .id(SharedString::from(format!("artist-{kind}-strip:{artist_id}")))
         .w_full()
-        .overflow_x_scroll()
+        .overflow_x_scroll().restrict_scroll_to_axis()
         .flex()
         .flex_nowrap()
         .gap_3()

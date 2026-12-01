@@ -26,10 +26,12 @@ use super::{chrome::{detail_wash, list_hero, DetailChrome}, menu as detail_menu}
 use crate::{
     host::SurcoApp,
     icons::{glyph, tip_at},
-    theme::{encore, CONTROL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY},
+    theme::{encore, ACCENT, CONTROL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY},
     ui::{
         button, cover,
         menu,
+        mobile::{detail_art_size, TOUCH_TARGET},
+        mobile_layout,
         modals::{localization_args, localized},
         pages::{hero_play_button, is_current_track, playing_bars, section_heading, track_duration},
         sidebar::{self, SearchBar},
@@ -55,7 +57,7 @@ pub(super) fn render(
     let Some(list) = app.bridge.state.collection.playlist(id).cloned() else {
         return div();
     };
-    let mut chrome = DetailChrome::new(format!("detail:playlist:{id}"), window, cx);
+    let mut chrome = DetailChrome::new(format!("detail:playlist:{id}"), app, window, cx);
     let reduce_motion = app.bridge.state.settings.reduce_motion;
     let playing_now = app.bridge.state.player.playing;
     let rows_data: Vec<(usize, Track)> = app.bridge.state.page_rows().into_iter().map(|(i, t)| (i, t.clone())).collect();
@@ -68,7 +70,8 @@ pub(super) fn render(
     let profile_art = app.cover(profile.picture.as_deref());
     let compact = width < 560.;
     let inset = if compact { 16. } else { 24. };
-    let cover_size = if compact { 128. } else if width < 800. { 192. } else { 232. };
+    let phone = mobile_layout();
+    let cover_size = if phone { detail_art_size(width) } else if compact { 128. } else if width < 800. { 192. } else { 232. };
 
     let actions = BarActions { download: format!("pl-download:{id}"), invite: Some(id), dated: true };
     let action_bar = bar(app, &actions, playing_here, width, window, cx);
@@ -80,10 +83,19 @@ pub(super) fn render(
         .flex()
         .items_end()
         .gap(px(inset))
-        .child(cover_tile(art, cover_size, id, cx))
+        .when(phone, |d| d.flex_col().items_stretch().pt(px(TOUCH_TARGET + crate::safe_area().0)))
+        .child(if phone {
+            div().flex().justify_center().child(cover_tile(art, cover_size, id, cx)).into_any_element()
+        } else {
+            cover_tile(art, cover_size, id, cx).into_any_element()
+        })
         .child(hero_info(&list, profile.shown(), profile_art, compact, cx));
 
-    let mut body = div().px(px(inset)).pb_6().flex().flex_col().child(chips(id, cx));
+    let selecting = phone && app.bridge.state.selecting.is_some();
+    // The rows clear the action bar that floats over the page while selecting.
+    let mut body = div().px(px(inset)).pb_6().flex().flex_col()
+        .when(selecting, |d| d.pb(px(crate::safe_area().1 + 160.)))
+        .child(chips(app, id, cx));
     let find_open = if list.tracks.is_empty() { !app.bridge.state.playlist_find_shut } else { app.bridge.state.playlist_find == Some(id) };
     if !list.tracks.is_empty() {
         let table = Table { row: "page-track", cover: true, index: true, header: true, sortable: true, albums: true, playlist: Some(&list) };
@@ -135,7 +147,9 @@ fn cover_tile(art: Option<Arc<Image>>, size: f32, id: u64, cx: &mut Context<Surc
         }])
         .cursor_pointer()
         .on_click(cx.listener(move |app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: format!("pl-edit:{id}") }, cx);
+            // A phone opens the cover's sheet; the desktop opens the details to change it.
+            let action = if mobile_layout() { "pl-cover-menu".to_owned() } else { format!("pl-edit:{id}") };
+            app.dispatch(UiAction::Clicked { id: action }, cx);
         }))
         .child(face)
         .child(
@@ -158,6 +172,7 @@ fn cover_tile(art: Option<Arc<Image>>, size: f32, id: u64, cx: &mut Context<Surc
 
 /// The label, the title, the description, and the owner's line with the count and the length.
 fn hero_info(list: &Playlist, owner: &str, owner_art: Option<Arc<Image>>, compact: bool, cx: &mut Context<SurcoApp>) -> Div {
+    let phone = mobile_layout();
     let label = if list.private { text("desktop-playlist-private") } else { text("desktop-playlist-public") };
     let mut info = div()
         .flex_1()
@@ -165,7 +180,7 @@ fn hero_info(list: &Playlist, owner: &str, owner_art: Option<Arc<Image>>, compac
         .flex()
         .flex_col()
         .gap_2()
-        .child(div().text_sm().text_color(rgb(TEXT_PRIMARY)).child(label))
+        .when(!phone, |d| d.child(div().text_sm().text_color(rgb(TEXT_PRIMARY)).child(label)))
         .child(
             div()
                 .text_size(px(if compact { 32. } else { 46. }))
@@ -199,7 +214,7 @@ fn hero_info(list: &Playlist, owner: &str, owner_art: Option<Arc<Image>>, compac
             .items_center()
             .gap_2()
             .text_sm()
-            .child(
+            .when(!phone, |d| d.child(
                 div()
                     .id(SharedString::from(format!("pl-collab-plus:{id}")))
                     .size(px(24.))
@@ -214,11 +229,15 @@ fn hero_info(list: &Playlist, owner: &str, owner_art: Option<Arc<Image>>, compac
                         app.dispatch(UiAction::Clicked { id: format!("pl-collab:{id}") }, cx);
                     }))
                     .child(glyph("plus", 14., TEXT_PRIMARY)),
-            )
+            ))
             .child(avatar)
             .child(div().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(owner.to_owned()))
-            .when(!list.tracks.is_empty(), |d| d.child(div().text_color(rgba(0xFFFFFFB3)).child(format!("• {}", meta_line(&list.tracks))))),
+            .when(!phone && !list.tracks.is_empty(), |d| d.child(div().text_color(rgba(0xFFFFFFB3)).child(format!("• {}", meta_line(&list.tracks)))))
+            .when(phone && list.private, |d| d.child(div().text_color(rgba(0xFFFFFFB3)).child(label))),
     )
+    .when(phone && !list.tracks.is_empty(), |d| {
+        d.child(div().text_sm().text_color(rgba(0xFFFFFFB3)).child(phone_meta(&list.tracks)))
+    })
 }
 
 /// "12 songs, 1 hr 5 min"; the length is left out while it is not known, and the hours when none.
@@ -235,6 +254,18 @@ fn meta_line(tracks: &[Track]) -> String {
         localized!("desktop-playlist-minutes", minutes = minutes)
     };
     localized!("desktop-playlist-meta", songs = songs, time = time)
+}
+
+/// The phone's line under the owner: "12 songs • 2 h 13 m", or "13 min" under an hour.
+fn phone_meta(tracks: &[Track]) -> String {
+    let songs = localized!("desktop-playlist-songs", count = tracks.len());
+    let total: u64 = tracks.iter().map(|track| track.duration_ms / 1000).sum();
+    if total == 0 {
+        return songs;
+    }
+    let (hours, minutes) = (total / 3600, total % 3600 / 60);
+    let time = if hours > 0 { format!("{hours} h {minutes} m") } else { format!("{minutes} min") };
+    format!("{songs} • {time}")
 }
 
 /// What a track page's action bar offers beyond play and shuffle.
@@ -257,6 +288,7 @@ pub(super) fn bar(
     cx: &mut Context<SurcoApp>,
 ) -> Div {
     let compact = width < 560.;
+    let phone = mobile_layout();
     let icon_sort = width < 640.;
     let gap = if compact { 8. } else { 16. };
     // An empty playlist shows only its invite and "…" on the left, and its order on the right.
@@ -264,6 +296,10 @@ pub(super) fn bar(
     let shuffle = app.bridge.state.player.shuffle;
     let downloaded = app.bridge.state.page_downloaded().unwrap_or(false);
     let page_searching = app.bridge.state.page_searching;
+    // Only playlists pass an invite; their phone bar drops search and order, which move to chips.
+    if phone && actions.invite.is_some() {
+        return phone_bar(app, actions, playing_here, empty, shuffle, downloaded, cx);
+    }
     let search = sidebar::search_bar(
         app,
         SearchBar {
@@ -281,28 +317,8 @@ pub(super) fn bar(
         cx,
     );
     let order = app.bridge.state.page_sort.as_ref().map_or("own", |sort| sort.key.as_str()).to_owned();
-    let orders = [
-        ("own", text("desktop-sort-custom")),
-        ("title", text("common-title")),
-        ("artist", text("common-artist")),
-        ("album", text("common-album")),
-        ("added", text("desktop-date-added")),
-        ("duration", text("desktop-duration")),
-    ];
-    let current = orders.iter().find(|(key, _)| *key == order).map_or("", |(_, label)| *label);
-    let mut items = vec![menu::Item::new(text("desktop-sort-by"), |_, _| {}).disabled()];
-    for (index, (key, label)) in orders.into_iter().filter(|(key, _)| actions.dated || *key != "added").enumerate() {
-        let action = format!("page-sort:{key}");
-        let mut item = menu::Item::new(label, move |app: &mut SurcoApp, cx: &mut Context<SurcoApp>| {
-            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
-        })
-        .checked(order == key)
-        .active(order == key);
-        if index == 0 {
-            item = item.separator_before();
-        }
-        items.push(item);
-    }
+    let current = orders().iter().find(|(key, _)| *key == order).map_or("", |(_, label)| *label);
+    let items = order_items(&order, actions.dated);
     let sort_label = text("desktop-sort-button");
     // Text style: the ghost style paints a pill behind the trigger, which Spotify's does not.
     let trigger = Button::new("page-sort-trigger")
@@ -311,6 +327,7 @@ pub(super) fn bar(
         .p_0()
         .rounded_full()
         .when(icon_sort, |button| button.size(px(32.)))
+        .when(phone, |button| button.size(px(TOUCH_TARGET)))
         .accessibility_label(sort_label)
         .child(
             div()
@@ -329,6 +346,7 @@ pub(super) fn bar(
     let mut actions = div()
         .flex()
         .items_center()
+        .when(phone, |d| d.flex_wrap())
         .gap(px(if compact { gap } else { 24. }))
         .when(!empty, |d| {
             d.child(hero_play_button("page-play", playing_here, cx))
@@ -355,6 +373,68 @@ pub(super) fn bar(
         .child(div().ml_auto().flex().items_center().gap(px(gap)).when(!empty, |d| d.child(search)).child(sort))
 }
 
+/// The phone's bar: download, share and "…" on the left; shuffle and the 56px play on the right.
+fn phone_bar(
+    app: &mut SurcoApp,
+    actions: &BarActions,
+    playing_here: bool,
+    empty: bool,
+    shuffle: bool,
+    downloaded: bool,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
+    let mut left = div().flex().items_center().gap_1();
+    if !empty {
+        left = left.child(bar_icon(
+            actions.download.clone(),
+            if downloaded { "surco/downloaded.svg" } else { "surco/download-circle.svg" },
+            if downloaded { text("desktop-remove-download") } else { text("desktop-download-offline") },
+            downloaded,
+            cx,
+        ));
+    }
+    if let Some(more) = detail_menu::trigger(&app.bridge.state, cx) {
+        left = left.child(more);
+    }
+    let mut right = div().flex().items_center().gap_2();
+    if !empty {
+        right = right
+            .child(bar_icon("page-shuffle".to_owned(), "surco/shuffle.svg", text("desktop-shuffle-on"), shuffle, cx))
+            .child(hero_play_button("page-play", playing_here, cx));
+    }
+    div().px_4().py_2().flex().items_center().justify_between().child(left).child(right)
+}
+
+/// The order keys with their labels, in the order menu's order.
+fn orders() -> [(&'static str, &'static str); 6] {
+    [
+        ("own", text("desktop-sort-custom")),
+        ("title", text("common-title")),
+        ("artist", text("common-artist")),
+        ("album", text("common-album")),
+        ("added", text("desktop-date-added")),
+        ("duration", text("desktop-duration")),
+    ]
+}
+
+/// The order menu's items, the `order` one checked; "added" is offered only when `dated`.
+fn order_items(order: &str, dated: bool) -> Vec<menu::Item> {
+    let mut items = vec![menu::Item::new(text("desktop-sort-by"), |_, _| {}).disabled()];
+    for (index, (key, label)) in orders().into_iter().filter(|(key, _)| dated || *key != "added").enumerate() {
+        let action = format!("page-sort:{key}");
+        let mut item = menu::Item::new(label, move |app: &mut SurcoApp, cx: &mut Context<SurcoApp>| {
+            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+        })
+        .checked(order == key)
+        .active(order == key);
+        if index == 0 {
+            item = item.separator_before();
+        }
+        items.push(item);
+    }
+    items
+}
+
 /// A 32px action icon: grey, white under the pointer, lit in accent while `active`.
 fn bar_icon(id: String, path: &'static str, tip: &'static str, active: bool, cx: &mut Context<SurcoApp>) -> impl IntoElement {
     let group = SharedString::from(format!("bar-icon:{id}"));
@@ -368,7 +448,7 @@ fn bar_icon(id: String, path: &'static str, tip: &'static str, active: bool, cx:
     let button = div()
         .id(SharedString::from(id.clone()))
         .group(group)
-        .size(px(32.))
+        .size(px(if mobile_layout() { TOUCH_TARGET } else { 32. }))
         .flex_shrink_0()
         .flex()
         .items_center()
@@ -381,36 +461,138 @@ fn bar_icon(id: String, path: &'static str, tip: &'static str, active: bool, cx:
     tip_at(button, format!("tip:{id}"), tip, Placement::Top)
 }
 
-/// The two chips under the action bar: adding a song, and the name and details.
-fn chips(id: u64, cx: &mut Context<SurcoApp>) -> Div {
+/// The chips under the action bar: adding a song, the name and details, and on a phone, in one
+/// row that scrolls sideways, the order and the selection.
+fn chips(app: &SurcoApp, id: u64, cx: &mut Context<SurcoApp>) -> Div {
+    if mobile_layout() && app.bridge.state.selecting.is_some() {
+        return div().pb_4().flex().child(chip("select-cancel".to_owned(), "close", text("mobile-select-cancel"), cx));
+    }
+    let find = chip(format!("pl-find:{id}"), "plus", text("common-recommended-add"), cx);
+    let edit = chip(format!("pl-edit:{id}"), "pencil", text("desktop-playlist-details"), cx);
+    if mobile_layout() {
+        let row = div()
+            .id("pl-chips")
+            .w_full()
+            .flex()
+            .gap_2()
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .child(find)
+            .child(edit)
+            .child(sort_chip(app, cx))
+            .child(chip("select-mode".to_owned(), "check", text("mobile-select"), cx));
+        return div().pb_4().child(row);
+    }
+    div().pb_4().flex().flex_wrap().items_center().gap_2().child(find).child(edit)
+}
+
+/// The phone's action bar over the page while selecting: what the picked rows can do, dimmed and
+/// inert until a row is picked. "Add to playlist" opens the lists under it.
+/// Select mode's actions, floating `bottom` px above the window's foot (over the mini player).
+pub(crate) fn select_bar(app: &SurcoApp, bottom: f32, cx: &mut Context<SurcoApp>) -> Div {
+    let state = &app.bridge.state;
+    let enabled = state.selecting.as_ref().is_some_and(|rows| !rows.is_empty());
+    let cancel = Button::new("select-cancel").text().size(px(TOUCH_TARGET)).p_0().flex_shrink_0()
+        .accessibility_label(text("mobile-select-cancel"))
+        .child(glyph("close", 20., TEXT_PRIMARY));
+    let add = select_button("select-add", "menu-plus", text("mobile-select-add"));
+    let add = if enabled {
+        menu::dropdown("select-add-menu", add, 224., add_items(&state.collection.playlists), None, cx).into_any_element()
+    } else {
+        add.opacity(0.4).into_any_element()
+    };
+    let queue = select_action("select-queue", select_button("select-queue", "menu-add-queue", text("mobile-select-queue")), enabled, cx);
+    let remove = select_action("select-remove", select_button("select-remove", "menu-delete", text("mobile-select-remove")), enabled, cx);
     div()
-        .pb_4()
+        .absolute()
+        .bottom(px(bottom))
+        .left(px(16.))
+        .right(px(16.))
+        .h(px(56.))
+        .px_1()
+        .rounded(px(12.))
+        .bg(rgb(0x2A2A2A))
         .flex()
-        .flex_wrap()
         .items_center()
-        .gap_2()
-        .child(chip(format!("pl-find:{id}"), "plus", text("common-recommended-add"), cx))
-        .child(chip(format!("pl-edit:{id}"), "pencil", text("desktop-playlist-details"), cx))
+        .child(select_action("select-cancel", cancel, true, cx))
+        .child(add)
+        .child(queue)
+        .child(remove)
+}
+
+fn select_button(id: &'static str, icon: &'static str, label: &'static str) -> Button {
+    let face = div().flex().flex_col().items_center().gap_1().text_xs().text_color(rgb(TEXT_PRIMARY))
+        .child(glyph(icon, 20., TEXT_PRIMARY))
+        .child(label);
+    Button::new(id).text().h(px(TOUCH_TARGET)).flex_1().p_0().child(face)
+}
+
+/// A bar's action: it dispatches `action` on a click, and takes none while `enabled` is false.
+fn select_action(action: &'static str, button: Button, enabled: bool, cx: &mut Context<SurcoApp>) -> AnyElement {
+    if !enabled {
+        return button.opacity(0.4).into_any_element();
+    }
+    button.on_click(cx.listener(move |app, _, window, cx| {
+        app.root_focus.focus(window, cx);
+        app.dispatch(UiAction::Clicked { id: action.to_owned() }, cx);
+    })).into_any_element()
+}
+
+/// The lists "Add to playlist" offers, each adding the picked rows to it.
+fn add_items(playlists: &[Playlist]) -> Vec<menu::Item> {
+    playlists.iter().map(|list| {
+        let action = format!("select-add:{}", list.id);
+        menu::Item::new(list.name.clone(), move |app: &mut SurcoApp, cx: &mut Context<SurcoApp>| {
+            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+        })
+    }).collect()
+}
+
+/// The phone's "Sort" chip, which opens the order menu under it as the desktop's trigger does.
+fn sort_chip(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+    let order = app.bridge.state.page_sort.as_ref().map_or("own", |sort| sort.key.as_str());
+    let items = order_items(order, true);
+    let button = Button::new("pl-sort-chip").text().small().p_0().h(px(32.)).child(
+        div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .text_sm()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(TEXT_PRIMARY))
+            .child(glyph("sort", 16., TEXT_PRIMARY))
+            .child(text("desktop-sort")),
+    );
+    chip_shell().child(menu::dropdown("page-sort-menu", button, 224., items, None, cx))
+}
+
+/// A chip's pill: 32px with 12px sides on a phone, 40px with 16px sides on the desktop.
+fn chip_shell() -> Div {
+    let phone = mobile_layout();
+    div()
+        .h(px(if phone { 32. } else { 40. }))
+        .px(px(if phone { 12. } else { 16. }))
+        .rounded_full()
+        .bg(rgba(0xFFFFFF1A))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
 }
 
 fn chip(id: String, icon: &'static str, label: &'static str, cx: &mut Context<SurcoApp>) -> impl IntoElement {
     let action = id.clone();
-    div()
+    let phone = mobile_layout();
+    let text_label = div().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(label);
+    chip_shell()
         .id(SharedString::from(id))
-        .h(px(40.))
-        .px_4()
         .gap_2()
-        .rounded_full()
-        .bg(rgba(0xFFFFFF1A))
         .hover(|s| s.bg(rgba(0xFFFFFF24)))
-        .flex()
-        .items_center()
         .cursor_pointer()
         .on_click(cx.listener(move |app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
         }))
-        .child(glyph(icon, 20., TEXT_PRIMARY))
-        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(label))
+        .child(glyph(icon, if phone { 16. } else { 20. }, TEXT_PRIMARY))
+        .child(if phone { text_label.text_sm() } else { text_label.text_base() })
 }
 
 /// The columns a table shows beyond its title: each middle column when it is wide enough, and
@@ -575,6 +757,13 @@ pub(in crate::ui::pages) fn track_table(
     width: f32,
     cx: &mut Context<SurcoApp>,
 ) -> Div {
+    if mobile_layout() {
+        return div().w_full().mb_4().flex().flex_col().children(rows_data.iter().map(|(index, track)| {
+            let row = format!("{}:{index}", table.row);
+            let art = table.cover.then(|| cover(app.cover(track.artwork_url.as_deref()), px(44.)).flex_shrink_0());
+            mobile_track_row(row, track, art, &app.bridge.state, cx)
+        }));
+    }
     let width = width - 2. * inset;
     let wide = width >= NARROW_TABLE;
     let hidden = if table.sortable { app.bridge.state.settings.hidden_columns } else { HiddenColumns::default() };
@@ -614,6 +803,84 @@ pub(in crate::ui::pages) fn track_table(
         }
         _ => body,
     }
+}
+
+fn mobile_track_row(
+    row: String,
+    track: &Track,
+    art: Option<Div>,
+    state: &State,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
+    let current = is_current_track(state, &track.id);
+    let playing = current && state.player.playing;
+    let more = format!("more:{row}");
+    let press = more.clone();
+    // While selecting, a row's tap picks it instead of playing it, and its options are not offered.
+    let selecting = state.selecting.is_some();
+    let picked = state.selecting.as_ref().is_some_and(|rows| rows.contains(&row));
+    let tap = if selecting { format!("select-toggle:{row}") } else { row.clone() };
+    let mark = selecting.then(|| {
+        let circle = div().size(px(24.)).flex_shrink_0().rounded_full().border_2().border_color(rgba(0xFFFFFF99))
+            .flex().items_center().justify_center();
+        if picked {
+            circle.bg(rgb(ACCENT)).border_color(rgb(ACCENT)).child(glyph("check", 14., 0x000000))
+        } else {
+            circle
+        }
+    });
+    let title = div().flex().min_w_0().items_center().gap_1()
+        .when(playing, |d| d.child(playing_bars(&row, state.motion)))
+        .child(div().min_w_0().truncate()
+            .text_color(rgb(if current { encore::TEXT_BRIGHT_ACCENT } else { TEXT_PRIMARY }))
+            .child(track.title.clone()));
+    let artist = div().flex().min_w_0().items_center().gap_1().text_sm().text_color(rgb(TEXT_SECONDARY))
+        .when(state.is_saved(&track.id), |d| d.child(glyph("downloaded", 14., encore::TEXT_BRIGHT_ACCENT)))
+        .when(track.explicit, |d| d.child(explicit_badge()))
+        .child(div().min_w_0().truncate().child(track.artist.clone()));
+    div()
+        .id(SharedString::from(format!("mobile-track:{row}")))
+        .w_full()
+        .min_h(px(60.))
+        .flex()
+        .items_center()
+        .child(div()
+            .id(SharedString::from(row.clone()))
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .min_h(px(60.))
+            .items_center()
+            .gap_3()
+            .cursor_pointer()
+            .on_click(cx.listener(move |app, _, window, cx| {
+                app.root_focus.focus(window, cx);
+                app.dispatch(UiAction::Clicked { id: tap.clone() }, cx);
+            }))
+            .on_aux_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+                // A long press opens the row's options menu, as the ⋯ does.
+                if !matches!(event, ClickEvent::Touch(tap) if tap.long_press) {
+                    return;
+                }
+                cx.stop_propagation();
+                crate::haptic();
+                app.root_focus.focus(window, cx);
+                app.open_menu_at(press.clone(), event.position(), cx);
+            }))
+            .children(mark)
+            .children(art)
+            .child(div().flex().flex_col().min_w_0().child(title).child(artist)))
+        .children((!selecting).then(|| Button::new(SharedString::from(more.clone()))
+            .text()
+            .size(px(TOUCH_TARGET))
+            .p_0()
+            .flex_shrink_0()
+            .accessibility_label(text("common-song-options"))
+            .child(glyph("more", 20., TEXT_SECONDARY))
+            .on_click(cx.listener(move |app, _, window, cx| {
+                app.root_focus.focus(window, cx);
+                app.dispatch(UiAction::Clicked { id: more.clone() }, cx);
+            }))))
 }
 
 /// The heads of the columns over a rule. A sortable head's labels sort the rows, its duration

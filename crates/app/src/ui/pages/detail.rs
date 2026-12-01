@@ -2,6 +2,7 @@ mod artist;
 mod chrome;
 mod menu;
 mod playlist;
+pub(crate) use playlist::select_bar;
 
 use gpui_kit::{
     prelude::*,
@@ -15,6 +16,7 @@ use surco_engine::UiAction;
 use crate::host::SurcoApp;
 use crate::icons::{glyph, icon_btn};
 use crate::ui::modals::{localization_args, localized};
+use crate::ui::mobile::TOUCH_TARGET;
 use crate::theme::{
     BG_ELEVATED, BG_SURFACE, DISPLAY_FONT, PANEL_RADIUS,
     TEXT_PRIMARY, TEXT_SECONDARY,
@@ -40,9 +42,11 @@ pub(super) fn render_catalog(
     let shuffle = app.bridge.state.player.shuffle;
 
     let reduce_motion = app.bridge.state.settings.reduce_motion;
+    let phone = crate::ui::mobile_layout();
+    let inset = if phone { 16. } else { 24. };
     match page {
         Page::Artist(artist) => {
-            let chrome = DetailChrome::new(format!("detail:artist:{}", artist.id), window, cx);
+            let chrome = DetailChrome::new(format!("detail:artist:{}", artist.id), app, window, cx);
             let art = app
                 .cover(artist.artwork_url.as_deref().map(large_cover).as_deref())
                 .or_else(|| app.cover(artist.artwork_url.as_deref()));
@@ -55,17 +59,18 @@ pub(super) fn render_catalog(
             let playing_here = playing_now && app.bridge.state.plays_from(&artist.songs);
 
             let action_bar = div()
-                .px_6()
+                .px(px(inset))
                 .py_4()
                 .flex()
                 .items_center()
                 .gap_4()
+                .when(phone, |d| d.gap_2().flex_wrap())
                 .child(hero_play_button(artist::play_action(playing_here), playing_here, cx))
-                .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 28., 44., shuffle, false, cx))
+                .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 28., if phone { TOUCH_TARGET } else { 44. }, shuffle, false, cx))
                 .child(crate::ui::follow_pill("artist-follow-pill", "keep", kept, app, cx))
                 .children(menu::trigger(&app.bridge.state, cx));
 
-            let mut body = div().px_6().pb_6().flex().flex_col().gap_6();
+            let mut body = div().px(px(inset)).pb_6().flex().flex_col().gap_6();
             if !artist.songs.is_empty() {
                 let expanded_state = window.use_keyed_state(
                     SharedString::from(format!("artist-popular-expanded:{}", artist.id)),
@@ -76,7 +81,7 @@ pub(super) fn render_catalog(
                 let shown_count = artist::popular_visible_count(artist.songs.len(), expanded);
                 let rows_data: Vec<(usize, surco_core::Track)> = artist.songs.iter().take(shown_count).cloned().enumerate().collect();
                 let table = Table { row: "page-track", cover: true, index: true, header: false, sortable: false, albums: false, playlist: None };
-                let rows = track_table(app, None, &rows_data, table, 0., width - 48., cx);
+                let rows = track_table(app, None, &rows_data, table, 0., width - 2. * inset, cx);
                 let (popular_heading, toggle_label) = match surco_engine::i18n::current() {
                     surco_engine::i18n::Language::English => (
                         "Popular",
@@ -144,7 +149,7 @@ pub(super) fn render_catalog(
             chrome.render(content, artist.name, tint, playing_here, reduce_motion, window, cx)
         }
         Page::Album(album) => {
-            let mut chrome = DetailChrome::new(format!("detail:album:{}", album.id), window, cx);
+            let mut chrome = DetailChrome::new(format!("detail:album:{}", album.id), app, window, cx);
             let art = app
                 .cover(album.artwork_url.as_deref().map(large_cover).as_deref())
                 .or_else(|| app.cover(album.artwork_url.as_deref()));
@@ -159,19 +164,20 @@ pub(super) fn render_catalog(
             let meta = format!("{} · {}", album.artist, tracks_meta(&album.tracks));
 
             let action_bar = div()
-                .px_6()
+                .px(px(inset))
                 .py_4()
                 .flex()
                 .items_center()
                 .gap_4()
+                .when(phone, |d| d.gap_2().flex_wrap())
                 .child(hero_play_button("page-play", playing_here, cx))
-                .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., 40., shuffle, false, cx))
+                .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., if phone { TOUCH_TARGET } else { 40. }, shuffle, false, cx))
                 .child(icon_btn(
                     "keep",
                     if kept { "added-circle" } else { "add-circle" },
                     if kept { text("desktop-in-library") } else { text("desktop-save") },
                     24.,
-                    40.,
+                    if phone { TOUCH_TARGET } else { 40. },
                     kept,
                     false,
                     cx,
@@ -181,7 +187,7 @@ pub(super) fn render_catalog(
                     if downloaded { "downloaded" } else { "download-circle" },
                     if downloaded { text("desktop-remove-download") } else { text("desktop-download-offline") },
                     22.,
-                    40.,
+                    if phone { TOUCH_TARGET } else { 40. },
                     downloaded,
                     false,
                     cx,
@@ -191,9 +197,9 @@ pub(super) fn render_catalog(
             let rows_data: Vec<(usize, surco_core::Track)> = album.tracks.iter().cloned().enumerate().collect();
             let table = Table { row: "page-track", cover: false, index: true, header: true, sortable: false, albums: false, playlist: None };
             // Inside the page body's 24px gutter, so the sticky head lines up with the rows.
-            let tracks = track_table(app, Some(&mut chrome), &rows_data, table, 24., width, cx);
+            let tracks = track_table(app, Some(&mut chrome), &rows_data, table, inset, width, cx);
             let hero = hero_header(width, None, text("common-album").to_uppercase(), album.title.clone(), meta, art, false, Some("music"));
-            let body = div().px_6().pb_6().flex().flex_col().child(tracks);
+            let body = div().px(px(inset)).pb_6().flex().flex_col().child(tracks);
             let content = div()
                 .flex()
                 .flex_col()
@@ -202,7 +208,7 @@ pub(super) fn render_catalog(
             chrome.render(content, album.title, tint, playing_here, reduce_motion, window, cx)
         }
         Page::Song(track) => {
-            let chrome = DetailChrome::new(format!("detail:song:{}", track.id), window, cx);
+            let chrome = DetailChrome::new(format!("detail:song:{}", track.id), app, window, cx);
             let art = app
                 .cover(track.artwork_url.as_deref().map(large_cover).as_deref())
                 .or_else(|| app.cover(track.artwork_url.as_deref()));
@@ -265,7 +271,7 @@ pub(super) fn render_catalog(
             chrome.render(content, track.title, tint, cur && playing_now, reduce_motion, window, cx)
         }
         Page::Mix(mix) => {
-            let mut chrome = DetailChrome::new(format!("detail:mix:{}", mix.key()), window, cx);
+            let mut chrome = DetailChrome::new(format!("detail:mix:{}", mix.key()), app, window, cx);
             let (eyebrow, title) = match &mix.kind {
                 MixKind::Moment => (text("desktop-moment").to_uppercase(), text("desktop-moment").to_owned()),
                 MixKind::Artist(seed) => (text("desktop-made-for-you").to_uppercase(), format!("Mix · {}", seed.artist)),
@@ -326,7 +332,7 @@ pub(super) fn render_collection(
         Page::Downloads => "detail:downloads".to_owned(),
         _ => return div(),
     };
-    let mut chrome = DetailChrome::new(id, window, cx);
+    let mut chrome = DetailChrome::new(id, app, window, cx);
     let reduce_motion = app.bridge.state.settings.reduce_motion;
     let playing_now = app.bridge.state.player.playing;
     let (eyebrow, title, picture_key, fallback_icon, default_tint) = match &page {
