@@ -6,6 +6,7 @@ use gpui_kit::{
         button::{Button, ButtonVariants},
         Placement, Sizable,
     },
+    base::ElementExt,
     prelude::*,
     *,
 };
@@ -35,6 +36,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .rounded_full()
         .overflow_hidden()
         .bg(rgb(0x333333))
+        .when(mobile, |d| d.on_prepaint(|bounds, _, _| super::remember_origin(bounds)))
         .group("profile-modal-avatar")
         .child(match picture {
             Some(image) => img(image).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element(),

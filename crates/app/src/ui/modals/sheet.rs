@@ -229,7 +229,7 @@ pub(crate) fn render(
         .occlude()
         .bg(rgba(0x00000099).opacity(scrim))
         .when(dismiss.is_some(), |d| {
-            d.on_click(cx.listener(move |app, _, window, cx| {
+            d.on_click(cx.listener(move |app, _, _, cx| {
                 let mut state = entity.read(cx).borrow_mut();
                 let now = Instant::now();
                 let height = state
@@ -239,7 +239,6 @@ pub(crate) fn render(
                 state.drag = None;
                 state.settle(height, 0., 0., app.bridge.state.motion, now);
                 drop(state);
-                window.request_animation_frame();
                 cx.notify();
             }))
         });

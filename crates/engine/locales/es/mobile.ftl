@@ -223,3 +223,5 @@ mobile-edit = Editar
 mobile-edit-done = Listo
 mobile-refresh = Actualizar
 mobile-recommended = Canciones recomendadas
+mobile-cover-change = Cambiar imagen de portada
+mobile-photo-change = Cambiar foto

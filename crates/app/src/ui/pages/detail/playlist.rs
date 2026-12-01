@@ -156,6 +156,7 @@ fn cover_tile(art: Option<Arc<Image>>, size: f32, id: u64, cx: &mut Context<Surc
             let action = if mobile_layout() { "pl-cover-menu".to_owned() } else { format!("pl-edit:{id}") };
             app.dispatch(UiAction::Clicked { id: action }, cx);
         }))
+        .when(mobile_layout(), |d| d.on_prepaint(|bounds, _, _| crate::ui::modals::remember_origin(bounds)))
         .child(face)
         .child(
             div()

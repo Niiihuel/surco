@@ -223,3 +223,5 @@ mobile-edit = Edit
 mobile-edit-done = Done
 mobile-refresh = Refresh
 mobile-recommended = Recommended songs
+mobile-cover-change = Change cover image
+mobile-photo-change = Change photo

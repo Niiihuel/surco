@@ -1577,6 +1577,8 @@ pub struct State {
     pub sharing: Option<Track>,
     /// The picture sheet of a playlist's cover on the phone, open for the list it is of.
     pub cover_menu: Option<PictureFor>,
+    /// The picture viewer the phone opens full screen from a cover or avatar, for the list or profile it is of.
+    pub cover_view: Option<PictureFor>,
     pub copied: bool,
     /// Whether the open share card carries the lines being sung instead of the sleeve.
     pub share_lyrics: bool,
@@ -2066,6 +2068,7 @@ impl Default for State {
             picture_sizes: HashMap::new(),
             sharing: None,
             cover_menu: None,
+            cover_view: None,
             copied: false,
             share_lyrics: false,
             share_out: None,
@@ -2215,6 +2218,7 @@ impl State {
             self.selecting = None;
             self.editing_playlist = false;
             self.picking_playlist = false;
+            self.cover_view = None;
         }
         self.page = Page::Search;
         self.history.clear();
@@ -2552,6 +2556,7 @@ impl State {
         self.selecting = None;
         self.editing_playlist = false;
         self.picking_playlist = false;
+        self.cover_view = None;
         self.playlist_find = None;
         self.playlist_find_shut = false;
         self.clear_playlist_find();
@@ -4319,9 +4324,11 @@ impl State {
                 Vec::new()
             }
             "pl-cover-menu" => {
-                if let Page::Playlist(id) = self.page { self.cover_menu = Some(PictureFor::Playlist(id)); }
+                if let Page::Playlist(id) = self.page { self.cover_view = Some(PictureFor::Playlist(id)); }
                 Vec::new()
             }
+            "cover-view-change" => { self.cover_menu = self.cover_view; Vec::new() }
+            "cover-view-close" => { self.cover_view = None; self.cover_menu = None; Vec::new() }
             "cover-menu-library" => self.cover_menu.take().map(Command::PickPicture).into_iter().collect(),
             "cover-menu-camera" => self.cover_menu.take().map(Command::TakePicture).into_iter().collect(),
             "cover-menu-remove" => {
@@ -4334,7 +4341,7 @@ impl State {
             }
             "cover-menu-close" => { self.cover_menu = None; Vec::new() }
             "profile-cover-menu" => {
-                self.cover_menu = Some(PictureFor::Profile);
+                self.cover_view = Some(PictureFor::Profile);
                 Vec::new()
             }
             "profile-picture" => vec![Command::PickPicture(PictureFor::Profile)],
@@ -5625,7 +5632,7 @@ impl State {
     /// Whether a dialog of the app's own stands over the window, the first run's included:
     /// what offers itself over the window waits for it to close.
     pub fn dialog_open(&self) -> bool {
-        self.replay_story.is_some() || self.room_invite || self.welcome || self.onboarding.is_some() || self.sharing.is_some() || self.cover_menu.is_some() || self.creating.is_some() || self.importing.is_some()
+        self.replay_story.is_some() || self.room_invite || self.welcome || self.onboarding.is_some() || self.sharing.is_some() || self.cover_menu.is_some() || self.cover_view.is_some() || self.creating.is_some() || self.importing.is_some()
             || (self.import_run.is_some() && !self.import_hidden) || self.missed_open || self.confirm.is_some() || self.handoff.is_some() || self.profile_draft.is_some() || self.cropping.is_some()
     }
 
@@ -7024,9 +7031,26 @@ mod tests {
         state.collection.playlists.push(Playlist { id: 3, name: "L".into(), collaborative: false, picture: None, description: String::new(), mixed: false, on_profile: true, private: false, excluded_from_taste: false, added: Vec::new(), tracks: vec![track("a")] });
         state.page = Page::Playlist(3);
         click(&mut state, "pl-cover-menu");
-        assert!(state.dialog_open(), "the sheet stands over the page");
+        click(&mut state, "cover-view-change");
+        assert!(state.dialog_open(), "the card stands over the viewer");
         assert_eq!(click(&mut state, "cover-menu-camera"), vec![Command::TakePicture(PictureFor::Playlist(3))]);
         assert!(state.cover_menu.is_none(), "taken once it is used");
+        assert!(state.cover_view.is_some(), "the viewer stays open under the crop, to show the new picture");
+    }
+
+    #[test]
+    fn the_cover_viewer_opens_the_card_for_its_list_and_closes_both() {
+        let mut state = State::default();
+        state.collection.playlists.push(Playlist { id: 3, name: "L".into(), collaborative: false, picture: None, description: String::new(), mixed: false, on_profile: true, private: false, excluded_from_taste: false, added: Vec::new(), tracks: vec![track("a")] });
+        state.page = Page::Playlist(3);
+        click(&mut state, "pl-cover-menu");
+        assert_eq!(state.cover_view, Some(PictureFor::Playlist(3)));
+        assert!(state.cover_menu.is_none());
+        click(&mut state, "cover-view-change");
+        assert_eq!(state.cover_menu, Some(PictureFor::Playlist(3)));
+        click(&mut state, "cover-view-close");
+        assert!(state.cover_view.is_none());
+        assert!(state.cover_menu.is_none());
         assert!(!state.dialog_open());
     }
 
@@ -7034,10 +7058,12 @@ mod tests {
     fn the_cover_sheet_changes_the_profile_picture_too() {
         let mut state = State::default();
         click(&mut state, "profile-cover-menu");
+        click(&mut state, "cover-view-change");
         assert_eq!(click(&mut state, "cover-menu-library"), vec![Command::PickPicture(PictureFor::Profile)]);
         state.apply(Event::Picture { of: PictureFor::Profile, name: "surco:picture:4".into() });
         assert!(state.profile.picture.is_some());
         click(&mut state, "profile-cover-menu");
+        click(&mut state, "cover-view-change");
         click(&mut state, "cover-menu-remove");
         assert!(state.profile.picture.is_none(), "removed from the sheet");
         assert!(state.cover_menu.is_none());
