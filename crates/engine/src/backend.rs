@@ -625,13 +625,13 @@ pub fn spawn(wake: Wake, library: PathBuf) -> (UnboundedSender<Command>, Receive
                             },
                             #[cfg(target_os = "ios")]
                             Input::Media(MediaEvent::Session(event)) => session.event(&shared, &mut player, event),
-                            #[cfg(target_os = "ios")]
+                            #[cfg(any(target_os = "ios", target_os = "android"))]
                             Input::Media(MediaEvent::Artwork { track_id, url }) => {
                                 if let Ok(shared) = &shared {
                                     let shared = shared.clone();
                                     tokio::spawn(async move {
                                         if let Some(bytes) = cover_bytes(&shared, &url).await.filter(|bytes| bytes.len() <= 16 * 1024 * 1024) {
-                                            crate::ios_media::artwork(&track_id, &url, &bytes);
+                                            crate::media_keys::artwork(&track_id, &url, &bytes);
                                         }
                                     });
                                 }

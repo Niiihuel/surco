@@ -54,6 +54,16 @@
         <activity android:name="dev.gpui.mobile.GpuiPathPicker" android:exported="false" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|uiMode|density" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name="dev.gpui.mobile.GpuiPickerActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity android:name="dev.gpui.mobile.GpuiPermissionActivity" android:exported="false" android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- Playback continues with the screen off; Media3 promotes it to the foreground while music plays. -->
+        <service
+            android:name="io.github.niiihuel.surco.SurcoPlaybackService"
+            android:foregroundServiceType="mediaPlayback"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.media3.session.MediaSessionService" />
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.gpui.fileprovider" android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" />
         </provider>

@@ -18,7 +18,7 @@ gpui-kit = "=0.11.0"
 log = "0.4"
 
 [target.'cfg(target_os = "android")'.dependencies]
-gpui-mobile = { git = "https://github.com/Niiihuel/gpui-mobile", rev = "c5c0fb20a8042e2c9792c345fbbffec653d0b05d", default-features = false, features = ["clipboard", "share", "notifications", "media_session", "audio", "file_selector", "image_picker", "deeplink", "permission_handler", "vibration"] }
+gpui-mobile = { git = "https://github.com/Niiihuel/gpui-mobile", rev = "c5c0fb20a8042e2c9792c345fbbffec653d0b05d", default-features = false, features = ["clipboard", "share", "notifications", "audio", "file_selector", "image_picker", "deeplink", "permission_handler", "vibration"] }
 android_logger = "0.15"
 android-activity = { version = "0.6", features = ["native-activity"] }
 jni = "0.22"

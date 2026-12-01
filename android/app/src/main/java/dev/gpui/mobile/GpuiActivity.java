@@ -28,7 +28,6 @@ import androidx.core.splashscreen.SplashScreen;
  * Also handles:
  * - Deep link intents (onNewIntent)
  * - Volume key routing to the MUSIC audio stream
- * - Media button events via MediaSessionCompat
  */
 public class GpuiActivity extends GpuiInputActivity {
 
@@ -115,20 +114,12 @@ public class GpuiActivity extends GpuiInputActivity {
             case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
             case KeyEvent.KEYCODE_MEDIA_STOP:
             case KeyEvent.KEYCODE_HEADSETHOOK:
-                // Route media buttons through the MediaSession.
-                // MediaButtonReceiver will dispatch to our session callback.
+                // Media keys go on to the system, which routes them to the active media session.
                 return super.dispatchKeyEvent(event);
 
             default:
                 return super.dispatchKeyEvent(event);
         }
-    }
-
-    @Override
-    protected void onDestroy() {
-        // Release media session when activity is destroyed.
-        GpuiMediaSession.release();
-        super.onDestroy();
     }
 
     /**

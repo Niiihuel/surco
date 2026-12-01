@@ -24,8 +24,17 @@ pub enum MediaEvent {
     Key(Key),
     #[cfg(target_os = "ios")]
     Session(crate::ios_media::SessionEvent),
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     Artwork { track_id: String, url: String },
+}
+
+/// Hands the system controls the cover they asked for with `MediaEvent::Artwork`.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub fn artwork(track_id: &str, url: &str, bytes: &[u8]) {
+    #[cfg(target_os = "ios")]
+    crate::ios_media::artwork(track_id, url, bytes);
+    #[cfg(target_os = "android")]
+    crate::android_media::artwork(track_id, url, bytes);
 }
 
 impl Key {
@@ -48,6 +57,8 @@ pub struct MediaKeys {
     controls: Option<souvlaki::MediaControls>,
     #[cfg(target_os = "ios")]
     ios: crate::ios_media::Controls,
+    #[cfg(target_os = "android")]
+    android: crate::android_media::Controls,
     /// What the desktop was last told: the track, whether it plays, and the second it is at.
     shown: (Option<String>, bool, u64),
 }
@@ -83,13 +94,17 @@ impl MediaKeys {
         };
         #[cfg(target_os = "ios")]
         let ios = crate::ios_media::Controls::start(press);
-        #[cfg(not(any(target_os = "linux", target_os = "ios")))]
+        #[cfg(target_os = "android")]
+        let android = crate::android_media::Controls::start(press);
+        #[cfg(not(any(target_os = "linux", target_os = "ios", target_os = "android")))]
         drop(press);
         Self {
             #[cfg(target_os = "linux")]
             controls,
             #[cfg(target_os = "ios")]
             ios,
+            #[cfg(target_os = "android")]
+            android,
             shown: (None, false, 0),
         }
     }
@@ -98,6 +113,8 @@ impl MediaKeys {
     pub fn show(&mut self, view: &PlayerView) {
         #[cfg(target_os = "ios")]
         self.ios.show(view);
+        #[cfg(target_os = "android")]
+        self.android.show(view);
         let shown = (view.current.as_ref().map(|track| track.id.clone()), view.playing, view.position.max(0.0) as u64);
         if shown == self.shown {
             return;

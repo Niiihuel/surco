@@ -47,5 +47,9 @@ windows = { version = "0.62", features = ["Win32_System_Com", "Win32_UI_Shell"] 
 [target.'cfg(target_os = "linux")'.dependencies]
 souvlaki = { version = "0.8.3", default-features = false, features = ["use_zbus"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+ndk-context = "0.1"
+
 [dev-dependencies]
 rodio = { version = "0.23.0", default-features = false, features = ["symphonia-all"] }
