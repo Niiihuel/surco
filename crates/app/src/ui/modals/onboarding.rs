@@ -37,7 +37,6 @@ pub(super) fn screen(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .pb_6()
                 .child(super::handoff::receive(app, window, cx, phone));
             step(header(text("common-onboarding-bring-title"), cx))
-                .child(lead(text("common-onboarding-bring-detail")))
                 .child(scroll("onboarding-bring", receive_ui, window, cx))
         }
         Step::Name => {

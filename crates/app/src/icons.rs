@@ -47,6 +47,7 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
         "clock.svg" => CLOCK_SVG,
         "close.svg" => include_bytes!("../assets/icons/glyph/close.svg"),
         "connect-device.svg" => include_bytes!("../assets/icons/glyph/connect-device.svg"),
+        "copy-pair.svg" => include_bytes!("../assets/icons/glyph/copy-pair.svg"),
         "create-folder.svg" => include_bytes!("../assets/icons/glyph/create-folder.svg"),
         "create-mixed.svg" => include_bytes!("../assets/icons/glyph/create-mixed.svg"),
         "create-playlist.svg" => include_bytes!("../assets/icons/glyph/create-playlist.svg"),
@@ -98,6 +99,7 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
         "plus.svg" => include_bytes!("../assets/icons/glyph/plus.svg"),
         "previous.svg" => include_bytes!("../assets/icons/glyph/previous.svg"),
         "profile.svg" => include_bytes!("../assets/icons/glyph/profile.svg"),
+        "qr-code.svg" => include_bytes!("../assets/icons/glyph/qr-code.svg"),
         "queue-add.svg" => QUEUE_ADD_SVG,
         "queue.svg" => include_bytes!("../assets/icons/glyph/queue.svg"),
         "repeat-one.svg" => include_bytes!("../assets/icons/glyph/repeat-one.svg"),
@@ -480,6 +482,7 @@ mod tests {
             "menu-add-queue", "menu-create-playlist", "menu-delete", "menu-exclude", "menu-folder",
             "menu-invite", "menu-lock", "menu-pin", "menu-plus", "menu-profile", "menu-share", "menu-unlock",
             "caret-right", "pencil", "download-circle", "downloaded", "queue", "profile", "share-2",
+            "copy-pair", "qr-code",
         ];
         for name in used {
             let bytes = SurcoAssets
