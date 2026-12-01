@@ -517,6 +517,7 @@ impl IosSession {
 
     fn event(&mut self, shared: &Result<Arc<Shared>, String>, player: &mut Player, event: crate::ios_media::SessionEvent) -> Vec<Effect> {
         use crate::ios_media::{SessionAction, SessionEvent};
+        use crate::media_keys::Key;
         let view = player.view();
         let action = self.lifecycle.event(event, view.current.as_ref().map(|track| track.id.as_str()), view.playing);
         match action {
