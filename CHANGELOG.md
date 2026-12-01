@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.19.0
+
+### Added
+
+- New native Android and iPhone apps built on `gpui-mobile`, replacing the old Limn mobile
+  clients with Spotify's phone shell, full-screen player, bottom sheets, shared-axis page
+  transitions, cover zoom, and Android adaptive launcher icon.
+- Signed Android APK shipped directly with every release and automated iOS TestFlight
+  distribution workflow.
+- Full-screen Instagram Stories–style **Your Replay / Wrapped 2025** viewer with segmented
+  auto-advancing progress bars, tap/hold/swipe navigation, GPU-painted op-art patterns,
+  continuous scribble lines, and choreographed entrance animations on mobile and desktop.
+
+### Changed
+
+- Unified desktop (Linux, Windows, macOS) and mobile (Android, iOS) releases on the same
+  engine, version, and UI foundation.
+
 ## 0.18.0
 
 ### Changed
