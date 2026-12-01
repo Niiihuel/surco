@@ -64,12 +64,15 @@ fn pick_picture(camera: bool) -> Option<Vec<u8>> {
 /// Opens the phone's code scanner; the code read comes back as a link.
 #[cfg(target_os = "android")]
 fn scan_code() {
-    use gpui_mobile::android::jni::{activity, with_env};
+    use gpui_mobile::android::jni::{activity, find_app_class, with_env};
     use jni::objects::JValue;
     let result = with_env(|env| {
         let activity = activity(env)?;
+        // Off the main thread FindClass only sees the system's classes: the app's own class
+        // is looked up through the activity's class loader.
+        let scanner = find_app_class(env, "io.github.niiihuel.surco.SurcoScanner")?;
         env.call_static_method(
-            jni::jni_str!("io/github/niiihuel/surco/SurcoScanner"),
+            &scanner,
             jni::jni_str!("scan"),
             jni::jni_sig!("(Landroid/app/Activity;)V"),
             &[JValue::Object(&activity)],
