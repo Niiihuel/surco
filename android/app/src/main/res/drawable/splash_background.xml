@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Layer-list that simulates the Android 12 splash screen on API < 31.
+     Shows the app icon centered on the gpui_surface background color. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/splash_background" />
+    <item
+        android:drawable="@drawable/splash_logo"
+        android:gravity="center"
+        android:width="240dp"
+        android:height="240dp" />
+</layer-list>

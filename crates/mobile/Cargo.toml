@@ -1,0 +1,38 @@
+[package]
+name = "surco-mobile"
+version = "0.18.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+publish = false
+
+# Outside the workspace: gpui-mobile comes from Surco's fork (branch surco-0.3.14), pinned by commit.
+[workspace]
+
+[lib]
+name = "surco_mobile"
+crate-type = ["cdylib", "staticlib"]
+
+[dependencies]
+surco = { path = "../app" }
+gpui-kit = "=0.11.0"
+log = "0.4"
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+gpui-mobile = { git = "https://github.com/Niiihuel/gpui-mobile", rev = "c5c0fb20a8042e2c9792c345fbbffec653d0b05d", default-features = false, features = ["clipboard", "share", "notifications", "media_session", "audio", "file_selector", "image_picker", "deeplink", "permission_handler", "vibration"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+android-activity = { version = "0.6", features = ["native-activity"] }
+jni = "0.22"
+rustls-platform-verifier = "0.7"
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
