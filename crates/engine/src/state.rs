@@ -1811,9 +1811,18 @@ const ARTWORK_KEPT: usize = 400;
 /// One request per cover, however many rows show it and however often it comes up.
 // shortcut: covers come at `COVER_SIDE` whatever their place; ask for the size on screen
 // when the bytes matter.
-fn cover_requests<'a>(asked: &mut HashSet<String>, urls: impl IntoIterator<Item = &'a Option<String>>) -> Vec<Command> {
-    let urls = urls.into_iter().flatten();
-    urls.filter(|url| asked.insert((*url).clone())).map(|url| Command::FetchArtwork(url.clone())).collect()
+fn cover_requests<'a>(asked: &mut HashSet<String>, kept: &mut VecDeque<String>, urls: impl IntoIterator<Item = &'a Option<String>>) -> Vec<Command> {
+    let mut commands = Vec::new();
+    for url in urls.into_iter().flatten() {
+        if asked.insert(url.clone()) {
+            commands.push(Command::FetchArtwork(url.clone()));
+        } else if let Some(at) = kept.iter().position(|known| known == url) {
+            // Asked for again, it is in use: the covers let go first are the ones no page wants,
+            // not the oldest, which may be on screen and would come and go.
+            if let Some(again) = kept.remove(at) { kept.push_back(again); }
+        }
+    }
+    commands
 }
 
 /// The action a control of the top bar or of the closed panel's strip stands for, under
@@ -2368,7 +2377,7 @@ impl State {
     /// The covers of the tracks the page being shown lists.
     fn page_covers(&mut self) -> Vec<Command> {
         let urls: Vec<Option<String>> = self.page_tracks().iter().map(|track| track.artwork_url.clone()).collect();
-        cover_requests(&mut self.covers, &urls)
+        cover_requests(&mut self.covers, &mut self.artwork_order, &urls)
     }
 
     /// The covers of everything the library and the home page show.
@@ -2385,7 +2394,7 @@ impl State {
             Searched::Track { track } => Some(&track.artwork_url),
             Searched::Entry(entry) => Some(entry.artwork()),
         });
-        cover_requests(&mut self.covers, collection.kept.iter().chain(&collection.recent).map(Entry::artwork).chain(pictures).chain(searched))
+        cover_requests(&mut self.covers, &mut self.artwork_order, collection.kept.iter().chain(&collection.recent).map(Entry::artwork).chain(pictures).chain(searched))
     }
 
     /// Opens or closes a side panel, which slides to its place.
@@ -2573,7 +2582,7 @@ impl State {
         let urls: Vec<Option<String>> = summary.top_songs.iter().chain(&summary.top_artists).map(|ranked| ranked.track.artwork_url.clone())
             .chain(summary.on_repeat.map(|(track, _)| track.artwork_url))
             .collect();
-        cover_requests(&mut self.covers, &urls)
+        cover_requests(&mut self.covers, &mut self.artwork_order, &urls)
     }
 
     /// A story's step goes on to the next once it has been on screen its while, unless it is
@@ -3821,13 +3830,13 @@ impl State {
                 if self.page != Page::Downloads {
                     self.go(Page::Downloads);
                 }
-                cover_requests(&mut self.covers, covers_of(&self.saved))
+                cover_requests(&mut self.covers, &mut self.artwork_order, covers_of(&self.saved))
             }
             "liked" => {
                 if self.page != Page::Liked {
                     self.go(Page::Liked);
                 }
-                cover_requests(&mut self.covers, covers_of(&self.collection.liked))
+                cover_requests(&mut self.covers, &mut self.artwork_order, covers_of(&self.collection.liked))
             }
             // The heart of the playback bar marks what plays.
             "like" => {
@@ -4121,7 +4130,7 @@ impl State {
                 self.news_fresh = self.collection.news.iter().filter(|(_, unseen)| *unseen).count();
                 self.collection.news.iter_mut().for_each(|(_, unseen)| *unseen = false);
                 let covers: Vec<Option<String>> = self.collection.news.iter().map(|(album, _)| album.artwork_url.clone()).collect();
-                cover_requests(&mut self.covers, &covers)
+                cover_requests(&mut self.covers, &mut self.artwork_order, &covers)
             }
             // The card of a later version leads straight to What's New, closing any popover or
             // full-screen mode that could obscure it, and never toggling back away from News.
@@ -5089,7 +5098,7 @@ impl State {
                 let mut commands = Vec::new();
                 if self.playlist_find_submitted.as_deref() == Some(&query) {
                     self.playlist_find_found = found.tracks.clone();
-                    commands.extend(cover_requests(&mut self.covers, covers_of(&found.tracks)));
+                    commands.extend(cover_requests(&mut self.covers, &mut self.artwork_order, covers_of(&found.tracks)));
                 }
                 if self.submitted.as_deref() == Some(&query) {
                     self.searching = false;
@@ -5100,7 +5109,7 @@ impl State {
                     let covers = covers_of(&found.tracks)
                         .chain(found.artists.iter().map(|artist| &artist.artwork_url))
                         .chain(found.albums.iter().map(|album| &album.artwork_url));
-                    commands.extend(cover_requests(&mut self.covers, covers));
+                    commands.extend(cover_requests(&mut self.covers, &mut self.artwork_order, covers));
                 }
                 commands
             }
@@ -5161,12 +5170,12 @@ impl State {
                     Page::Artist(artist) => {
                         let shown = &artist.songs[..artist.songs.len().min(ARTIST_SONGS_SHOWN)];
                         let releases = artist.albums.iter().chain(&artist.singles).map(|album| &album.artwork_url);
-                        let mut commands = cover_requests(&mut self.covers, std::iter::once(&artist.artwork_url).chain(covers_of(shown)).chain(releases));
+                        let mut commands = cover_requests(&mut self.covers, &mut self.artwork_order, std::iter::once(&artist.artwork_url).chain(covers_of(shown)).chain(releases));
                         commands.extend(self.ask_artist_page_about());
                         commands
                     }
-                    Page::Album(album) => cover_requests(&mut self.covers, [&album.artwork_url]),
-                    Page::Song(track) => cover_requests(&mut self.covers, [&track.artwork_url]),
+                    Page::Album(album) => cover_requests(&mut self.covers, &mut self.artwork_order, [&album.artwork_url]),
+                    Page::Song(track) => cover_requests(&mut self.covers, &mut self.artwork_order, [&track.artwork_url]),
                     _ => Vec::new(),
                 }
             }
@@ -5183,14 +5192,14 @@ impl State {
                     let covers = covers_of(&found.tracks)
                         .chain(found.artists.iter().map(|artist| &artist.artwork_url))
                         .chain(found.albums.iter().map(|album| &album.artwork_url));
-                    cover_requests(&mut self.covers, covers)
+                    cover_requests(&mut self.covers, &mut self.artwork_order, covers)
                 }
             }
             Event::Library { saved, saving, bytes } => {
                 self.saved = saved;
                 self.saving = saving;
                 self.saved_bytes = bytes;
-                if self.page == Page::Downloads { cover_requests(&mut self.covers, covers_of(&self.saved)) } else { Vec::new() }
+                if self.page == Page::Downloads { cover_requests(&mut self.covers, &mut self.artwork_order, covers_of(&self.saved)) } else { Vec::new() }
             }
             Event::Releases { artist, releases } => {
                 self.collection.learn(artist, releases, chrono::Datelike::year(&chrono::Local::now()));
@@ -5202,7 +5211,7 @@ impl State {
                 // It is found again for as long as the app stays open, and said once.
                 self.update_toast |= self.update.as_ref().is_none_or(|known| known.version != release.version);
                 self.update = Some(release);
-                cover_requests(&mut self.covers, &pictures)
+                cover_requests(&mut self.covers, &mut self.artwork_order, &pictures)
             }
             Event::UpdateProgress(done) => {
                 self.updating = Updating::Fetching(done);
@@ -5237,7 +5246,7 @@ impl State {
                 Vec::new()
             }
             Event::About { artist, found } => {
-                let covers = cover_requests(&mut self.covers, found.iter().map(|(artist, _)| &artist.artwork_url));
+                let covers = cover_requests(&mut self.covers, &mut self.artwork_order, found.iter().map(|(artist, _)| &artist.artwork_url));
                 if let Some((asked, known)) = &mut self.about {
                     if *asked == artist {
                         *known = found;
@@ -5249,7 +5258,7 @@ impl State {
                 if self.about.as_ref().is_none_or(|(asked, _)| *asked != artist) {
                     return Vec::new();
                 }
-                let covers = cover_requests(&mut self.covers, covers_of(&videos));
+                let covers = cover_requests(&mut self.covers, &mut self.artwork_order, covers_of(&videos));
                 self.about_videos = Some((artist, videos));
                 covers
             }
@@ -5278,7 +5287,7 @@ impl State {
                 self.picks_coming[0] = false;
                 // A seed's cover is its mix's picture.
                 let seeds = because.iter().map(|(seed, _)| &seed.artwork_url);
-                let covers = cover_requests(&mut self.covers, covers_of(&mix).chain(seeds).chain(because.iter().flat_map(|(_, tracks)| covers_of(tracks))));
+                let covers = cover_requests(&mut self.covers, &mut self.artwork_order, covers_of(&mix).chain(seeds).chain(because.iter().flat_map(|(_, tracks)| covers_of(tracks))));
                 (self.mix, self.because) = (mix, because);
                 covers
             }
@@ -5306,7 +5315,7 @@ impl State {
                     list.retain(|held| !(held.title == song.title && held.artist == song.artist));
                     list.insert(0, song.clone());
                     list.truncate(RECOGNIZED_KEPT);
-                    commands = cover_requests(&mut self.covers, [&song.cover]);
+                    commands = cover_requests(&mut self.covers, &mut self.artwork_order, [&song.cover]);
                 }
                 self.recognized = Some(found);
                 commands
@@ -5371,7 +5380,7 @@ impl State {
                     PictureFor::Playlist(id) => if let Some(playlist) = self.collection.playlist_mut(id) { playlist.picture = Some(name.clone()) },
                     PictureFor::Profile => self.profile.picture = Some(name.clone()),
                 }
-                cover_requests(&mut self.covers, [&Some(name)])
+                cover_requests(&mut self.covers, &mut self.artwork_order, [&Some(name)])
             }
             Event::ArtworkMissing(url) => {
                 self.missing_covers.insert(url);
@@ -5381,7 +5390,7 @@ impl State {
                 let pictures: Vec<Option<String>> = patches.iter().flatten().flat_map(|patch| &patch.notes)
                     .filter_map(|note| if let Note::Picture(address) = note { Some(Some(address.clone())) } else { None }).collect();
                 self.patches = Some(patches);
-                cover_requests(&mut self.covers, &pictures)
+                cover_requests(&mut self.covers, &mut self.artwork_order, &pictures)
             }
             Event::Suggested { playlist, tracks } => {
                 let Some(suggested) = self.suggested.as_mut().filter(|suggested| suggested.playlist == playlist) else { return Vec::new() };
@@ -5394,34 +5403,34 @@ impl State {
             }
             Event::Discovered(Picks::Artists(artists)) => {
                 self.picks_coming[1] = false;
-                let covers = cover_requests(&mut self.covers, artists.iter().map(|artist| &artist.artwork_url));
+                let covers = cover_requests(&mut self.covers, &mut self.artwork_order, artists.iter().map(|artist| &artist.artwork_url));
                 self.picked_artists = artists;
                 covers
             }
             Event::Discovered(Picks::Favorites(artists)) => {
-                let covers = cover_requests(&mut self.covers, artists.iter().map(|artist| &artist.artwork_url));
+                let covers = cover_requests(&mut self.covers, &mut self.artwork_order, artists.iter().map(|artist| &artist.artwork_url));
                 self.favorite_artists = artists;
                 covers
             }
             Event::Discovered(Picks::Albums(albums)) => {
                 self.picks_coming[2] = false;
-                let covers = cover_requests(&mut self.covers, albums.iter().map(|album| &album.artwork_url));
+                let covers = cover_requests(&mut self.covers, &mut self.artwork_order, albums.iter().map(|album| &album.artwork_url));
                 self.picked_albums = albums;
                 covers
             }
             Event::Discovered(Picks::Recent(tracks)) => {
-                let covers = cover_requests(&mut self.covers, covers_of(&tracks));
+                let covers = cover_requests(&mut self.covers, &mut self.artwork_order, covers_of(&tracks));
                 self.recent_picks = tracks;
                 covers
             }
             Event::Discovered(Picks::FansOf(shelves)) => {
                 let pictures = shelves.iter().flat_map(|(artist, albums)| std::iter::once(&artist.artwork_url).chain(albums.iter().map(|album| &album.artwork_url)));
-                let covers = cover_requests(&mut self.covers, pictures);
+                let covers = cover_requests(&mut self.covers, &mut self.artwork_order, pictures);
                 self.fans_of = shelves;
                 covers
             }
             Event::Discovered(Picks::MoreOf(artist, albums)) => {
-                let covers = cover_requests(&mut self.covers, std::iter::once(&artist.artwork_url).chain(albums.iter().map(|album| &album.artwork_url)));
+                let covers = cover_requests(&mut self.covers, &mut self.artwork_order, std::iter::once(&artist.artwork_url).chain(albums.iter().map(|album| &album.artwork_url)));
                 self.more_of = Some((artist, albums));
                 covers
             }
@@ -5548,7 +5557,7 @@ impl State {
         let backdrop = self.player.current.as_ref().and_then(|track| track.artwork_url.as_deref()).filter(|_| self.mobile || self.tv).map(backdrop_key);
         // And the panel of what plays shows what comes next.
         let next = self.player.upcoming.first().filter(|_| self.shows_playing()).map(|track| &track.artwork_url);
-        let mut commands = cover_requests(&mut self.covers, self.player.current.iter().map(|track| &track.artwork_url).chain([&large, &backdrop]).chain(next));
+        let mut commands = cover_requests(&mut self.covers, &mut self.artwork_order, self.player.current.iter().map(|track| &track.artwork_url).chain([&large, &backdrop]).chain(next));
         commands.extend(self.upcoming_covers());
         commands.extend(self.ask_lyrics());
         commands.extend(self.ask_clip());
@@ -5820,7 +5829,7 @@ impl State {
     pub fn ask_picks(&mut self) -> Vec<Command> {
         let heard = &self.collection.heard;
         let repeat = discover::on_repeat(heard, REPEAT);
-        let mut commands = cover_requests(&mut self.covers, covers_of(&heard[..heard.len().min(SHELF)]).chain(covers_of(&repeat)));
+        let mut commands = cover_requests(&mut self.covers, &mut self.artwork_order, covers_of(&heard[..heard.len().min(SHELF)]).chain(covers_of(&repeat)));
         let taste = self.taste();
         let mut artists: Vec<String> = taste.seeds.iter().map(|seed| discover::plain(&seed.artist)).collect();
         artists.sort();
@@ -5955,7 +5964,7 @@ impl State {
 
     fn suggested_covers(&mut self) -> Vec<Command> {
         let urls: Vec<Option<String>> = self.suggestions().into_iter().take(SUGGESTED_SHOWN).map(|track| track.artwork_url.clone()).collect();
-        cover_requests(&mut self.covers, &urls)
+        cover_requests(&mut self.covers, &mut self.artwork_order, &urls)
     }
 
     /// A recommendation played, added to the playlist, or the ones shown traded for the next.
@@ -6137,7 +6146,7 @@ impl State {
         if !self.queue_open {
             return Vec::new();
         }
-        cover_requests(&mut self.covers, covers_of(&self.player.upcoming))
+        cover_requests(&mut self.covers, &mut self.artwork_order, covers_of(&self.player.upcoming))
     }
 }
 
@@ -8441,7 +8450,7 @@ mod tests {
         let mut state = State::default();
         let url = "https://img/a".to_owned();
         assert!(!state.cover_coming(&url), "not asked for, it is not coming");
-        cover_requests(&mut state.covers, std::iter::once(&Some(url.clone())));
+        cover_requests(&mut state.covers, &mut state.artwork_order, std::iter::once(&Some(url.clone())));
         assert!(state.cover_coming(&url));
         state.apply(Event::ArtworkMissing(url.clone()));
         assert!(!state.cover_coming(&url), "one that could not be had leaves its placeholder");
@@ -8710,6 +8719,25 @@ mod tests {
         assert!(!state.artwork.contains_key(&cover(1)) && !state.artwork.contains_key(&cover(2)));
         assert!(!state.covers.contains(&cover(1)), "and may be asked for again");
         assert!(state.artwork.contains_key(&cover(ARTWORK_KEPT + 1)));
+    }
+
+    #[test]
+    fn a_cover_asked_for_again_is_kept_over_older_ones_no_page_wants() {
+        let mut state = State::default();
+        let cover = |index: usize| format!("https://example.com/{index}.jpg");
+        let arrive = |state: &mut State, index: usize| {
+            state.covers.insert(cover(index));
+            let image = RasterImage::new(format!("{index:064x}"), RasterImageFormat::Png, 1, "AA==".into(), "Portada").unwrap();
+            state.apply(Event::Artwork { url: cover(index), image, tint: None, size: None });
+        };
+        for index in 0..ARTWORK_KEPT {
+            arrive(&mut state, index);
+        }
+        // A page shows the first cover again: it is in use, so it outlives the ones after it.
+        assert!(cover_requests(&mut state.covers, &mut state.artwork_order, std::iter::once(&Some(cover(0)))).is_empty());
+        arrive(&mut state, ARTWORK_KEPT);
+        assert!(state.artwork.contains_key(&cover(0)), "the cover on screen stays");
+        assert!(!state.artwork.contains_key(&cover(1)), "the oldest no page asked for again goes");
     }
 
     #[test]

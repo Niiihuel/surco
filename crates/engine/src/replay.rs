@@ -134,7 +134,8 @@ pub fn summarize(plays: &[Play], period: Period, now: DateTime<FixedOffset>) -> 
     let mut by_day: HashMap<NaiveDate, Vec<&Play>> = HashMap::new();
     let mut hours = [0u64; 24];
     for play in &window {
-        by_song.entry(play.track.id.clone()).or_default().push(play);
+        // One song however it was played: its video and its catalog track are heard as one.
+        by_song.entry(song_key(&play.track)).or_default().push(play);
         let artist = main_artist(&play.track.artist);
         if !artist.is_empty() { by_artist.entry(artist.to_lowercase()).or_default().push(play); }
         if let Some(at) = local(play) {
@@ -213,6 +214,12 @@ pub fn moment(duration_ms: u64) -> f64 {
 }
 
 /// The first of the artists a song's credit names.
+/// A song as the tops count it: its title and its main artist, as two catalogs would both spell them.
+fn song_key(track: &Track) -> String {
+    let plain = surco_core::discover::plain;
+    format!("{}\u{1f}{}", plain(&track.title), plain(main_artist(&track.artist)))
+}
+
 fn main_artist(credit: &str) -> &str {
     let mut first = credit;
     // Not " y " or " & ": "Ciro y los Persas" and "Simon & Garfunkel" are one each.
@@ -265,6 +272,19 @@ mod tests {
     fn at(day: u32, hour: u32) -> i64 {
         // In Buenos Aires, three hours behind.
         chrono::NaiveDate::from_ymd_opt(2026, 10, day).unwrap().and_hms_opt(hour, 0, 0).unwrap().and_utc().timestamp() + 3 * 3600
+    }
+
+    #[test]
+    fn a_song_heard_as_its_video_and_as_its_track_is_one_song() {
+        let zone = FixedOffset::west_opt(3 * 3600).unwrap();
+        let now = DateTime::from_timestamp(at(21, 12), 0).unwrap().with_timezone(&zone);
+        let mut video = track("vyPS4noQkLk", "The Neighbourhood");
+        video.title = "Reflections".into();
+        let mut song = track("song-id", "The Neighbourhood, Other");
+        song.title = "reflections".into();
+        let plays = vec![Play { track: video, at: at(20, 9), seconds: 180 }, Play { track: song, at: at(20, 10), seconds: 180 }];
+        let summary = summarize(&plays, Period::Month, now);
+        assert_eq!((summary.songs, summary.top_songs.len(), summary.top_songs[0].plays), (1, 1, 2));
     }
 
     #[test]

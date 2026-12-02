@@ -230,7 +230,7 @@ impl State {
             covers = new.iter().map(|artist| artist.artwork_url.clone()).collect();
             onboarding.pool.splice(at + 1..at + 1, new);
         }
-        cover_requests(&mut self.covers, &covers)
+        cover_requests(&mut self.covers, &mut self.artwork_order, &covers)
     }
 
     /// Ends the steps: the name is the account's, the artists picked are followed, and the
