@@ -487,8 +487,10 @@ fn setting_row(
                 }),
         )
         .child(
+            // At least a third of the row, as Spotify's; a wider control (a long button) takes
+            // its room from the words, which wrap, instead of spilling over them.
             div()
-                .when(!phone, |d| d.w(relative(0.3333)))
+                .when(!phone, |d| d.min_w(relative(0.3333)))
                 .flex_shrink_0()
                 .flex()
                 .justify_end()
