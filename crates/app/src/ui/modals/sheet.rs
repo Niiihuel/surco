@@ -4,11 +4,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use surco_engine::motion::{ScalarSpring, ScalarTransition, SpringMotion};
+use surco_engine::motion::{ScalarSpring, SpringMotion};
 
 use super::*;
 
 const HANDLE_HEIGHT: f32 = 30.;
+/// How long a height change or a released drag takes, critically damped like UIKit's sheets.
+const SETTLE: Duration = Duration::from_millis(350);
+/// UIKit's normal deceleration loses 0.998 of its speed per millisecond: 2.002 per second.
+const DECAY_PER_SECOND: f32 = 2.002;
+/// A fling down faster than this (points per second) dismisses even before half the sheet is gone.
+const FLING_DISMISS: f32 = 1000.;
 
 #[derive(Clone, Copy)]
 pub(crate) enum SheetSize {
@@ -19,6 +25,7 @@ pub(crate) enum SheetSize {
 
 struct Drag {
     start_height: f32,
+    rest: f32,
     height: f32,
     sampled_at: Instant,
     velocity: f32,
@@ -26,53 +33,36 @@ struct Drag {
 
 #[derive(Default)]
 struct Sheet {
+    // Where the sheet rests when nobody holds it: the default height, or the measured content.
     resting: Option<f32>,
     expanded: bool,
     drag: Option<Drag>,
+    // Drives the height. A retarget keeps its position and speed, so a change never jumps.
     spring: Option<ScalarSpring>,
     closing: bool,
     natural: Rc<Cell<f32>>,
-    shown: Option<ScalarTransition>,
-    last_natural: f32,
 }
 
 impl Sheet {
-    // Eases a Content sheet's height to its measured content; the canvas measures one frame late.
-    fn grow(
-        &mut self,
-        measured: f32,
-        chrome: f32,
-        available: f32,
-        motion: bool,
-        now: Instant,
-    ) -> Option<f32> {
-        let target = (measured + chrome).min(available);
-        if measured > 0. {
-            if self.last_natural <= 0. {
-                self.last_natural = target; // first open: the entrance spring handles it
-            } else if self.shown.is_none() && (target - self.last_natural).abs() > 1. {
-                // Measured only at rest: mid-glide the content is clipped to the glide's height.
-                let mut shown = self
-                    .shown
-                    .take()
-                    .unwrap_or_else(|| ScalarTransition::new(self.last_natural, now));
-                shown.retarget_with_motion(target, now, Duration::from_millis(280), !motion);
-                self.shown = Some(shown);
-                self.last_natural = target;
-            }
+    /// Sends the spring to `target` from wherever it is now; without motion the height snaps.
+    fn glide(&mut self, target: f32, motion: bool, now: Instant) {
+        let spring = self
+            .spring
+            .get_or_insert_with(|| ScalarSpring::new(target, now).motion(SpringMotion::settling_in(SETTLE)));
+        if (spring.target() - target).abs() <= 0.5 {
+            return;
         }
-        match &self.shown {
-            Some(shown) if shown.is_active(now) => Some(shown.value(now)),
-            _ => {
-                self.shown = None;
-                None
-            }
+        if motion {
+            let (from, velocity) = (spring.value(now), spring.velocity(now));
+            spring.release(from, velocity, target, now);
+        } else {
+            spring.snap_to(target, now);
         }
     }
 
+    /// Eases from a released height to the target a release chose, carrying the finger's speed.
     fn settle(&mut self, height: f32, velocity: f32, target: f32, motion: bool, now: Instant) {
-        let mut spring = ScalarSpring::new(height, now)
-            .motion(SpringMotion::settling_in(Duration::from_millis(240)));
+        let mut spring = ScalarSpring::new(height, now).motion(SpringMotion::settling_in(SETTLE));
         if motion {
             spring.release(height, velocity.clamp(-1800., 1800.), target, now);
         } else {
@@ -82,22 +72,45 @@ impl Sheet {
         self.closing = target == 0.;
     }
 
-    fn height(&mut self, maximum: f32, now: Instant) -> Option<f32> {
-        if let Some(drag) = &self.drag {
-            return Some(drag.height.clamp(0., maximum));
-        }
-        if let Some(spring) = &self.spring {
-            if spring.is_active(now) && !(self.closing && spring.value(now) <= 1.) {
-                return Some(spring.value(now).clamp(0., maximum));
-            }
-            self.spring = None;
-        }
-        if self.closing {
-            Some(0.)
-        } else {
-            self.expanded.then_some(maximum)
+    /// The height on screen; None until a Content sheet is measured.
+    fn height(&self, now: Instant) -> Option<f32> {
+        match (&self.drag, &self.spring) {
+            (Some(drag), _) => Some(drag.height),
+            (None, Some(spring)) => Some(spring.value(now).max(0.)),
+            (None, None) => None,
         }
     }
+}
+
+/// The sheet's height under the finger: it follows 1:1 within its range and rubber-bands past
+/// `open`, or below `rest` when the sheet cannot be dismissed.
+fn follow_finger(raw: f32, rest: f32, open: f32, dismissible: bool) -> f32 {
+    if raw > open {
+        open + rubber_band(raw - open, open)
+    } else if raw < rest && !dismissible {
+        rest - rubber_band(rest - raw, rest)
+    } else {
+        raw.max(0.)
+    }
+}
+
+/// UIKit's rubber band: an overshoot of `distance` past an edge of a sheet `extent` tall. It grows
+/// ever more slowly and never passes `extent`.
+fn rubber_band(distance: f32, extent: f32) -> f32 {
+    if extent <= 0. || distance <= 0. {
+        return 0.;
+    }
+    (1. - 1. / (distance * 0.55 / extent + 1.)) * extent
+}
+
+/// Where a release carries the sheet: its position plus the distance a fling travels before decay.
+fn project(position: f32, velocity: f32) -> f32 {
+    position + velocity / DECAY_PER_SECOND
+}
+
+/// Whether a release dismisses: a fast fling down, or a sheet carried below half its rest height.
+fn dismisses(projected: f32, velocity: f32, rest: f32) -> bool {
+    velocity < -FLING_DISMISS || projected < rest * 0.5
 }
 
 pub(crate) fn render(
@@ -125,21 +138,27 @@ pub(crate) fn render(
     let chrome = padding + if dismiss.is_some() { HANDLE_HEIGHT } else { 0. };
     let (height, closing, scrim) = {
         let mut state = entity.read(cx).borrow_mut();
-        let settled = state.height(available, now);
-        let height = if settled.is_none() && matches!(size, SheetSize::Content) {
-            let measured = natural.get();
-            state.grow(measured, chrome, available, motion, now)
-        } else {
-            state.shown = None;
-            settled.or(default_height)
+        // The content's height comes from the canvas below, one frame late.
+        let rest = match size {
+            SheetSize::Content => (natural.get() > 0.).then(|| (natural.get() + chrome).min(available)),
+            _ => default_height,
         };
-        if state.spring.is_some() || state.shown.is_some() {
+        state.resting = rest.or(state.resting);
+        if state.drag.is_none() && !state.closing {
+            let open = if state.expanded { Some(available) } else { rest };
+            if let Some(target) = open {
+                state.glide(target, motion, now);
+            }
+        }
+        let height = state.height(now);
+        if state.spring.as_ref().is_some_and(|spring| spring.is_active(now)) {
             window.request_animation_frame();
         }
-        // A sheet gliding to its content's new height keeps its full scrim; only a pull dims it.
+        // The scrim dims only while the sheet is pulled or dismissed.
         let scrim = match (height, state.resting) {
-            _ if state.shown.is_some() => 1.,
-            (Some(height), Some(rest)) if rest > 0. => (height / rest).clamp(0., 1.),
+            (Some(height), Some(rest)) if rest > 0. && (state.drag.is_some() || state.closing) => {
+                (height / rest).clamp(0., 1.)
+            }
             _ => 1.,
         };
         (height, state.closing, scrim)
@@ -185,7 +204,6 @@ pub(crate) fn render(
         .left_0()
         .right_0()
         .bottom(px(keyboard))
-        .max_h(px(available))
         .when_some(height, |d, height| d.h(px(height)))
         .flex()
         .flex_col()
@@ -204,15 +222,24 @@ pub(crate) fn render(
         .pb(px(padding))
         .when(dismiss.is_some(), |d| d.child(grip))
         .child(match size {
+            // The wrapper keeps its measured height when the sheet is clipped mid-glide, and
+            // caps it so a scrolling body inside can still shrink and scroll.
             SheetSize::Content => div()
                 .relative()
                 .flex()
                 .flex_col()
-                .min_h_0()
+                .flex_shrink_0()
+                .max_h(px((available - chrome).max(0.)))
                 .child(content)
                 .child(
                     canvas(
-                        move |bounds, _, _| natural.set(f32::from(bounds.size.height)),
+                        move |bounds, window, _| {
+                            let measured = f32::from(bounds.size.height);
+                            if natural.get() != measured {
+                                natural.set(measured);
+                                window.request_animation_frame();
+                            }
+                        },
                         |_, _, _, _| {},
                     )
                     .absolute()
@@ -234,7 +261,7 @@ pub(crate) fn render(
                 let mut state = entity.read(cx).borrow_mut();
                 let now = Instant::now();
                 let height = state
-                    .height(available, now)
+                    .height(now)
                     .or(state.resting)
                     .unwrap_or(available);
                 state.drag = None;
@@ -275,17 +302,7 @@ fn drag_handle(
 ) -> impl IntoElement {
     canvas(
         |bounds, _, _| bounds,
-        move |_, bounds, window, cx| {
-            {
-                let mut sheet = entity.read(cx).borrow_mut();
-                if !sheet.expanded
-                    && sheet.drag.is_none()
-                    && sheet.spring.is_none()
-                    && !sheet.closing
-                {
-                    sheet.resting = Some((bottom - f32::from(bounds.top())).clamp(0., available));
-                }
-            }
+        move |_, bounds, window, _| {
             window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble {
                     return;
@@ -302,16 +319,22 @@ fn drag_handle(
                         return;
                     }
                     window.prevent_default();
-                    let height = (bottom - f32::from(bounds.top())).clamp(0., available);
+                    let height = (bottom - f32::from(bounds.top())).max(0.);
                     state.drag = Some(Drag {
                         start_height: height,
+                        rest: state.resting.unwrap_or(height),
                         height,
                         sampled_at: now,
                         velocity: 0.,
                     });
                     state.spring = None;
                 } else if let Some(mut drag) = state.drag.take() {
-                    let height = (drag.start_height - delta).clamp(0., available);
+                    let height = follow_finger(
+                        drag.start_height - delta,
+                        drag.rest,
+                        available,
+                        dismissible,
+                    );
                     let elapsed = now.saturating_duration_since(drag.sampled_at).as_secs_f32();
                     if event.phase == TouchPhase::Moved {
                         if elapsed > 0.003 {
@@ -321,12 +344,12 @@ fn drag_handle(
                         drag.height = height;
                         state.drag = Some(drag);
                     } else {
-                        let rest = state.resting.unwrap_or(drag.start_height).min(available);
+                        let rest = drag.rest;
                         let velocity = if elapsed < 0.1 { drag.velocity } else { 0. };
-                        let projected = height + velocity * 0.1;
+                        let projected = project(height, velocity);
                         let target = if event.phase == TouchPhase::Cancelled {
                             if state.expanded { available } else { rest }
-                        } else if dismissible && projected < rest - (rest * 0.3).clamp(50., 112.) {
+                        } else if dismissible && dismisses(projected, velocity, rest) {
                             0.
                         } else if (delta.abs() < 6. && !state.expanded)
                             || (delta.abs() >= 6. && projected > (rest + available) * 0.5)
@@ -355,4 +378,59 @@ fn drag_handle(
     )
     .absolute()
     .inset_0()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use super::{dismisses, follow_finger, project, rubber_band, Sheet};
+
+    #[test]
+    fn rubber_band_slows_down_and_stays_within_the_extent() {
+        assert_eq!(rubber_band(0., 400.), 0.);
+        let near = rubber_band(20., 400.);
+        let far = rubber_band(200., 400.);
+        assert!(near > 0. && near < 20.);
+        assert!(far > near && far < 400.);
+    }
+
+    #[test]
+    fn finger_is_one_to_one_inside_the_range() {
+        assert_eq!(follow_finger(450., 300., 600., true), 450.);
+        assert_eq!(follow_finger(-20., 300., 600., true), 0.);
+        let up = follow_finger(650., 300., 600., true);
+        assert!(up > 600. && up < 650.);
+        // A sheet that cannot be dismissed rubber-bands below its rest height instead.
+        let down = follow_finger(200., 300., 600., false);
+        assert!(down > 200. && down < 300.);
+    }
+
+    #[test]
+    fn release_dismisses_on_a_fling_or_past_half_the_sheet() {
+        assert!((project(100., 0.) - 100.).abs() < 1e-3);
+        assert!(project(100., 1000.) > 100. + 450.);
+        assert!(dismisses(project(280., -1200.), -1200., 300.));
+        assert!(dismisses(140., -10., 300.));
+        assert!(!dismisses(200., -100., 300.));
+        assert!(!dismisses(280., 0., 300.));
+    }
+
+    #[test]
+    fn a_retarget_starts_from_the_current_height_and_snaps_without_motion() {
+        let t0 = Instant::now();
+        let mut sheet = Sheet::default();
+        sheet.glide(200., true, t0);
+        assert_eq!(sheet.height(t0), Some(200.));
+        let t1 = t0 + Duration::from_millis(100);
+        sheet.glide(300., true, t0);
+        let before = sheet.height(t1).unwrap();
+        assert!(before > 200. && before < 300.);
+        sheet.glide(400., true, t1);
+        assert_eq!(sheet.height(t1), Some(before));
+        assert_eq!(sheet.height(t1 + Duration::from_secs(2)), Some(400.));
+        let t2 = t1 + Duration::from_secs(2);
+        sheet.glide(100., false, t2);
+        assert_eq!(sheet.height(t2), Some(100.));
+    }
 }
