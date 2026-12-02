@@ -548,15 +548,29 @@ fn drag_surface(
                 let now = Instant::now();
                 let at_top = f32::from(scroll.offset().y) >= -1.;
                 let in_header = |start: f32| start < top + HEADER + 24.;
+                // The grabber and title between the header's buttons: there a touch is the
+                // player's drag from its start, so the buttons beside it keep their taps.
+                let width = f32::from(window.viewport_size().width);
+                let x = f32::from(event.position.x);
+                let on_grabber = in_header(y) && x > width * 0.2 && x < width * 0.8;
                 match event.phase {
                     TouchPhase::Started => {
                         if state.closing {
                             return;
                         }
                         state.spring = None;
-                        let armed = in_header(y) || at_top;
-                        state.armed = armed;
-                        state.active = armed.then_some((y, 0., now, 0.));
+                        // GPUI offers a touch drag only as the touch starts: claimed now, its
+                        // moves come here; left unclaimed, they become the content's scroll.
+                        if on_grabber {
+                            window.prevent_default();
+                            state.armed = false;
+                            state.active = Some((y, 0., now, 0.));
+                        } else {
+                            // shortcut: a pull from the scrolled-to-top content would need the
+                            // scroll's own gesture handed over; only the grabber drags for now.
+                            state.active = None;
+                            return;
+                        }
                     }
                     TouchPhase::Moved => {
                         let Some((start, previous, sampled, velocity)) = state.active else {

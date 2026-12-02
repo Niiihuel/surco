@@ -416,7 +416,9 @@ fn lyrics_stage(
                 window.request_animation_frame();
             }
             for (index, line) in lines.iter().enumerate() {
-                let hover = state.hover_tone(index, now, reduce);
+                // A touch screen has no hover: the pointer stays where the last tap was, and the
+                // line scrolling under it would light up as if it were sung.
+                let hover = if phone { 0.0 } else { state.hover_tone(index, now, reduce) };
                 let opacity = lerp(state.line_tone(index, now), 1.0, hover);
                 let translated = app
                     .bridge
@@ -452,7 +454,7 @@ fn lyrics_stage(
                             .pb(px(size * margin))
                             .cursor_pointer()
                             .text_color(rgb(TEXT_PRIMARY).alpha(opacity))
-                            .hover(|s| s.underline())
+                            .when(!phone, |line| line.hover(|s| s.underline()))
                             .on_hover(cx.listener(move |_, over: &bool, _, cx| {
                                 hover_view
                                     .borrow_mut()
