@@ -969,6 +969,10 @@ pub struct Handoff {
     pub push_to: Option<String>,
     pub pushing: bool,
     pub pushed: Option<Result<(), String>>,
+    /// On a phone receiving, the view to type another device's code instead of showing its own.
+    pub typing: bool,
+    /// The code another device shows for its inbox, typed in the Send tab to send this account to it.
+    pub push_code: String,
 }
 
 /// A picture picked to be cropped square before it is kept: its centre's share across and down
@@ -2449,6 +2453,11 @@ impl State {
         if self.handoff.as_ref().is_some_and(|handoff| handoff.address == link) {
             return Vec::new();
         }
+        // An iOS scanner's "Type the code" button.
+        if link == "surco://handoff/type" {
+            if let Some(handoff) = self.handoff.as_mut().filter(|handoff| handoff.receiving) { handoff.typing = true; }
+            return Vec::new();
+        }
         if link.starts_with("surco://receive") || link.starts_with("surco://send") {
             return self.receive_from(link);
         }
@@ -2463,10 +2472,14 @@ impl State {
             self.handoff = Some(Handoff { push_to: Some(to), ..Handoff::default() });
             return vec![Command::StopServing];
         }
+        // A phone's inbox closes once what is fetched from the computer is what it takes.
+        let inbox = self.handoff.as_ref().is_some_and(|handoff| handoff.inbox);
         self.handoff = Some(Handoff { receiving: true, address: link.to_owned(), ..Handoff::default() });
         // On the first run it is the step that brings an account.
         if let Some(onboarding) = self.onboarding.as_mut() { onboarding.step = onboarding::Step::Bring; }
-        self.click("handoff-fetch")
+        let mut commands = self.click("handoff-fetch");
+        if inbox { commands.insert(0, Command::StopServing); }
+        commands
     }
 
     /// The parts a bundle that came has something of.
@@ -3231,6 +3244,11 @@ impl State {
                 Vec::new()
             }
             UiAction::Submitted { id, .. } if id == "handoff-address" => self.click("handoff-fetch"),
+            UiAction::InputChanged { id, value } if id == "handoff-push-code" => {
+                if let Some(handoff) = self.handoff.as_mut() { handoff.push_code = shaped_code(value, 12); handoff.pushed = None; }
+                Vec::new()
+            }
+            UiAction::Submitted { id, .. } if id == "handoff-push-code" => self.click("handoff-push"),
             UiAction::InputChanged { id, value } if id == "profile-name" => {
                 self.profile_draft = Some(value.clone());
                 Vec::new()
@@ -4360,14 +4378,28 @@ impl State {
                 self.handoff = None;
                 vec![Command::StopServing]
             }
+            "handoff-tab:receive" if self.mobile => {
+                let Some(handoff) = self.handoff.as_mut() else { return Vec::new() };
+                *handoff = Handoff { receiving: true, inbox: true, ..Handoff::default() };
+                vec![Command::Inbox]
+            }
             "handoff-tab:send" | "handoff-tab:receive" => {
                 let Some(handoff) = self.handoff.as_mut() else { return Vec::new() };
                 handoff.receiving = id == "handoff-tab:receive";
                 handoff.parts = Parts::default();
                 handoff.offer = None;
                 if handoff.receiving { return vec![Command::StopServing]; }
+                handoff.inbox = false;
+                handoff.typing = false;
+                handoff.pushed = None;
+                handoff.pushing = false;
+                handoff.push_code.clear();
                 let parts = handoff.parts;
                 vec![Command::Serve(self.bundle(parts))]
+            }
+            "handoff-type" | "handoff-type-back" => {
+                if let Some(handoff) = self.handoff.as_mut() { handoff.typing = id == "handoff-type"; }
+                Vec::new()
             }
             _ if id.starts_with("handoff-part:") => {
                 let Some(handoff) = self.handoff.as_mut() else { return Vec::new() };
@@ -4379,9 +4411,13 @@ impl State {
             "handoff-scan" => vec![Command::ScanCode],
             // A phone sends what was chosen to the television whose code it read.
             "handoff-push" => {
-                let Some(handoff) = self.handoff.as_ref().filter(|handoff| !handoff.pushing) else { return Vec::new() };
-                let Some(to) = handoff.push_to.clone() else { return Vec::new() };
-                let bundle = self.bundle(handoff.parts);
+                let Some(handoff) = self.handoff.as_mut().filter(|handoff| !handoff.pushing) else { return Vec::new() };
+                let Some(to) = handoff.push_to.clone().or_else(|| handoff::locate(&handoff.push_code)) else {
+                    handoff.pushed = Some(Err(t!("state-handoff-bad-address").into_owned()));
+                    return Vec::new();
+                };
+                let parts = handoff.parts;
+                let bundle = self.bundle(parts);
                 let handoff = self.handoff.as_mut().unwrap();
                 handoff.pushing = true;
                 handoff.pushed = None;
@@ -5314,7 +5350,7 @@ impl State {
                 Vec::new()
             }
             Event::Pushed(pushed) => {
-                if let Some(handoff) = self.handoff.as_mut().filter(|handoff| handoff.push_to.is_some()) {
+                if let Some(handoff) = self.handoff.as_mut().filter(|handoff| handoff.pushing) {
                     handoff.pushing = false;
                     handoff.pushed = Some(pushed);
                 }
@@ -7134,6 +7170,57 @@ mod tests {
         click(&mut state, "handoff-take");
         assert!(state.handoff.is_none() && state.collection.liked.len() == 1);
         assert_eq!(click(&mut state, "handoff-close"), vec![Command::StopServing]);
+    }
+
+    #[test]
+    fn a_phone_receiving_opens_its_inbox_and_a_computer_pulls() {
+        let mut phone = State { mobile: true, ..State::default() };
+        click(&mut phone, "account-handoff");
+        assert_eq!(click(&mut phone, "handoff-tab:receive"), vec![Command::Inbox]);
+        assert!(phone.handoff.as_ref().is_some_and(|handoff| handoff.inbox && handoff.receiving));
+        let mut computer = State::default();
+        click(&mut computer, "account-handoff");
+        assert_eq!(click(&mut computer, "handoff-tab:receive"), vec![Command::StopServing]);
+        assert!(computer.handoff.as_ref().is_some_and(|handoff| !handoff.inbox));
+    }
+
+    #[test]
+    fn a_phone_scanning_a_computer_closes_its_inbox_to_fetch_from_it() {
+        let mut phone = State { mobile: true, ..State::default() };
+        click(&mut phone, "account-handoff");
+        click(&mut phone, "handoff-tab:receive");
+        assert_eq!(phone.receive_from("surco://receive?from=http%3A%2F%2F10.0.0.2%3A4000%2Fabc1"), vec![Command::StopServing, Command::Fetch("http://10.0.0.2:4000/abc1".into())]);
+        assert!(phone.handoff.as_ref().is_some_and(|handoff| handoff.receiving && !handoff.inbox && handoff.fetching));
+    }
+
+    #[test]
+    fn a_code_typed_sends_the_account_to_the_inbox_it_names() {
+        let mut state = State::default();
+        click(&mut state, "account-handoff");
+        click(&mut state, "handoff-tab:send");
+        state.update(&UiAction::InputChanged { id: "handoff-push-code".into(), value: "10.0.0.2:4000/abc1".into() });
+        let sent = click(&mut state, "handoff-push");
+        assert!(matches!(sent.as_slice(), [Command::Push { to, .. }] if to == "http://10.0.0.2:4000/abc1"), "{sent:?}");
+        assert!(click(&mut state, "handoff-push").is_empty(), "one push at a time");
+        state.apply(Event::Pushed(Ok(())));
+        let handoff = state.handoff.as_ref().unwrap();
+        assert!(handoff.pushed == Some(Ok(())) && !handoff.pushing);
+        state.update(&UiAction::InputChanged { id: "handoff-push-code".into(), value: "nonsense".into() });
+        assert!(click(&mut state, "handoff-push").is_empty());
+        assert!(matches!(state.handoff.as_ref().unwrap().pushed, Some(Err(_))), "a code that is not one says so");
+    }
+
+    #[test]
+    fn the_type_the_code_view_toggles_and_a_scanners_link_opens_it() {
+        let mut state = State { mobile: true, ..State::default() };
+        click(&mut state, "account-handoff");
+        click(&mut state, "handoff-tab:receive");
+        assert!(click(&mut state, "handoff-type").is_empty());
+        assert!(state.handoff.as_ref().is_some_and(|handoff| handoff.typing));
+        click(&mut state, "handoff-type-back");
+        assert!(state.handoff.as_ref().is_some_and(|handoff| !handoff.typing));
+        assert!(state.apply(Event::Link("surco://handoff/type".into())).is_empty());
+        assert!(state.handoff.as_ref().is_some_and(|handoff| handoff.typing));
     }
 
     #[test]

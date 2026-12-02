@@ -216,6 +216,8 @@ uint8_t *surco_ios_pick_picture(int camera, size_t *length) {
 @implementation SurcoScannerController {
     AVCaptureSession *_session;
     AVCaptureVideoPreviewLayer *_preview;
+    CAShapeLayer *_dim;
+    UIView *_frame;
     BOOL _handled;
 }
 
@@ -248,36 +250,69 @@ uint8_t *surco_ios_pick_picture(int camera, size_t *length) {
     [self.view.layer addSublayer:preview];
     _preview = preview;
 
-    UIView *guide = [UIView new];
-    guide.translatesAutoresizingMaskIntoConstraints = NO;
-    guide.layer.borderColor = UIColor.whiteColor.CGColor;
-    guide.layer.borderWidth = 2;
-    guide.layer.cornerRadius = 16;
-    [self.view addSubview:guide];
+    // Dim layer sits above the preview layer; subviews added below always draw above both layers.
+    _dim = [CAShapeLayer layer];
+    _dim.fillRule = kCAFillRuleEvenOdd;
+    _dim.fillColor = [UIColor colorWithWhite:0 alpha:0.55].CGColor;
+    [self.view.layer addSublayer:_dim];
 
-    UILabel *title = [UILabel new];
-    title.translatesAutoresizingMaskIntoConstraints = NO;
-    title.text = @"Escaneá el código de Surco";
-    title.textColor = UIColor.whiteColor;
-    title.font = [UIFont boldSystemFontOfSize:17];
-    title.textAlignment = NSTextAlignmentCenter;
-    [self.view addSubview:title];
+    // The scan frame is a plain bordered view; its hole in the dim layer is cut in viewDidLayoutSubviews.
+    _frame = [UIView new];
+    _frame.translatesAutoresizingMaskIntoConstraints = NO;
+    _frame.layer.borderColor = UIColor.whiteColor.CGColor;
+    _frame.layer.borderWidth = 2;
+    _frame.layer.cornerRadius = 12;
+    [self.view addSubview:_frame];
+
+    UIImageView *wave = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"waveform" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:36]]];
+    wave.translatesAutoresizingMaskIntoConstraints = NO;
+    wave.tintColor = UIColor.whiteColor;
+    [self.view addSubview:wave];
+
+    UILabel *label = [UILabel new];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.text = @"Apuntá la cámara al código de Surco.";
+    label.textColor = UIColor.whiteColor;
+    label.font = [UIFont boldSystemFontOfSize:17];
+    label.textAlignment = NSTextAlignmentCenter;
+    label.numberOfLines = 0;
+    label.preferredMaxLayoutWidth = 280;
+    [self.view addSubview:label];
+
+    UIButton *typeButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    typeButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [typeButton setTitle:@"Escribir el código" forState:UIControlStateNormal];
+    [typeButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    typeButton.tintColor = UIColor.whiteColor;
+    typeButton.titleLabel.font = [UIFont boldSystemFontOfSize:15];
+    [typeButton addTarget:self action:@selector(typeTapped) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:typeButton];
 
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
     close.translatesAutoresizingMaskIntoConstraints = NO;
-    [close setImage:[UIImage systemImageNamed:@"xmark"] forState:UIControlStateNormal];
+    [close setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
     close.tintColor = UIColor.whiteColor;
     [close addTarget:self action:@selector(closeTapped) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:close];
 
+    // Frame width is min(view width - 96, 280): the 280 is breakable against the view-width bound.
+    NSLayoutConstraint *frameWidth = [_frame.widthAnchor constraintEqualToConstant:280];
+    frameWidth.priority = 999;
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     [NSLayoutConstraint activateConstraints:@[
-        [guide.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [guide.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor],
-        [guide.widthAnchor constraintEqualToConstant:240],
-        [guide.heightAnchor constraintEqualToConstant:240],
-        [title.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [title.topAnchor constraintEqualToAnchor:safe.topAnchor constant:16],
+        [_frame.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        // Center at 40% of the view height: the multiplier scales the view's bottom edge.
+        [NSLayoutConstraint constraintWithItem:_frame attribute:NSLayoutAttributeCenterY relatedBy:NSLayoutRelationEqual toItem:self.view attribute:NSLayoutAttributeBottom multiplier:0.4 constant:0],
+        [_frame.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-96],
+        frameWidth,
+        [_frame.heightAnchor constraintEqualToAnchor:_frame.widthAnchor multiplier:1.25],
+        [wave.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [wave.topAnchor constraintEqualToAnchor:_frame.bottomAnchor constant:24],
+        [label.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [label.topAnchor constraintEqualToAnchor:wave.bottomAnchor constant:16],
+        [label.widthAnchor constraintLessThanOrEqualToConstant:280],
+        [typeButton.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [typeButton.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:20],
         [close.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:8],
         [close.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         [close.widthAnchor constraintEqualToConstant:44],
@@ -285,10 +320,18 @@ uint8_t *surco_ios_pick_picture(int camera, size_t *length) {
     ]];
 }
 
-// CALayer has no autoresizing on iOS: the preview follows the view's size here.
+// CALayer has no autoresizing on iOS: the preview and dim layers follow the view's size here.
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    if (!_dim) return;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
     _preview.frame = self.view.bounds;
+    _dim.frame = self.view.bounds;
+    UIBezierPath *path = [UIBezierPath bezierPathWithRect:self.view.bounds];
+    [path appendPath:[UIBezierPath bezierPathWithRoundedRect:_frame.frame cornerRadius:12]];
+    _dim.path = path.CGPath;
+    [CATransaction commit];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -318,6 +361,15 @@ uint8_t *surco_ios_pick_picture(int camera, size_t *length) {
     _handled = YES;
     [self stopSession];
     [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)typeTapped {
+    if (_handled) return;
+    _handled = YES;
+    [self stopSession];
+    [self dismissViewControllerAnimated:YES completion:^{
+        gpui_ios_handle_open_url((__bridge void *)@"surco://handoff/type");
+    }];
 }
 
 - (void)captureOutput:(AVCaptureOutput *)output

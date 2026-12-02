@@ -80,6 +80,7 @@ impl State {
 
     /// The step's clicks, while the steps are open.
     pub(super) fn onboarding_click(&mut self, id: &str) -> Option<Vec<Command>> {
+        let mobile = self.mobile;
         let onboarding = self.onboarding.as_mut()?;
         let commands = match id {
             "onboarding-fresh" => {
@@ -89,22 +90,29 @@ impl State {
             }
             // The account comes from the other device, as the dialog that moves it reads it,
             // here a step of its own; what comes takes the place of what is here, as bringing
-            // one's data is meant to.
+            // one's data is meant to. A phone shows its inbox code for the computer to send to.
             "onboarding-bring" => {
                 onboarding.step = Step::Bring;
-                self.handoff = Some(Handoff { receiving: true, ..Handoff::default() });
+                self.handoff = Some(Handoff { receiving: true, inbox: mobile, ..Handoff::default() });
+                if mobile {
+                    return Some(vec![Command::Inbox]);
+                }
                 self.focus = Some("handoff-address".to_owned());
                 Vec::new()
             }
             "onboarding-back" => {
-                if onboarding.step == Step::Bring { self.handoff = None; }
+                let mut commands = Vec::new();
+                if onboarding.step == Step::Bring {
+                    // A phone's inbox closes with the step that opened it.
+                    if self.handoff.take().is_some_and(|handoff| handoff.inbox) { commands.push(Command::StopServing); }
+                }
                 onboarding.step = match (onboarding.step, onboarding.taste_only) {
                     (Step::Bring | Step::Name, _) => Step::Welcome,
                     (Step::Genres, false) => Step::Name,
                     (Step::Artists, _) => Step::Genres,
                     (step, _) => step,
                 };
-                Vec::new()
+                commands
             }
             "onboarding-next" | "onboarding-skip" => match onboarding.step {
                 Step::Welcome | Step::Bring => Vec::new(),
@@ -349,6 +357,16 @@ mod tests {
         assert!(state.onboarding.is_none() && state.settings.onboarded, "no steps after it");
         assert_eq!(state.profile.name, "Nihuel");
         assert_eq!(state.collection.liked.len(), 1);
+    }
+
+    #[test]
+    fn a_phone_bringing_an_account_opens_its_inbox_and_backing_out_closes_it() {
+        let mut state = State { mobile: true, ..State::default() };
+        state.begin_onboarding(false);
+        assert_eq!(click(&mut state, "onboarding-bring"), vec![Command::Inbox], "the computer sends to the code shown");
+        assert!(state.handoff.as_ref().is_some_and(|handoff| handoff.inbox && handoff.receiving));
+        assert_eq!(click(&mut state, "onboarding-back"), vec![Command::StopServing], "its inbox closes with the step");
+        assert!(state.handoff.is_none() && state.onboarding.as_ref().unwrap().step == Step::Welcome);
     }
 
     #[test]

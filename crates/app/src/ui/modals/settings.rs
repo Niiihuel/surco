@@ -25,9 +25,9 @@ use super::{
 const SETTINGS_QUERY: &str = "settings-query";
 
 // One settings row: its lowercase search text (label and description, or its section heading) and element.
-struct Row {
+pub(super) struct Row {
     search: String,
-    element: AnyElement,
+    pub(super) element: AnyElement,
 }
 
 struct Section {
@@ -914,7 +914,7 @@ fn search_field(app: &mut SurcoApp, query: &str, window: &mut Window, cx: &mut C
     bar
 }
 
-fn toggle_row(
+pub(super) fn toggle_row(
     id: &'static str,
     label: &str,
     explanation: &str,
@@ -1328,9 +1328,98 @@ pub(super) fn notes(state: &State, cx: &mut Cx<'_>) -> Div {
 
 pub(super) fn render_note(note: &Note, _cx: &mut Cx<'_>) -> Div {
     match note {
-        Note::Text(text) => detail(text.clone()),
+        Note::Text(markdown) => note_blocks(markdown)
+            .iter()
+            .enumerate()
+            .fold(div().flex().flex_col().gap_2(), |column, (index, block)| {
+                column.child(match block {
+                    Block::Heading(heading) => div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .when(index > 0, |d| d.pt_2())
+                        .child(heading.clone()),
+                    Block::Bullet(item) => div()
+                        .flex()
+                        .items_start()
+                        .gap_2()
+                        .child(div().text_size(px(14.)).text_color(rgb(TEXT_SECONDARY)).child("•"))
+                        .child(div().flex_1().min_w_0().text_size(px(14.)).text_color(rgb(TEXT_SECONDARY)).child(item.clone())),
+                    Block::Paragraph(paragraph) => div().text_size(px(14.)).text_color(rgb(TEXT_SECONDARY)).child(paragraph.clone()),
+                })
+            }),
         Note::Picture(url) => row().child(url_button(url, text("desktop-see-release"), url)),
         Note::Video(url) => row().child(url_button(url, text("common-watch-video"), url)),
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Block {
+    Heading(String),
+    Bullet(String),
+    Paragraph(String),
+}
+
+// The Markdown subset release notes use: `#` headings, `- ` / `* ` bullets that indented lines
+// continue, and paragraphs whose consecutive lines join with spaces. Backticks and `**` are dropped.
+fn note_blocks(markdown: &str) -> Vec<Block> {
+    let mut blocks: Vec<Block> = Vec::new();
+    // The previous line was text (not a heading or a blank), so the next line may continue it.
+    let mut open = false;
+    for line in markdown.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            open = false;
+            continue;
+        }
+        let indented = line.starts_with(char::is_whitespace);
+        let heading = trimmed.starts_with('#');
+        let bullet = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* "));
+        let content = if heading { trimmed.trim_start_matches('#').trim() } else { bullet.unwrap_or(trimmed) };
+        let body = content.replace("**", "").replace('`', "");
+        let continues = open
+            && !heading
+            && bullet.is_none()
+            && match blocks.last() {
+                Some(Block::Paragraph(_)) => true,
+                Some(Block::Bullet(_)) => indented,
+                _ => false,
+            };
+        if continues {
+            if let Some(Block::Paragraph(s) | Block::Bullet(s)) = blocks.last_mut() {
+                s.push(' ');
+                s.push_str(&body);
+            }
+        } else {
+            blocks.push(if heading {
+                Block::Heading(body)
+            } else if bullet.is_some() {
+                Block::Bullet(body)
+            } else {
+                Block::Paragraph(body)
+            });
+        }
+        open = !heading;
+    }
+    blocks
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::{note_blocks, Block};
+
+    #[test]
+    fn release_notes_become_headings_bullets_and_paragraphs() {
+        let notes = "### Added\n\n- Scan a handoff code with the phone's camera: Android opens\n  Google's code scanner and iOS a full-screen scanner.\n- A new dialog `**now**` opens.\n\nThanks all.\nSee you.";
+        assert_eq!(
+            note_blocks(notes),
+            vec![
+                Block::Heading("Added".into()),
+                Block::Bullet("Scan a handoff code with the phone's camera: Android opens Google's code scanner and iOS a full-screen scanner.".into()),
+                Block::Bullet("A new dialog now opens.".into()),
+                Block::Paragraph("Thanks all. See you.".into()),
+            ]
+        );
     }
 }
 
