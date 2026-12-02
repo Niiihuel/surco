@@ -452,7 +452,7 @@ fn render_account_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) 
 }
 
 // Spotify's "Your Updates" section: Surco's own app updates, shown under the account menu.
-fn your_updates(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
+fn your_updates(app: &SurcoApp, cx: &mut Cx<'_>) -> impl IntoElement {
     let body = if app.bridge.state.update.is_some() {
         update_card(app, cx)
     } else {
@@ -466,7 +466,11 @@ fn your_updates(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
             .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(text("desktop-caught-up")))
             .child(detail(text("desktop-caught-up-detail")).text_center())
     };
+    // Capped, so a long changelog scrolls here instead of pushing the menu off the window.
     div()
+        .id("account-updates")
+        .max_h(px(320.))
+        .overflow_y_scrollbar()
         .flex()
         .flex_col()
         .gap_2()
