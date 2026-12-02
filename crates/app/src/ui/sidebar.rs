@@ -165,6 +165,9 @@ pub(super) fn render(
     };
 
     let folders = folder_block(app, window, cx);
+    // Open, the narrow library's search reaches the sort icon: the row's width less its
+    // padding, the gap, the icon and the magnifier it opens from.
+    let row_width = if super::mobile_layout() { f32::from(window.viewport_size().width) } else { rail_width };
     let search = search_bar(
         app,
         SearchBar {
@@ -175,7 +178,8 @@ pub(super) fn render(
             searching,
             query: app.bridge.state.library_search.clone(),
             wide,
-            travel: 156.,
+            travel: if wide { 156. } else { (row_width - 32. - 8. - 16. - 32.).max(156.) },
+            fill: !wide,
             open_now: |state| state.library_searching,
         },
         window,
@@ -984,12 +988,15 @@ pub(crate) struct SearchBar {
     pub wide: bool,
     /// How far the field travels out of the magnifier, in pixels.
     pub travel: f32,
+    /// Whether the open field takes the row's free room (up to `travel`), so it ends where
+    /// the next control begins.
+    pub fill: bool,
     /// Whether the app's search is open, for the blur that shuts an empty one.
     pub open_now: fn(&State) -> bool,
 }
 
 pub(crate) fn search_bar(app: &mut SurcoApp, bar: SearchBar, window: &mut Window, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
-    let SearchBar { click, input: input_id, tween: tween_key, placeholder, searching, query, wide, travel, open_now } = bar;
+    let SearchBar { click, input: input_id, tween: tween_key, placeholder, searching, query, wide, travel, fill, open_now } = bar;
     let motion = app.bridge.state.motion;
     let input = app.text_input(input_id, &query, placeholder, window, cx);
     let tween = window
@@ -1031,8 +1038,8 @@ pub(crate) fn search_bar(app: &mut SurcoApp, bar: SearchBar, window: &mut Window
         .group(click)
         .relative()
         .h(px(32.))
-        .w(px(32. + travel * open))
-        .flex_shrink_0()
+        .when(fill, |d| d.flex_1().min_w(px(32.)).max_w(px(32. + travel * open)))
+        .when(!fill, |d| d.w(px(32. + travel * open)).flex_shrink_0())
         .flex()
         .items_center()
         .overflow_hidden()

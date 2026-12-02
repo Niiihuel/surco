@@ -317,6 +317,7 @@ pub(super) fn bar(
             query: app.bridge.state.page_search.clone(),
             wide: false,
             travel: if compact { 124. } else { 168. },
+            fill: false,
             open_now: |state| state.page_searching,
         },
         window,
