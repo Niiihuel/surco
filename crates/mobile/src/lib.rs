@@ -184,6 +184,16 @@ mod ios {
     }
 
     #[no_mangle]
+    pub extern "C" fn surco_ios_keyboard_changed(bottom_inset: f32) {
+        surco_app::set_keyboard_bottom_inset(bottom_inset);
+        APP.with(|slot| {
+            if let Some(app) = slot.borrow().as_ref() {
+                app.update(|cx| cx.refresh_windows());
+            }
+        });
+    }
+
+    #[no_mangle]
     pub extern "C" fn surco_ios_start(data_dir: *const c_char) -> *mut c_void {
         let _ = log::set_logger(&LOGGER).map(|()| log::set_max_level(log::LevelFilter::Info));
         std::panic::set_hook(Box::new(|info| log_message(&format!("surco panic: {info}"))));

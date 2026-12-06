@@ -7,6 +7,7 @@ pub(crate) mod menu;
 pub(crate) mod modals;
 pub(crate) mod pages;
 pub(crate) mod skeleton;
+mod genres;
 mod layout;
 mod liquid;
 mod mobile;
@@ -37,6 +38,10 @@ pub(crate) fn mobile_layout() -> bool {
 pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
     if mobile_layout() {
         return mobile::render(app, window, cx);
+    }
+    if app.bridge.state.onboarding.is_some() {
+        return div().id("surco-onboarding").relative().size_full().overflow_hidden()
+            .font_family(UI_FONT).children(modals::render_overlay(app, window, cx));
     }
     let width = f32::from(window.viewport_size().width);
     if app.bridge.state.cinema {

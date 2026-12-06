@@ -30,6 +30,26 @@ pub(crate) fn safe_area() -> (f32, f32) {
     SAFE_AREA.get().map_or((0., 0.), |insets| insets())
 }
 
+#[cfg(target_os = "ios")]
+static KEYBOARD_BOTTOM: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The iOS host reports the part of the window covered by a docked keyboard.
+#[cfg(target_os = "ios")]
+pub fn set_keyboard_bottom_inset(inset: f32) {
+    KEYBOARD_BOTTOM.store(inset.to_bits(), std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn keyboard_bottom_inset() -> f32 {
+    #[cfg(target_os = "ios")]
+    {
+        f32::from_bits(KEYBOARD_BOTTOM.load(std::sync::atomic::Ordering::Relaxed))
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        0.
+    }
+}
+
 static SHARE: OnceLock<fn(&str) -> Result<(), String>> = OnceLock::new();
 
 /// The phone's platform layer opens its own share sheet with a text.

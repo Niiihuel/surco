@@ -100,7 +100,7 @@ pub(super) fn render_catalog(
                 let expanded = *expanded_state.read(cx);
                 let shown_count = artist::popular_visible_count(artist.songs.len(), expanded);
                 let rows_data: Vec<(usize, surco_core::Track)> = artist.songs.iter().take(shown_count).cloned().enumerate().collect();
-                let table = Table { row: "page-track", cover: true, index: true, header: false, sortable: false, albums: false, playlist: None };
+                let table = Table { row: "page-track", cover: true, index: true, header: false, sortable: false, albums: false, dates: false };
                 let rows = track_table(app, None, &rows_data, table, 0., width - 2. * inset, cx);
                 let (popular_heading, toggle_label) = match surco_engine::i18n::current() {
                     surco_engine::i18n::Language::English => (
@@ -250,7 +250,7 @@ pub(super) fn render_catalog(
             };
 
             let rows_data: Vec<(usize, surco_core::Track)> = album.tracks.iter().cloned().enumerate().collect();
-            let table = Table { row: "page-track", cover: false, index: true, header: true, sortable: false, albums: false, playlist: None };
+            let table = Table { row: "page-track", cover: false, index: true, header: true, sortable: false, albums: false, dates: false };
             // Inside the page body's 24px gutter, so the sticky head lines up with the rows.
             let tracks = track_table(app, Some(&mut chrome), &rows_data, table, inset, width, cx);
             let hero = hero_header(width, None, text("common-album").to_uppercase(), album.title.clone(), meta, art, false, Some("music"));
@@ -395,7 +395,7 @@ pub(super) fn render_catalog(
             };
 
             let rows_data: Vec<(usize, surco_core::Track)> = mix.tracks.iter().cloned().enumerate().collect();
-            let table = Table { row: "page-track", cover: true, index: true, header: true, sortable: false, albums: true, playlist: None };
+            let table = Table { row: "page-track", cover: true, index: true, header: true, sortable: false, albums: true, dates: false };
             // Inside the page body's 24px gutter, so the sticky head lines up with the rows.
             let tracks = track_table(app, Some(&mut chrome), &rows_data, table, 24., width, cx);
             let hero = hero_header(width, None, eyebrow, title.clone(), meta, art, false, Some("music"));
@@ -471,7 +471,12 @@ pub(super) fn render_collection(
     let tint = default_tint.or_else(|| art_url.and_then(|u| app.bridge.state.tints.get(u)).copied());
     let compact = width < 680.;
     let inset = if compact { 16. } else { 24. };
-    let actions = playlist::BarActions { download: "page-download".into(), invite: None, dated: false };
+    let actions = playlist::BarActions {
+        download: "page-download".into(),
+        downloaded: app.bridge.state.page_downloaded().unwrap_or(false),
+        invite: None,
+        dated: false,
+    };
     let action_bar = playlist::bar(app, &actions, playing_here, width, window, cx);
 
     let mut body = div().px(px(inset)).pb_6().flex().flex_col();
@@ -484,7 +489,7 @@ pub(super) fn render_collection(
                 .child(text("desktop-nothing-yet")),
         );
     } else {
-        let table = Table { row: "page-track", cover: true, index: true, header: true, sortable: true, albums: true, playlist: None };
+        let table = Table { row: "page-track", cover: true, index: true, header: true, sortable: true, albums: true, dates: false };
         body = body.child(track_table(app, Some(&mut chrome), &rows_data, table, inset, width, cx));
     }
 
@@ -604,7 +609,7 @@ pub(super) fn render_account_pages(
 
             if !top_tracks.is_empty() {
                 let rows_data: Vec<(usize, surco_core::Track)> = top_tracks.iter().take(4).cloned().enumerate().collect();
-                let table = Table { row: "top-track", cover: true, index: true, header: true, sortable: false, albums: true, playlist: None };
+                let table = Table { row: "top-track", cover: true, index: true, header: true, sortable: false, albums: true, dates: false };
                 body = body.child(profile_heading("desktop-profile-top-tracks", true)).child(track_table(app, None, &rows_data, table, 0., width - 48., cx));
             }
 

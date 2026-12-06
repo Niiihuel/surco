@@ -46,6 +46,7 @@ struct Shared {
     fit: Mutex<Fit>,
     clock: Mutex<Clock>,
     stopped: AtomicBool,
+    stop_fetching: tokio::sync::Notify,
     /// The least time between two frames shown, and when the last one was: a picture barely
     /// seen needs few of them.
     pace: Mutex<(Duration, Option<Instant>)>,
@@ -104,6 +105,7 @@ impl Screen {
             fit: Mutex::new(fit),
             clock: Mutex::new(Clock { position: 0.0, at: Instant::now(), playing: false }),
             stopped: AtomicBool::new(false),
+            stop_fetching: tokio::sync::Notify::new(),
             pace: Mutex::new((Duration::ZERO, None)),
         });
         let theirs = shared.clone();
@@ -142,6 +144,7 @@ impl Screen {
 impl Drop for Screen {
     fn drop(&mut self) {
         self.shared.stopped.store(true, Ordering::Relaxed);
+        self.shared.stop_fetching.notify_one();
     }
 }
 
@@ -185,9 +188,14 @@ fn keep_time(film: &Film, url: &str, shared: &Shared, repaint: &impl Fn()) {
     // A client of its own: connections belong to the runtime that opened them.
     let Ok(youtube) = surco_youtube::YouTube::new().map(Arc::new) else { return };
     let fetch = |index: usize| {
+        if shared.stopped() { return None; }
         let fragment = *film.fragments.get(index)?;
         let (youtube, url) = (youtube.clone(), url.to_owned());
-        Some((index, runtime.spawn(async move { youtube.bytes(&url, fragment.start, fragment.start + fragment.size.saturating_sub(1)).await.ok() })))
+        let end = fragment.start.checked_add(fragment.size.checked_sub(1)?)?;
+        Some((index, runtime.spawn(async move {
+            tokio::time::timeout(Duration::from_secs(8), youtube.bytes(&url, fragment.start, end))
+                .await.ok().and_then(Result::ok)
+        })))
     };
     // The fragment being shown, its pictures still to decode, and when the next is due.
     let mut showing: Option<(usize, Decoder, VecDeque<Sample>, f64)> = None;
@@ -204,18 +212,34 @@ fn keep_time(film: &Film, url: &str, shared: &Shared, repaint: &impl Fn()) {
             _ => None,
         };
         if let Some((index, starts)) = wanted {
-            let fetched = ahead.take().filter(|(fetching, _)| *fetching == index).or_else(|| fetch(index));
-            // Past the film's end, or a fragment that did not come: the last picture stays.
-            let Some(bytes) = fetched.and_then(|(_, fetching)| runtime.block_on(fetching).ok().flatten()) else {
-                std::thread::sleep(Duration::from_millis(300));
-                continue;
+            let fetched = match ahead.take() {
+                Some((current, task)) if current == index => Some((current, task)),
+                previous => {
+                    if let Some((_, task)) = previous { task.abort(); }
+                    fetch(index)
+                }
             };
+            let Some((_, mut fetching)) = fetched else { return };
+            let bytes = runtime.block_on(async {
+                tokio::select! {
+                    biased;
+                    _ = shared.stop_fetching.notified() => {
+                        fetching.abort();
+                        None
+                    }
+                    result = &mut fetching => result.ok().flatten(),
+                }
+            });
+            // A failed fragment leaves the last picture in place instead of retrying forever.
+            let Some(bytes) = bytes.filter(|_| !shared.stopped()) else { return };
             let decoder = match showing.take() {
                 Some((_, decoder, ..)) if !adrift => Ok(decoder),
                 _ => Decoder::new(&film.header.parameters),
             };
             let Ok(decoder) = decoder else { return };
-            showing = Some((index, decoder, surco_video::samples(&bytes, &film.header).into(), starts));
+            let samples = surco_video::samples(&bytes, &film.header);
+            if samples.is_empty() { return; }
+            showing = Some((index, decoder, samples.into(), starts));
             ahead = fetch(index + 1);
             continue;
         }

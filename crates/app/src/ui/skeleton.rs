@@ -1,13 +1,14 @@
 //! Loading placeholders. The sweep follows the REA-captured Web Player CSS:
 //! a transparent–10% white–transparent wave moving from -100% to +100%.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use gpui_kit::{prelude::*, *};
 use surco_engine::backend::Target;
 
 use crate::theme::{encore, BG_ELEVATED, BG_SURFACE, CONTROL_RADIUS, PANEL_RADIUS};
 use crate::host::SurcoApp;
+use crate::icons::glyph;
 
 const SHIMMER_DURATION: Duration = Duration::from_secs(2);
 const SHIMMER_BASE: u32 = 0xFFFFFF1A;
@@ -137,6 +138,37 @@ pub(crate) fn shimmer_circle(id: impl Into<SharedString>, size: f32, motion: boo
     shimmer_box(id, px(size).into(), px(size), size * 0.5, motion)
 }
 
+/// Keeps the same frame while fetching, decoding, or displaying artwork.
+pub(crate) fn artwork(
+    id: impl Into<SharedString>,
+    image: Option<Arc<Image>>,
+    pending: bool,
+    size: f32,
+    radius: f32,
+    motion: bool,
+) -> Div {
+    let id = id.into();
+    let side = px(size);
+    let fallback = move || {
+        let icon = if radius >= size * 0.5 { "profile" } else { "music" };
+        div().size(side).flex().items_center().justify_center()
+            .child(glyph(icon, (size * 0.42).min(40.), crate::theme::TEXT_SECONDARY))
+            .into_any_element()
+    };
+    let content = if let Some(image) = image {
+        img(image).id(id).size(side).rounded(px(radius)).object_fit(ObjectFit::Cover)
+            .with_loading(move || shimmer_box("decode", side.into(), side, radius, motion).into_any_element())
+            .with_fallback(fallback)
+            .into_any_element()
+    } else if pending {
+        shimmer_box(id, side.into(), side, radius, motion).into_any_element()
+    } else {
+        fallback()
+    };
+    div().size(side).flex_shrink_0().rounded(px(radius)).bg(rgb(BG_ELEVATED))
+        .overflow_hidden().child(content)
+}
+
 /// Cover artwork placeholder used while an image is loading.
 pub(crate) fn shimmer_cover(
     id: impl Into<SharedString>,
@@ -162,7 +194,7 @@ pub(crate) fn home_shelf_skeleton(
     // The captured web shelf uses an 8px card, 16px inset, 12px shelf gap,
     // one square art block and two pill-shaped text lines. Keep circular art
     // for Surco's artist shelf to match the portraits that replace it.
-    let mut cards = div().flex().flex_nowrap().overflow_hidden().gap_3();
+    let mut cards = div().min_w_0().flex().flex_nowrap().overflow_hidden().gap_2();
     for i in 0..count {
         let art = shimmer_shape(
             format!("skel:{prefix}:art:{i}"),
@@ -174,25 +206,22 @@ pub(crate) fn home_shelf_skeleton(
         );
         cards = cards.child(
             div()
-                .w(px(188.))
+                .w(px(176.))
                 .flex_shrink_0()
-                .p_4()
-                .rounded(px(PANEL_RADIUS))
-                .bg(rgb(0x181818))
+                .p_2p5()
                 .flex()
                 .flex_col()
-                .gap_4()
+                .gap_2()
                 .child(art)
-                .child(div().min_h(px(62.)).flex().flex_col().gap_1p5()
-                    .child(shimmer_box(format!("skel:{prefix}:t:{i}"), px(156.).into(), px(22.), 11., motion))
-                    .child(shimmer_box(format!("skel:{prefix}:s:{i}"), px(92.).into(), px(20.), 10., motion))),
+                .child(shimmer_box(format!("skel:{prefix}:t:{i}"), px(114.).into(), px(16.), 6., motion))
+                .child(shimmer_box(format!("skel:{prefix}:s:{i}"), px(72.).into(), px(14.), 5., motion)),
         );
     }
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .child(shimmer_box(format!("skel:{prefix}:hdr"), px(262.).into(), px(22.), 11., motion))
+        .child(shimmer_box(format!("skel:{prefix}:hdr"), relative(0.55).into(), px(24.), 6., motion).max_w(px(262.)))
         .child(cards)
 }
 
@@ -220,10 +249,13 @@ pub(super) fn mobile_detail_skeleton(target: &Target, width: f32, motion: bool, 
     };
     div().size_full().relative().overflow_hidden().flex().flex_col()
         .child(hero)
-        .child(div().px_4().py_4().flex().items_center().gap_3()
-            .child(shimmer_circle("mobile-load-play", 56., motion))
-            .child(shimmer_circle("mobile-load-shuffle", 28., motion))
-            .child(shimmer_box("mobile-load-action", px(56.).into(), px(28.), 14., motion)))
+        .child(div().px_4().py_2().flex().items_center().justify_between()
+            .child(div().flex().items_center().gap_5()
+                .child(shimmer_circle("mobile-load-action", 24., motion))
+                .child(shimmer_circle("mobile-load-more-action", 24., motion)))
+            .child(div().flex().items_center().gap_5()
+                .child(shimmer_circle("mobile-load-shuffle", 24., motion))
+                .child(shimmer_circle("mobile-load-play", 56., motion))))
         .when(!song, |d| d.child(div().px_4().flex().flex_col().min_w_0()
             .when(artist, |d| d.child(shimmer_box("mobile-load-section", px(90.).into(), px(22.), 5., motion).mb_2()))
             .children((0..7).map(|index| {
@@ -238,37 +270,38 @@ pub(super) fn mobile_detail_skeleton(target: &Target, width: f32, motion: bool, 
 }
 
 /// Full Spotify Hero + Action Bar + Tracklist shimmer skeleton for `Page::Loading`.
-pub(crate) fn detail_page_skeleton(round_art: bool, motion: bool) -> Div {
-    let art = if round_art {
-        shimmer_circle("skel:hero:art", 192., motion)
-    } else {
-        shimmer_box("skel:hero:art", px(192.).into(), px(192.), encore::RADIUS_BASE, motion)
-    };
+pub(crate) fn detail_page_skeleton(target: &Target, width: f32, motion: bool) -> Div {
+    let artist = matches!(target, Target::Artist(_) | Target::ArtistNamed(_));
+    let song = matches!(target, Target::Song(_));
+    let compact = width < 540.;
+    let artwork_side = px(if compact { 128. } else { 192. });
+    let inset = px(if compact { 16. } else { 24. });
 
-    let hero = div()
-        .w_full()
-        .px_6()
-        .pt_8()
-        .pb_6()
-        .bg(linear_gradient(
-            180.0,
-            linear_color_stop(rgba(0x2A2A2ACC), 0.0),
-            linear_color_stop(rgb(BG_SURFACE), 1.0),
-        ))
-        .flex()
-        .items_end()
-        .gap_6()
-        .child(art)
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(shimmer_box("skel:hero:eyebrow", px(72.).into(), px(12.), 4., motion))
-                .child(shimmer_box("skel:hero:title", px(320.).into(), px(42.), 6., motion))
-                .child(shimmer_box("skel:hero:meta", px(190.).into(), px(14.), 4., motion)),
-        );
+    let labels = div().min_w_0().flex().flex_col().gap_3()
+        .child(shimmer_box("skel:hero:eyebrow", px(72.).into(), px(12.), 4., motion))
+        .child(shimmer_box("skel:hero:title", relative(0.8).into(), px(if artist { 68. } else { 42. }), 6., motion).max_w(px(320.)))
+        .child(shimmer_box("skel:hero:meta", relative(0.65).into(), px(14.), 4., motion).max_w(px(190.)));
+    let hero = if artist {
+        div().relative().w_full().h(px(344.)).flex_shrink_0()
+            .child(shimmer_shape("skel:hero:banner", relative(1.).into(), px(344.), 8., rgb(0x29292B), motion))
+            .child(div().absolute().left_6().right_6().bottom_6().child(labels))
+    } else {
+        div()
+            .w_full()
+            .px(inset)
+            .pt(px(if compact { 24. } else { 32. }))
+            .pb(inset)
+            .bg(linear_gradient(
+                180.0,
+                linear_color_stop(rgba(0x2A2A2ACC), 0.0),
+                linear_color_stop(rgb(BG_SURFACE), 1.0),
+            ))
+            .flex()
+            .items_end()
+            .gap(inset)
+            .child(shimmer_box("skel:hero:art", artwork_side.into(), artwork_side, encore::RADIUS_BASE, motion))
+            .child(labels.flex_1())
+    };
 
     let action_bar = div()
         .px_6()
@@ -280,9 +313,8 @@ pub(crate) fn detail_page_skeleton(round_art: bool, motion: bool) -> Div {
         .child(shimmer_circle("skel:hero:a1", 32., motion))
         .child(shimmer_circle("skel:hero:a2", 32., motion));
 
-    let mut rows = div().px_6().pb_6().flex().flex_col().gap_1();
+    let mut rows = div().px(inset).pb_6().flex().flex_col();
     for i in 0..8 {
-        let title_w = 150. + ((i * 37) % 130) as f32;
         rows = rows.child(
             div()
                 .h(px(encore::ROW_HEIGHT))
@@ -291,75 +323,74 @@ pub(crate) fn detail_page_skeleton(round_art: bool, motion: bool) -> Div {
                 .items_center()
                 .gap_4()
                 .child(shimmer_box(format!("skel:row:idx:{i}"), px(18.).into(), px(12.), 3., motion))
-                .child(shimmer_box(format!("skel:row:art:{i}"), px(40.).into(), px(40.), CONTROL_RADIUS, motion))
+                .when(!matches!(target, Target::Album(_)), |d| {
+                    d.child(shimmer_box(format!("skel:row:art:{i}"), px(40.).into(), px(40.), CONTROL_RADIUS, motion))
+                })
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap_1p5()
-                        .child(shimmer_box(format!("skel:row:t:{i}"), px(title_w).into(), px(13.), 4., motion))
-                        .child(shimmer_box(format!("skel:row:a:{i}"), px(110.).into(), px(11.), 4., motion)),
+                        .child(shimmer_box(format!("skel:row:t:{i}"), relative(0.68 - (i % 3) as f32 * 0.1).into(), px(13.), 4., motion).max_w(px(280.)))
+                        .child(shimmer_box(format!("skel:row:a:{i}"), relative(0.42).into(), px(11.), 4., motion).max_w(px(110.))),
                 )
                 .child(shimmer_box(format!("skel:row:d:{i}"), px(38.).into(), px(12.), 4., motion)),
         );
     }
 
-    div().flex().flex_col().child(hero).child(action_bar).child(rows)
+    div().flex().flex_col().overflow_hidden().child(hero).child(action_bar).when(!song, |d| d.child(rows))
 }
 
-/// Live search loading shimmer skeleton: Top Result card + tracklist rows + artist row.
-pub(crate) fn search_results_skeleton(motion: bool) -> Div {
-    let top_card = div()
-        .p_4()
+pub(crate) fn search_top_skeleton(motion: bool) -> Div {
+    div().min_h(px(224.))
+        .p_5()
         .rounded(px(PANEL_RADIUS))
         .bg(rgb(BG_ELEVATED))
         .flex()
-        .items_center()
+        .flex_col()
+        .justify_between()
         .gap_4()
-        .child(shimmer_box("skel:sr:top-art", px(88.).into(), px(88.), CONTROL_RADIUS, motion))
+        .child(shimmer_box("skel:sr:top-art", px(92.).into(), px(92.), CONTROL_RADIUS, motion))
         .child(
             div()
-                .flex_1()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(shimmer_box("skel:sr:top-tag", px(90.).into(), px(11.), 4., motion))
-                .child(shimmer_box("skel:sr:top-title", px(220.).into(), px(22.), 4., motion))
-                .child(shimmer_box("skel:sr:top-sub", px(140.).into(), px(13.), 4., motion)),
-        );
+                .child(shimmer_box("skel:sr:top-title", relative(0.78).into(), px(34.), 4., motion))
+                .child(shimmer_box("skel:sr:top-sub", relative(0.4).into(), px(16.), 4., motion)),
+        )
+}
 
-    let mut rows = div().flex().flex_col().gap_1();
-    for i in 0..5 {
-        let w = 140. + ((i * 43) % 120) as f32;
+pub(crate) fn search_track_skeleton(count: usize, motion: bool) -> Div {
+    let phone = super::mobile_layout();
+    let mut rows = div().flex().flex_col().min_w_0();
+    for i in 0..count {
+        let side = px(if phone { 44. } else { 40. });
         rows = rows.child(
             div()
-                .h(px(encore::ROW_HEIGHT))
-                .px_4()
+                .h(px(if phone { 60. } else { encore::ROW_HEIGHT }))
+                .when(!phone, |d| d.px_4())
                 .flex()
                 .items_center()
                 .gap_4()
-                .child(shimmer_box(format!("skel:sr:art:{i}"), px(40.).into(), px(40.), CONTROL_RADIUS, motion))
+                .child(shimmer_box(format!("skel:sr:art:{i}"), side.into(), side, CONTROL_RADIUS, motion))
                 .child(
                     div()
                         .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_col()
                         .gap_1p5()
-                        .child(shimmer_box(format!("skel:sr:t:{i}"), px(w).into(), px(13.), 4., motion))
-                        .child(shimmer_box(format!("skel:sr:a:{i}"), px(100.).into(), px(11.), 4., motion)),
+                        .child(shimmer_box(format!("skel:sr:t:{i}"), relative(0.68 - (i % 3) as f32 * 0.1).into(), px(13.), 4., motion))
+                        .child(shimmer_box(format!("skel:sr:a:{i}"), relative(0.38).into(), px(11.), 4., motion)),
                 )
-                .child(shimmer_box(format!("skel:sr:d:{i}"), px(36.).into(), px(12.), 4., motion)),
+                .child(shimmer_box(format!("skel:sr:d:{i}"), px(if phone { 20. } else { 36. }).into(), px(if phone { 4. } else { 12. }), 4., motion)),
         );
     }
 
-    div()
-        .flex()
-        .flex_col()
-        .gap_4()
-        .child(top_card)
-        .child(rows)
-        .child(home_shelf_skeleton("sr-artists", 5, true, motion))
+    rows
 }
 
 /// Synced lyrics loading shimmer skeleton: staggered sweeping lyric bars.

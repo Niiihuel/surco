@@ -182,7 +182,9 @@ pub enum Command {
     /// songs, without the ones in `known`.
     Suggest { playlist: u64, seeds: Vec<Track>, known: HashSet<String> },
     /// Look for a track's own video and fetch a few seconds of it.
-    Clip(Track),
+    Clip { request: u64, track: Track },
+    /// Stop downloading footage when its surface returns to artwork.
+    CancelClip,
     /// Go on from where the track that plays is with another rendition of it in its place.
     Swap(Track),
     /// Ask who the artist of a track is.
@@ -319,7 +321,7 @@ pub enum Event {
     /// they already are in it.
     Translated { track_id: String, to: String, lines: Result<Option<Vec<String>>, String> },
     /// A track's own video, or none when it has no such video.
-    Clip { track_id: String, footage: Option<Arc<Footage>> },
+    Clip { request: u64, track_id: String, footage: Option<Arc<Footage>> },
     /// A part of the home page's picks.
     Discovered(Picks),
     /// Songs that go with a playlist, the closest first; none when the catalog had none.
@@ -427,6 +429,7 @@ struct Shared {
     /// How many covers are fetched at once: a library opening asks for all of its own, and
     /// the stream of a song asked for meanwhile should not queue behind them.
     covers: tokio::sync::Semaphore,
+    clip_download: Mutex<Option<JoinHandle<()>>>,
     /// The account being served to another device, while its dialog is open. Held across
     /// starting one, so that two asked for at once make one.
     serving: tokio::sync::Mutex<Option<handoff::Serving>>,
@@ -729,6 +732,7 @@ fn start(reply: impl Fn(Event) + Send + Sync + 'static, inputs: UnboundedSender<
         library: Mutex::new(Library::open(library)),
         saving: Mutex::default(),
         covers: tokio::sync::Semaphore::new(COVERS_AT_ONCE),
+        clip_download: Mutex::default(),
         volume: Mutex::new((1.0, 1.0)),
         sponsor: std::sync::atomic::AtomicU8::new(crate::sponsorblock::DEFAULT),
         microphone: Mutex::new(None),
@@ -818,12 +822,14 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
             tokio::spawn(async move {
                 let lists: Vec<Vec<ArtistRef>> = if key.starts_with("search:") {
                     join_all(queries.iter().map(|query| async {
-                        shared.youtube.search_artists_smart(query).await.unwrap_or_default()
+                        tokio::time::timeout(PICKER_WAIT, shared.youtube.search_artists_smart(query))
+                            .await.ok().and_then(Result::ok).unwrap_or_default()
                     }))
                     .await
                 } else {
                     join_all(queries.iter().map(|query| async {
-                        shared.youtube.search_artists_pool(query).await.unwrap_or_default()
+                        tokio::time::timeout(PICKER_WAIT, shared.youtube.search_artists_pool(query))
+                            .await.ok().and_then(Result::ok).unwrap_or_default()
                     }))
                     .await
                 };
@@ -910,9 +916,12 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
         (Command::FetchArtwork(url), Ok(shared)) => {
             let shared = shared.clone();
             tokio::spawn(async move {
-                let Ok(_turn) = shared.covers.acquire().await else { return };
+                let result = tokio::time::timeout(COVER_DEADLINE, async {
+                    let _turn = shared.covers.acquire().await.ok()?;
+                    artwork(&shared, &url).await
+                }).await.ok().flatten();
                 // A cover that does not arrive leaves its placeholder instead of the pulse.
-                (shared.reply)(match artwork(&shared, &url).await {
+                (shared.reply)(match result {
                     Some((image, tint, size)) => Event::Artwork { url, image, tint, size },
                     None => Event::ArtworkMissing(url),
                 });
@@ -925,7 +934,8 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
             let dim = { let mut held = shared.volume.lock().unwrap(); held.0 = volume; held.1 };
             drop(shared.audio.set_volume(volume.powf(2.5) * dim, false));
         }
-        (Command::FetchArtwork(_) | Command::PickPicture(_) | Command::TakePicture(_) | Command::KeepPicture { .. } | Command::Volume(_), Err(_)) => {}
+        (Command::FetchArtwork(url), Err(_)) => reply(Event::ArtworkMissing(url)),
+        (Command::PickPicture(_) | Command::TakePicture(_) | Command::KeepPicture { .. } | Command::Volume(_), Err(_)) => {}
         (Command::Equalizer(values), _) => equalizer::set_values(values),
         (Command::Mono(on), _) => equalizer::set_mono(on),
         (Command::Normalize(on), _) => equalizer::set_normalize(on),
@@ -1129,14 +1139,21 @@ fn handle(shared: &Result<Arc<Shared>, String>, reply: &impl Fn(Event), player: 
         }
         (Command::InstallUpdate(_), Err(message)) => reply(Event::UpdateFailed(message.clone())),
         (Command::News(_) | Command::CheckUpdate, Err(_)) => {}
-        (Command::Clip(track), Ok(shared)) => {
+        (Command::Clip { request, track }, Ok(shared)) => {
+            let mut download = shared.clip_download.lock().unwrap();
+            if let Some(previous) = download.take() { previous.abort(); }
             let shared = shared.clone();
-            tokio::spawn(async move {
-                let footage = footage(&shared, &track).await.map(Arc::new);
-                (shared.reply)(Event::Clip { track_id: track.id, footage });
-            });
+            *download = Some(tokio::spawn(async move {
+                let footage = tokio::time::timeout(CLIP_DEADLINE, footage(&shared, &track))
+                    .await.ok().flatten().map(Arc::new);
+                (shared.reply)(Event::Clip { request, track_id: track.id, footage });
+            }));
         }
-        (Command::Clip(track), Err(_)) => reply(Event::Clip { track_id: track.id, footage: None }),
+        (Command::CancelClip, Ok(shared)) => {
+            if let Some(download) = shared.clip_download.lock().unwrap().take() { download.abort(); }
+        }
+        (Command::Clip { request, track }, Err(_)) => reply(Event::Clip { request, track_id: track.id, footage: None }),
+        (Command::CancelClip, Err(_)) => {}
         (Command::Save(track), Ok(shared)) => {
             let known = shared.library.lock().unwrap().audio(&track.id).is_some();
             if known || !shared.saving.lock().unwrap().insert(track.id.clone()) {
@@ -1812,6 +1829,8 @@ pub struct Footage {
     pub video: Track,
 }
 
+const CLIP_DEADLINE: Duration = Duration::from_secs(12);
+
 /// What is known of the track's own video: its header and its index in one request for
 /// each size, then the fragments of a stretch of it. None when the track has no video of
 /// its own, or none in H.264, the one kind this decodes.
@@ -2111,9 +2130,12 @@ async fn download(shared: Arc<Shared>, audio: Audio, buffer: MediaBuffer) {
 }
 
 const COVERS_AT_ONCE: usize = 6;
+const COVER_WAIT: Duration = Duration::from_secs(8);
+const COVER_DEADLINE: Duration = Duration::from_secs(15);
 
 /// The most artists the first run's picker is offered at once.
 const PICKER_MOST: usize = 48;
+const PICKER_WAIT: Duration = Duration::from_secs(8);
 
 /// How long another device has to answer, and the most an account from it may weigh.
 const HANDOFF_WAIT: Duration = Duration::from_secs(15);
@@ -2281,7 +2303,10 @@ async fn cover_bytes(shared: &Shared, url: &str) -> Option<Vec<u8>> {
     match kept {
         Some(bytes) => Some(bytes),
         None => {
-            let fetched = async { shared.youtube.http().get(cover_at(url, COVER_SIDE)).send().await?.error_for_status()?.bytes().await }.await;
+            let fetched = async {
+                shared.youtube.http().get(cover_at(url, COVER_SIDE)).timeout(COVER_WAIT)
+                    .send().await?.error_for_status()?.bytes().await
+            }.await;
             // The placeholder alone says nothing of why: the log does, where a phone keeps it.
             if let Err(error) = &fetched { eprintln!("Surco cover {url}: {}", causes(error)); }
             Some(fetched.ok()?.to_vec())
@@ -2291,8 +2316,8 @@ async fn cover_bytes(shared: &Shared, url: &str) -> Option<Vec<u8>> {
 
 /// The color a cover lends its card: the mean of its pixels, the vivid ones counting more
 /// than its blacks, whites and grays.
-fn tint_of(bytes: &[u8]) -> Option<[u8; 3]> {
-    let small = image::load_from_memory(bytes).ok()?.thumbnail(24, 24).to_rgb8();
+fn tint_of(picture: &image::DynamicImage) -> Option<[u8; 3]> {
+    let small = picture.thumbnail(24, 24).to_rgb8();
     let (mut sum, mut weight) = ([0f32; 3], 0f32);
     for pixel in small.pixels() {
         let [red, green, blue] = pixel.0.map(f32::from);
@@ -2330,9 +2355,12 @@ async fn artwork(shared: &Shared, url: &str) -> Option<(RasterImage, Option<[u8;
     // leave the runtime's workers free for playback meanwhile.
     tokio::task::block_in_place(|| {
         let digest: String = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect();
-        let tint = tint_of(&bytes);
-        // Read from its header alone: a release's picture is laid out at its own proportions.
-        let size = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().ok().and_then(|reader| reader.into_dimensions().ok());
+        let (tint, size) = match image::load_from_memory(&bytes) {
+            Ok(picture) => (tint_of(&picture), Some((picture.width(), picture.height()))),
+            // GPUI also decodes GIFs on builds where the engine's image codecs lack GIF support.
+            Err(_) if format == RasterImageFormat::Gif => (None, None),
+            Err(_) => return None,
+        };
         let image = RasterImage::from_bytes(digest, format, bytes, t!("backend-cover"))?;
         Some((image, tint, size))
     })
@@ -2425,9 +2453,10 @@ mod tests {
 
     #[test]
     fn a_cover_lends_its_vivid_color_more_than_its_grays() {
-        assert_eq!(tint_of(&cover(48, 48)), Some([220, 20, 20]));
-        let [red, green, blue] = tint_of(&cover(48, 12)).unwrap();
+        let tint = |bytes: &[u8]| image::load_from_memory(bytes).ok().and_then(|picture| tint_of(&picture));
+        assert_eq!(tint(&cover(48, 48)), Some([220, 20, 20]));
+        let [red, green, blue] = tint(&cover(48, 12)).unwrap();
         assert!(red > 150 && green < 30 && blue < 30, "a quarter of red outweighs three of black: {red} {green} {blue}");
-        assert_eq!(tint_of(b"not a picture"), None);
+        assert_eq!(tint(b"not a picture"), None);
     }
 }

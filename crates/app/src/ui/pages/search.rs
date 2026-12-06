@@ -18,25 +18,11 @@ use crate::theme::{
     encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_ELEVATED, CONTROL_RADIUS, DISPLAY_FONT,
     PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY,
 };
-use crate::ui::{cover, text};
+use crate::ui::genres::GENRES;
+use crate::ui::text;
 
 use super::{is_current_track, media_card, section::preview_heading, section_heading};
 use super::detail::{track_table, Table};
-
-pub(crate) const BROWSE_GENRES: &[(&str, &str, u32)] = &[
-    ("Rock", "rock", 0xE91429),
-    ("Pop", "pop", 0x148A08),
-    ("Electronic", "electronic", 0x0D73EC),
-    ("Hip-Hop", "hip hop", 0xBC5900),
-    ("Jazz", "jazz", 0x477D95),
-    ("Indie", "indie", 0xE91429),
-    ("Classical", "classical", 0x7D4B32),
-    ("Lo-Fi", "lofi", 0x503750),
-    ("Latin", "latin", 0xE1118C),
-    ("Metal", "metal", 0x777777),
-    ("Folk", "folk", 0x006450),
-    ("Soul & R&B", "r&b soul", 0xDC148C),
-];
 
 pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
     let searching = app.bridge.state.searching;
@@ -97,9 +83,19 @@ pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Co
     let mut page = div().p_6().flex().flex_col().gap_6().child(filter_bar);
 
     if searching {
-        return page.child(crate::ui::skeleton::search_results_skeleton(
-            app.bridge.state.motion,
-        ));
+        let motion = app.bridge.state.motion;
+        let skel = |id| super::skeleton::shimmer_box(id, px(144.).into(), px(22.), 6., motion);
+        return match filter {
+            SearchFilter::All => page
+                .child(top_results_layout()
+                    .child(top_result_column().child(skel("search-top-heading")).child(super::skeleton::search_top_skeleton(motion)))
+                    .child(top_songs_column().child(skel("search-tracks-heading")).child(super::skeleton::search_track_skeleton(SEARCH_TOP_SONGS, motion))))
+                .child(super::skeleton::home_shelf_skeleton("sr-artists", SEARCH_CARD_PREVIEW, true, motion))
+                .child(super::skeleton::home_shelf_skeleton("sr-albums", SEARCH_CARD_PREVIEW, false, motion)),
+            SearchFilter::Tracks => page.child(skel("search-tracks-heading")).child(super::skeleton::search_track_skeleton(SEARCH_TOP_SONGS, motion)),
+            SearchFilter::Artists => page.child(super::skeleton::home_shelf_skeleton("sr-artists", SEARCH_CARD_PREVIEW, true, motion)),
+            SearchFilter::Albums => page.child(super::skeleton::home_shelf_skeleton("sr-albums", SEARCH_CARD_PREVIEW, false, motion)),
+        };
     }
     if let Some(err) = error {
         return page.child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(err));
@@ -244,14 +240,13 @@ pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Co
                 }
             };
 
-            let art = app.cover(art_url.as_deref());
-            let mut artwork_box = div().size(px(92.)).overflow_hidden().shadow_xl();
-            artwork_box = if circular {
-                artwork_box.rounded_full()
-            } else {
-                artwork_box.rounded(px(CONTROL_RADIUS))
-            };
-            let artwork_box = artwork_box.child(cover(art, px(92.)));
+            let art_url = art_url.as_deref();
+            let art = app.cover(art_url);
+            let artwork_box = super::skeleton::artwork(
+                "search-top-art", art,
+                art_url.is_some_and(|url| app.bridge.state.cover_coming(url)),
+                92., if circular { 46. } else { CONTROL_RADIUS }, app.bridge.state.motion,
+            ).shadow_xl();
 
             let top_card = div()
                 .id("search-top-result")
@@ -418,7 +413,7 @@ pub(super) fn songs_list(
     let measured = window.use_keyed_state(SharedString::from(format!("search-songs-width:{key}")), cx, |_, _| Rc::new(Cell::new(600.)));
     let width = measured.read(cx).get();
     let cell = measured.read(cx).clone();
-    let table = Table { row, cover: true, index: false, header: false, sortable: false, albums: false, playlist: None };
+    let table = Table { row, cover: true, index: false, header: false, sortable: false, albums: false, dates: false };
     track_table(app, None, rows, table, 0., width, cx)
         .relative()
         .child(canvas(move |bounds, _, _| cell.set(f32::from(bounds.size.width)), |_, _, _, _| {}).absolute().inset_0())
@@ -450,7 +445,15 @@ fn top_results_column(preferred_width: f32, grow: f32) -> Div {
         .min_w_0()
 }
 
-pub(crate) fn render_browse(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
+const BROWSE_COLUMN_MIN: f32 = 160.;
+const BROWSE_DESKTOP_GAP: f32 = 16.;
+
+fn browse_columns(content_width: f32) -> u16 {
+    let columns = (content_width + BROWSE_DESKTOP_GAP) / (BROWSE_COLUMN_MIN + BROWSE_DESKTOP_GAP);
+    (columns as u16).clamp(1, GENRES.len() as u16)
+}
+
+pub(crate) fn render_browse(app: &mut SurcoApp, pane_width: f32, cx: &mut Context<SurcoApp>) -> Div {
     let recent: Vec<(usize, String)> = app
         .bridge
         .state
@@ -555,36 +558,53 @@ pub(crate) fn render_browse(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> D
             .child(row);
     }
 
-    // Spotify's browse tiles: two columns on a phone, the name bold at the top left and,
-    // where Spotify tilts a cover, a record half out of the corner.
     let phone = crate::ui::mobile_layout();
-    let mut genres = div().flex().flex_wrap().when(phone, |d| d.mx(px(-6.))).when(!phone, |d| d.gap_4());
-    for (label, slug, color_hex) in BROWSE_GENRES {
-        let id = format!("browse:{slug}");
+    let (columns, gap, height, cover_size) = if phone {
+        (2, 12., 100., 60.)
+    } else {
+        let content_width = pane_width - 2. * crate::ui::center::PAGE_GUTTER;
+        let columns = browse_columns(content_width);
+        let gap_width = f32::from(columns - 1) * BROWSE_DESKTOP_GAP;
+        let tile_width = (content_width - gap_width) / f32::from(columns);
+        let height = (tile_width * (124. / 210.)).clamp(104., 144.);
+        // Leave the top 40 px for the title and 4 px below the artwork.
+        (columns, BROWSE_DESKTOP_GAP, height, height - 44.)
+    };
+    let mut genres = div().w_full().grid().grid_cols(columns).gap(px(gap));
+    for genre in &GENRES {
+        let id = format!("browse:{}", genre.query);
         let action = id.clone();
+        let artwork = match genre.cover(cover_size) {
+            Some(cover) => div().right_2().bottom_1().rounded(px(4.)).shadow_sm().child(cover),
+            None => record(genre.color, cover_size + 12.)
+                .right(px(-18.))
+                .bottom(px(-18.)),
+        };
         let tile = div()
             .id(SharedString::from(id))
             .relative()
-            .h(px(if phone { 100. } else { 124. }))
+            .min_w_0()
+            .h(px(height))
             .p_4()
             .rounded(px(PANEL_RADIUS))
             .overflow_hidden()
-            .bg(rgb(*color_hex))
+            .bg(rgb(genre.color))
             .hover(|s| s.opacity(0.92))
             .cursor_pointer()
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
             }))
+            .child(artwork.absolute())
             .child(
                 div()
-                    .pr_10()
+                    .relative()
                     .text_size(px(if phone { 16. } else { 20. }))
+                    .line_height(px(if phone { 20. } else { 24. }))
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(TEXT_PRIMARY))
-                    .child(*label),
-            )
-            .child(record(*color_hex, if phone { 72. } else { 88. }).absolute().right(px(-18.)).bottom(px(-18.)));
-        genres = genres.child(if phone { div().w(relative(0.5)).p(px(6.)).child(tile) } else { div().w(px(210.)).max_w_full().child(tile) });
+                    .child(genre.label),
+            );
+        genres = genres.child(tile);
     }
 
     page.child(
@@ -635,7 +655,17 @@ fn record(label: u32, size: f32) -> Div {
 mod tests {
     use gpui_kit::{px, FlexWrap, Styled};
 
-    use super::{top_result_column, top_results_layout, top_songs_column};
+    use super::{browse_columns, top_result_column, top_results_layout, top_songs_column, GENRES};
+
+    #[test]
+    fn browse_columns_are_limited_by_available_pane_width_and_genre_count() {
+        assert_eq!(browse_columns(240.), 1);
+        assert_eq!(browse_columns(336.), 2);
+        assert_eq!(browse_columns(511.), 2);
+        assert_eq!(browse_columns(512.), 3);
+        assert_eq!(browse_columns(688.), 4);
+        assert_eq!(usize::from(browse_columns(3840.)), GENRES.len());
+    }
 
     #[test]
     fn search_top_results_wrap_before_songs_controls_squeeze() {

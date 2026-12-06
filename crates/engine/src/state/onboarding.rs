@@ -41,12 +41,23 @@ pub struct Onboarding {
     /// What the query found, in the pool's place while there is one.
     pub found: Vec<ArtistRef>,
     pub loading: bool,
-    /// Artists whose photos drift on the welcome's wall, asked for as the steps open.
-    pub wall: Vec<ArtistRef>,
+    pool_request: Option<String>,
     search_due: Option<(String, Instant)>,
 }
 
 impl Onboarding {
+    fn load_pool(&mut self) -> Vec<Command> {
+        let queries = if self.genres.is_empty() {
+            DEFAULT_TASTE.map(str::to_owned).to_vec()
+        } else {
+            self.genres.clone()
+        };
+        self.pool.clear();
+        let key = format!("pool:{}", queries.join("|"));
+        self.pool_request = Some(key.clone());
+        vec![Command::FindArtists { key, queries }]
+    }
+
     /// The artists the picker shows: what was searched for, or the pool.
     pub fn shown(&self) -> &[ArtistRef] {
         if self.query.trim().is_empty() { &self.pool } else { &self.found }
@@ -57,7 +68,11 @@ impl Onboarding {
     }
 
     pub fn is_searching(&self) -> bool {
-        self.loading || self.search_due.is_some()
+        if self.query.trim().is_empty() {
+            self.pool_request.is_some()
+        } else {
+            self.loading || self.search_due.is_some()
+        }
     }
 }
 
@@ -72,10 +87,7 @@ impl State {
     pub fn begin_onboarding(&mut self, taste_only: bool) -> Vec<Command> {
         let step = if taste_only { Step::Genres } else { Step::Welcome };
         self.onboarding = Some(Onboarding { step, taste_only, name: self.profile.name.clone(), ..Onboarding::default() });
-        if taste_only {
-            return Vec::new();
-        }
-        vec![Command::FindArtists { key: "wall".into(), queries: DEFAULT_TASTE.map(str::to_owned).to_vec() }]
+        Vec::new()
     }
 
     /// The step's clicks, while the steps are open.
@@ -101,6 +113,7 @@ impl State {
                 Vec::new()
             }
             "onboarding-back" => {
+                self.focus = None;
                 let mut commands = Vec::new();
                 if onboarding.step == Step::Bring {
                     // A phone's inbox closes with the step that opened it.
@@ -124,10 +137,11 @@ impl State {
                 Step::Genres => {
                     onboarding.step = Step::Artists;
                     if id == "onboarding-skip" { onboarding.genres.clear(); }
-                    let queries = if onboarding.genres.is_empty() { DEFAULT_TASTE.map(str::to_owned).to_vec() } else { onboarding.genres.clone() };
-                    onboarding.pool.clear();
-                    onboarding.loading = true;
-                    vec![Command::FindArtists { key: "pool".into(), queries }]
+                    onboarding.query.clear();
+                    onboarding.found.clear();
+                    onboarding.search_due = None;
+                    onboarding.loading = false;
+                    onboarding.load_pool()
                 }
                 Step::Artists if id == "onboarding-next" && onboarding.picked.len() < PICKS_FEWEST => Vec::new(),
                 Step::Artists if onboarding.taste_only => return Some(self.finish_onboarding()),
@@ -137,6 +151,7 @@ impl State {
                 }
                 Step::Done => return Some(self.finish_onboarding()),
             },
+            "onboarding-retry" if onboarding.step == Step::Artists => onboarding.load_pool(),
             "onboarding-done" => return Some(self.finish_onboarding()),
             _ if id.starts_with("onboarding-genre:") => {
                 let genre = id["onboarding-genre:".len()..].to_owned();
@@ -166,18 +181,19 @@ impl State {
     /// What is typed in the picker's search: searched for once typing pauses.
     pub(super) fn onboarding_type(&mut self, value: &str, now: Instant) {
         let Some(onboarding) = self.onboarding.as_mut() else { return };
+        let changed = onboarding.query.trim() != value.trim();
         onboarding.query = value.to_owned();
+        if !changed { return; }
         let query = value.trim();
-        if query.is_empty() {
-            onboarding.found.clear();
-            onboarding.loading = false;
-        }
+        onboarding.found.clear();
+        onboarding.loading = false;
         onboarding.search_due = (!query.is_empty()).then(|| (query.to_owned(), now + ARTIST_SEARCH_DELAY));
     }
 
     /// Runs the picker's search immediately (e.g. when Enter/Search is pressed on the keyboard).
     pub(super) fn onboarding_submit_search(&mut self) -> Vec<Command> {
         let Some(onboarding) = self.onboarding.as_mut() else { return Vec::new() };
+        if onboarding.loading && onboarding.search_due.is_none() { return Vec::new(); }
         let query = onboarding.query.trim().to_owned();
         onboarding.search_due = None;
         if query.is_empty() {
@@ -208,11 +224,8 @@ impl State {
     pub(super) fn onboarding_found(&mut self, key: &str, artists: Vec<ArtistRef>) -> Vec<Command> {
         let Some(onboarding) = self.onboarding.as_mut() else { return Vec::new() };
         let mut covers: Vec<Option<String>> = Vec::new();
-        if key == "wall" {
-            covers = artists.iter().map(|artist| artist.artwork_url.clone()).collect();
-            onboarding.wall = artists;
-        } else if key == "pool" {
-            onboarding.loading = false;
+        if onboarding.pool_request.as_deref() == Some(key) {
+            onboarding.pool_request = None;
             covers = artists.iter().map(|artist| artist.artwork_url.clone()).collect();
             onboarding.pool = artists;
         } else if let Some(query) = key.strip_prefix("search:") {
@@ -280,18 +293,14 @@ mod tests {
     fn a_fresh_start_names_the_account_and_follows_the_artists_picked() {
         let mut state = State::default();
         assert!(state.first_run());
-        let taste: Vec<String> = DEFAULT_TASTE.map(str::to_owned).to_vec();
-        assert_eq!(state.begin_onboarding(false), vec![Command::FindArtists { key: "wall".into(), queries: taste }], "the welcome's wall asks for real artists");
-        state.apply(Event::ArtistsFound { key: "wall".into(), artists: vec![artist("w")] });
-        assert_eq!(state.onboarding.as_ref().unwrap().wall, [artist("w")]);
-        assert!(state.onboarding.as_ref().unwrap().pool.is_empty(), "the wall is not the picker's pool");
+        assert!(state.begin_onboarding(false).is_empty(), "the welcome can render immediately with local artwork");
         click(&mut state, "onboarding-fresh");
         assert!(click(&mut state, "onboarding-next").is_empty() && state.onboarding.as_ref().unwrap().step == Step::Name, "a name first");
         state.update(&UiAction::InputChanged { id: "onboarding-name".into(), value: "  Nihuel ".into() });
         click(&mut state, "onboarding-next");
         click(&mut state, "onboarding-genre:Cumbia");
-        assert_eq!(click(&mut state, "onboarding-next"), vec![Command::FindArtists { key: "pool".into(), queries: vec!["Cumbia".into()] }]);
-        state.apply(Event::ArtistsFound { key: "pool".into(), artists: vec![artist("a"), artist("b"), artist("c"), artist("d")] });
+        assert_eq!(click(&mut state, "onboarding-next"), vec![Command::FindArtists { key: "pool:Cumbia".into(), queries: vec!["Cumbia".into()] }]);
+        state.apply(Event::ArtistsFound { key: "pool:Cumbia".into(), artists: vec![artist("a"), artist("b"), artist("c"), artist("d")] });
         assert_eq!(click(&mut state, "onboarding-artist:b"), vec![Command::FindArtists { key: "like:b".into(), queries: vec!["B".into()] }]);
         state.apply(Event::ArtistsFound { key: "like:b".into(), artists: vec![artist("b"), artist("x"), artist("a")] });
         let pool: Vec<&str> = state.onboarding.as_ref().unwrap().pool.iter().map(|artist| artist.id.as_str()).collect();
@@ -306,6 +315,28 @@ mod tests {
         assert_eq!(state.profile.name, "Nihuel");
         let followed: Vec<&str> = state.collection.artists().map(|(_, artist)| artist.id.as_str()).collect();
         assert_eq!(followed, ["b", "a", "x"], "followed in the order picked");
+    }
+
+    #[test]
+    fn a_pool_response_does_not_clear_a_pending_artist_search() {
+        let mut state = State::default();
+        state.begin_onboarding(true);
+        let commands = click(&mut state, "onboarding-next");
+        let Command::FindArtists { key, .. } = &commands[0] else { panic!("artist pool requested") };
+        let now = Instant::now();
+        state.onboarding_type("uno", now);
+        state.onboarding_tick(now + ARTIST_SEARCH_DELAY);
+
+        state.onboarding_found(key, vec![artist("pool")]);
+        assert!(state.onboarding.as_ref().unwrap().is_searching());
+
+        state.onboarding_type("dos", now);
+        state.onboarding_found("search:uno", vec![artist("old")]);
+        assert!(state.onboarding.as_ref().unwrap().found.is_empty());
+
+        state.onboarding_tick(now + ARTIST_SEARCH_DELAY);
+        state.onboarding_found("search:dos", vec![artist("new")]);
+        assert!(!state.onboarding.as_ref().unwrap().is_searching());
     }
 
     #[test]

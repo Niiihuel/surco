@@ -70,7 +70,13 @@ fn send(app: &mut SurcoApp, window: &mut Window, phone: bool, cx: &mut Cx<'_>) -
             let retry = pill("handoff-tab:send", text("common-retry"), Tone::Outline, if phone { 48. } else { 32. }, true, cx);
             view = view.child(failure(error)).child(retry.when(phone, |retry| retry.w_full()));
         }
-        None if phone => view = view.child(detail(text("desktop-handoff-starting"))),
+        None if phone => {
+            view = view
+                .child(div().w_full().h(px(88.)).flex().items_center().justify_center()
+                    .child(shimmer_box("handoff-code-shimmer", px(142.).into(), px(32.), 4., motion)))
+                .child(shimmer_box("handoff-qr-shimmer", px(244.).into(), px(244.), 16., motion).mx_auto())
+                .child(detail(text("desktop-handoff-starting")).text_center());
+        }
         None => {
             let code = shimmer_box("handoff-code-shimmer", px(200.).into(), px(28.), 4., motion);
             let qr = shimmer_box("handoff-qr-shimmer", px(180.).into(), px(180.), 8., motion);
@@ -162,17 +168,18 @@ fn code_box() -> Div {
 
 /// The phone's inbox: its own code for a computer to type, and the two ways to read another device's.
 fn inbox(offer: Option<Result<String, String>>, motion: bool, cx: &mut Cx<'_>) -> Div {
+    let ready = matches!(&offer, Some(Ok(_)));
     let code = match offer {
         Some(Ok(code)) => div().text_size(px(32.)).font_weight(FontWeight::BOLD).whitespace_nowrap().child(code).into_any_element(),
         Some(Err(error)) => column().items_center().gap_3().child(failure(error))
             .child(pill("handoff-tab:receive", text("common-retry"), Tone::Outline, 48., true, cx).w_full()).into_any_element(),
-        None => shimmer_box("handoff-code-shimmer", px(200.).into(), px(32.), 4., motion).into_any_element(),
+        None => shimmer_box("handoff-code-shimmer", px(142.).into(), px(32.), 4., motion).into_any_element(),
     };
     let card = column().items_center().text_center().gap_3().p_5().w_full().rounded(px(12.)).bg(rgb(0x1F1F1F))
         .child(div().text_size(px(14.)).text_color(rgb(TEXT_SECONDARY)).child(text("common-handoff-your-code")))
         .child(code)
         .child(detail(text("common-handoff-inbox-detail")))
-        .child(waiting());
+        .when(ready, |d| d.child(waiting()));
     column().gap_3().child(card).child(divider())
         .child(pill("handoff-scan", row().gap(px(8.)).child(glyph("qr-code", 18., TEXT_PRIMARY)).child(text("common-handoff-scan-qr")),
             Tone::Outline, 48., true, cx).w_full())

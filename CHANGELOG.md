@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.3
+
+### Fixed
+
+- Now Playing starts with cover artwork. Video downloads require an explicit request or opt-in,
+  stop when leaving the video surface, and avoid repeated lookups for unavailable videos.
+- Large playlists load rows and artwork near the visible area, preserving the full scrollbar.
+- First-run genre and artist grids fit the window. On iPhone, the keyboard can be dismissed
+  without losing the search, and the welcome screen appears directly after the system launch.
+- Loading placeholders align with their content. Unavailable images settle on a fallback.
+- The library search reaches the sort control, sheets follow the drag, and settings with wide
+  controls wrap their descriptions.
+
 ## 1.0.2
 
 ### Added

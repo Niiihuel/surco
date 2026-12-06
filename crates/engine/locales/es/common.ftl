@@ -112,6 +112,7 @@ common-onboarding-genres-detail = Elegí los géneros que quieras. Nos ayudan a 
 common-onboarding-artists = Elegí 3 o más artistas que te gusten.
 common-onboarding-artists-detail = Con ellos armamos tu inicio. Al elegir uno aparecen otros parecidos.
 common-onboarding-search = Buscá artistas
+common-dismiss-keyboard = Cerrar teclado
 common-onboarding-left = { $count ->
     [one] Te falta 1
    *[other] Te faltan { $count }

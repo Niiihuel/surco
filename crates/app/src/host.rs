@@ -111,6 +111,7 @@ impl HostBridge {
             Command::Autoplay(settings.autoplay),
             Command::Crossfade(f64::from(settings.crossfade)),
             Command::Quality(settings.quality.bps()),
+            Command::VideoHeight(settings.video_quality.height()),
             Command::Mono(settings.mono),
             Command::Normalize(settings.normalize),
             Command::SponsorBlock(settings.sponsorblock),
@@ -170,6 +171,10 @@ impl HostBridge {
 pub struct ArtworkCache(VecDeque<(String, Arc<Image>)>);
 
 impl ArtworkCache {
+    pub(crate) fn cover(&mut self, state: &State, url: Option<&str>) -> Option<Arc<Image>> {
+        url.and_then(|url| state.artwork.get(url)).map(|image| self.get(image))
+    }
+
     pub fn get(&mut self, raster: &RasterImage) -> Arc<Image> {
         let entry = if let Some(index) = self.0.iter().position(|(digest, _)| digest == &raster.digest) {
             self.0.remove(index).expect("cache index exists")
@@ -230,7 +235,7 @@ pub(crate) struct SurcoApp {
     hover_transitions: HashMap<String, CardHoverTransition>,
     hover_animating: bool,
     inputs: HashMap<String, Entity<InputState>>,
-    artwork: ArtworkCache,
+    pub(crate) artwork: ArtworkCache,
     commands: UnboundedSender<Command>,
     events: Receiver<Event>,
     player: watch::Receiver<PlayerView>,
@@ -316,7 +321,7 @@ impl SurcoApp {
         });
         let subscriptions = vec![
             shortcuts,
-            crate::ui::subscribe_search(&search, cx),
+            crate::ui::subscribe_search(&search, window, cx),
             cx.on_focus_in(&search_focus, window, |_, _, cx| cx.notify()),
             cx.on_focus_out(&search_focus, window, |_, _, _, cx| cx.notify()),
             crate::ui::subscribe_slider(&seek, "seek", cx),
@@ -373,17 +378,25 @@ impl SurcoApp {
             let placeholder = placeholder.to_owned();
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             let action_id = id.to_owned();
-            let sub = cx.subscribe(&input, move |app, input, event: &InputEvent, cx| {
+            let dismiss_on_submit = crate::ui::mobile_layout() && matches!(id, "onboarding-name" | "onboarding-search" | "handoff-address");
+            if dismiss_on_submit {
+                let focus = input.focus_handle(cx);
+                self._subscriptions.push(cx.on_focus_in(&focus, window, |_, _, cx| cx.notify()));
+                self._subscriptions.push(cx.on_focus_out(&focus, window, |_, _, _, cx| cx.notify()));
+            }
+            let sub = cx.subscribe_in(&input, window, move |app, input, event: &InputEvent, window, cx| {
                 let value = input.read(cx).value().to_string();
                 let action = match event {
                     InputEvent::Change => UiAction::InputChanged {
                         id: action_id.clone(),
                         value,
                     },
-                    InputEvent::PressEnter { .. } => UiAction::Submitted {
-                        id: action_id.clone(),
-                        value,
-                    },
+                    InputEvent::PressEnter { .. } => {
+                        if dismiss_on_submit {
+                            app.dismiss_keyboard(window, cx);
+                        }
+                        UiAction::Submitted { id: action_id.clone(), value }
+                    }
                     _ => return,
                 };
                 app.dispatch(action, cx);
@@ -394,6 +407,11 @@ impl SurcoApp {
         };
         sync_input(&entity, value, window, cx);
         entity
+    }
+
+    pub(crate) fn dismiss_keyboard(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.root_focus.focus(window, cx);
+        window.dismiss_virtual_keyboard();
     }
 
     /// The current text of a `text_input` field, or empty when it was never created.
@@ -716,7 +734,7 @@ impl SurcoApp {
         false
     }
 
-    fn send(&self, commands: Vec<Command>) {
+    pub(crate) fn send(&self, commands: Vec<Command>) {
         for command in commands {
             let _ = self.commands.send(command);
         }
@@ -851,8 +869,7 @@ impl SurcoApp {
     }
 
     pub(crate) fn cover(&mut self, url: Option<&str>) -> Option<Arc<Image>> {
-        url.and_then(|url| self.bridge.state.artwork.get(url))
-            .map(|image| self.artwork.get(image))
+        self.artwork.cover(&self.bridge.state, url)
     }
 
     fn flush(&mut self, force: bool) {

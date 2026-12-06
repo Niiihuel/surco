@@ -2,7 +2,7 @@ mod detail;
 pub(crate) use detail::select_bar;
 mod home;
 mod search;
-pub(crate) use search::{render_browse, BROWSE_GENRES};
+pub(crate) use search::render_browse;
 mod section;
 
 use std::time::Duration;
@@ -12,7 +12,6 @@ use gpui_kit::{
     *,
 };
 use surco_core::Track;
-use surco_engine::backend::Target;
 use surco_engine::i18n;
 use surco_engine::state::{Page, State};
 use surco_engine::UiAction;
@@ -21,7 +20,7 @@ use crate::host::SurcoApp;
 use crate::icons::glyph;
 use crate::theme::{
     encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_ELEVATED, BG_SURFACE,
-    PANEL_RADIUS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY,
 };
 
 use super::{button, format_time, skeleton, text};
@@ -35,7 +34,7 @@ pub(crate) fn render_page(
     match &app.bridge.state.page {
         Page::Search if app.bridge.state.at_home() => Some(home::render(app, width, window, cx)),
         Page::Search => Some(search::render_search(app, window, cx)),
-        Page::Browse => Some(search::render_browse(app, cx)),
+        Page::Browse => Some(search::render_browse(app, width, cx)),
         Page::Section(section) => Some(section::render(section.clone(), app, window, cx)),
         Page::Artist(_) | Page::Album(_) | Page::Song(_) | Page::Mix(_) => {
             Some(detail::render_catalog(app, width, window, cx))
@@ -47,11 +46,10 @@ pub(crate) fn render_page(
             Some(detail::render_account_pages(app, width, window, cx))
         }
         Page::Loading(target) => {
-            let round = matches!(target, Target::Artist(_));
             Some(if super::mobile_layout() {
                 skeleton::mobile_detail_skeleton(target, width, app.bridge.state.motion, cx)
             } else {
-                skeleton::detail_page_skeleton(round, app.bridge.state.motion)
+                skeleton::detail_page_skeleton(target, width, app.bridge.state.motion)
             })
         }
         Page::Failed(_, message) => {
@@ -128,33 +126,17 @@ pub(super) fn media_card(
     let hover = app.card_hover_progress(&hover_key, std::time::Instant::now());
     let play_action = card_play_action(&action).filter(|_| hover > 0.01);
     let art = app.cover(artwork_url);
-    let art_loading = art.is_none() && artwork_url.is_some_and(|u| app.bridge.state.cover_coming(u));
+    let art_loading = artwork_url.is_some_and(|u| app.bridge.state.cover_coming(u));
 
     let bg_alpha = (hover * 255.0).round() as u32;
     let card_bg = rgba((encore::BACKGROUND_HIGHLIGHT << 8) | bg_alpha);
 
-    let art_box = div()
+    let art_box = skeleton::artwork(
+        format!("art:{action}"), art, art_loading, 156.,
+        if round_art { 78. } else { encore::RADIUS_LG }, app.bridge.state.motion,
+    )
         .relative()
-        .size(px(156.))
-        .overflow_hidden()
-        .bg(rgb(BG_ELEVATED))
         .shadow_md()
-        .when(round_art, |d| d.rounded_full())
-        .when(!round_art, |d| d.rounded(px(encore::RADIUS_LG)))
-        .child(if let Some(image) = art {
-            img(image).size_full().object_fit(ObjectFit::Cover).when(round_art, |i| i.rounded_full()).when(!round_art, |i| i.rounded(px(encore::RADIUS_LG))).into_any_element()
-        } else if art_loading {
-            skeleton::shimmer_cover(format!("skel:card:{action}"), px(156.), round_art, app.bridge.state.motion)
-                .into_any_element()
-        } else {
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(glyph(if round_art { "profile" } else { "music" }, 40., TEXT_MUTED))
-                .into_any_element()
-        })
         .children(play_action.map(|play_action| {
             div()
                 .id("media-card-play")

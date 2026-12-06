@@ -12,6 +12,7 @@ fn startup_configures_playback_before_requests() {
     let track = Track { id: "track".into(), title: "Track".into(), artist: artist.name.clone(), artist_id: Some(artist.id.clone()), album: None, album_id: None, artwork_url: None, duration_ms: 60_000, explicit: false };
     let mut state = State::default();
     state.volume = 0.25;
+    state.settings.video_quality = surco_engine::state::VideoQuality::High;
     state.output = Some("Test speakers".into());
     state.collection.kept.push(Entry::Artist(artist));
     state.player.current = Some(track.clone());
@@ -20,9 +21,9 @@ fn startup_configures_playback_before_requests() {
 
     let mut bridge = HostBridge::restore(FileStorage::open(&path));
     let commands = bridge.startup_commands();
-    assert!(matches!(commands.as_slice(), [Command::Volume(0.25), Command::Equalizer(_), Command::Autoplay(_), Command::Crossfade(_), Command::Quality(_), Command::Mono(_), Command::Normalize(_), Command::SponsorBlock(_), Command::SkipSilence(_), ..]));
-    assert!(matches!(&commands[9], Command::Output(Some(device)) if device == "Test speakers"));
-    assert!(matches!(&commands[10], Command::Session { tracks, position } if tracks == &[track] && *position == 12.0));
+    assert!(matches!(commands.as_slice(), [Command::Volume(0.25), Command::Equalizer(_), Command::Autoplay(_), Command::Crossfade(_), Command::Quality(_), Command::VideoHeight(720), Command::Mono(_), Command::Normalize(_), Command::SponsorBlock(_), Command::SkipSilence(_), ..]));
+    assert!(matches!(&commands[10], Command::Output(Some(device)) if device == "Test speakers"));
+    assert!(matches!(&commands[11], Command::Session { tracks, position } if tracks == &[track] && *position == 12.0));
     assert!(commands.iter().any(|cmd| matches!(cmd, Command::FetchArtwork(url) if url == &art)));
     assert!(commands.iter().any(|cmd| matches!(cmd, Command::Discover(_))));
     assert!(commands.iter().any(|cmd| matches!(cmd, Command::News(ids) if ids == &["artist"])));

@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 void *surco_ios_start(const char *data_dir);
+void surco_ios_keyboard_changed(float bottom_inset);
 void *gpui_ios_get_window(void);
 bool gpui_ios_request_frame(void *window_ptr);
 void gpui_ios_set_frame_waker(void *window_ptr, void (*waker)(void *context), void *context);

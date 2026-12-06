@@ -69,8 +69,32 @@ impl YouTube {
 
     /// A stretch of what an address serves, from one byte to another, both included.
     pub async fn bytes(&self, url: &str, from: u64, to: u64) -> Result<Vec<u8>> {
-        let response = self.http.get(url).header("Range", format!("bytes={from}-{to}")).send().await?.error_for_status()?;
-        Ok(response.bytes().await?.to_vec())
+        let invalid_range = || std::io::Error::new(std::io::ErrorKind::InvalidData, "Unexpected video byte range");
+        let length = to.checked_sub(from).and_then(|span| span.checked_add(1)).ok_or_else(invalid_range)?;
+        let range = format!("{from}-{to}");
+        let mut response = self.http.get(url).header(reqwest::header::RANGE, format!("bytes={range}"))
+            .send().await?.error_for_status()?;
+        let received = response.headers().get(reqwest::header::CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("bytes "))
+            .and_then(|value| value.split_once('/').map(|(range, _)| range));
+        if response.status() != reqwest::StatusCode::PARTIAL_CONTENT
+            || received != Some(range.as_str())
+            || response.content_length().is_some_and(|size| size != length)
+        {
+            return Err(invalid_range().into());
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await? {
+            if bytes.len() as u64 + chunk.len() as u64 > length {
+                return Err(invalid_range().into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        if bytes.len() as u64 != length {
+            return Err(invalid_range().into());
+        }
+        Ok(bytes)
     }
 
     /// Spotify-inspired multi-stage search: combines filtered songs/artists/albums with
@@ -945,6 +969,36 @@ fn artist_videos(videos: Option<ytmapi_rs::parse::GetArtistVideos>, id: &str) ->
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn video_ranges_reject_a_full_file_response() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://{}/video", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for response in [
+                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 1-3/6\r\nContent-Length: 3\r\nConnection: close\r\n\r\nbcd",
+                "HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\nabcdef",
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = String::new();
+                let mut lines = BufReader::new(&stream);
+                loop {
+                    let mut line = String::new();
+                    if lines.read_line(&mut line).unwrap() == 0 || line == "\r\n" { break; }
+                    request.push_str(&line);
+                }
+                assert!(request.to_ascii_lowercase().contains("range: bytes=1-3\r\n"));
+                stream.write_all(response.as_bytes()).unwrap();
+            }
+        });
+        let youtube = super::YouTube::new().unwrap();
+        assert_eq!(youtube.bytes(&url, 1, 3).await.unwrap(), b"bcd");
+        assert!(youtube.bytes(&url, 1, 3).await.is_err());
+        server.join().unwrap();
+    }
+
     use super::{album_playlist_name, duration_ms, official, own_channel, playlist_browse_id, lyrics_video_id, YouTube};
 
     #[test]

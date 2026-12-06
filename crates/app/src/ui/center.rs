@@ -6,6 +6,8 @@ use surco_engine::state::State;
 use crate::host::SurcoApp;
 use super::{corner_caps, page_scrollbar, pane, smooth_wheel};
 
+pub(super) const PAGE_GUTTER: f32 = 24.;
+
 pub(super) fn render(
     app: &mut SurcoApp,
     width: f32,
@@ -40,7 +42,7 @@ pub(super) fn render(
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&handle)
-                .when(!full_bleed, |d| d.p_6())
+                .when(!full_bleed, |d| d.p(px(PAGE_GUTTER)))
                 .child(content.w_full().min_w_0()),
         )
         .child(page_scrollbar(format!("{id}-bar"), &handle))

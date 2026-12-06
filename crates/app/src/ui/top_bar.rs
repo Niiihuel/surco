@@ -33,14 +33,20 @@ pub(crate) fn search_input(window: &mut Window, cx: &mut Context<SurcoApp>) -> E
 
 pub(crate) fn subscribe_search(
     search: &Entity<InputState>,
+    window: &Window,
     cx: &mut Context<SurcoApp>,
 ) -> Subscription {
-    cx.subscribe(search, |app, input, event, cx| {
+    cx.subscribe_in(search, window, |app, input, event, window, cx| {
         let id = "search".to_owned();
         let value = input.read(cx).value().to_string();
         let action = match event {
             InputEvent::Change => UiAction::InputChanged { id, value },
-            InputEvent::PressEnter { .. } => UiAction::Submitted { id, value },
+            InputEvent::PressEnter { .. } => {
+                if crate::ui::mobile_layout() {
+                    app.dismiss_keyboard(window, cx);
+                }
+                UiAction::Submitted { id, value }
+            }
             _ => return,
         };
         app.dispatch(action, cx);

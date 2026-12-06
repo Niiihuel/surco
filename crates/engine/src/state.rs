@@ -514,7 +514,8 @@ pub struct Settings {
     pub quality: Quality,
     /// How tall the window's video is fetched; it takes effect from the next song.
     pub video_quality: VideoQuality,
-    /// Show a stretch of a song's own video where its cover is while it plays.
+    /// Explicit opt-in. Older versions stored their enabled default as "clips".
+    #[serde(rename = "autoplay_clips")]
     pub clips: bool,
     /// Open the now-playing panel when a click starts playback.
     pub npv_on_play: bool,
@@ -945,7 +946,7 @@ impl State {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { autoplay: true, reduce_motion: false, crossfade: 0.0, quality: Quality::High, video_quality: VideoQuality::Automatic, clips: true, npv_on_play: true, library_sort: Sort::Recents,library_view: LibraryView::List, mono: false, normalize: true, import_card_dismissed: false, language: None, translate_lyrics: false, welcomed: false, onboarded: false, sponsorblock: crate::sponsorblock::DEFAULT, skip_silence: false, loudness: Loudness::Normal, track_notifications: false, close_minimizes: false, autostart: Autostart::Off, hidden_columns: HiddenColumns::default(), table_columns: TableColumns::default() }
+        Self { autoplay: true, reduce_motion: false, crossfade: 0.0, quality: Quality::High, video_quality: VideoQuality::Automatic, clips: false, npv_on_play: true, library_sort: Sort::Recents,library_view: LibraryView::List, mono: false, normalize: true, import_card_dismissed: false, language: None, translate_lyrics: false, welcomed: false, onboarded: false, sponsorblock: crate::sponsorblock::DEFAULT, skip_silence: false, loudness: Loudness::Normal, track_notifications: false, close_minimizes: false, autostart: Autostart::Off, hidden_columns: HiddenColumns::default(), table_columns: TableColumns::default() }
     }
 }
 
@@ -1221,19 +1222,35 @@ impl Collection {
     }
 
     /// Adds a track to a list once: a list holds each track one time.
-    fn add(&mut self, id: u64, track: Track) {
+    fn add(&mut self, id: u64, track: Track) -> bool {
         if let Some(playlist) = self.playlists.iter_mut().find(|playlist| playlist.id == id) {
             if !playlist.tracks.iter().any(|held| held.id == track.id) {
                 // Known for every track, so the dates stay beside their tracks.
                 playlist.added.resize(playlist.tracks.len(), 0);
                 playlist.tracks.push(track);
                 playlist.added.push(unix_now());
+                return true;
             }
         }
+        false
+    }
+
+    /// Appends an imported or copied batch in its original order, keeping each track once.
+    fn add_tracks(&mut self, id: u64, tracks: Vec<Track>) -> bool {
+        let Some(playlist) = self.playlist_mut(id) else { return false };
+        let before = playlist.tracks.len();
+        let mut known: HashSet<String> = playlist.tracks.iter().map(|track| track.id.clone()).collect();
+        playlist.tracks.extend(tracks.into_iter().filter(|track| known.insert(track.id.clone())));
+        if playlist.tracks.len() == before {
+            return false;
+        }
+        playlist.added.resize(before, 0);
+        playlist.added.resize(playlist.tracks.len(), unix_now());
+        true
     }
 
     /// Moves a track of a list from one place to another, the others keeping their order.
-    fn move_track(&mut self, playlist: u64, from: usize, to: usize) {
+    fn move_track(&mut self, playlist: u64, from: usize, to: usize) -> bool {
         if let Some(list) = self.playlists.iter_mut().find(|list| list.id == playlist) {
             if from < list.tracks.len() {
                 list.added.resize(list.tracks.len(), 0);
@@ -1242,8 +1259,10 @@ impl Collection {
                 let to = to.min(list.tracks.len());
                 list.tracks.insert(to, track);
                 list.added.insert(to, added);
+                return true;
             }
         }
+        false
     }
 
     /// Marks a track as liked, or takes the mark off one that had it.
@@ -1378,6 +1397,12 @@ impl Side {
 /// How many of an artist's songs their page lists; playing one still queues them all.
 pub const ARTIST_SONGS_SHOWN: usize = 10;
 
+#[derive(Clone, Debug)]
+enum ClipLoad {
+    Pending(u64),
+    Ready(Arc<Footage>),
+}
+
 /// A step of Replay's story on screen: which, since when it shows, and since when it is held.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Story {
@@ -1488,6 +1513,7 @@ pub struct State {
     /// Whether the right panel shows the listen-together activity, in place of the queue.
     pub activity_open: bool,
     pub collection: Collection,
+    playlist_revision: u64,
     pub profile: Profile,
     /// The account's menu, at the end of the top bar.
     pub account_open: bool,
@@ -1637,6 +1663,7 @@ pub struct State {
     missing_covers: HashSet<String>,
     /// The tracks kept on disk, newest first, and the ids on their way there.
     pub saved: Vec<Track>,
+    downloads_revision: u64,
     pub saving: HashSet<String>,
     /// Why the last track asked for could not be kept.
     pub save_error: Option<String>,
@@ -1673,9 +1700,9 @@ pub struct State {
     /// The versions published and what each says of itself; none while they are asked for.
     pub patches: Option<Result<Vec<Patch>, String>>,
     patches_asked: bool,
-    /// The footage asked for, with the song it belongs to; none yet while it is fetched,
-    /// and still none when the song has no video of its own.
-    pub clip: Option<(String, Option<Arc<Footage>>)>,
+    clip: Option<(String, ClipLoad)>,
+    clip_request: u64,
+    missing_clips: VecDeque<String>,
     /// Who the artist of what plays is, asked by their name as the track writes it:
     /// nobody yet while they are looked for, and still nobody when the catalog knows none.
     pub about: Option<(String, Option<Known>)>,
@@ -1814,7 +1841,8 @@ const ARTWORK_KEPT: usize = 400;
 fn cover_requests<'a>(asked: &mut HashSet<String>, kept: &mut VecDeque<String>, urls: impl IntoIterator<Item = &'a Option<String>>) -> Vec<Command> {
     let mut commands = Vec::new();
     for url in urls.into_iter().flatten() {
-        if asked.insert(url.clone()) {
+        if !asked.contains(url) {
+            asked.insert(url.clone());
             commands.push(Command::FetchArtwork(url.clone()));
         } else if let Some(at) = kept.iter().position(|known| known == url) {
             // Asked for again, it is in use: the covers let go first are the ones no page wants,
@@ -2068,6 +2096,7 @@ impl Default for State {
             queue_open: false,
             activity_open: false,
             collection: Collection::default(),
+            playlist_revision: 0,
             profile: Profile::default(),
             account_open: false,
             page_more_open: false,
@@ -2131,6 +2160,7 @@ impl Default for State {
             covers: HashSet::new(),
             missing_covers: HashSet::new(),
             saved: Vec::new(),
+            downloads_revision: 0,
             saving: HashSet::new(),
             save_error: None,
             levels: [0.0; surco_audio::meter::BANDS],
@@ -2152,6 +2182,8 @@ impl Default for State {
             patches: None,
             patches_asked: false,
             clip: None,
+            clip_request: 0,
+            missing_clips: VecDeque::new(),
             about: None,
             about_videos: None,
             artist_page_about_pending: None,
@@ -2376,8 +2408,30 @@ impl State {
 
     /// The covers of the tracks the page being shown lists.
     fn page_covers(&mut self) -> Vec<Command> {
+        if let Page::Playlist(id) = self.page {
+            let urls = self.collection.playlist(id).and_then(Playlist::cover).cloned();
+            return cover_requests(&mut self.covers, &mut self.artwork_order, [&urls]);
+        }
         let urls: Vec<Option<String>> = self.page_tracks().iter().map(|track| track.artwork_url.clone()).collect();
         cover_requests(&mut self.covers, &mut self.artwork_order, &urls)
+    }
+
+    /// Requests playlist thumbnails as their rows approach the viewport.
+    pub fn playlist_row_covers(&mut self, id: u64, indices: impl IntoIterator<Item = usize>) -> Vec<Command> {
+        let Some(playlist) = self.collection.playlist(id) else { return Vec::new() };
+        let urls = indices.into_iter().filter_map(|index| playlist.tracks.get(index)).map(|track| &track.artwork_url);
+        cover_requests(&mut self.covers, &mut self.artwork_order, urls)
+    }
+
+    /// Changes when a playlist's tracks or their order change through engine actions.
+    pub fn playlist_revision(&self) -> u64 {
+        self.playlist_revision
+    }
+
+    fn add_playlist_track(&mut self, id: u64, track: Track) {
+        if self.collection.add(id, track) {
+            self.playlist_revision += 1;
+        }
     }
 
     /// The covers of everything the library and the home page show.
@@ -2430,6 +2484,7 @@ impl State {
     fn take_in(&mut self, bundle: Bundle, parts: Parts) -> Vec<Command> {
         let collection = &mut self.collection;
         if parts.playlists {
+            self.playlist_revision += 1;
             collection.playlists.clear();
             // Each goes first: from the last, they keep their order.
             bundle.playlists.into_iter().rev().for_each(|playlist| collection.adopt(playlist));
@@ -2649,7 +2704,11 @@ impl State {
     /// whatever its case.
     pub fn page_has(&self, track: &Track) -> bool {
         let wanted = self.page_search.trim().to_lowercase();
-        let holds = |text: &str| text.to_lowercase().contains(&wanted);
+        Self::matches_page_search(track, &wanted)
+    }
+
+    fn matches_page_search(track: &Track, wanted: &str) -> bool {
+        let holds = |text: &str| text.to_lowercase().contains(wanted);
         wanted.is_empty() || holds(&track.title) || holds(&track.artist) || track.album.as_deref().is_some_and(holds)
     }
 
@@ -2661,12 +2720,27 @@ impl State {
         self.saved.iter().any(|track| track.id == track_id)
     }
 
+    /// Changes when a library update replaces the list of downloaded songs.
+    pub fn downloads_revision(&self) -> u64 {
+        self.downloads_revision
+    }
+
     /// Whether every song of a list shown is kept for listening without a network, where the
     /// page is a list that can be: an album, a playlist, a mix or the liked songs.
     pub fn page_downloaded(&self) -> Option<bool> {
-        let list = matches!(self.page, Page::Album(_) | Page::Playlist(_) | Page::Mix(_) | Page::Liked);
-        let tracks = self.page_tracks();
-        (list && !tracks.is_empty()).then(|| tracks.iter().all(|track| self.is_saved(&track.id)))
+        if !matches!(self.page, Page::Album(_) | Page::Playlist(_) | Page::Mix(_) | Page::Liked) {
+            return None;
+        }
+        let (first, rest) = self.page_tracks().split_first()?;
+        if !self.is_saved(&first.id) {
+            return Some(false);
+        }
+        // A few lookups are cheaper than building an index for a small list.
+        if rest.len() < 8 || self.saved.len() < 8 {
+            return Some(rest.iter().all(|track| self.is_saved(&track.id)));
+        }
+        let saved: HashSet<&str> = self.saved.iter().map(|track| track.id.as_str()).collect();
+        Some(rest.iter().all(|track| saved.contains(track.id.as_str())))
     }
 
     /// Leaves the current page for another. A page that never loaded is not one to return to.
@@ -2989,13 +3063,14 @@ impl State {
                     if let Some(playlist) = self.collection.playlists.iter_mut().find(|playlist| playlist.id == *id) {
                         playlist.tracks.remove(index);
                         if index < playlist.added.len() { playlist.added.remove(index); }
+                        self.playlist_revision += 1;
                     }
                 }
                 Vec::new()
             }
             add => {
                 if let Some(id) = add.strip_prefix("add-").and_then(|id| id.parse::<u64>().ok()) {
-                    self.collection.add(id, track);
+                    self.add_playlist_track(id, track);
                 }
                 Vec::new()
             }
@@ -3023,12 +3098,14 @@ impl State {
         if index >= tracks.len() {
             return Vec::new();
         }
-        // Ordered, the page plays as it reads.
-        let rows = self.page_rows();
-        match rows.iter().position(|(place, _)| *place == index).filter(|_| self.page_sort.is_some()) {
-            Some(index) => vec![Command::PlayList { tracks: rows.into_iter().map(|(_, track)| track.clone()).collect(), index }],
-            None => vec![Command::PlayList { tracks: tracks.to_vec(), index }],
+        if self.page_sort.is_some() {
+            // Ordered, the page plays as it reads.
+            let rows = self.page_rows();
+            if let Some(index) = rows.iter().position(|(place, _)| *place == index) {
+                return vec![Command::PlayList { tracks: rows.into_iter().map(|(_, track)| track.clone()).collect(), index }];
+            }
         }
+        vec![Command::PlayList { tracks: tracks.to_vec(), index }]
     }
 
     /// The page's tracks as its table lists them, each with its place in the page's own
@@ -3037,7 +3114,9 @@ impl State {
         let tracks = self.page_tracks();
         // An artist's page shows the first of their songs, and all of them to its search.
         let shown = if matches!(self.page, Page::Artist(_)) && self.page_search.trim().is_empty() { ARTIST_SONGS_SHOWN } else { tracks.len() };
-        let mut rows: Vec<(usize, &Track)> = tracks.iter().take(shown).enumerate().filter(|(_, track)| self.page_has(track)).collect();
+        let wanted = self.page_search.trim().to_lowercase();
+        let mut rows: Vec<(usize, &Track)> = tracks.iter().take(shown).enumerate()
+            .filter(|(_, track)| Self::matches_page_search(track, &wanted)).collect();
         if let Some(sort) = &self.page_sort {
             let playlist = match &self.page {
                 Page::Playlist(id) => self.collection.playlist(*id),
@@ -3098,6 +3177,7 @@ impl State {
         }
         // An action can restore an already loaded Artist from navigation history.
         commands.extend(self.ask_artist_page_about());
+        commands.extend(self.sync_clip());
         commands
     }
 
@@ -3393,7 +3473,6 @@ impl State {
                 if self.settings.npv_on_play && !self.panel_open && commands.iter().any(|command| matches!(command, Command::PlayList { .. })) {
                     self.open_side(Side::Right, true);
                     (self.queue_open, self.activity_open) = (false, false);
-                    commands.extend(self.ask_clip());
                     commands.extend(self.ask_about());
                 }
                 commands
@@ -3532,7 +3611,7 @@ impl State {
                         let (playlist, index) = rest.split_once(':')?;
                         let (playlist, index) = (number(playlist)?, index.parse::<usize>().ok()?);
                         if let Some(track) = self.playlist_find_found.get(index).cloned() {
-                            self.collection.add(playlist, track);
+                            self.add_playlist_track(playlist, track);
                         }
                         Vec::new()
                     }
@@ -3551,9 +3630,7 @@ impl State {
                             _ => None,
                         };
                         if let (Some(playlist), Some(track)) = (self.playlist_find, track) {
-                            if !self.collection.playlist(playlist).is_some_and(|list| list.tracks.iter().any(|held| held.id == track.id)) {
-                                self.collection.add(playlist, track);
-                            }
+                            self.add_playlist_track(playlist, track);
                         }
                         // A suggestion taken leaves room on the shelf, as on the desktop.
                         if tab == 0 {
@@ -3568,7 +3645,9 @@ impl State {
                         let (source, target) = rest.split_once(':')?;
                         let (source, target) = (number(source)?, number(target)?);
                         let tracks = self.collection.playlist(source)?.tracks.clone();
-                        for track in tracks { self.collection.add(target, track); }
+                        if self.collection.add_tracks(target, tracks) {
+                            self.playlist_revision += 1;
+                        }
                         Vec::new()
                     }
                     "folder-open" => {
@@ -3916,8 +3995,9 @@ impl State {
                 let mut places = id["edit-move:".len()..].split(':').map(|place| place.parse::<usize>().ok());
                 if let (Some(Some(from)), Some(Some(to))) = (places.next(), places.next()) {
                     if let Page::Playlist(playlist) = self.page {
-                        if self.editing_playlist && self.page_sort.is_none() && self.page_search.trim().is_empty() {
-                            self.collection.move_track(playlist, from, to);
+                        if self.editing_playlist && self.page_sort.is_none() && self.page_search.trim().is_empty()
+                            && self.collection.move_track(playlist, from, to) {
+                            self.playlist_revision += 1;
                         }
                     }
                 }
@@ -4024,7 +4104,6 @@ impl State {
                 }
                 self.open_side(Side::Right, self.queue_open);
                 let mut commands = self.upcoming_covers();
-                commands.extend(self.ask_clip());
                 commands.extend(self.ask_about());
                 commands
             }
@@ -4037,9 +4116,7 @@ impl State {
                 self.activity_open = !self.activity_open;
                 self.queue_open = false;
                 self.open_side(Side::Right, self.activity_open);
-                let mut commands = self.ask_clip();
-                commands.extend(self.ask_about());
-                commands
+                self.ask_about()
             }
             // The lyrics are a page: their button opens it, and leaves it for the one before.
             "lyrics" => {
@@ -4048,9 +4125,7 @@ impl State {
                 } else {
                     self.go(Page::Lyrics);
                 }
-                let mut commands = self.ask_lyrics();
-                commands.extend(self.ask_clip());
-                commands
+                self.ask_lyrics()
             }
             "retry-lyrics" => {
                 let retry = self.current().zip(self.lyrics.as_ref()).is_some_and(|(track, (id, lyrics))| {
@@ -4177,9 +4252,7 @@ impl State {
             "cinema" => {
                 self.cinema = !self.cinema;
                 self.cinema_rendition = false;
-                let mut commands = self.ask_clip();
-                commands.extend(self.resound());
-                commands
+                self.resound()
             }
             "song-video" if self.can_switch_to_video() => {
                 self.cinema = true;
@@ -4195,9 +4268,7 @@ impl State {
             "toggle-panel" | "toggle-panel-open" | "setting:player-panel" => {
                 self.open_side(Side::Right, !self.panel_open);
                 (self.queue_open, self.activity_open) = (false, false);
-                let mut commands = self.ask_clip();
-                commands.extend(self.ask_about());
-                commands
+                self.ask_about()
             }
             "toggle-library" | "toggle-library-open" | "setting:library-panel" => {
                 // Closing the library, or folding it back, leaves the expanded width.
@@ -4241,7 +4312,6 @@ impl State {
                 }
                 let mut commands = self.ask_lyrics();
                 commands.extend(self.ask_about());
-                commands.extend(self.ask_clip());
                 commands
             }
             // A phone gives it a page; a window, a popover.
@@ -4765,9 +4835,7 @@ impl State {
                 (self.queue_open, self.activity_open) = (false, false);
                 self.open_side(Side::Right, !showing);
                 if showing { return Vec::new(); }
-                let mut commands = self.ask_clip();
-                commands.extend(self.ask_about());
-                commands
+                self.ask_about()
             }
             "setting:output-dismiss" => {
                 self.output_open = false;
@@ -4836,16 +4904,12 @@ impl State {
             }
             "setting:motion" => {
                 self.settings.reduce_motion = !self.settings.reduce_motion;
-                let mut commands = self.ask_clip();
-                commands.extend(self.resound());
-                commands
+                self.resound()
             }
             // From the settings, and from the button over the cover.
             "setting:clips" | "cover-clips" => {
                 self.settings.clips = !self.settings.clips;
-                let mut commands = self.ask_clip();
-                commands.extend(self.resound());
-                commands
+                self.resound()
             }
             _ if id.starts_with("setting:language:") => {
                 if let Some(language) = Language::from_tag(&id["setting:language:".len()..]) {
@@ -5091,6 +5155,12 @@ impl State {
     }
 
     pub fn apply(&mut self, event: Event) -> Vec<Command> {
+        let mut commands = self.apply_event(event);
+        commands.extend(self.sync_clip());
+        commands
+    }
+
+    fn apply_event(&mut self, event: Event) -> Vec<Command> {
         match event {
             Event::SearchResults { query, found }
                 if self.submitted.as_deref() == Some(&query) || self.playlist_find_submitted.as_deref() == Some(&query) =>
@@ -5122,8 +5192,8 @@ impl State {
             Event::Opened { target, result: Ok(Content::List { name, tracks, missed }) } => {
                 self.import_progress = None;
                 let id = self.collection.create(Draft { name, collaborative: false, first: None });
-                for track in tracks {
-                    self.collection.add(id, track);
+                if self.collection.add_tracks(id, tracks) {
+                    self.playlist_revision += 1;
                 }
                 // Waited for on its card, as on its page; hidden, it is left in the library.
                 let ours = matches!(&target, Target::Import(link) if self.import_run.as_ref().is_some_and(|(run, _)| run == link));
@@ -5196,6 +5266,7 @@ impl State {
                 }
             }
             Event::Library { saved, saving, bytes } => {
+                self.downloads_revision += 1;
                 self.saved = saved;
                 self.saving = saving;
                 self.saved_bytes = bytes;
@@ -5274,14 +5345,22 @@ impl State {
                 // Navigation may have continued; request only the artist now on screen.
                 self.ask_artist_page_about().into_iter().collect()
             }
-            Event::Clip { track_id, footage } => {
-                if let Some((asked, found)) = &mut self.clip {
-                    if *asked == track_id {
-                        *found = footage;
-                        return self.resound();
+            Event::Clip { request, track_id, footage } => {
+                if !self.clip.as_ref().is_some_and(|(id, clip)| {
+                    *id == track_id && matches!(clip, ClipLoad::Pending(active) if *active == request)
+                }) {
+                    return Vec::new();
+                }
+                self.clip = footage.map(|footage| (track_id.clone(), ClipLoad::Ready(footage)));
+                if self.clip.is_none() {
+                    if self.missing_clips.len() == 128 { self.missing_clips.pop_front(); }
+                    self.missing_clips.push_back(track_id);
+                    if self.cinema_rendition {
+                        self.cinema = false;
+                        self.cinema_rendition = false;
                     }
                 }
-                Vec::new()
+                self.resound()
             }
             Event::Discovered(Picks::Tracks { mix, because }) => {
                 self.picks_coming[0] = false;
@@ -5560,7 +5639,6 @@ impl State {
         let mut commands = cover_requests(&mut self.covers, &mut self.artwork_order, self.player.current.iter().map(|track| &track.artwork_url).chain([&large, &backdrop]).chain(next));
         commands.extend(self.upcoming_covers());
         commands.extend(self.ask_lyrics());
-        commands.extend(self.ask_clip());
         commands.extend(self.ask_about());
         commands.extend(scrobbles);
         commands.extend(announce);
@@ -5569,6 +5647,7 @@ impl State {
             self.cinema_rendition = false;
             commands.extend(self.resound());
         }
+        commands.extend(self.sync_clip());
         commands
     }
 
@@ -5713,33 +5792,40 @@ impl State {
 
     /// Whether what plays is somewhere its video is seen, and the user wants videos.
     fn wants_footage(&self) -> bool {
-        !self.settings.reduce_motion && (self.cinema_rendition || self.settings.clips && (
-            self.cinema || self.shows_playing() || self.peeks() || self.mobile && self.page == Page::Playing
+        self.onboarding.is_none() && !self.settings.reduce_motion && (self.cinema_rendition || self.settings.clips && (
+            self.cinema
+                || !self.mobile && !self.lyrics_open() && (self.shows_playing() || self.peeks())
+                || self.mobile && self.page == Page::Playing && !self.queue_open
         ))
     }
 
-    /// A song's footage is looked for once, while it would be seen and the user wants it.
-    fn ask_clip(&mut self) -> Vec<Command> {
-        let wanted = self.wants_footage()
-            || !self.mobile && self.lyrics_open() && !self.settings.reduce_motion;
-        let Some(track) = self.song().filter(|_| wanted) else { return Vec::new() };
-        if self.clip.as_ref().is_some_and(|(asked, _)| *asked == track.id) {
-            return Vec::new();
+    /// Reconciles the active download with the visible video surface.
+    fn sync_clip(&mut self) -> Option<Command> {
+        let wanted = self.song().filter(|track| self.wants_footage() && !self.missing_clips.contains(&track.id));
+        if self.clip.as_ref().is_some_and(|(id, _)| wanted.is_some_and(|track| track.id == *id)) {
+            return None;
         }
-        let track = track.clone();
-        self.clip = Some((track.id.clone(), None));
-        vec![Command::Clip(track)]
+        if let Some(track) = wanted.cloned() {
+            self.clip_request += 1;
+            self.clip = Some((track.id.clone(), ClipLoad::Pending(self.clip_request)));
+            return Some(Command::Clip { request: self.clip_request, track });
+        }
+        if matches!(&self.clip, Some((_, ClipLoad::Pending(_)))) {
+            self.clip = None;
+            return Some(Command::CancelClip);
+        }
+        None
     }
 
     /// The footage of the song that plays, once it has arrived.
     fn footage(&self) -> Option<&Arc<Footage>> {
-        let (asked, footage) = self.clip.as_ref()?;
-        (Some(asked) == self.song().map(|song| &song.id)).then_some(footage.as_ref()?)
+        let (asked, ClipLoad::Ready(footage)) = self.clip.as_ref()? else { return None };
+        (Some(asked) == self.song().map(|song| &song.id)).then_some(footage)
     }
 
-    /// A real, indexed video for this song has arrived from the catalog.
+    /// The user can explicitly ask for this song's video unless it was unavailable.
     pub fn can_switch_to_video(&self) -> bool {
-        !self.settings.reduce_motion && self.footage().is_some()
+        !self.settings.reduce_motion && self.song().is_some_and(|track| !self.missing_clips.contains(&track.id))
     }
 
     /// Whether the whole video can keep time with what sounds: it is the video's own
@@ -5924,8 +6010,18 @@ impl State {
     /// The songs the playlist on screen is offered, the ones shown first; none on any other page.
     pub fn suggestions(&self) -> Vec<&Track> {
         let Page::Playlist(id) = self.page else { return Vec::new() };
-        let (Some(playlist), Some(suggested)) = (self.collection.playlist(id), self.suggested.as_ref().filter(|suggested| suggested.playlist == id)) else { return Vec::new() };
-        suggested.tracks.iter().filter(|track| !playlist.tracks.iter().any(|held| held.id == track.id)).collect()
+        let Some(playlist) = self.collection.playlist(id) else { return Vec::new() };
+        self.suggestion_candidates().iter().filter(|track| !playlist.tracks.iter().any(|held| held.id == track.id)).collect()
+    }
+
+    /// Recommendations for the visible shelf, using the playlist's cached membership on redraw.
+    pub fn visible_suggestions(&self, contains: impl Fn(&str) -> bool) -> impl Iterator<Item = &Track> {
+        self.suggestion_candidates().iter().filter(move |track| !contains(&track.id)).take(SUGGESTED_SHOWN)
+    }
+
+    fn suggestion_candidates(&self) -> &[Track] {
+        self.suggested.as_ref().filter(|suggested| self.page == Page::Playlist(suggested.playlist))
+            .map_or(&[], |suggested| &suggested.tracks)
     }
 
     /// Asks for what goes with a playlist the first time its page is on screen.
@@ -5981,7 +6077,8 @@ impl State {
         let Some(suggested) = self.suggested.as_mut() else { return Vec::new() };
         if let Some(track) = picked("suggested-add:") {
             // It goes to the end of the list, and the next one takes its place on the shelf.
-            self.collection.add(suggested.playlist, track.clone());
+            let playlist = suggested.playlist;
+            self.add_playlist_track(playlist, track.clone());
         } else if id == "suggested-refresh" {
             suggested.tracks.retain(|track| !shown.iter().any(|gone| gone.id == track.id));
         } else {
@@ -7301,6 +7398,7 @@ mod tests {
         let mut state = State { panel_open: false, ..State::default() };
         assert!(!state.peeks() && !state.wants_footage(), "a narrow window has no strip");
         state.wide = true;
+        state.settings.clips = true;
         assert!(state.peeks() && state.wants_footage());
         state.settings.clips = false;
         assert!(!state.wants_footage(), "nor when videos are off");
@@ -7848,16 +7946,17 @@ mod tests {
     #[test]
     fn footage_is_asked_once_for_what_plays_while_it_would_be_seen() {
         let playing = |id: &str| PlayerView { current: Some(track(id)), playing: true, ..PlayerView::default() };
-        let asks = |commands: &[Command]| commands.iter().any(|command| matches!(command, Command::Clip(_)));
+        let asks = |commands: &[Command]| commands.iter().any(|command| matches!(command, Command::Clip { .. }));
         let shown = |state: &State| state.screening().map(|(name, _, showing)| (name, showing));
         let mut state = State::default();
+        state.settings.clips = true;
         assert!(asks(&state.show(playing("a"))));
         assert!(!asks(&state.show(playing("a"))), "already asked");
         assert!(state.screening().is_none(), "not fetched yet");
         let footage = footage_of(&track("a"), 0);
-        state.apply(Event::Clip { track_id: "other".into(), footage: Some(footage.clone()) });
+        state.apply(Event::Clip { request: state.clip_request, track_id: "other".into(), footage: Some(footage.clone()) });
         assert!(state.screening().is_none(), "an answer for another track changes nothing");
-        state.apply(Event::Clip { track_id: "a".into(), footage: Some(footage) });
+        state.apply(Event::Clip { request: state.clip_request, track_id: "a".into(), footage: Some(footage) });
         assert_eq!(shown(&state), Some(("a:Small".into(), Showing::Small)), "as long as the song, the whole video keeps time with it");
 
         click(&mut state, "queue");
@@ -7868,6 +7967,35 @@ mod tests {
         click(&mut state, "setting:clips");
         assert!(!asks(&state.show(playing("c"))) && state.screening().is_none(), "switched off");
         assert!(asks(&click(&mut state, "setting:clips")), "and back on, it is looked for");
+    }
+
+    #[test]
+    fn a_legacy_automatic_video_setting_does_not_request_clips_in_cover_mode() {
+        let settings = serde_json::from_str::<Settings>(r#"{"clips":true}"#).unwrap();
+        let mut state = State { settings, ..State::default() };
+        let asks = |command| matches!(command, Command::Clip { .. });
+        assert!(!state.show(playing("a")).into_iter().any(asks));
+        assert!(!click(&mut state, "lyrics").into_iter().any(asks));
+        assert!(!click(&mut state, "cinema").into_iter().any(asks));
+    }
+
+    #[test]
+    fn returning_to_cover_cancels_the_pending_clip_and_ignores_its_late_answer() {
+        let mut state = State::default();
+        state.show(playing("a"));
+        click(&mut state, "setting:clips");
+        let cancelled = state.clip_request;
+        assert_eq!(click(&mut state, "cover-clips"), vec![Command::CancelClip]);
+        assert!(state.screening().is_none());
+
+        click(&mut state, "setting:clips");
+        state.apply(Event::Clip { request: cancelled, track_id: "a".into(), footage: None });
+        assert!(matches!(&state.clip, Some((_, ClipLoad::Pending(active))) if *active != cancelled));
+        state.apply(Event::Clip { request: state.clip_request, track_id: "a".into(), footage: None });
+        assert!(state.screening().is_none());
+        assert!(!state.can_switch_to_video());
+        state.show(playing("b"));
+        assert!(!state.show(playing("a")).iter().any(|command| matches!(command, Command::Clip { .. })));
     }
 
     #[test]
@@ -8153,9 +8281,10 @@ mod tests {
         let shown = |state: &State| state.screening().map(|(_, _, showing)| showing);
         let song = track("a");
         let mut state = State::default();
+        state.settings.clips = true;
         state.show(playing(&song));
         let footage = footage_of(&song, 30_000);
-        state.apply(Event::Clip { track_id: "a".into(), footage: Some(footage.clone()) });
+        state.apply(Event::Clip { request: state.clip_request, track_id: "a".into(), footage: Some(footage.clone()) });
         assert_eq!(shown(&state), Some(Showing::Loop), "beside the song it only turns over");
 
         assert_eq!(click(&mut state, "cinema"), vec![Command::Swap(footage.video.clone())]);
@@ -8172,8 +8301,9 @@ mod tests {
 
         // A video as long as its song keeps time with it and changes nothing of the sound.
         let mut state = State::default();
+        state.settings.clips = true;
         state.show(playing(&song));
-        state.apply(Event::Clip { track_id: "a".into(), footage: Some(footage_of(&song, 0)) });
+        state.apply(Event::Clip { request: state.clip_request, track_id: "a".into(), footage: Some(footage_of(&song, 0)) });
         assert!(click(&mut state, "cinema").is_empty());
         assert_eq!(shown(&state), Some(Showing::Large));
     }
@@ -8187,14 +8317,14 @@ mod tests {
         };
         let mut state = State { page: Page::Lyrics, panel_open: false, ..State::default() };
         state.settings.clips = false;
-        assert!(state.show(playing(&song, false)).contains(&Command::Clip(song.clone())));
+        assert!(!state.show(playing(&song, false)).iter().any(|command| matches!(command, Command::Clip { .. })));
         let footage = footage_of(&song, 0);
+        assert!(matches!(click(&mut state, "song-video").as_slice(), [Command::Clip { track, .. }] if track == &song));
         assert!(click(&mut state, "song-video").is_empty(), "video is still being looked up");
-        state.apply(Event::Clip { track_id: song.id.clone(), footage: Some(footage.clone()) });
+        assert_eq!(state.apply(Event::Clip { request: state.clip_request, track_id: song.id.clone(), footage: Some(footage.clone()) }), vec![Command::Swap(footage.video.clone())]);
         state.apply(Event::Lyrics { track_id: song.id.clone(), lines: Some(vec![
             Line { at_ms: 1_000, text: "lyrics".into(), words: Vec::new() },
         ]) });
-        assert_eq!(click(&mut state, "song-video"), vec![Command::Swap(footage.video.clone())]);
         state.show(playing(&footage.video, true));
         assert!(state.screening().is_none());
         assert!(!state.cinema_lyrics_aligned());
@@ -8422,11 +8552,12 @@ mod tests {
     #[test]
     fn the_mobile_player_shows_footage_without_changing_the_song_and_owns_its_queue() {
         let mut state = State { mobile: true, panel_open: false, ..State::default() };
+        state.settings.clips = true;
         let song = track("a");
-        assert!(!state.show(playing("a")).contains(&Command::Clip(song.clone())));
-        assert!(click(&mut state, "mobile-playing").contains(&Command::Clip(song.clone())));
-        assert!(!click(&mut state, "mobile-playing").contains(&Command::Clip(song.clone())));
-        state.apply(Event::Clip { track_id: song.id.clone(), footage: Some(footage_of(&song, 30_000)) });
+        assert!(!state.show(playing("a")).iter().any(|command| matches!(command, Command::Clip { track, .. } if track == &song)));
+        assert!(click(&mut state, "mobile-playing").iter().any(|command| matches!(command, Command::Clip { track, .. } if track == &song)));
+        assert!(!click(&mut state, "mobile-playing").iter().any(|command| matches!(command, Command::Clip { track, .. } if track == &song)));
+        state.apply(Event::Clip { request: state.clip_request, track_id: song.id.clone(), footage: Some(footage_of(&song, 30_000)) });
         assert_eq!(state.screening().map(|(_, _, showing)| showing), Some(Showing::Loop));
         assert_eq!(state.current(), Some(&song));
         assert_eq!(state.player.current, Some(song));
@@ -8486,7 +8617,7 @@ mod tests {
         // Neither their page nor the panel that shows a few of them is on screen.
         let mut state = State { panel_open: false, ..State::default() };
         assert!(state.show(playing("a", 0.0)).iter().all(|command| !matches!(command, Command::Lyrics(_))), "not while they are not on screen");
-        assert_eq!(click(&mut state, "lyrics"), vec![Command::Lyrics(track("a")), Command::Clip(track("a"))]);
+        assert_eq!(click(&mut state, "lyrics"), vec![Command::Lyrics(track("a"))]);
         assert!(state.lyrics_open(), "they take the page");
         assert!(state.show(playing("a", 1.0)).is_empty(), "already asked");
 

@@ -111,6 +111,7 @@ common-onboarding-genres-detail = Choose the genres you want. They help us show 
 common-onboarding-artists = Choose 3 or more artists you like.
 common-onboarding-artists-detail = Your Home is made from them. Picking one brings others like them.
 common-onboarding-search = Search artists
+common-dismiss-keyboard = Dismiss keyboard
 common-onboarding-left = { $count ->
     [one] 1 to go
    *[other] { $count } to go

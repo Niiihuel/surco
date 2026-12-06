@@ -46,6 +46,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     let query = &app.bridge.state.query;
     crate::host::sync_input(&app.search, &query.clone(), window, cx);
 
+    let onboarding = app.bridge.state.onboarding.is_some();
     let overlay = modals::render_overlay(app, window, cx);
     let popup = overlay.is_none().then(|| menu::render(app, window, cx)).flatten();
     if window.focused(cx).is_none() {
@@ -76,6 +77,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 app.dispatch(UiAction::Clicked { id: id.into() }, cx);
             }
         }));
+
+    if onboarding {
+        app.splash = None;
+        return root.children(overlay);
+    }
 
     let state = &app.bridge.state;
     let playing = state.page == Page::Playing && state.current().is_some();
@@ -113,6 +119,10 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
 
 /// The splash over the phone's first screen, until its images are in (or the cap passes).
 fn splash(app: &mut SurcoApp, window: &mut Window) -> Option<Div> {
+    // iOS already presents the matching launch storyboard.
+    if cfg!(target_os = "ios") {
+        return None;
+    }
     let started = app.splash?;
     let now = Instant::now();
     let reduce = app.bridge.state.settings.reduce_motion;
@@ -276,11 +286,11 @@ fn content(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) 
     } else if let Some(page) = modals::render_page(app, window, cx) {
         page
     } else if searching && app.bridge.state.at_home() {
-        pages::render_browse(app, cx)
+        pages::render_browse(app, width, cx)
     } else {
         pages::render_page(app, width, window, cx).unwrap_or_else(div)
     };
-    let stage = div().flex().flex_col().flex_1().min_h_0().children(searching.then(|| search_header(app)));
+    let stage = div().flex().flex_col().flex_1().min_h_0().children(searching.then(|| search_header(app, cx)));
     if (center::owns_scroll(&app.bridge.state) || matches!(app.bridge.state.page, Page::Loading(_))) && !searching {
         return stage.child(page.flex_1().min_h_0().w_full());
     }
@@ -299,7 +309,7 @@ fn content(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) 
 }
 
 // Spotify's search header: a large title over a white field.
-fn search_header(app: &SurcoApp) -> Div {
+fn search_header(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
     div()
         .flex()
         .flex_col()
@@ -315,6 +325,11 @@ fn search_header(app: &SurcoApp) -> Div {
                 .gap_3()
                 .flex()
                 .items_center()
+                .on_mouse_down_out(cx.listener(|app, _, window, cx| {
+                    if app.search.focus_handle(cx).is_focused(window) {
+                        app.dismiss_keyboard(window, cx);
+                    }
+                }))
                 .rounded(px(encore::RADIUS_BASE))
                 .bg(rgb(0xFFFFFF))
                 .text_color(rgb(0x121212))

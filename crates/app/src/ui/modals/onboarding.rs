@@ -5,20 +5,37 @@
 use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
-use gpui_kit::{component::input::Input, prelude::*, *};
+use gpui_kit::{
+    component::{button::{Button, ButtonVariants}, input::Input},
+    prelude::*,
+    *,
+};
+use surco_core::ArtistRef;
 use surco_engine::state::onboarding::Step;
 use surco_engine::{i18n, UiAction};
 
 use crate::host::SurcoApp;
 use crate::icons::glyph;
 use crate::theme::{encore, ACCENT, TEXT_PRIMARY, TEXT_SECONDARY};
-use crate::ui::pages::BROWSE_GENRES;
+use crate::ui::genres::GENRES;
 use crate::ui::skeleton::{shimmer_box, shimmer_circle};
 
 use super::{localization_args, localized, text, Cx};
 
 /// What the engine asks for before the artists' step may end.
 const FEWEST_ARTISTS: usize = 3;
+const STEP_MAX_WIDTH: f32 = 520.;
+const PICKER_MAX_WIDTH: f32 = 680.;
+const STEP_SIDE_PADDING: f32 = 24.;
+const ARTIST_COLUMN_GAP: f32 = 16.;
+const ARTIST_AVATAR_MAX: f32 = 96.;
+const ARTIST_TILE_MIN: f32 = 84.;
+const GENRE_TILE_MIN: f32 = 126.;
+const GENRE_GAP: f32 = 12.;
+
+fn columns(width: f32, minimum: f32, gap: f32) -> u16 {
+    (((width + gap) / (minimum + gap)) as u16).max(1)
+}
 
 static LOGO: LazyLock<Arc<Image>> =
     LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../../../assets/icon-rounded.png").to_vec())));
@@ -29,8 +46,17 @@ pub(super) fn screen(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     };
     let (top, bottom) = crate::safe_area();
     let phone = crate::ui::mobile_layout();
+    let max_width = if phone && matches!(ob.step, Step::Genres | Step::Artists) { PICKER_MAX_WIDTH } else { STEP_MAX_WIDTH };
+    let visible = window.fully_visible_bounds();
+    let insets = window.insets().safe_area;
+    let left = f32::from(insets.left);
+    let right = f32::from(insets.right);
+    let content_width = (f32::from(window.viewport_size().width) - left - right)
+        .min(max_width) - 2. * STEP_SIDE_PADDING;
+    let bottom = bottom.max(f32::from(window.viewport_size().height - visible.bottom()))
+        .max(crate::keyboard_bottom_inset());
     let body = match ob.step {
-        Step::Welcome => welcome(app, &ob.wall, window, cx),
+        Step::Welcome => welcome(app, window, cx),
         Step::Bring => {
             let receive_ui = div()
                 .pt_2()
@@ -45,12 +71,12 @@ pub(super) fn screen(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .child(heading(text("common-onboarding-name")))
                 .child(field)
                 .child(div().mt_2().text_xs().text_color(rgb(TEXT_SECONDARY)).child(text("common-onboarding-name-detail")))
-                .child(div().flex_1())
+                .child(div().flex_1().min_h_0())
                 .child(footer().justify_center().child(pill("onboarding-next", text("common-onboarding-next"), if ob.name.trim().is_empty() { Pill::Off } else { Pill::White }, cx)))
         }
         Step::Genres => step(header(text("common-onboarding-genres"), cx))
             .child(lead(text("common-onboarding-genres-detail")))
-            .child(scroll("onboarding-genres", genres(&ob.genres, cx), window, cx))
+            .child(scroll("onboarding-genres", genres(&ob.genres, content_width, cx), window, cx))
             .child(
                 footer()
                     .child(link("onboarding-skip", text("common-onboarding-skip"), cx))
@@ -63,41 +89,64 @@ pub(super) fn screen(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
             let searching = ob.is_searching();
             let local_matches: Vec<_> = if !q.is_empty() && ob.found.is_empty() {
                 let needle = surco_core::discover::plain(q);
-                ob.pool
-                    .iter()
-                    .chain(&ob.picked)
+                ob.pool.iter().chain(ob.picked.iter().filter(|picked| {
+                    !ob.pool.iter().any(|artist| artist.id == picked.id)
+                }))
                     .filter(|a| !needle.is_empty() && surco_core::discover::plain(&a.name).contains(&needle))
                     .cloned()
                     .collect()
             } else {
                 Vec::new()
             };
-            let shown: &[surco_core::ArtistRef] = if q.is_empty() {
+            let shown: &[ArtistRef] = if q.is_empty() {
                 &ob.pool
             } else if !ob.found.is_empty() {
                 &ob.found
             } else {
                 &local_matches
             };
-            let mut grid = div().flex().flex_wrap().pt_2().pb_4();
+            let columns = columns(content_width, ARTIST_TILE_MIN, ARTIST_COLUMN_GAP);
+            let column_width = (content_width + ARTIST_COLUMN_GAP) / f32::from(columns) - ARTIST_COLUMN_GAP;
+            let avatar_size = column_width.clamp(0., ARTIST_AVATAR_MAX);
+            let mut grid = div()
+                .grid()
+                .grid_cols(columns)
+                .gap_x(px(ARTIST_COLUMN_GAP))
+                .gap_y_5();
             for artist in shown {
                 let picked = ob.picked.iter().any(|p| p.id == artist.id);
-                grid = grid.child(artist_tile(app, &artist.id, &artist.name, artist.artwork_url.as_deref(), picked, cx));
+                grid = grid.child(artist_tile(app, artist, picked, avatar_size, cx));
             }
             // While artists are loading (initial pool or debounced search), show shimmering slots.
-            if searching && (q.is_empty() && ob.pool.is_empty() || !q.is_empty() && ob.found.is_empty()) {
+            if searching && shown.is_empty() {
                 let motion = app.bridge.state.motion;
-                let slots = if shown.is_empty() { 12 } else { 6 };
-                for at in 0..slots {
-                    grid = grid.child(div().w(relative(1. / 3.)).p_2().flex().flex_col().items_center().gap_2()
-                        .child(shimmer_circle(format!("onboarding-wait-{at}"), 96., motion))
-                        .child(shimmer_box(format!("onboarding-wait-name-{at}"), px(64.).into(), px(10.), 5., motion)));
+                for at in 0..usize::from(columns) * 3 {
+                    grid = grid.child(
+                        artist_tile_layout()
+                            .child(shimmer_circle(format!("onboarding-wait-{at}"), avatar_size, motion))
+                            .child(
+                                div().h(px(16.)).flex().items_center().child(shimmer_box(
+                                    format!("onboarding-wait-name-{at}"),
+                                    px(64.0_f32.min(avatar_size)).into(),
+                                    px(10.),
+                                    5.,
+                                    motion,
+                                )),
+                            ),
+                    );
                 }
             }
             let status = if left > 0 { localized!("common-onboarding-left", count = left) } else { localized!("common-onboarding-chosen", count = ob.picked.len()) };
+            let content = div().flex().flex_col().gap_4().py_4()
+                .when(q.is_empty(), |d| d.children(artist_genres(&ob.genres)))
+                .child(grid)
+                .when(!searching && shown.is_empty(), |d| {
+                    d.child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(text("common-no-results")))
+                        .when(q.is_empty(), |d| d.child(pill("onboarding-retry", text("common-retry"), Pill::Outline, cx)))
+                });
             step(header(text("common-onboarding-artists"), cx))
                 .child(search)
-                .child(scroll("onboarding-artists", grid, window, cx))
+                .child(scroll("onboarding-artists", content, window, cx))
                 .child(
                     footer()
                         .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(status))
@@ -127,10 +176,12 @@ pub(super) fn screen(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .text_color(rgb(TEXT_PRIMARY))
         .pt(px(top))
         .pb(px(bottom))
-        .child(div().w_full().max_w(px(520.)).h_full().flex().flex_col().child(body))
+        .pl(px(left))
+        .pr(px(right))
+        .child(div().w_full().max_w(px(max_width)).h_full().flex().flex_col().child(body))
 }
 
-/// The welcome's wall, after React Bits' Drift Wall: columns of genres and artists' photos that
+/// The welcome's wall: columns of genres that
 /// drift past endlessly, each column at its own pace and the next one the other way.
 const WALL_COLUMNS: usize = 4;
 const WALL_TILE: f32 = 120.;
@@ -139,51 +190,33 @@ const WALL_GAP: f32 = 12.;
 const WALL_SPEED: f32 = 22.;
 static WALL_START: LazyLock<Instant> = LazyLock::new(Instant::now);
 
-/// A tile of the wall: a genre, by its name and colour, or an artist's photo once it is in.
-enum WallTile {
-    Genre(&'static str, u32),
-    Artist(Option<Arc<Image>>),
-}
-
-fn wall(app: &mut SurcoApp, artists: &[surco_core::ArtistRef], window: &mut Window) -> Div {
-    let mut tiles = Vec::new();
-    let mut artists = artists.iter();
-    for (label, _, color) in BROWSE_GENRES {
-        tiles.push(WallTile::Genre(label, *color));
-        if let Some(artist) = artists.next() {
-            tiles.push(WallTile::Artist(app.cover(artist.artwork_url.as_deref())));
-        }
-    }
-    let tile = |tile: &WallTile| match tile {
-        WallTile::Genre(label, color) => div().size(px(WALL_TILE)).flex_shrink_0().p_3().rounded(px(encore::RADIUS_BASE)).bg(rgb(*color))
-            .text_sm().font_weight(FontWeight::BOLD).child(*label),
-        // Round, as the picker shows artists; GPUI clips to rectangles, so the photo carries the circle.
-        WallTile::Artist(art) => div().size(px(WALL_TILE)).flex_shrink_0().rounded_full().bg(rgb(encore::BACKGROUND_ELEVATED_BASE))
-            .children(art.clone().map(|art| img(art).size_full().object_fit(ObjectFit::Cover).rounded_full())),
-    };
-    let still = app.bridge.state.settings.reduce_motion;
+fn wall(still: bool, window: &mut Window) -> Div {
     if !still {
         window.request_animation_frame();
     }
     let seconds = if still { 0. } else { WALL_START.elapsed().as_secs_f32() };
     let mut row = div().absolute().inset_0().flex().justify_center().gap(px(WALL_GAP));
     for index in 0..WALL_COLUMNS {
-        let column: Vec<_> = tiles.iter().skip(index).step_by(WALL_COLUMNS).collect();
+        let column = || GENRES.iter().skip(index).step_by(WALL_COLUMNS);
         // One turn of the column; drawn three times over, it loops without a seam.
-        let turn = (column.len() as f32 * (WALL_TILE + WALL_GAP)).max(1.);
+        let turn = column().count() as f32 * (WALL_TILE + WALL_GAP);
         // Drift Wall's pace for a column: fixed, from 0.55 to 1.45 of the wall's, by the golden ratio.
         let pace = 1. + 0.45 * ((index as f32 * 0.618_034 + 0.35).fract() * 2. - 1.);
         let way = if index % 2 == 0 { 1. } else { -1. };
         let offset = (turn * (index as f32 * 0.37).fract() + seconds * WALL_SPEED * pace * way).rem_euclid(turn);
         row = row.child(div().relative().top(px(-offset)).w(px(WALL_TILE)).flex_shrink_0().flex().flex_col().gap(px(WALL_GAP))
-            .children((0..3).flat_map(|_| column.iter().map(|one| tile(one)))));
+            .children((0..3).flat_map(|_| column().map(|genre| {
+                div().size(px(WALL_TILE)).flex_shrink_0().p_3()
+                    .rounded(px(encore::RADIUS_BASE)).bg(rgb(genre.color))
+                    .text_sm().font_weight(FontWeight::BOLD).child(genre.label)
+            }))));
     }
     row
 }
 
 // Spotify's start: what one can play drifting past, then the mark, the promise and two pills.
-fn welcome(app: &mut SurcoApp, artists: &[surco_core::ArtistRef], window: &mut Window, cx: &mut Cx<'_>) -> Div {
-    let wall = wall(app, artists, window);
+fn welcome(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {
+    let wall = wall(app.bridge.state.settings.reduce_motion, window);
     div()
         .flex_1()
         .flex()
@@ -235,32 +268,40 @@ fn welcome(app: &mut SurcoApp, artists: &[surco_core::ArtistRef], window: &mut W
 }
 
 fn step(header: Div) -> Div {
-    div().flex_1().min_h_0().flex().flex_col().px_6().child(header)
+    div().flex_1().min_h_0().flex().flex_col().px(px(STEP_SIDE_PADDING)).child(header)
 }
 
-/// A back chevron and the step's title, centred over it as Spotify's are.
+/// Reserve equal space on both ends so the title stays centered as it wraps.
 fn header(title: &'static str, cx: &mut Cx<'_>) -> Div {
+    const BACK_TARGET: f32 = 44.;
+    const TITLE_GAP: f32 = 8.;
     let back = div()
         .id("onboarding-back")
-        .absolute()
-        .left(px(-8.))
-        .size(px(36.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(rgb(encore::BACKGROUND_ELEVATED_BASE))
-        .cursor_pointer()
-        .child(glyph("chevron-left", 18., TEXT_PRIMARY));
-    div()
-        .relative()
-        .h(px(56.))
+        .size(px(BACK_TARGET))
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
+        .cursor_pointer()
+        .child(
+            div().size(px(36.)).flex().items_center().justify_center().rounded_full()
+                .bg(rgb(encore::BACKGROUND_ELEVATED_BASE))
+                .child(glyph("chevron-left", 18., TEXT_PRIMARY)),
+        );
+    div()
+        .mx(px(-8.))
+        .min_h(px(56.))
+        .py_1()
+        .pr(px(BACK_TARGET + TITLE_GAP))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap(px(TITLE_GAP))
         .child(on_tap(back, "onboarding-back", cx))
-        .child(div().px_10().text_base().font_weight(FontWeight::BOLD).text_center().child(title))
+        .child(
+            div().flex_1().min_w_0().text_base().line_height(px(20.)).font_weight(FontWeight::BOLD)
+                .text_center().whitespace_normal().child(title),
+        )
 }
 
 fn heading(label: &'static str) -> Div {
@@ -298,7 +339,12 @@ fn scroll(id: &'static str, content: Div, window: &mut Window, cx: &mut Cx<'_>) 
 }
 
 fn on_tap(element: Stateful<Div>, action: &'static str, cx: &mut Cx<'_>) -> Stateful<Div> {
-    element.on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.into() }, cx)))
+    element.on_click(cx.listener(move |app, _, window, cx| {
+        if crate::ui::mobile_layout() {
+            app.dismiss_keyboard(window, cx);
+        }
+        app.dispatch(UiAction::Clicked { id: action.into() }, cx);
+    }))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -341,10 +387,13 @@ fn link(id: &'static str, label: &'static str, cx: &mut Cx<'_>) -> Stateful<Div>
 #[allow(clippy::too_many_arguments)]
 fn field(app: &mut SurcoApp, id: &str, value: &str, placeholder: &str, ground: u32, window: &mut Window, cx: &mut Cx<'_>) -> Div {
     let entity = app.text_input(id, value, text(placeholder), window, cx);
+    let focus = entity.focus_handle(cx);
     if app.bridge.state.focus.as_deref() == Some(id) {
         app.bridge.state.focus.take();
-        entity.focus_handle(cx).focus(window, cx);
+        focus.focus(window, cx);
     }
+    let phone = crate::ui::mobile_layout();
+    let focused = focus.is_focused(window);
     let ink = if ground == 0xFFFFFF { 0x121212 } else { TEXT_PRIMARY };
     div()
         .h(px(48.))
@@ -356,65 +405,120 @@ fn field(app: &mut SurcoApp, id: &str, value: &str, placeholder: &str, ground: u
         .rounded(px(encore::RADIUS_BASE))
         .bg(rgb(ground))
         .text_color(rgb(ink))
+        .when(phone, |d| d.on_mouse_down_out(cx.listener(move |app, _, window, cx| {
+            if focus.is_focused(window) {
+                app.dismiss_keyboard(window, cx);
+            }
+        })))
         .when(ground == 0xFFFFFF, |d| d.child(glyph("search", 20., ink)))
         .child(div().flex_1().min_w_0().child(Input::new(&entity).appearance(false).text_color(rgb(ink))))
+        .when(phone && focused, |d| d.child(
+            Button::new("onboarding-dismiss-keyboard").text()
+                .size(px(44.)).mr(px(-8.)).p_0().rounded_full()
+                .accessibility_label(text("common-dismiss-keyboard"))
+                .on_click(cx.listener(|app, _, window, cx| app.dismiss_keyboard(window, cx)))
+                .child(glyph("chevron-down", 20., ink)),
+        ))
 }
 
-fn genres(chosen: &[String], cx: &mut Cx<'_>) -> Div {
-    let mut grid = div().flex().flex_wrap().mx(px(-6.)).pb_4();
-    for (label, slug, color) in BROWSE_GENRES {
-        let picked = chosen.iter().any(|genre| genre == slug);
-        let action = format!("onboarding-genre:{slug}");
+fn genres(chosen: &[String], width: f32, cx: &mut Cx<'_>) -> Div {
+    let mut grid = div().grid().grid_cols(columns(width, GENRE_TILE_MIN, GENRE_GAP))
+        .gap(px(GENRE_GAP)).pb_4();
+    for genre in &GENRES {
+        let picked = chosen.iter().any(|query| query == genre.query);
+        let action = format!("onboarding-genre:{}", genre.query);
         grid = grid.child(
-            div().w(relative(0.5)).p(px(6.)).child(
-                div()
-                    .id(SharedString::from(action.clone()))
-                    .relative()
-                    .h(px(88.))
-                    .p_3()
-                    .rounded(px(encore::RADIUS_LG))
-                    .bg(rgb(*color))
-                    .cursor_pointer()
-                    .when(picked, |d| d.border_2().border_color(rgb(0xFFFFFF)))
-                    .on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)))
-                    .child(div().text_base().font_weight(FontWeight::BOLD).child(*label))
-                    .when(picked, |d| d.child(check().absolute().right_2().bottom_2())),
-            ),
+            div()
+                .id(SharedString::from(action.clone()))
+                .relative()
+                .h(px(88.))
+                .p_3()
+                .rounded(px(encore::RADIUS_LG))
+                .overflow_hidden()
+                .bg(rgb(genre.color))
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)))
+                .children(genre.cover(54.).map(|cover| {
+                    div().absolute().right_2().bottom_1().rounded(px(4.)).shadow_sm().child(cover)
+                }))
+                .child(div().relative().text_base().line_height(px(18.)).font_weight(FontWeight::BOLD).child(genre.label))
+                .when(picked, |d| {
+                    d.child(div().absolute().inset_0().rounded(px(encore::RADIUS_LG)).border_2().border_color(rgb(TEXT_PRIMARY)))
+                        .child(check().absolute().left_3().bottom_2())
+                }),
         );
     }
     grid
 }
 
-fn artist_tile(app: &mut SurcoApp, id: &str, name: &str, artwork: Option<&str>, picked: bool, cx: &mut Cx<'_>) -> Div {
-    let art = app.cover(artwork);
-    let action = format!("onboarding-artist:{id}");
-    div().w(relative(1. / 3.)).p_2().child(
-        div()
-            .id(SharedString::from(action.clone()))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_2()
-            .cursor_pointer()
-            .on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)))
-            .child(
+fn artist_genres(chosen: &[String]) -> Option<Div> {
+    let chips: Vec<_> = chosen
+        .iter()
+        .filter_map(|query| {
+            let genre = GENRES.iter().find(|genre| genre.query == query)?;
+            Some(
                 div()
-                    .relative()
-                    .child(
-                        // GPUI clips to rectangles, so the photo carries the circle itself.
-                        div()
-                            .size(px(96.))
-                            .rounded_full()
-                            .bg(rgb(encore::BACKGROUND_ELEVATED_BASE))
-                            .children(art.map(|art| img(art).size_full().object_fit(ObjectFit::Cover).rounded_full()))
-                            .when(picked, |d| d.opacity(0.6)),
-                    )
-                    .when(picked, |d| d.child(check().absolute().right_0().bottom_0())),
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pl_1()
+                    .pr_2p5()
+                    .py_1()
+                    .rounded_md()
+                    .bg(rgb(encore::BACKGROUND_ELEVATED_BASE))
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .child(genre.cover(24.)?)
+                    .child(genre.label),
             )
-            .child(div().w_full().text_xs().font_weight(FontWeight::BOLD).text_center().truncate().child(name.to_owned())),
-    )
+        })
+        .collect();
+    (!chips.is_empty()).then(|| div().flex().flex_wrap().gap_2().children(chips))
+}
+
+fn artist_tile_layout() -> Div {
+    div().min_w_0().flex().flex_col().items_center().gap_2()
+}
+
+fn artist_tile(app: &mut SurcoApp, artist: &ArtistRef, picked: bool, avatar_size: f32, cx: &mut Cx<'_>) -> Stateful<Div> {
+    let url = artist.artwork_url.as_deref();
+    let art = app.cover(url);
+    let pending = url.is_some_and(|url| app.bridge.state.cover_coming(url));
+    let action = format!("onboarding-artist:{}", artist.id);
+    artist_tile_layout()
+        .id(SharedString::from(action.clone()))
+        .cursor_pointer()
+        .on_click(cx.listener(move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: action.clone() }, cx)))
+        .child(
+            div()
+                .relative()
+                .child(
+                    crate::ui::skeleton::artwork(
+                        "portrait", art, pending, avatar_size, avatar_size * 0.5, app.bridge.state.motion,
+                    )
+                        .when(picked, |d| d.opacity(0.6)),
+                )
+                .when(picked, |d| d.child(check().absolute().right_0().bottom_0())),
+        )
+        .child(
+            div().w_full().text_xs().line_height(px(16.)).font_weight(FontWeight::BOLD)
+                .text_center().truncate().child(artist.name.clone()),
+        )
 }
 
 fn check() -> Div {
     div().size(px(26.)).flex().items_center().justify_center().rounded_full().bg(rgb(ACCENT)).child(glyph("check", 14., 0x000000))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{columns, ARTIST_COLUMN_GAP, ARTIST_TILE_MIN, GENRE_GAP, GENRE_TILE_MIN};
+
+    #[test]
+    fn pickers_fit_their_available_width() {
+        for (width, genres, artists) in [(272., 2, 2), (327., 2, 3), (552., 4, 5), (632., 4, 6)] {
+            assert_eq!(columns(width, GENRE_TILE_MIN, GENRE_GAP), genres);
+            assert_eq!(columns(width, ARTIST_TILE_MIN, ARTIST_COLUMN_GAP), artists);
+        }
+    }
 }

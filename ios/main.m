@@ -487,6 +487,9 @@ static void SurcoResumeFrames(void *context) {
     self.gpuiApp = surco_ios_start(supportDir.fileSystemRepresentation);
     self.gpuiWindow = gpui_ios_get_window();
     if (self.gpuiWindow) {
+        NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
+        [notifications addObserver:self selector:@selector(keyboardFrameChanged:) name:UIKeyboardWillChangeFrameNotification object:nil];
+        [notifications addObserver:self selector:@selector(keyboardFrameChanged:) name:UIKeyboardWillHideNotification object:nil];
         self.displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(renderFrame)];
         [self.displayLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
         gpui_ios_set_frame_waker(self.gpuiWindow, SurcoResumeFrames, (__bridge void *)self);
@@ -497,6 +500,25 @@ static void SurcoResumeFrames(void *context) {
         gpui_ios_handle_open_url((__bridge void *)launchURL.absoluteString);
     }
     return YES;
+}
+
+- (void)keyboardFrameChanged:(NSNotification *)notification {
+    UIWindow *window = SurcoTopController().view.window;
+    CGFloat bottomInset = 0;
+    NSValue *endFrame = notification.userInfo[UIKeyboardFrameEndUserInfoKey];
+    if (window && endFrame && ![notification.name isEqualToString:UIKeyboardWillHideNotification]) {
+        CGRect frame = [window convertRect:endFrame.CGRectValue fromCoordinateSpace:window.screen.coordinateSpace];
+        CGRect overlap = CGRectIntersection(window.bounds, frame);
+        if (!CGRectIsNull(overlap) &&
+            CGRectGetMaxY(overlap) >= CGRectGetMaxY(window.bounds) - 1 &&
+            CGRectGetWidth(overlap) >= CGRectGetWidth(window.bounds) - 1) {
+            bottomInset = CGRectGetHeight(overlap);
+        }
+    }
+    // UIKit can deliver this synchronously while GPUI changes the first responder.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        surco_ios_keyboard_changed((float)bottomInset);
+    });
 }
 
 - (void)renderFrame {
