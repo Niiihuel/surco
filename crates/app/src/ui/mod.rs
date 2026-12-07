@@ -2,17 +2,17 @@ use std::{cell::Cell, rc::Rc, time::Instant};
 
 pub(crate) mod center;
 pub(crate) mod cinema;
-pub(crate) mod lyrics;
-pub(crate) mod menu;
-pub(crate) mod modals;
-pub(crate) mod pages;
-pub(crate) mod skeleton;
 mod genres;
 mod layout;
 mod liquid;
+pub(crate) mod lyrics;
+pub(crate) mod menu;
 mod mobile;
+pub(crate) mod modals;
+pub(crate) mod pages;
 mod right_panel;
 mod sidebar;
+pub(crate) mod skeleton;
 mod top_bar;
 mod transport;
 
@@ -32,7 +32,10 @@ pub(crate) use transport::{slider, subscribe_slider};
 /// Phones lay Surco out as Spotify's mobile app; `SURCO_MOBILE=1` shows that layout on a desktop.
 pub(crate) fn mobile_layout() -> bool {
     static MOBILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *MOBILE.get_or_init(|| cfg!(any(target_os = "android", target_os = "ios")) || std::env::var_os("SURCO_MOBILE").is_some())
+    *MOBILE.get_or_init(|| {
+        cfg!(any(target_os = "android", target_os = "ios"))
+            || std::env::var_os("SURCO_MOBILE").is_some()
+    })
 }
 
 pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
@@ -40,8 +43,13 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         return mobile::render(app, window, cx);
     }
     if app.bridge.state.onboarding.is_some() {
-        return div().id("surco-onboarding").relative().size_full().overflow_hidden()
-            .font_family(UI_FONT).children(modals::render_overlay(app, window, cx));
+        return div()
+            .id("surco-onboarding")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .font_family(UI_FONT)
+            .children(modals::render_overlay(app, window, cx));
     }
     let width = f32::from(window.viewport_size().width);
     if app.bridge.state.cinema {
@@ -66,10 +74,17 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     crate::host::sync_input(&app.search, &query.clone(), window, cx);
 
     let lyrics_expanded = app.bridge.state.lyrics_open() && app.lyrics_expanded;
-    let layout = layout::PanelLayout::new(width, &app.bridge.state, lyrics_expanded, Instant::now());
-    let right_panel = layout.show_right.then(|| right_panel::render(app, &layout, window, cx)).flatten();
+    let layout =
+        layout::PanelLayout::new(width, &app.bridge.state, lyrics_expanded, Instant::now());
+    let right_panel = layout
+        .show_right
+        .then(|| right_panel::render(app, &layout, window, cx))
+        .flatten();
     let overlay = modals::render_overlay(app, window, cx);
-    let popup = overlay.is_none().then(|| menu::render(app, window, cx)).flatten();
+    let popup = overlay
+        .is_none()
+        .then(|| menu::render(app, window, cx))
+        .flatten();
     // Drawn above the panes, so the create menu is never clipped by the library.
     let create_menu = sidebar::create_overlay(app, window, cx);
 
@@ -113,14 +128,21 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 );
             }),
         )
-        .child(top_bar::render(app, window, overlay.is_none() && popup.is_none(), cx))
+        .child(top_bar::render(
+            app,
+            window,
+            overlay.is_none() && popup.is_none(),
+            cx,
+        ))
         .child(
             div()
                 .flex()
                 .flex_1()
                 .min_h_0()
                 .px_2()
-                .when(layout.show_library, |d| d.child(sidebar::render(app, &layout, window, cx)))
+                .when(layout.show_library, |d| {
+                    d.child(sidebar::render(app, &layout, window, cx))
+                })
                 .when(layout.show_library && !layout.wide_library, |d| {
                     if layout.compact_library {
                         d.child(div().w(px(layout::PANE_GAP)).flex_shrink_0())
@@ -128,7 +150,10 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                         d.child(resize_handle("resize:left", cx))
                     }
                 })
-                .children((!layout.wide_library).then(|| center::render(app, layout.center_width, window, cx)))
+                .children(
+                    (!layout.wide_library)
+                        .then(|| center::render(app, layout.center_width, window, cx)),
+                )
                 .when(layout.show_right, |d| {
                     if layout.can_resize_right() {
                         d.child(resize_handle("resize:right", cx))
@@ -198,16 +223,32 @@ fn toast_banner(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
             return None;
         }
     } else if state.list_copied.is_some() {
-        (text("common-link-copied").to_owned(), None, None, false, 0x2E77D0)
+        (
+            text("common-link-copied").to_owned(),
+            None,
+            None,
+            false,
+            0x2E77D0,
+        )
     } else if state.list_exported.is_some() {
-        (text("desktop-songs-copied").to_owned(), None, None, false, 0x2E77D0)
+        (
+            text("desktop-songs-copied").to_owned(),
+            None,
+            None,
+            false,
+            0x2E77D0,
+        )
     } else if state.update_toast && !mandatory_open {
         let Some(rel) = &state.update else {
             return None;
         };
         match &state.updating {
             Updating::Ready => (
-                format!("Surco {} · {}", rel.version, text("desktop-update-restart-detail")),
+                format!(
+                    "Surco {} · {}",
+                    rel.version,
+                    text("desktop-update-restart-detail")
+                ),
                 Some(("update-restart", text("desktop-restart-now"))),
                 Some("update-restart"),
                 true,
@@ -231,7 +272,11 @@ fn toast_banner(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
                 0x0D72EA,
             ),
             Updating::Idle => (
-                format!("Surco {} · {}", rel.version, text("desktop-update-available")),
+                format!(
+                    "Surco {} · {}",
+                    rel.version,
+                    text("desktop-update-available")
+                ),
                 Some(("update-toast", text("desktop-update-see"))),
                 Some("update-toast"),
                 true,
@@ -243,7 +288,11 @@ fn toast_banner(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
     };
 
     let phone = mobile_layout();
-    let bottom = if phone { mobile::bottom_clearance(state) + 12. } else { 86. };
+    let bottom = if phone {
+        mobile::bottom_clearance(state) + 12.
+    } else {
+        86.
+    };
 
     let mut banner = div()
         .id("toast-banner")
@@ -317,7 +366,12 @@ fn toast_banner(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|app, _, _, cx| {
                         cx.stop_propagation();
-                        app.dispatch(UiAction::Clicked { id: "update-toast-close".into() }, cx);
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: "update-toast-close".into(),
+                            },
+                            cx,
+                        );
                     }))
                     .child(crate::icons::glyph("close", 12., TEXT_PRIMARY)),
             )
@@ -429,7 +483,11 @@ fn corner_cap(window: &mut Window, c: Point<Pixels>, sx: f32, sy: f32, radius: P
 
 /// Pixels one wheel notch scrolls: about 100px whatever line count the platform reports.
 fn wheel_step(lines: f32) -> f32 {
-    if lines.abs() < 1.5 { lines * 100. } else { lines * 100. / 3. }
+    if lines.abs() < 1.5 {
+        lines * 100.
+    } else {
+        lines * 100. / 3.
+    }
 }
 
 const GLIDE_SECS: f32 = 0.15;
@@ -445,10 +503,9 @@ struct Glide {
 /// child of a scrolled element by the offset, so a scrollbar placed inside rides along with the
 /// content and its thumb never leaves the top. Place it after the scroll container.
 pub(crate) fn page_scrollbar(id: impl Into<SharedString>, handle: &ScrollHandle) -> Div {
-    div()
-        .absolute()
-        .inset_0()
-        .child(gpui_kit::component::scroll::Scrollbar::vertical(handle).id(ElementId::Name(id.into())))
+    div().absolute().inset_0().child(
+        gpui_kit::component::scroll::Scrollbar::vertical(handle).id(ElementId::Name(id.into())),
+    )
 }
 
 /// Chromium-style eased scrolling for mouse-wheel notches (`ScrollDelta::Lines`). Trackpad
@@ -461,7 +518,11 @@ pub(crate) fn smooth_wheel(
     cx: &mut App,
 ) -> impl IntoElement {
     let glide = window
-        .use_keyed_state(SharedString::from(format!("{}-wheel", id.into())), cx, |_, _| Rc::new(Cell::new(None::<Glide>)))
+        .use_keyed_state(
+            SharedString::from(format!("{}-wheel", id.into())),
+            cx,
+            |_, _| Rc::new(Cell::new(None::<Glide>)),
+        )
         .read(cx)
         .clone();
     let (glide_paint, handle_paint) = (glide.clone(), handle.clone());
@@ -493,7 +554,9 @@ pub(crate) fn smooth_wheel(
                 {
                     return;
                 }
-                let ScrollDelta::Lines(lines) = &event.delta else { return };
+                let ScrollDelta::Lines(lines) = &event.delta else {
+                    return;
+                };
                 let dy = wheel_step(lines.y);
                 if dy == 0. {
                     return;
@@ -502,7 +565,11 @@ pub(crate) fn smooth_wheel(
                 let base = glide_paint.get().map_or(cur, |g| g.to);
                 let max = f32::from(handle_paint.max_offset().y).max(0.);
                 let to = (base + dy).clamp(-max, 0.);
-                glide_paint.set(Some(Glide { from: cur, to, start: Instant::now() }));
+                glide_paint.set(Some(Glide {
+                    from: cur,
+                    to,
+                    start: Instant::now(),
+                }));
                 cx.stop_propagation();
                 window.refresh();
             });
@@ -568,7 +635,12 @@ pub(crate) fn follow_pill(
             app.set_card_hover(id, *entered, cx);
         }))
         .on_click(cx.listener(move |app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: action_id.into() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: action_id.into(),
+                },
+                cx,
+            );
         }))
         .child(label)
 }
@@ -581,7 +653,15 @@ pub(crate) fn cover(image: Option<std::sync::Arc<Image>>, size: Pixels) -> Div {
         .overflow_hidden()
         .bg(rgb(BG_ELEVATED))
         // GPUI clips children to rectangles, so the image carries the radius itself.
-        .children(image.map(|image| fade_in(img(image.clone()).size_full().object_fit(ObjectFit::Cover).rounded(px(CONTROL_RADIUS)), &image)))
+        .children(image.map(|image| {
+            fade_in(
+                img(image.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .rounded(px(CONTROL_RADIUS)),
+                &image,
+            )
+        }))
 }
 
 /// Fades artwork in the first time it renders; the id is the picture's own, so a new picture fades again.

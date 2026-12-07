@@ -3,8 +3,8 @@ use surco_engine::state::Page;
 
 use surco_engine::state::State;
 
-use crate::host::SurcoApp;
 use super::{corner_caps, page_scrollbar, pane, smooth_wheel};
+use crate::host::SurcoApp;
 
 pub(super) const PAGE_GUTTER: f32 = 24.;
 
@@ -31,11 +31,20 @@ pub(super) fn render(
         // Home and detail pages own their scroll viewport so sticky headers stay above it.
         return stage.child(content.w_full().min_w_0()).child(corner_caps());
     }
-    let id = if matches!(app.bridge.state.page, Page::Section(_)) { "section-stage" } else { "center-stage" };
-    let handle = window.use_keyed_state(id, cx, |_, _| ScrollHandle::default()).read(cx).clone();
+    let id = if matches!(app.bridge.state.page, Page::Section(_)) {
+        "section-stage"
+    } else {
+        "center-stage"
+    };
+    let handle = window
+        .use_keyed_state(id, cx, |_, _| ScrollHandle::default())
+        .read(cx)
+        .clone();
     let reduce_motion = app.bridge.state.settings.reduce_motion;
     stage
-        .when(!reduce_motion, |d| d.child(smooth_wheel(id, handle.clone(), window, cx)))
+        .when(!reduce_motion, |d| {
+            d.child(smooth_wheel(id, handle.clone(), window, cx))
+        })
         .child(
             div()
                 .id(id)

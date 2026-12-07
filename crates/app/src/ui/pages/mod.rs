@@ -7,10 +7,7 @@ mod section;
 
 use std::time::Duration;
 
-use gpui_kit::{
-    prelude::*,
-    *,
-};
+use gpui_kit::{prelude::*, *};
 use surco_core::Track;
 use surco_engine::i18n;
 use surco_engine::state::{Page, State};
@@ -19,8 +16,8 @@ use surco_engine::UiAction;
 use crate::host::SurcoApp;
 use crate::icons::glyph;
 use crate::theme::{
-    encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_ELEVATED, BG_SURFACE,
-    PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY,
+    encore, ACCENT, ACCENT_HOVER, BG_CANVAS, BG_ELEVATED, BG_SURFACE, PANEL_RADIUS, TEXT_PRIMARY,
+    TEXT_SECONDARY,
 };
 
 use super::{button, format_time, skeleton, text};
@@ -45,36 +42,37 @@ pub(crate) fn render_page(
         Page::Profile | Page::News | Page::Patches => {
             Some(detail::render_account_pages(app, width, window, cx))
         }
-        Page::Loading(target) => {
-            Some(if super::mobile_layout() {
-                skeleton::mobile_detail_skeleton(target, width, app.bridge.state.motion, cx)
-            } else {
-                skeleton::detail_page_skeleton(target, width, app.bridge.state.motion)
-            })
-        }
+        Page::Loading(target) => Some(if super::mobile_layout() {
+            skeleton::mobile_detail_skeleton(target, width, app.bridge.state.motion, cx)
+        } else {
+            skeleton::detail_page_skeleton(target, width, app.bridge.state.motion)
+        }),
         Page::Failed(_, message) => {
             let msg = message.clone();
             Some(
-                div()
-                    .p_6()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .p_5()
-                            .rounded(px(PANEL_RADIUS))
-                            .bg(rgb(BG_ELEVATED))
-                            .child(div().text_xl().font_weight(FontWeight::BOLD).child(text("desktop-open-failed")))
-                            .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(msg))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap_2()
-                                    .child(button("back", text("common-back"), cx))
-                                    .child(button("home", text("desktop-home"), cx)),
-                            ),
-                    ),
+                div().p_6().child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .p_5()
+                        .rounded(px(PANEL_RADIUS))
+                        .bg(rgb(BG_ELEVATED))
+                        .child(
+                            div()
+                                .text_xl()
+                                .font_weight(FontWeight::BOLD)
+                                .child(text("desktop-open-failed")),
+                        )
+                        .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(msg))
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(button("back", text("common-back"), cx))
+                                .child(button("home", text("desktop-home"), cx)),
+                        ),
+                ),
             )
         }
         _ => None,
@@ -92,7 +90,10 @@ pub(super) fn section_heading(title: impl Into<SharedString>) -> Div {
 }
 
 fn card_play_action(action: &str) -> Option<String> {
-    if action.strip_prefix("section-card:").is_some_and(|id| !id.is_empty()) {
+    if action
+        .strip_prefix("section-card:")
+        .is_some_and(|id| !id.is_empty())
+    {
         return Some(format!("tile-play:{action}"));
     }
     let (route, index) = action.split_once(':')?;
@@ -100,9 +101,21 @@ fn card_play_action(action: &str) -> Option<String> {
     // Only expose Play where the engine's tile-play route can actually start playback.
     let playable = matches!(
         route,
-        "artist" | "album" | "page-album" | "page-single" | "kept" | "news"
-            | "pick-artist" | "fav-artist" | "pick-album" | "more-album" | "heard" | "today"
-    ) || route.strip_prefix("fans-").and_then(|rest| rest.strip_suffix("-album"))
+        "artist"
+            | "album"
+            | "page-album"
+            | "page-single"
+            | "kept"
+            | "news"
+            | "pick-artist"
+            | "fav-artist"
+            | "pick-album"
+            | "more-album"
+            | "heard"
+            | "today"
+    ) || route
+        .strip_prefix("fans-")
+        .and_then(|rest| rest.strip_suffix("-album"))
         .is_some_and(|shelf| shelf.parse::<usize>().is_ok());
     playable.then(|| format!("tile-play:{action}"))
 }
@@ -132,34 +145,43 @@ pub(super) fn media_card(
     let card_bg = rgba((encore::BACKGROUND_HIGHLIGHT << 8) | bg_alpha);
 
     let art_box = skeleton::artwork(
-        format!("art:{action}"), art, art_loading, 156.,
-        if round_art { 78. } else { encore::RADIUS_LG }, app.bridge.state.motion,
+        format!("art:{action}"),
+        art,
+        art_loading,
+        156.,
+        if round_art { 78. } else { encore::RADIUS_LG },
+        app.bridge.state.motion,
     )
-        .relative()
-        .shadow_md()
-        .children(play_action.map(|play_action| {
-            div()
-                .id("media-card-play")
-                .absolute()
-                .right_2()
-                .bottom(px(8.0 * hover))
-                .size(px(encore::CONTROL_BASE))
-                .rounded_full()
-                .bg(rgb(ACCENT))
-                .hover(|s| s.bg(rgb(ACCENT_HOVER)))
-                .shadow_lg()
-                .opacity(hover)
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    cx.stop_propagation();
-                    app.dispatch(UiAction::Clicked { id: play_action.clone() }, cx);
-                }))
-                .child(glyph("play", 18., BG_CANVAS))
-        }));
+    .relative()
+    .shadow_md()
+    .children(play_action.map(|play_action| {
+        div()
+            .id("media-card-play")
+            .absolute()
+            .right_2()
+            .bottom(px(8.0 * hover))
+            .size(px(encore::CONTROL_BASE))
+            .rounded_full()
+            .bg(rgb(ACCENT))
+            .hover(|s| s.bg(rgb(ACCENT_HOVER)))
+            .shadow_lg()
+            .opacity(hover)
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |app, _, _, cx| {
+                cx.stop_propagation();
+                app.dispatch(
+                    UiAction::Clicked {
+                        id: play_action.clone(),
+                    },
+                    cx,
+                );
+            }))
+            .child(glyph("play", 18., BG_CANVAS))
+    }));
 
     div()
         .id(id)
@@ -213,16 +235,17 @@ pub(super) fn hero_header(
     let compact = width < 540.;
     let phone = super::mobile_layout();
     let top_color = tint.map_or(rgba(0x3B3E44CC), |c| {
-        rgba(
-            ((u32::from(c.r)) << 24)
-                | ((u32::from(c.g)) << 16)
-                | ((u32::from(c.b)) << 8)
-                | 0x99,
-        )
+        rgba(((u32::from(c.r)) << 24) | ((u32::from(c.g)) << 16) | ((u32::from(c.b)) << 8) | 0x99)
     });
 
     let art_tile = div()
-        .size(px(if phone { super::mobile::detail_art_size(width) } else if compact { 128. } else { 192. }))
+        .size(px(if phone {
+            super::mobile::detail_art_size(width)
+        } else if compact {
+            128.
+        } else {
+            192.
+        }))
         .flex_shrink_0()
         .overflow_hidden()
         .shadow_2xl()
@@ -233,7 +256,12 @@ pub(super) fn hero_header(
         .items_center()
         .justify_center()
         .child(if let Some(image) = art {
-            img(image).size_full().object_fit(ObjectFit::Cover).when(round_art, |i| i.rounded_full()).when(!round_art, |i| i.rounded(px(encore::RADIUS_BASE))).into_any_element()
+            img(image)
+                .size_full()
+                .object_fit(ObjectFit::Cover)
+                .when(round_art, |i| i.rounded_full())
+                .when(!round_art, |i| i.rounded(px(encore::RADIUS_BASE)))
+                .into_any_element()
         } else if let Some(icon) = fallback_icon {
             glyph(icon, 52., TEXT_PRIMARY).into_any_element()
         } else {
@@ -253,7 +281,11 @@ pub(super) fn hero_header(
         .flex()
         .items_end()
         .gap(px(if compact { 16. } else { 24. }))
-        .when(phone, |d| d.flex_col().items_stretch().pt(px(super::mobile::TOUCH_TARGET + crate::safe_area().0)))
+        .when(phone, |d| {
+            d.flex_col()
+                .items_stretch()
+                .pt(px(super::mobile::TOUCH_TARGET + crate::safe_area().0))
+        })
         .child(art_tile.when(phone, |d| d.mx_auto()))
         .child(
             div()
@@ -262,13 +294,15 @@ pub(super) fn hero_header(
                 .flex()
                 .flex_col()
                 .gap_2()
-                .when(!phone, |d| d.child(
-                    div()
-                        .text_xs()
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(rgb(TEXT_PRIMARY))
-                        .child(eyebrow.into()),
-                ))
+                .when(!phone, |d| {
+                    d.child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .child(eyebrow.into()),
+                    )
+                })
                 .child(
                     div()
                         .text_size(px(if compact { 32. } else { 46. }))
@@ -312,7 +346,9 @@ pub(super) fn hero_play_button(
         .flex()
         .items_center()
         .justify_center()
-        .when(!crate::ui::mobile_layout(), |d| d.tooltip(crate::icons::spotify_tip(tip.clone().into())))
+        .when(!crate::ui::mobile_layout(), |d| {
+            d.tooltip(crate::icons::spotify_tip(tip.clone().into()))
+        })
         .on_click(cx.listener(move |app, _, _, cx| {
             app.dispatch(UiAction::Clicked { id: id.into() }, cx);
         }))
@@ -443,15 +479,30 @@ mod tests {
         };
 
         let play_id = card_play_action("album:0").expect("album cards have a Play route");
-        assert_eq!(state.update(&UiAction::Clicked { id: play_id }), vec![Command::Open(target.clone())]);
+        assert_eq!(
+            state.update(&UiAction::Clicked { id: play_id }),
+            vec![Command::Open(target.clone())]
+        );
         assert_eq!(state.page, before);
-        assert_eq!(state.apply(opened()), vec![Command::PlayList { tracks: album.tracks.clone(), index: 0 }]);
+        assert_eq!(
+            state.apply(opened()),
+            vec![Command::PlayList {
+                tracks: album.tracks.clone(),
+                index: 0
+            }]
+        );
         assert_eq!(state.page, before);
 
         let tile_id = "album:0".into();
-        assert_eq!(state.update(&UiAction::Clicked { id: tile_id }), vec![Command::Open(target.clone())]);
+        assert_eq!(
+            state.update(&UiAction::Clicked { id: tile_id }),
+            vec![Command::Open(target.clone())]
+        );
         assert_eq!(state.page, Page::Loading(target.clone()));
-        assert!(!state.apply(opened()).iter().any(|cmd| matches!(cmd, Command::PlayList { .. })));
+        assert!(!state
+            .apply(opened())
+            .iter()
+            .any(|cmd| matches!(cmd, Command::PlayList { .. })));
         assert!(matches!(state.page, Page::Album(ref opened) if opened.id == album.id));
     }
 

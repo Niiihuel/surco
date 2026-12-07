@@ -123,7 +123,12 @@ fn count_up(target: u64, t: f32, delay: f32, span: f32, motion: bool) -> u64 {
 
 fn step_theme(step: Step) -> Theme {
     match step {
-        Step::Intro | Step::TopArtist | Step::Artists | Step::Facts => Theme::Dark,
+        Step::Intro
+        | Step::TopArtist
+        | Step::Artists
+        | Step::Facts
+        | Step::FirstPlay
+        | Step::Albums => Theme::Dark,
         Step::Minutes | Step::Songs | Step::Hours | Step::Tops => Theme::Light,
     }
 }
@@ -134,8 +139,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     };
     let phone = crate::ui::mobile_layout();
     let period = app.bridge.state.replay_period;
-    let summary = app.bridge.state.replay();
-    let steps = summary.story();
+    let Some(data) = app.bridge.state.replay_story_data() else {
+        return div();
+    };
+    let summary = &data.summary;
+    let steps = &data.steps;
     let total = steps.len().max(1);
     let step_idx = story.step.min(total - 1);
     let current_step = steps.get(step_idx).copied().unwrap_or(Step::Intro);
@@ -147,7 +155,9 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     let active_progress = (step_elapsed / step_duration).clamp(0.0, 1.0);
     let is_paused = story.paused.is_some();
 
-    let ui_state = window.use_keyed_state("replay-story-ui", cx, |_, _| RefCell::new(StoryUi::default()));
+    let ui_state = window.use_keyed_state("replay-story-ui", cx, |_, _| {
+        RefCell::new(StoryUi::default())
+    });
 
     let (open_p, step_dir, held, drag_y, drag_x) = {
         let mut ui = ui_state.read(cx).borrow_mut();
@@ -156,7 +166,10 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
             .last_render
             .is_some_and(|prev| now.saturating_duration_since(prev) > Duration::from_millis(500))
         {
-            *ui = StoryUi { frame_bounds: ui.frame_bounds, ..StoryUi::default() };
+            *ui = StoryUi {
+                frame_bounds: ui.frame_bounds,
+                ..StoryUi::default()
+            };
         }
         ui.last_render = Some(now);
         let opened_at = *ui.opened_at.get_or_insert(now);
@@ -199,21 +212,32 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
             let weak = cx.weak_entity();
             window.on_next_frame(move |_, cx| {
                 let _ = weak.update(cx, |app, cx| {
-                    app.dispatch(UiAction::Clicked { id: "story-hold".into() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: "story-hold".into(),
+                        },
+                        cx,
+                    );
                 });
             });
             window.request_animation_frame();
         }
 
         let open_p = if motion {
-            ease_out_cubic((now.duration_since(opened_at).as_secs_f32() / OPEN_DURATION).clamp(0.0, 1.0))
+            ease_out_cubic(
+                (now.duration_since(opened_at).as_secs_f32() / OPEN_DURATION).clamp(0.0, 1.0),
+            )
         } else {
             1.0
         };
         (open_p, ui.step_dir, held, drag_y, drag_x)
     };
 
-    let (safe_top, safe_bottom) = if phone { crate::safe_area() } else { (0.0, 0.0) };
+    let (safe_top, safe_bottom) = if phone {
+        crate::safe_area()
+    } else {
+        (0.0, 0.0)
+    };
     let viewport = window.viewport_size();
     let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
 
@@ -224,7 +248,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     } else {
         1.0
     };
-    let slide_shift_x = if motion { step_dir * 22.0 * (1.0 - slide_enter) + drag_x } else { 0.0 };
+    let slide_shift_x = if motion {
+        step_dir * 22.0 * (1.0 - slide_enter) + drag_x
+    } else {
+        0.0
+    };
 
     // Top Instagram Stories segmented progress bars.
     let chrome_opacity = if held { 0.12 } else { 1.0 };
@@ -377,7 +405,7 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     let (bg_canvas, slide_body) = render_slide(
         current_step,
         period,
-        &summary,
+        summary,
         step_elapsed,
         ambient,
         motion,
@@ -392,7 +420,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .px(px(20.0))
         .pt(px(8.0))
         .pb(px(safe_bottom + 18.0))
-        .opacity(if held { 0.35 } else { stagger(step_elapsed, 0.18, 0.35, motion) })
+        .opacity(if held {
+            0.35
+        } else {
+            stagger(step_elapsed, 0.18, 0.35, motion)
+        })
         .flex()
         .items_center()
         .justify_between()
@@ -415,8 +447,16 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         );
 
     // Story frame dimensions: full-bleed on phones, vertical 9:16 card on desktop.
-    let frame_w = if phone { vw } else { 416.0_f32.min((vw - 120.0).max(320.0)) };
-    let frame_h = if phone { vh } else { (vh - 48.0).clamp(540.0, 748.0) };
+    let frame_w = if phone {
+        vw
+    } else {
+        416.0_f32.min((vw - 120.0).max(320.0))
+    };
+    let frame_h = if phone {
+        vh
+    } else {
+        (vh - 48.0).clamp(540.0, 748.0)
+    };
 
     let ui_down = ui_state.clone();
     let ui_move = ui_state.clone();
@@ -507,7 +547,12 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
 
                 // Swipe down dismisses like Instagram Stories.
                 if dy > 78.0 && dy > dx.abs() * 1.2 {
-                    app.dispatch(UiAction::Clicked { id: "story-close".into() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: "story-close".into(),
+                        },
+                        cx,
+                    );
                     return;
                 }
                 // Horizontal swipe navigates between slides.
@@ -519,14 +564,23 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 // Releasing after a press-and-hold resumes only if the hold paused it.
                 if press.held {
                     if press.we_paused {
-                        app.dispatch(UiAction::Clicked { id: "story-release".into() }, cx);
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: "story-release".into(),
+                            },
+                            cx,
+                        );
                     }
                     return;
                 }
                 // Quick tap: left 30% goes back, right 70% advances.
                 let width = f32::from(bounds.size.width).max(1.0);
                 let rel_x = f32::from(event.position.x - bounds.origin.x) / width;
-                let action = if rel_x < 0.30 { "story-back" } else { "story-next" };
+                let action = if rel_x < 0.30 {
+                    "story-back"
+                } else {
+                    "story-next"
+                };
                 app.dispatch(UiAction::Clicked { id: action.into() }, cx);
             }),
         );
@@ -578,7 +632,12 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(|app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: "story-close:outside".into() }, cx);
+                app.dispatch(
+                    UiAction::Clicked {
+                        id: "story-close:outside".into(),
+                    },
+                    cx,
+                );
             }),
         )
         .child(nav_arrow("story-back", "chevron-left", step_idx > 0, cx))
@@ -607,7 +666,9 @@ fn render_slide(
     cx: &mut Cx<'_>,
 ) -> (AnyElement, Div) {
     match step {
-        Step::Intro => slide_intro(period, summary, t, ambient, motion),
+        Step::Intro | Step::FirstPlay | Step::Albums => {
+            slide_intro(period, summary, t, ambient, motion)
+        }
         Step::Minutes => slide_minutes(summary, t, ambient, motion, phone),
         Step::TopArtist => slide_top_artist(summary, t, ambient, motion, phone, app, cx),
         Step::Songs => slide_songs(summary, t, ambient, motion, app, cx),
@@ -619,11 +680,21 @@ fn render_slide(
 }
 
 /// Slide 1: Wrapped 2025 Cover/Banner style (`COAL` + Acid Lime `#B7EE38` + Warped Checkerboard).
-fn slide_intro(period: Period, summary: &Summary, t: f32, ambient: f32, motion: bool) -> (AnyElement, Div) {
+fn slide_intro(
+    period: Period,
+    summary: &Summary,
+    t: f32,
+    ambient: f32,
+    motion: bool,
+) -> (AnyElement, Div) {
     let p_pattern = stagger(t, 0.0, 0.55, motion);
     let p_scribble = stagger(t, 0.08, 0.75, motion);
     let p_eyebrow = stagger(t, 0.10, 0.35, motion);
-    let p_banner = if motion { ease_out_back(((t - 0.16) / 0.45).clamp(0.0, 1.0)) } else { 1.0 };
+    let p_banner = if motion {
+        ease_out_back(((t - 0.16) / 0.45).clamp(0.0, 1.0))
+    } else {
+        1.0
+    };
     let p_year = stagger(t, 0.28, 0.40, motion);
     let p_copy = stagger(t, 0.40, 0.40, motion);
     let plays_shown = count_up(summary.plays as u64, t, 0.35, 0.70, motion);
@@ -639,7 +710,13 @@ fn slide_intro(period: Period, summary: &Summary, t: f32, ambient: f32, motion: 
             paint_warped_checker(patch, CREAM, COAL, p_pattern, ambient * 0.35, window);
             // Sweeping fine white scribble loops top & bottom.
             paint_scribble(bounds, rgba(0xF2F1EB99), p_scribble, 0, window);
-            paint_scribble(bounds, rgba(0xB7EE3866), stagger(t, 0.22, 0.7, motion), 1, window);
+            paint_scribble(
+                bounds,
+                rgba(0xB7EE3866),
+                stagger(t, 0.22, 0.7, motion),
+                1,
+                window,
+            );
         },
     )
     .absolute()
@@ -740,7 +817,13 @@ fn slide_intro(period: Period, summary: &Summary, t: f32, ambient: f32, motion: 
 }
 
 /// Slide 2: Wrapped 2025 "My Listening Age"–style giant centered numeral on `CREAM` + `LAVENDER`.
-fn slide_minutes(summary: &Summary, t: f32, ambient: f32, motion: bool, phone: bool) -> (AnyElement, Div) {
+fn slide_minutes(
+    summary: &Summary,
+    t: f32,
+    ambient: f32,
+    motion: bool,
+    phone: bool,
+) -> (AnyElement, Div) {
     let p_pattern = stagger(t, 0.0, 0.55, motion);
     let p_scribble = stagger(t, 0.08, 0.75, motion);
     let p_title = stagger(t, 0.12, 0.35, motion);
@@ -757,7 +840,13 @@ fn slide_minutes(summary: &Summary, t: f32, ambient: f32, motion: bool, phone: b
             };
             paint_warped_checker(patch, COAL, CREAM, p_pattern, ambient * 0.25, window);
             paint_scribble(bounds, rgba(0x1E1E1E88), p_scribble, 0, window);
-            paint_scribble(bounds, rgba(0x1E1E1E99), stagger(t, 0.22, 0.75, motion), 2, window);
+            paint_scribble(
+                bounds,
+                rgba(0x1E1E1E99),
+                stagger(t, 0.22, 0.75, motion),
+                2,
+                window,
+            );
         },
     )
     .absolute()
@@ -793,7 +882,13 @@ fn slide_minutes(summary: &Summary, t: f32, ambient: f32, motion: bool, phone: b
                     .text_color(rgb(LAVENDER))
                     .child(grouped(val)),
             )
-            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(CREAM)).child(unit))
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(CREAM))
+                    .child(unit),
+            )
     };
 
     let num_str = grouped(shown_min);
@@ -930,7 +1025,11 @@ fn slide_top_artist(
     let art = artist.and_then(|a| app.cover(a.track.artwork_url.as_deref()));
 
     let p_rings = stagger(t, 0.04, 0.65, motion);
-    let p_photo = if motion { ease_out_back(((t - 0.08) / 0.45).clamp(0.0, 1.0)) } else { 1.0 };
+    let p_photo = if motion {
+        ease_out_back(((t - 0.08) / 0.45).clamp(0.0, 1.0))
+    } else {
+        1.0
+    };
     let p_box = stagger(t, 0.22, 0.38, motion);
     let p_stats = stagger(t, 0.38, 0.38, motion);
     let p_scribble = stagger(t, 0.12, 0.80, motion);
@@ -942,7 +1041,15 @@ fn slide_top_artist(
         |_, _, _| {},
         move |bounds, _, window, _| {
             paint_scribble(bounds, rgba(0xF2F1EB77), p_scribble, 3, window);
-            paint_echo_rings(bounds, 0.38, ring_r, rgb(CORAL).into(), p_rings, ambient, window);
+            paint_echo_rings(
+                bounds,
+                0.38,
+                ring_r,
+                rgb(CORAL).into(),
+                p_rings,
+                ambient,
+                window,
+            );
         },
     )
     .absolute()
@@ -1063,7 +1170,12 @@ fn slide_top_artist(
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: "replay-deck".into() }, cx);
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: "replay-deck".into(),
+                            },
+                            cx,
+                        );
                     }))
                     .child(text("common-replay-deal")),
             )
@@ -1119,7 +1231,12 @@ fn slide_songs(
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: action_id.clone() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: action_id.clone(),
+                        },
+                        cx,
+                    );
                 }))
                 .child(
                     div()
@@ -1257,7 +1374,12 @@ fn slide_artists(
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: action_id.clone() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: action_id.clone(),
+                        },
+                        cx,
+                    );
                 }))
                 .child(
                     div()
@@ -1344,7 +1466,13 @@ fn slide_artists(
 }
 
 /// Slide 6: 24-Hour Listening Rhythm (`CREAM` + Shifted Stripes + GPU Stacked AreaChart).
-fn slide_hours(summary: &Summary, period: Period, t: f32, _ambient: f32, motion: bool) -> (AnyElement, Div) {
+fn slide_hours(
+    summary: &Summary,
+    period: Period,
+    t: f32,
+    _ambient: f32,
+    motion: bool,
+) -> (AnyElement, Div) {
     let p_pattern = stagger(t, 0.0, 0.55, motion);
     let p_scribble = stagger(t, 0.12, 0.75, motion);
     let p_title = stagger(t, 0.08, 0.35, motion);
@@ -1367,16 +1495,30 @@ fn slide_hours(summary: &Summary, period: Period, t: f32, _ambient: f32, motion:
 
     let (series_names, chart) = hours_area_chart(summary, period, "story-hours-area-chart");
 
-    let legend = div().flex().flex_wrap().gap_3().children(
-        series_names.into_iter().enumerate().map(|(i, name)| {
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(div().size(px(9.0)).rounded_full().bg(rgb(CHART_COLORS[i.min(3)])))
-                .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(COAL)).child(name))
-        }),
-    );
+    let legend =
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_3()
+            .children(series_names.into_iter().enumerate().map(|(i, name)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .size(px(9.0))
+                            .rounded_full()
+                            .bg(rgb(CHART_COLORS[i.min(3)])),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(COAL))
+                            .child(name),
+                    )
+            }));
 
     let body = div()
         .w_full()
@@ -1422,7 +1564,13 @@ fn slide_hours(summary: &Summary, period: Period, t: f32, _ambient: f32, motion:
                 .border(px(1.5))
                 .border_color(rgb(COAL))
                 .bg(rgba(0xF2F1EBEE))
-                .child(div().w_full().h(px(210.0)).text_color(rgb(COAL)).child(chart)),
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(210.0))
+                        .text_color(rgb(COAL))
+                        .child(chart),
+                ),
         );
 
     (bg, body)
@@ -1664,7 +1812,13 @@ fn slide_summary(
     let bg = canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
-            paint_scribble(bounds, rgba(0x1E1E1E55), stagger(t, 0.14, 0.75, motion), 1, window);
+            paint_scribble(
+                bounds,
+                rgba(0x1E1E1E55),
+                stagger(t, 0.14, 0.75, motion),
+                1,
+                window,
+            );
         },
     )
     .absolute()
@@ -1677,7 +1831,11 @@ fn slide_summary(
         .or_else(|| summary.top_songs.first())
         .and_then(|r| app.cover(r.track.artwork_url.as_deref()));
 
-    let year_digits: Vec<String> = current_year().to_string().chars().map(|c| c.to_string()).collect();
+    let year_digits: Vec<String> = current_year()
+        .to_string()
+        .chars()
+        .map(|c| c.to_string())
+        .collect();
     let art_box = if phone { 178.0 } else { 188.0 };
 
     // Upper hero: vertical stacked year digits on left + cover framed over warped checkerboard on right!
@@ -1784,8 +1942,21 @@ fn slide_summary(
                 .flex()
                 .items_baseline()
                 .gap_1p5()
-                .child(div().text_xs().font_weight(FontWeight::EXTRA_BOLD).text_color(rgb(COAL)).child(format!("{}", i + 1)))
-                .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(COAL)).truncate().child(a.track.artist.clone())),
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .text_color(rgb(COAL))
+                        .child(format!("{}", i + 1)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(COAL))
+                        .truncate()
+                        .child(a.track.artist.clone()),
+                ),
         );
     }
 
@@ -1808,8 +1979,21 @@ fn slide_summary(
                 .flex()
                 .items_baseline()
                 .gap_1p5()
-                .child(div().text_xs().font_weight(FontWeight::EXTRA_BOLD).text_color(rgb(COAL)).child(format!("{}", i + 1)))
-                .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(COAL)).truncate().child(s.track.title.clone())),
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .text_color(rgb(COAL))
+                        .child(format!("{}", i + 1)),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(COAL))
+                        .truncate()
+                        .child(s.track.title.clone()),
+                ),
         );
     }
 
@@ -1975,7 +2159,11 @@ fn paint_polka_dots(
             let pulse = 1.0 + 0.05 * (phase * 1.4 + (r + c) as f32 * 0.6).sin();
             let rad = base_r * ease_out_back(p).clamp(0.0, 1.15) * pulse;
             let is_accent = accent.is_some() && ((r >= 3 && c <= 2) || (r == 2 && c == 1));
-            let color = if is_accent { accent.unwrap_or(dot_color) } else { dot_color };
+            let color = if is_accent {
+                accent.unwrap_or(dot_color)
+            } else {
+                dot_color
+            };
             paint_circle_fill(point(px(cx), px(cy)), rad, rgb(color).into(), window);
         }
     }
@@ -2009,7 +2197,15 @@ fn paint_concentric_arcs(
         let color = if i == 2 { accent_color } else { ring_color };
         let start_a = PI * 0.55;
         let end_a = start_a + PI * 0.90 * ease_out_cubic(p);
-        paint_arc_stroke(point(px(cx), px(cy)), r, start_a, end_a, stroke_w, rgb(color).into(), window);
+        paint_arc_stroke(
+            point(px(cx), px(cy)),
+            r,
+            start_a,
+            end_a,
+            stroke_w,
+            rgb(color).into(),
+            window,
+        );
     }
 }
 
@@ -2119,7 +2315,13 @@ fn paint_echo_rings(
         let alpha_scale = 1.0 - (i as f32 * 0.11);
         let mut ring_color = color;
         ring_color.a *= alpha_scale;
-        paint_circle_stroke(point(px(cx), px(base_cy + offset_y)), radius, 1.35, ring_color, window);
+        paint_circle_stroke(
+            point(px(cx), px(base_cy + offset_y)),
+            radius,
+            1.35,
+            ring_color,
+            window,
+        );
     }
 }
 
@@ -2203,7 +2405,10 @@ fn paint_scribble(
                     + (2.0 * a - 5.0 * b + 4.0 * c - d) * u2
                     + (-a + 3.0 * b - 3.0 * c + d) * u3)
             };
-            pts.push(pt(catmull(p0.0, p1.0, p2.0, p3.0), catmull(p0.1, p1.1, p2.1, p3.1)));
+            pts.push(pt(
+                catmull(p0.0, p1.0, p2.0, p3.0),
+                catmull(p0.1, p1.1, p2.1, p3.1),
+            ));
         }
     }
     if let Some(&(u, v)) = anchors.last() {
@@ -2233,7 +2438,10 @@ fn paint_circle_fill(center: Point<Pixels>, radius: f32, color: Hsla, window: &m
     let mut path = PathBuilder::fill();
     for i in 0..segs {
         let a = (i as f32 / segs as f32) * TAU;
-        let p = point(center.x + px(a.cos() * radius), center.y + px(a.sin() * radius));
+        let p = point(
+            center.x + px(a.cos() * radius),
+            center.y + px(a.sin() * radius),
+        );
         if i == 0 {
             path.move_to(p);
         } else {
@@ -2246,7 +2454,13 @@ fn paint_circle_fill(center: Point<Pixels>, radius: f32, color: Hsla, window: &m
     }
 }
 
-fn paint_circle_stroke(center: Point<Pixels>, radius: f32, width: f32, color: Hsla, window: &mut Window) {
+fn paint_circle_stroke(
+    center: Point<Pixels>,
+    radius: f32,
+    width: f32,
+    color: Hsla,
+    window: &mut Window,
+) {
     if radius <= 0.5 {
         return;
     }
@@ -2254,7 +2468,10 @@ fn paint_circle_stroke(center: Point<Pixels>, radius: f32, width: f32, color: Hs
     let mut path = PathBuilder::stroke(px(width));
     for i in 0..=segs {
         let a = (i as f32 / segs as f32) * TAU;
-        let p = point(center.x + px(a.cos() * radius), center.y + px(a.sin() * radius));
+        let p = point(
+            center.x + px(a.cos() * radius),
+            center.y + px(a.sin() * radius),
+        );
         if i == 0 {
             path.move_to(p);
         } else {
@@ -2282,7 +2499,10 @@ fn paint_arc_stroke(
     let mut path = PathBuilder::stroke(px(width));
     for i in 0..=segs {
         let a = start_angle + (end_angle - start_angle) * (i as f32 / segs as f32);
-        let p = point(center.x + px(a.cos() * radius), center.y + px(a.sin() * radius));
+        let p = point(
+            center.x + px(a.cos() * radius),
+            center.y + px(a.sin() * radius),
+        );
         if i == 0 {
             path.move_to(p);
         } else {

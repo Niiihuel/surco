@@ -2,17 +2,22 @@
 //! `profile_draft` is set.
 
 use gpui_kit::{
+    base::ElementExt,
     component::{
         button::{Button, ButtonVariants},
         Placement, Sizable,
     },
-    base::ElementExt,
     prelude::*,
     *,
 };
 use surco_engine::UiAction;
 
-use crate::{host::SurcoApp, icons::glyph, theme::ACCENT, ui::{menu, text}};
+use crate::{
+    host::SurcoApp,
+    icons::glyph,
+    theme::ACCENT,
+    ui::{menu, text},
+};
 
 use super::{input, Cx, SheetSize};
 
@@ -38,7 +43,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .bg(rgb(0x333333))
         .group("profile-modal-avatar")
         .child(match picture {
-            Some(image) => img(image).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+            Some(image) => img(image)
+                .size_full()
+                .rounded_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
             None => div()
                 .size_full()
                 .flex()
@@ -63,10 +72,20 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .gap_2()
                 .cursor_pointer()
                 .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: "profile-picture".into() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: "profile-picture".into(),
+                        },
+                        cx,
+                    );
                 }))
                 .child(glyph("pencil", 32., WHITE))
-                .child(div().text_sm().text_color(rgb(WHITE)).child(text("desktop-choose-photo"))),
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(WHITE))
+                        .child(text("desktop-choose-photo")),
+                ),
         )
         .child(
             div()
@@ -76,12 +95,25 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .child(photo_menu(has_picture, cx)),
         );
 
-    let field = input(app, "profile-name", &draft, "desktop-profile-name-placeholder", window, cx).appearance(false);
+    let field = input(
+        app,
+        "profile-name",
+        &draft,
+        "desktop-profile-name-placeholder",
+        window,
+        cx,
+    )
+    .appearance(false);
     let name = div()
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_size(px(11.)).text_color(rgb(0xB3B3B3)).child(text("desktop-profile-name")))
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(rgb(0xB3B3B3))
+                .child(text("desktop-profile-name")),
+        )
         .child(
             div()
                 .h(px(40.))
@@ -93,7 +125,12 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .child(field.w_full()),
         )
         .when(blank, |d| {
-            d.child(div().text_sm().text_color(rgb(ERROR)).child(text("desktop-profile-name-required")))
+            d.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(ERROR))
+                    .child(text("desktop-profile-name-required")),
+            )
         });
 
     let save = div()
@@ -111,24 +148,25 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(0x000000))
         .on_click(cx.listener(|app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: "profile-save".into() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "profile-save".into(),
+                },
+                cx,
+            );
         }))
         .child(text("desktop-save"));
 
-    let grid = div()
-        .flex()
-        .gap_4()
-        .child(avatar)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .child(name)
-                .child(div().flex().justify_end().child(save)),
-        );
+    let grid = div().flex().gap_4().child(avatar).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(name)
+            .child(div().flex().justify_end().child(save)),
+    );
 
     let close = div()
         .id("profile-close")
@@ -143,7 +181,12 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .hover(|s| s.bg(rgba(0xFFFFFF1A)))
         .active(|s| s.bg(rgba(0xFFFFFF33)))
         .on_click(cx.listener(|app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: "profile-cancel".into() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "profile-cancel".into(),
+                },
+                cx,
+            );
         }))
         .child(glyph("close", 16., WHITE).opacity(0.7));
 
@@ -152,7 +195,12 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .items_start()
         .justify_between()
         .p_6()
-        .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).child(text("desktop-profile-details")))
+        .child(
+            div()
+                .text_size(px(24.))
+                .font_weight(FontWeight::BOLD)
+                .child(text("desktop-profile-details")),
+        )
         .child(close);
 
     let body = div()
@@ -203,7 +251,12 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: "profile-cancel".into() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: "profile-cancel".into(),
+                        },
+                        cx,
+                    );
                 }),
             )
             .child(dialog),
@@ -225,7 +278,11 @@ fn phone(app: &mut SurcoApp, draft: &str, window: &mut Window, cx: &mut Cx<'_>) 
         .flex_shrink_0()
         .on_prepaint(|bounds, _, _| super::remember_origin(bounds))
         .child(match picture {
-            Some(image) => img(image).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+            Some(image) => img(image)
+                .size_full()
+                .rounded_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
             None => div()
                 .size_full()
                 .rounded_full()
@@ -255,10 +312,23 @@ fn phone(app: &mut SurcoApp, draft: &str, window: &mut Window, cx: &mut Cx<'_>) 
         .child(circle)
         .child(badge)
         .on_click(cx.listener(|app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: "profile-cover-menu".into() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "profile-cover-menu".into(),
+                },
+                cx,
+            );
         }));
 
-    let field = input(app, "profile-name", draft, "desktop-profile-name-placeholder", window, cx).appearance(false);
+    let field = input(
+        app,
+        "profile-name",
+        draft,
+        "desktop-profile-name-placeholder",
+        window,
+        cx,
+    )
+    .appearance(false);
     let name = div()
         .mx_6()
         .mt_6()
@@ -279,10 +349,22 @@ fn phone(app: &mut SurcoApp, draft: &str, window: &mut Window, cx: &mut Cx<'_>) 
                         .font_weight(FontWeight::BOLD)
                         .child(text("mobile-profile-name")),
                 )
-                .child(div().flex_1().min_w_0().text_size(px(15.)).child(field.w_full())),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(15.))
+                        .child(field.w_full()),
+                ),
         )
         .when(blank, |d| {
-            d.child(div().pt_2().text_sm().text_color(rgb(ERROR)).child(text("desktop-profile-name-required")))
+            d.child(
+                div()
+                    .pt_2()
+                    .text_sm()
+                    .text_color(rgb(ERROR))
+                    .child(text("desktop-profile-name-required")),
+            )
         });
 
     let close = div()
@@ -295,7 +377,12 @@ fn phone(app: &mut SurcoApp, draft: &str, window: &mut Window, cx: &mut Cx<'_>) 
         .justify_center()
         .cursor_pointer()
         .on_click(cx.listener(|app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: "profile-cancel".into() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "profile-cancel".into(),
+                },
+                cx,
+            );
         }))
         .child(glyph("close", 20., WHITE));
     let save = div()
@@ -315,7 +402,12 @@ fn phone(app: &mut SurcoApp, draft: &str, window: &mut Window, cx: &mut Cx<'_>) 
                 .text_color(rgb(0x000000))
                 .cursor_pointer()
                 .on_click(cx.listener(|app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: "profile-save".into() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: "profile-save".into(),
+                        },
+                        cx,
+                    );
                 }))
         })
         .child(text("desktop-save"));
@@ -360,7 +452,15 @@ fn phone(app: &mut SurcoApp, draft: &str, window: &mut Window, cx: &mut Cx<'_>) 
                 .child(text("desktop-profile-details-detail")),
         );
     let motion = app.bridge.state.motion;
-    super::sheet::render("profile-edit-sheet", content, Some("profile-cancel"), SheetSize::Full, motion, window, cx)
+    super::sheet::render(
+        "profile-edit-sheet",
+        content,
+        Some("profile-cancel"),
+        SheetSize::Full,
+        motion,
+        window,
+        cx,
+    )
 }
 
 /// The round "..." over the picture: choose a photo, or remove the one there is.
@@ -375,14 +475,33 @@ fn photo_menu(has_picture: bool, cx: &Cx<'_>) -> impl IntoElement {
         .child(glyph("more", 20., WHITE))
         .accessibility_label(text("common-options"));
     let mut items = vec![menu::Item::new(text("desktop-choose-photo"), |app, cx| {
-        app.dispatch(UiAction::Clicked { id: "profile-picture".into() }, cx);
+        app.dispatch(
+            UiAction::Clicked {
+                id: "profile-picture".into(),
+            },
+            cx,
+        );
     })
     .icon("surco/picture.svg")];
     if has_picture {
-        items.push(menu::Item::new(text("desktop-remove-photo"), |app, cx| {
-            app.dispatch(UiAction::Clicked { id: "profile-picture-remove".into() }, cx);
-        })
-        .icon("icons/trash.svg"));
+        items.push(
+            menu::Item::new(text("desktop-remove-photo"), |app, cx| {
+                app.dispatch(
+                    UiAction::Clicked {
+                        id: "profile-picture-remove".into(),
+                    },
+                    cx,
+                );
+            })
+            .icon("icons/trash.svg"),
+        );
     }
-    menu::dropdown("profile-photo-options", button, 224., items, Some((text("common-options"), Placement::Top)), cx)
+    menu::dropdown(
+        "profile-photo-options",
+        button,
+        224.,
+        items,
+        Some((text("common-options"), Placement::Top)),
+        cx,
+    )
 }

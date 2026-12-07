@@ -42,8 +42,8 @@ use surco_engine::{
     UiAction,
 };
 
-use crate::{host::SurcoApp, icons::glyph, theme::*};
 use super::{button, cover, menu, primary_button, text};
+use crate::{host::SurcoApp, icons::glyph, theme::*};
 
 type Cx<'a> = Context<'a, SurcoApp>;
 
@@ -90,7 +90,11 @@ enum Overlay {
 }
 
 fn entrance_duration(motion: bool, popover: bool) -> Option<Duration> {
-    motion.then_some(if popover { encore::MOTION_SHORTEST_2 } else { encore::MOTION_FAST })
+    motion.then_some(if popover {
+        encore::MOTION_SHORTEST_2
+    } else {
+        encore::MOTION_FAST
+    })
 }
 
 // Encore's (0, 0, .2, 1) curve: invert x to sample opacity at elapsed time.
@@ -121,9 +125,11 @@ fn fade_in(
 ) -> AnyElement {
     match entrance_duration(motion, popover) {
         Some(duration) => card
-            .with_animation(id, Animation::new(duration).with_easing(entrance_opacity), |el, opacity| {
-                el.opacity(opacity)
-            })
+            .with_animation(
+                id,
+                Animation::new(duration).with_easing(entrance_opacity),
+                |el, opacity| el.opacity(opacity),
+            )
             .into_any_element(),
         None => card.into_any_element(),
     }
@@ -132,7 +138,10 @@ fn fade_in(
 fn active_overlay(state: &State) -> Option<Overlay> {
     [
         (
-            state.update.as_ref().is_some_and(|release| release.mandatory),
+            state
+                .update
+                .as_ref()
+                .is_some_and(|release| release.mandatory),
             Overlay::MandatoryUpdate,
         ),
         (state.confirm.is_some(), Overlay::Confirm),
@@ -143,14 +152,26 @@ fn active_overlay(state: &State) -> Option<Overlay> {
         (state.sharing.is_some(), Overlay::Share),
         (state.handoff.is_some(), Overlay::Handoff),
         (state.scrobble_open.is_some(), Overlay::Scrobble),
-        (state.settings_choice.is_some() && state.mobile, Overlay::SettingsChoice),
+        (
+            state.settings_choice.is_some() && state.mobile,
+            Overlay::SettingsChoice,
+        ),
         (
             state.importing.is_some() || (state.import_run.is_some() && !state.import_hidden),
             Overlay::Import,
         ),
-        (state.creating.is_some() && crate::ui::mobile_layout(), Overlay::PlaylistCreate),
-        (state.create_menu_open && crate::ui::mobile_layout(), Overlay::LibraryCreate),
-        (state.playlist_find.is_some() && crate::ui::mobile_layout(), Overlay::AddSongs),
+        (
+            state.creating.is_some() && crate::ui::mobile_layout(),
+            Overlay::PlaylistCreate,
+        ),
+        (
+            state.create_menu_open && crate::ui::mobile_layout(),
+            Overlay::LibraryCreate,
+        ),
+        (
+            state.playlist_find.is_some() && crate::ui::mobile_layout(),
+            Overlay::AddSongs,
+        ),
         (state.playlist_edit.is_some(), Overlay::PlaylistEdit),
         (state.confirm_delete.is_some(), Overlay::Delete),
         // The photo sheet stands over the profile editor it was opened from.
@@ -174,7 +195,11 @@ fn overlay_dismiss(overlay: Overlay, state: &State) -> Option<&'static str> {
         Overlay::Confirm => Some("confirm-cancel"),
         Overlay::Share => Some("share-close"),
         Overlay::Handoff => Some("handoff-close"),
-        Overlay::Import => Some(if state.importing.is_some() { "import-cancel" } else { "import-hide" }),
+        Overlay::Import => Some(if state.importing.is_some() {
+            "import-cancel"
+        } else {
+            "import-hide"
+        }),
         Overlay::Welcome => Some("welcome-close"),
         Overlay::Scrobble => Some("scrobble-dismiss"),
         Overlay::Invite => Some("room-invite-close"),
@@ -183,22 +208,26 @@ fn overlay_dismiss(overlay: Overlay, state: &State) -> Option<&'static str> {
     }
 }
 
-pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Option<Div> {
-    let overlay = match active_overlay(&app.bridge.state) {
-        Some(overlay) => overlay,
-        None if app.bridge.state.import_hidden && app.bridge.state.import_run.is_some() => {
-            let top = if crate::ui::mobile_layout() { crate::safe_area().0 + 12. } else { 12. };
-            return Some(
-                div()
-                    .absolute()
-                    .right_3()
-                    .top(px(top))
-                    .occlude()
-                    .child(primary_button("import-show", text("desktop-import-running"), cx)),
-            );
-        }
-        None => return None,
-    };
+pub(crate) fn render_overlay(
+    app: &mut SurcoApp,
+    window: &mut Window,
+    cx: &mut Cx<'_>,
+) -> Option<Div> {
+    let overlay =
+        match active_overlay(&app.bridge.state) {
+            Some(overlay) => overlay,
+            None if app.bridge.state.import_hidden && app.bridge.state.import_run.is_some() => {
+                let top = if crate::ui::mobile_layout() {
+                    crate::safe_area().0 + 12.
+                } else {
+                    12.
+                };
+                return Some(div().absolute().right_3().top(px(top)).occlude().child(
+                    primary_button("import-show", text("desktop-import-running"), cx),
+                ));
+            }
+            None => return None,
+        };
 
     // Anchored Spotify-style dropdown popover for top-right Account menu
     if overlay == Overlay::Account {
@@ -217,17 +246,49 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
     if overlay == Overlay::SettingsChoice {
         let choice = app.bridge.state.settings_choice.clone().unwrap_or_default();
         let body = settings::choice_sheet_body(&app.bridge.state, &choice, cx).unwrap_or_else(div);
-        return Some(sheet::render("settings-choice", body, Some("settings-choice-dismiss"), SheetSize::Content,
-            app.bridge.state.motion, window, cx));
+        return Some(sheet::render(
+            "settings-choice",
+            body,
+            Some("settings-choice-dismiss"),
+            SheetSize::Content,
+            app.bridge.state.motion,
+            window,
+            cx,
+        ));
     }
 
     if overlay == Overlay::MobileQueue {
-        let body = div().flex().flex_col().flex_1().min_h_0()
-            .child(div().px_4().pb_3().flex_shrink_0().text_xl().font_weight(FontWeight::BOLD).child(text("desktop-queue")))
-            .child(div().id("mobile-queue-scroll").min_h_0().flex_1().overflow_y_scroll()
-                .child(super::right_panel::queue_body(app, cx)));
-        return Some(sheet::render("mobile-queue", body, Some("queue-dismiss"), SheetSize::Peek(0.62),
-            app.bridge.state.motion, window, cx));
+        let body = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(
+                div()
+                    .px_4()
+                    .pb_3()
+                    .flex_shrink_0()
+                    .text_xl()
+                    .font_weight(FontWeight::BOLD)
+                    .child(text("desktop-queue")),
+            )
+            .child(
+                div()
+                    .id("mobile-queue-scroll")
+                    .min_h_0()
+                    .flex_1()
+                    .overflow_y_scroll()
+                    .child(super::right_panel::queue_body(app, cx)),
+            );
+        return Some(sheet::render(
+            "mobile-queue",
+            body,
+            Some("queue-dismiss"),
+            SheetSize::Peek(0.62),
+            app.bridge.state.motion,
+            window,
+            cx,
+        ));
     }
 
     // The phone's crop is a screen of its own, the desktop keeps the dialog.
@@ -259,8 +320,15 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
 
     if overlay == Overlay::LibraryCreate {
         let panel = super::sidebar::mobile_create_panel(app, cx);
-        return Some(sheet::render("library-create-sheet", panel, Some("create-menu-close"), SheetSize::Content,
-            app.bridge.state.motion, window, cx));
+        return Some(sheet::render(
+            "library-create-sheet",
+            panel,
+            Some("create-menu-close"),
+            SheetSize::Content,
+            app.bridge.state.motion,
+            window,
+            cx,
+        ));
     }
 
     if overlay == Overlay::Profile {
@@ -311,15 +379,32 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
             .child(
                 actions()
                     .child(button("welcome-close", text("common-close"), cx))
-                    .child(primary_button("welcome-import", text("common-welcome-import"), cx)),
+                    .child(primary_button(
+                        "welcome-import",
+                        text("common-welcome-import"),
+                        cx,
+                    )),
             ),
         Overlay::Invite => rooms::invite(&app.bridge.state, cx),
         Overlay::Scrobble => match app.bridge.state.scrobble_open {
             Some(service) => div().child(settings::scrobble_dialog(app, service, window, cx)),
             None => div(),
         },
-        Overlay::Account | Overlay::Output | Overlay::Sleep | Overlay::MobileQueue | Overlay::TrackMenu | Overlay::Profile
-        | Overlay::LibraryCreate | Overlay::PlaylistCreate | Overlay::PlaylistEdit | Overlay::Delete | Overlay::CoverMenu | Overlay::CoverView | Overlay::PlaylistPicker | Overlay::AddSongs | Overlay::SettingsChoice => unreachable!(),
+        Overlay::Account
+        | Overlay::Output
+        | Overlay::Sleep
+        | Overlay::MobileQueue
+        | Overlay::TrackMenu
+        | Overlay::Profile
+        | Overlay::LibraryCreate
+        | Overlay::PlaylistCreate
+        | Overlay::PlaylistEdit
+        | Overlay::Delete
+        | Overlay::CoverMenu
+        | Overlay::CoverView
+        | Overlay::PlaylistPicker
+        | Overlay::AddSongs
+        | Overlay::SettingsChoice => unreachable!(),
     };
 
     if crate::ui::mobile_layout() && !matches!(overlay, Overlay::Crop) {
@@ -354,7 +439,11 @@ pub(crate) fn render_overlay(app: &mut SurcoApp, window: &mut Window, cx: &mut C
 
     let card = div()
         .id(format!("desktop-modal:{overlay:?}"))
-        .w(px(if overlay == Overlay::Scrobble { 420.0 } else { 520.0 }))
+        .w(px(if overlay == Overlay::Scrobble {
+            420.0
+        } else {
+            520.0
+        }))
         .max_w_full()
         .max_h(px(640.0))
         // Spotify's dialog: #282828, 8px corners, no border, a deep shadow.
@@ -413,10 +502,20 @@ fn floating(
     cx: &mut Cx<'_>,
 ) -> Div {
     if crate::ui::mobile_layout() {
-        return sheet::render(id, content, Some(dismiss), SheetSize::Content, app.bridge.state.motion, window, cx);
+        return sheet::render(
+            id,
+            content,
+            Some(dismiss),
+            SheetSize::Content,
+            app.bridge.state.motion,
+            window,
+            cx,
+        );
     }
     let surface = place(menu::surface().id(id).absolute()).child(content);
-    let surface = surface.occlude().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    let surface = surface
+        .occlude()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     let surface = fade_in(surface, format!("anim:{id}"), app.bridge.state.motion, true);
     div().absolute().inset_0().child(
         div()
@@ -435,20 +534,50 @@ fn floating(
 }
 
 fn render_account_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {
-    let has_plays = !app.bridge.state.collection.plays.is_empty();
     let items = div()
         .flex()
         .flex_col()
         .p(px(4.))
-        .child(popover_item("account-profile", "profile", text("desktop-profile"), cx))
-        .child(popover_item("settings", "settings", text("common-settings"), cx))
-        .when(has_plays, |d| d.child(popover_item("replay", "replay", "Replay", cx)))
+        .child(popover_item(
+            "account-profile",
+            "profile",
+            text("desktop-profile"),
+            cx,
+        ))
+        .child(popover_item(
+            "settings",
+            "settings",
+            text("common-settings"),
+            cx,
+        ))
+        .child(popover_item("replay", "replay", "Replay", cx))
         .child(div().my(px(4.)).h(px(1.)).bg(rgba(0xFFFFFF1A)))
-        .child(popover_item("account-handoff", "handoff", text("desktop-handoff"), cx))
-        .child(popover_item("together", "together", text("common-together"), cx))
+        .child(popover_item(
+            "account-handoff",
+            "handoff",
+            text("desktop-handoff"),
+            cx,
+        ))
+        .child(popover_item(
+            "together",
+            "together",
+            text("common-together"),
+            cx,
+        ))
         // The phone installs its updates from its store, so only the desktop has news of them.
-        .when(!app.bridge.state.mobile, |d| d.child(div().my(px(4.)).h(px(1.)).bg(rgba(0xFFFFFF1A))).child(your_updates(app, cx)));
-    floating(app, "account-popover", "account-dismiss", |s| s.top(px(58.)).right(px(14.)).w(px(280.)), items, window, cx)
+        .when(!app.bridge.state.mobile, |d| {
+            d.child(div().my(px(4.)).h(px(1.)).bg(rgba(0xFFFFFF1A)))
+                .child(your_updates(app, cx))
+        });
+    floating(
+        app,
+        "account-popover",
+        "account-dismiss",
+        |s| s.top(px(58.)).right(px(14.)).w(px(280.)),
+        items,
+        window,
+        cx,
+    )
 }
 
 // Spotify's "Your Updates" section: Surco's own app updates, shown under the account menu.
@@ -463,7 +592,13 @@ fn your_updates(app: &SurcoApp, cx: &mut Cx<'_>) -> impl IntoElement {
             .gap_2()
             .pt_4()
             .child(glyph("check", 32., TEXT_PRIMARY))
-            .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(text("desktop-caught-up")))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(TEXT_PRIMARY))
+                    .child(text("desktop-caught-up")),
+            )
             .child(detail(text("desktop-caught-up-detail")).text_center())
     };
     // Capped, so a long changelog scrolls here instead of pushing the menu off the window.
@@ -477,14 +612,22 @@ fn your_updates(app: &SurcoApp, cx: &mut Cx<'_>) -> impl IntoElement {
         .px_3()
         .pt_3()
         .pb_4()
-        .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(text("desktop-your-updates")))
+        .child(
+            div()
+                .text_size(px(16.))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(TEXT_PRIMARY))
+                .child(text("desktop-your-updates")),
+        )
         .child(body)
 }
 
 // The pending release: its version, first notes, and the action matching the download state.
 fn update_card(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
     let state = &app.bridge.state;
-    let Some(release) = &state.update else { return div() };
+    let Some(release) = &state.update else {
+        return div();
+    };
     let card = div()
         .flex()
         .flex_col()
@@ -493,18 +636,39 @@ fn update_card(app: &SurcoApp, cx: &mut Cx<'_>) -> Div {
             div()
                 .font_weight(FontWeight::BOLD)
                 .text_color(rgb(ACCENT))
-                .child(localized!("desktop-update-toast", version = release.version.as_str())),
+                .child(localized!(
+                    "desktop-update-toast",
+                    version = release.version.as_str()
+                )),
         )
-        .children(release.notes.iter().take(3).map(|note| settings::render_note(note, cx)));
+        .children(
+            release
+                .notes
+                .iter()
+                .take(3)
+                .map(|note| settings::render_note(note, cx)),
+        );
     let action = match &state.updating {
         Updating::Idle => update_actions(release.program.is_some(), &release.page, cx),
-        Updating::Fetching(fraction) => div().flex().flex_col().gap_2().child(detail(text("desktop-downloading"))).child(meter(*fraction)),
-        Updating::Ready => row().child(primary_button("update-restart", text("desktop-restart-now"), cx)),
+        Updating::Fetching(fraction) => div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(detail(text("desktop-downloading")))
+            .child(meter(*fraction)),
+        Updating::Ready => row().child(primary_button(
+            "update-restart",
+            text("desktop-restart-now"),
+            cx,
+        )),
         Updating::Failed(why) => div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(detail(localized!("desktop-update-failed-why", why = why.as_str())))
+            .child(detail(localized!(
+                "desktop-update-failed-why",
+                why = why.as_str()
+            )))
             .child(update_actions(release.program.is_some(), &release.page, cx)),
     };
     card.child(action)
@@ -516,7 +680,11 @@ fn update_actions(has_program: bool, page: &str, cx: &mut Cx<'_>) -> Div {
     } else {
         settings::url_button("update-release", text("desktop-download"), page)
     };
-    row().child(install).child(settings::url_button("update-page", text("desktop-see-release"), page))
+    row().child(install).child(settings::url_button(
+        "update-page",
+        text("desktop-see-release"),
+        page,
+    ))
 }
 
 fn render_output_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {
@@ -526,12 +694,33 @@ fn render_output_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         "setting:output-dismiss"
     };
     if app.bridge.state.mobile {
-        let body = div().p_4().pt_0().flex().flex_col().min_h_0().gap_3()
+        let body = div()
+            .p_4()
+            .pt_0()
+            .flex()
+            .flex_col()
+            .min_h_0()
+            .gap_3()
             .child(title(text("desktop-output-device")))
-            .child(div().id("mobile-output-scroll").min_h_0().overflow_y_scroll()
-                .child(settings::outputs(&app.bridge.state, cx)))
-            .child(button("together", text("common-together"), cx).h(px(super::mobile::TOUCH_TARGET)));
-        return sheet::render("mobile-output", body, Some(dismiss), SheetSize::Content, app.bridge.state.motion, window, cx);
+            .child(
+                div()
+                    .id("mobile-output-scroll")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(settings::outputs(&app.bridge.state, cx)),
+            )
+            .child(
+                button("together", text("common-together"), cx).h(px(super::mobile::TOUCH_TARGET)),
+            );
+        return sheet::render(
+            "mobile-output",
+            body,
+            Some(dismiss),
+            SheetSize::Content,
+            app.bridge.state.motion,
+            window,
+            cx,
+        );
     }
     let body = div()
         .id("output-popover-scroll")
@@ -553,7 +742,15 @@ fn render_output_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .child(button("together", text("common-together"), cx))
                 .child(button(dismiss, text("common-close"), cx)),
         );
-    floating(app, "output-popover", dismiss, |s| s.bottom(px(80.)).right(px(16.)).w(px(340.)).max_h(px(460.)), body, window, cx)
+    floating(
+        app,
+        "output-popover",
+        dismiss,
+        |s| s.bottom(px(80.)).right(px(16.)).w(px(340.)).max_h(px(460.)),
+        body,
+        window,
+        cx,
+    )
 }
 
 fn sleep_options() -> [(&'static str, &'static str); 5] {
@@ -568,33 +765,48 @@ fn sleep_options() -> [(&'static str, &'static str); 5] {
 
 fn render_sleep_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {
     if app.bridge.state.mobile {
-        let body = div().px_4().pb_2().flex().flex_col()
+        let body = div()
+            .px_4()
+            .pb_2()
+            .flex()
+            .flex_col()
             .child(title(text("desktop-sleep")))
             .children(sleep_options().into_iter().map(|(id, label)| {
                 localized_menu_item(id.to_owned(), label, cx).h(px(super::mobile::TOUCH_TARGET))
             }));
-        return sheet::render("mobile-sleep", body, Some("sleep-dismiss"), SheetSize::Content, app.bridge.state.motion, window, cx);
-    }
-    let mut list = div()
-        .flex()
-        .flex_col()
-        .gap_0p5()
-        .p_1p5()
-        .child(
-            div()
-                .px_3()
-                .py_2()
-                .border_b_1()
-                .border_color(rgb(0x3A3A3A))
-                .text_xs()
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(TEXT_SECONDARY))
-                .child(text("desktop-sleep")),
+        return sheet::render(
+            "mobile-sleep",
+            body,
+            Some("sleep-dismiss"),
+            SheetSize::Content,
+            app.bridge.state.motion,
+            window,
+            cx,
         );
+    }
+    let mut list = div().flex().flex_col().gap_0p5().p_1p5().child(
+        div()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(rgb(0x3A3A3A))
+            .text_xs()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(TEXT_SECONDARY))
+            .child(text("desktop-sleep")),
+    );
     for (id, label) in sleep_options() {
         list = list.child(localized_menu_item(id.to_owned(), label, cx));
     }
-    floating(app, "sleep-popover", "sleep-dismiss", |s| s.bottom(px(80.)).right(px(140.)).w(px(230.)), list, window, cx)
+    floating(
+        app,
+        "sleep-popover",
+        "sleep-dismiss",
+        |s| s.bottom(px(80.)).right(px(140.)).w(px(230.)),
+        list,
+        window,
+        cx,
+    )
 }
 
 fn popover_item(
@@ -611,7 +823,11 @@ fn popover_item(
         .child(label.into())
 }
 
-fn localized_menu_item(id: String, label: impl Into<SharedString>, cx: &mut Cx<'_>) -> Stateful<Div> {
+fn localized_menu_item(
+    id: String,
+    label: impl Into<SharedString>,
+    cx: &mut Cx<'_>,
+) -> Stateful<Div> {
     let action = id.clone();
     menu::row(SharedString::from(id))
         .on_click(cx.listener(move |app, _, _, cx| {
@@ -625,36 +841,41 @@ fn column() -> Div {
 }
 
 fn render_mandatory_update(state: &State, cx: &mut Cx<'_>) -> Div {
-    let Some(release) = &state.update else { return column() };
+    let Some(release) = &state.update else {
+        return column();
+    };
     let version = release.version.as_str();
-    let (about, primary, progress): (String, Option<(&'static str, &'static str, bool)>, Option<f32>) =
-        match &state.updating {
-            Updating::Idle if release.program.is_some() => (
-                localized!("desktop-update-mandatory-install", version = version),
-                Some(("update-get", text("desktop-update-now"), true)),
-                None,
-            ),
-            Updating::Idle => (
-                localized!("desktop-update-mandatory-download", version = version),
-                Some(("update-get", text("desktop-download"), true)),
-                None,
-            ),
-            Updating::Fetching(done) => (
-                localized!("desktop-update-downloading-version", version = version),
-                Some(("update-get", text("desktop-downloading"), false)),
-                Some(done.clamp(0.0, 1.0)),
-            ),
-            Updating::Ready => (
-                localized!("desktop-update-installed", version = version),
-                Some(("update-restart", text("desktop-restart-now"), true)),
-                None,
-            ),
-            Updating::Failed(why) => (
-                localized!("desktop-update-failed-why", why = why.as_str()),
-                Some(("update-get", text("common-retry"), true)),
-                None,
-            ),
-        };
+    let (about, primary, progress): (
+        String,
+        Option<(&'static str, &'static str, bool)>,
+        Option<f32>,
+    ) = match &state.updating {
+        Updating::Idle if release.program.is_some() => (
+            localized!("desktop-update-mandatory-install", version = version),
+            Some(("update-get", text("desktop-update-now"), true)),
+            None,
+        ),
+        Updating::Idle => (
+            localized!("desktop-update-mandatory-download", version = version),
+            Some(("update-get", text("desktop-download"), true)),
+            None,
+        ),
+        Updating::Fetching(done) => (
+            localized!("desktop-update-downloading-version", version = version),
+            Some(("update-get", text("desktop-downloading"), false)),
+            Some(done.clamp(0.0, 1.0)),
+        ),
+        Updating::Ready => (
+            localized!("desktop-update-installed", version = version),
+            Some(("update-restart", text("desktop-restart-now"), true)),
+            None,
+        ),
+        Updating::Failed(why) => (
+            localized!("desktop-update-failed-why", why = why.as_str()),
+            Some(("update-get", text("common-retry"), true)),
+            None,
+        ),
+    };
     let release_link = Button::new("update-page")
         .ghost()
         .small()
@@ -670,8 +891,10 @@ fn render_mandatory_update(state: &State, cx: &mut Cx<'_>) -> Div {
         .child(title(text("desktop-update-mandatory")))
         .child(detail(about))
         .when_some(progress, |view, done| {
-            view.child(meter(done))
-                .child(detail(localized!("common-percent", percent = format!("{:.0}", done * 100.0))))
+            view.child(meter(done)).child(detail(localized!(
+                "common-percent",
+                percent = format!("{:.0}", done * 100.0)
+            )))
         })
         .child(
             actions()
@@ -688,10 +911,16 @@ fn actions() -> Div {
     row().justify_end()
 }
 fn title(label: impl Into<SharedString>) -> Div {
-    div().font_weight(FontWeight::BOLD).text_xl().child(label.into())
+    div()
+        .font_weight(FontWeight::BOLD)
+        .text_xl()
+        .child(label.into())
 }
 fn detail(label: impl Into<SharedString>) -> Div {
-    div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(label.into())
+    div()
+        .text_sm()
+        .text_color(rgb(TEXT_SECONDARY))
+        .child(label.into())
 }
 fn section(label: impl Into<SharedString>) -> Div {
     column()
@@ -724,7 +953,13 @@ fn meter(fraction: f32) -> Div {
         .rounded_full()
         .overflow_hidden()
         .bg(rgb(BG_HOVER))
-        .child(div().h_full().rounded_full().bg(rgb(ACCENT)).w(relative(fraction.clamp(0.0, 1.0))))
+        .child(
+            div()
+                .h_full()
+                .rounded_full()
+                .bg(rgb(ACCENT))
+                .w(relative(fraction.clamp(0.0, 1.0))),
+        )
 }
 
 fn slider_step(
@@ -764,9 +999,23 @@ fn adjust(
 ) -> Div {
     let fraction = |target: f32| (target - min) / (max - min);
     row()
-        .child(slider_step(id, "down", "−", fraction(value - step), value <= min, cx))
+        .child(slider_step(
+            id,
+            "down",
+            "−",
+            fraction(value - step),
+            value <= min,
+            cx,
+        ))
         .child(div().min_w(px(64.0)).text_center().child(label.into()))
-        .child(slider_step(id, "up", "+", fraction(value + step), value >= max, cx))
+        .child(slider_step(
+            id,
+            "up",
+            "+",
+            fraction(value + step),
+            value >= max,
+            cx,
+        ))
 }
 
 pub(crate) fn localization_args<A: Default>(

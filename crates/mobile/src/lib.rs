@@ -20,6 +20,7 @@ fn android_main(app: android_activity::AndroidApp) {
         })
     });
     surco_app::set_share(|text| gpui_mobile::packages::share::share_text(text, None));
+    surco_app::set_share_image(share_image);
     surco_app::set_haptic(|| {
         let _ = gpui_mobile::packages::vibration::haptic_feedback(gpui_mobile::packages::vibration::HapticFeedback::Light);
     });
@@ -39,6 +40,28 @@ fn android_main(app: android_activity::AndroidApp) {
     // again on another thread, which it refuses, so the process ends with its activity.
     // shortcut: playing on after the activity closes needs a media service; end there then.
     std::process::exit(0);
+}
+
+#[cfg(target_os = "android")]
+fn share_image(png: &[u8]) -> Result<(), String> {
+    use gpui_mobile::android::jni::{activity, find_app_class, with_env};
+    use jni::objects::JValue;
+    with_env(|env| {
+        let activity = activity(env)?;
+        let bridge = find_app_class(env, "io.github.niiihuel.surco.SurcoShare")?;
+        let png = env.byte_array_from_slice(png).map_err(|error| error.to_string())?;
+        env.call_static_method(
+            &bridge,
+            jni::jni_str!("replay"),
+            jni::jni_sig!("(Landroid/app/Activity;[B)V"),
+            &[JValue::Object(&activity), JValue::Object(&png)],
+        )
+        .map(|_| ())
+        .map_err(|error| {
+            env.exception_clear();
+            error.to_string()
+        })
+    })
 }
 
 /// Every request over TLS checks its certificate with Android, which needs the activity first.
@@ -140,6 +163,7 @@ mod ios {
     extern "C" {
         fn surco_ios_log(message: *const c_char);
         fn surco_ios_share(text: *const c_char) -> i32;
+        fn surco_ios_share_image(bytes: *const u8, length: usize) -> i32;
         fn surco_ios_pick_picture(camera: i32, length: *mut usize) -> *mut u8;
         fn surco_ios_scan_code();
         fn surco_ios_free(ptr: *mut u8);
@@ -220,6 +244,7 @@ mod ios {
             (top, bottom)
         });
         surco_app::set_share(share_text);
+        surco_app::set_share_image(share_image);
         surco_app::set_haptic(|| {
             let _ = gpui_mobile::packages::vibration::haptic_feedback(
                 gpui_mobile::packages::vibration::HapticFeedback::Light,
@@ -248,6 +273,15 @@ mod ios {
             Ok(())
         } else {
             Err("iOS could not open the share sheet".into())
+        }
+    }
+
+    fn share_image(png: &[u8]) -> Result<(), String> {
+        // The bridge copies the image bytes before returning.
+        if unsafe { surco_ios_share_image(png.as_ptr(), png.len()) } != 0 {
+            Ok(())
+        } else {
+            Err("iOS could not open the image share sheet".into())
         }
     }
 

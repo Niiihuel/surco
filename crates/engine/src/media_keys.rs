@@ -25,7 +25,10 @@ pub enum MediaEvent {
     #[cfg(target_os = "ios")]
     Session(crate::ios_media::SessionEvent),
     #[cfg(any(target_os = "ios", target_os = "android"))]
-    Artwork { track_id: String, url: String },
+    Artwork {
+        track_id: String,
+        url: String,
+    },
 }
 
 /// Hands the system controls the cover they asked for with `MediaEvent::Artwork`.
@@ -47,7 +50,9 @@ impl Key {
             Key::Next => Some(Command::Next),
             Key::Previous => Some(Command::Previous),
             Key::Seek(seconds) => Some(Command::Seek(seconds.clamp(0.0, view.duration))),
-            Key::SeekBy(seconds) => Some(Command::Seek((view.position + seconds).clamp(0.0, view.duration))),
+            Key::SeekBy(seconds) => Some(Command::Seek(
+                (view.position + seconds).clamp(0.0, view.duration),
+            )),
         }
     }
 }
@@ -72,18 +77,32 @@ impl MediaKeys {
             // A name of its own for each process, as browsers do: a second window would
             // otherwise find the first one's taken.
             let name = format!("surco.instance{}", std::process::id());
-            let config = PlatformConfig { display_name: "Surco", dbus_name: &name, hwnd: None };
+            let config = PlatformConfig {
+                display_name: "Surco",
+                dbus_name: &name,
+                hwnd: None,
+            };
             MediaControls::new(config).ok().and_then(|mut controls| {
                 let attached = controls.attach(move |event| {
-                    let signed = |direction, seconds: f64| if direction == SeekDirection::Forward { seconds } else { -seconds };
+                    let signed = |direction, seconds: f64| {
+                        if direction == SeekDirection::Forward {
+                            seconds
+                        } else {
+                            -seconds
+                        }
+                    };
                     let key = match event {
                         MediaControlEvent::Toggle => Key::Toggle,
                         MediaControlEvent::Play => Key::Play,
                         MediaControlEvent::Pause | MediaControlEvent::Stop => Key::Pause,
                         MediaControlEvent::Next => Key::Next,
                         MediaControlEvent::Previous => Key::Previous,
-                        MediaControlEvent::SetPosition(position) => Key::Seek(position.0.as_secs_f64()),
-                        MediaControlEvent::SeekBy(direction, by) => Key::SeekBy(signed(direction, by.as_secs_f64())),
+                        MediaControlEvent::SetPosition(position) => {
+                            Key::Seek(position.0.as_secs_f64())
+                        }
+                        MediaControlEvent::SeekBy(direction, by) => {
+                            Key::SeekBy(signed(direction, by.as_secs_f64()))
+                        }
                         MediaControlEvent::Seek(direction) => Key::SeekBy(signed(direction, 5.0)),
                         _ => return,
                     };
@@ -115,7 +134,11 @@ impl MediaKeys {
         self.ios.show(view);
         #[cfg(target_os = "android")]
         self.android.show(view);
-        let shown = (view.current.as_ref().map(|track| track.id.clone()), view.playing, view.position.max(0.0) as u64);
+        let shown = (
+            view.current.as_ref().map(|track| track.id.clone()),
+            view.playing,
+            view.position.max(0.0) as u64,
+        );
         if shown == self.shown {
             return;
         }
@@ -150,14 +173,30 @@ mod tests {
 
     #[test]
     fn a_key_asks_only_for_what_would_change_something() {
-        let playing = PlayerView { playing: true, position: 30.0, duration: 200.0, ..PlayerView::default() };
-        let paused = PlayerView { playing: false, ..playing.clone() };
+        let playing = PlayerView {
+            playing: true,
+            position: 30.0,
+            duration: 200.0,
+            ..PlayerView::default()
+        };
+        let paused = PlayerView {
+            playing: false,
+            ..playing.clone()
+        };
         assert_eq!(Key::Play.command(&playing), None, "it already plays");
         assert_eq!(Key::Play.command(&paused), Some(Command::PlayPause));
         assert_eq!(Key::Pause.command(&playing), Some(Command::PlayPause));
         assert_eq!(Key::Pause.command(&paused), None);
         assert_eq!(Key::Next.command(&paused), Some(Command::Next));
-        assert_eq!(Key::SeekBy(-45.0).command(&playing), Some(Command::Seek(0.0)), "not before the start");
-        assert_eq!(Key::Seek(900.0).command(&playing), Some(Command::Seek(200.0)), "nor past the end");
+        assert_eq!(
+            Key::SeekBy(-45.0).command(&playing),
+            Some(Command::Seek(0.0)),
+            "not before the start"
+        );
+        assert_eq!(
+            Key::Seek(900.0).command(&playing),
+            Some(Command::Seek(200.0)),
+            "nor past the end"
+        );
     }
 }

@@ -24,16 +24,22 @@ android {
     }
 
     // A version takes the place of the one installed only when both carry the same key: the
-    // release workflow passes it, and a build without it is left unsigned.
+    // release workflow passes it, and a build on the maintainer's machine finds it where it is
+    // kept. A build without it is left unsigned (release) or debug-signed (debug).
+    val localKeystore = File(System.getProperty("user.home"), ".local/share/surco-android/surco-release.p12")
+    val localPassword = File(localKeystore.parentFile, "password.txt")
     val keystore = providers.environmentVariable("SURCO_KEYSTORE").orNull
+        ?: localKeystore.takeIf { it.isFile && localPassword.isFile }?.path
+    val keystorePassword = providers.environmentVariable("SURCO_KEYSTORE_PASSWORD").orNull
+        ?: localPassword.takeIf { it.isFile }?.readText()?.trim()
     signingConfigs {
-        if (keystore != null) {
+        if (keystore != null && keystorePassword != null) {
             create("release") {
                 storeFile = file(keystore)
                 storeType = "pkcs12"
-                storePassword = providers.environmentVariable("SURCO_KEYSTORE_PASSWORD").get()
+                storePassword = keystorePassword
                 keyAlias = "surco"
-                keyPassword = storePassword
+                keyPassword = keystorePassword
             }
         }
     }
@@ -42,6 +48,11 @@ android {
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.findByName("release")
+        }
+        // Debug builds carry the release key too, so one run from Android Studio and one
+        // downloaded from a release update each other instead of conflicting.
+        debug {
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 

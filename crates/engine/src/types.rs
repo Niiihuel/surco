@@ -142,7 +142,11 @@ pub struct SurfaceFrame {
 impl SurfaceFrame {
     pub fn from_rgba(size: [usize; 2], rgba: &[u8], pixels_per_point: f32) -> Option<Self> {
         let expected = size[0].checked_mul(size[1])?.checked_mul(4)?;
-        if expected == 0 || rgba.len() != expected || !pixels_per_point.is_finite() || pixels_per_point <= 0.0 {
+        if expected == 0
+            || rgba.len() != expected
+            || !pixels_per_point.is_finite()
+            || pixels_per_point <= 0.0
+        {
             return None;
         }
         Some(Self {
@@ -191,17 +195,51 @@ impl TableSort {
 /// Frontend-agnostic user interaction dispatched into `State::update`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiAction {
-    Clicked { id: String },
-    InputChanged { id: String, value: String },
-    Submitted { id: String, value: String },
-    CopyRequested { text: String },
-    PasteRequested { id: String },
-    AreaSliderChanged { id: String, x: f32, y: f32, committed: bool },
-    SliderChanged { id: String, fraction: f32, committed: bool },
-    DragStarted { id: String, position: Point },
-    DragMoved { id: String, position: Point, over: Option<String> },
-    Dropped { id: String, position: Point, target: Option<String> },
-    DragCancelled { id: String },
+    Clicked {
+        id: String,
+    },
+    InputChanged {
+        id: String,
+        value: String,
+    },
+    Submitted {
+        id: String,
+        value: String,
+    },
+    CopyRequested {
+        text: String,
+    },
+    PasteRequested {
+        id: String,
+    },
+    AreaSliderChanged {
+        id: String,
+        x: f32,
+        y: f32,
+        committed: bool,
+    },
+    SliderChanged {
+        id: String,
+        fraction: f32,
+        committed: bool,
+    },
+    DragStarted {
+        id: String,
+        position: Point,
+    },
+    DragMoved {
+        id: String,
+        position: Point,
+        over: Option<String>,
+    },
+    Dropped {
+        id: String,
+        position: Point,
+        target: Option<String>,
+    },
+    DragCancelled {
+        id: String,
+    },
 }
 
 /// Callback used by the backend/video worker threads to wake the active UI loop.

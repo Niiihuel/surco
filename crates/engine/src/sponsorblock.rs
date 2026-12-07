@@ -42,54 +42,105 @@ impl Segment {
     /// Whether it was marked on the cut that plays, `duration` long: one of another length
     /// would jump over the wrong seconds.
     pub fn fits(&self, duration: f64) -> bool {
-        self.video_duration <= 0.0 || duration <= 0.0 || (self.video_duration - duration).abs() <= 2.0
+        self.video_duration <= 0.0
+            || duration <= 0.0
+            || (self.video_duration - duration).abs() <= 2.0
     }
 }
 
 /// The names of the categories `mask` holds.
 fn names(mask: u8) -> Vec<&'static str> {
-    CATEGORIES.iter().enumerate().filter(|(bit, _)| mask & (1 << bit) != 0).map(|(_, (name, _))| *name).collect()
+    CATEGORIES
+        .iter()
+        .enumerate()
+        .filter(|(bit, _)| mask & (1 << bit) != 0)
+        .map(|(_, (name, _))| *name)
+        .collect()
 }
 
 /// The words for a category, for what was skipped.
 pub fn key_of(category: &str) -> &'static str {
-    CATEGORIES.iter().find(|(name, _)| *name == category).map_or("common-sponsorblock-segment", |(_, key)| *key)
+    CATEGORIES
+        .iter()
+        .find(|(name, _)| *name == category)
+        .map_or("common-sponsorblock-segment", |(_, key)| *key)
 }
 
 fn hash_prefix(video_id: &str) -> String {
-    Sha256::digest(video_id.as_bytes()).iter().take(2).map(|byte| format!("{byte:02x}")).collect()
+    Sha256::digest(video_id.as_bytes())
+        .iter()
+        .take(2)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// The segments of `video_id` in an answer for its hash's prefix, in order.
 fn parse(answer: &Value, video_id: &str) -> Vec<Segment> {
-    let Some(video) = answer.as_array().and_then(|videos| videos.iter().find(|video| video["videoID"] == video_id)) else { return Vec::new() };
-    let mut segments: Vec<Segment> = video["segments"].as_array().into_iter().flatten().filter_map(|segment| {
-        if segment["actionType"].as_str().unwrap_or("skip") != "skip" { return None; }
-        let (start, end) = (segment["segment"][0].as_f64()?, segment["segment"][1].as_f64()?);
-        (end > start).then(|| Segment {
-            start,
-            end,
-            category: segment["category"].as_str().unwrap_or_default().to_owned(),
-            uuid: segment["UUID"].as_str().map_or_else(|| format!("{start}-{end}"), str::to_owned),
-            video_duration: segment["videoDuration"].as_f64().unwrap_or(0.0),
+    let Some(video) = answer
+        .as_array()
+        .and_then(|videos| videos.iter().find(|video| video["videoID"] == video_id))
+    else {
+        return Vec::new();
+    };
+    let mut segments: Vec<Segment> = video["segments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|segment| {
+            if segment["actionType"].as_str().unwrap_or("skip") != "skip" {
+                return None;
+            }
+            let (start, end) = (
+                segment["segment"][0].as_f64()?,
+                segment["segment"][1].as_f64()?,
+            );
+            (end > start).then(|| Segment {
+                start,
+                end,
+                category: segment["category"].as_str().unwrap_or_default().to_owned(),
+                uuid: segment["UUID"]
+                    .as_str()
+                    .map_or_else(|| format!("{start}-{end}"), str::to_owned),
+                video_duration: segment["videoDuration"].as_f64().unwrap_or(0.0),
+            })
         })
-    }).collect();
+        .collect();
     segments.sort_by(|a, b| a.start.total_cmp(&b.start));
     segments
 }
 
 /// The segments of `video_id` in the categories of `mask`: none where nothing is marked, and
 /// an error where the service could not be asked, so that it is asked again next time.
-pub async fn segments(youtube: &surco_youtube::YouTube, video_id: &str, mask: u8) -> Result<Vec<Segment>, String> {
+pub async fn segments(
+    youtube: &surco_youtube::YouTube,
+    video_id: &str,
+    mask: u8,
+) -> Result<Vec<Segment>, String> {
     let names = names(mask);
-    if names.is_empty() { return Ok(Vec::new()); }
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
     let categories = serde_json::to_string(&names).map_err(|error| error.to_string())?;
-    let answer = youtube.http().get(format!("{API}/{}", hash_prefix(video_id)))
-        .query(&[("categories", categories.as_str()), ("actionTypes", "[\"skip\"]")])
-        .send().await.map_err(|error| error.to_string())?;
+    let answer = youtube
+        .http()
+        .get(format!("{API}/{}", hash_prefix(video_id)))
+        .query(&[
+            ("categories", categories.as_str()),
+            ("actionTypes", "[\"skip\"]"),
+        ])
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
     // Nothing marked for any video under this prefix.
-    if answer.status().as_u16() == 404 { return Ok(Vec::new()); }
-    let answer: Value = answer.error_for_status().map_err(|error| error.to_string())?.json().await.map_err(|error| error.to_string())?;
+    if answer.status().as_u16() == 404 {
+        return Ok(Vec::new());
+    }
+    let answer: Value = answer
+        .error_for_status()
+        .map_err(|error| error.to_string())?
+        .json()
+        .await
+        .map_err(|error| error.to_string())?;
     Ok(parse(&answer, video_id))
 }
 
@@ -102,7 +153,10 @@ mod tests {
     fn a_video_is_asked_for_by_four_characters_of_its_hash() {
         // sha256("dQw4w9WgXcQ") begins 5f6b.
         assert_eq!(hash_prefix("dQw4w9WgXcQ"), "5f6b");
-        assert_eq!(names(DEFAULT), ["music_offtopic", "sponsor", "selfpromo", "interaction"]);
+        assert_eq!(
+            names(DEFAULT),
+            ["music_offtopic", "sponsor", "selfpromo", "interaction"]
+        );
         assert_eq!(names(0), Vec::<&str>::new());
     }
 
@@ -118,8 +172,18 @@ mod tests {
             ]}
         ]);
         let segments = parse(&answer, "song");
-        assert_eq!(segments.iter().map(|segment| segment.uuid.as_str()).collect::<Vec<_>>(), ["a", "b"], "in order, only what is skipped, none empty");
-        assert!(segments[0].fits(201.0) && !segments[0].fits(230.0), "another cut of the video does not take them");
+        assert_eq!(
+            segments
+                .iter()
+                .map(|segment| segment.uuid.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "b"],
+            "in order, only what is skipped, none empty"
+        );
+        assert!(
+            segments[0].fits(201.0) && !segments[0].fits(230.0),
+            "another cut of the video does not take them"
+        );
         assert!(parse(&answer, "missing").is_empty());
         assert_eq!(key_of("sponsor"), "common-sponsorblock-sponsor");
     }

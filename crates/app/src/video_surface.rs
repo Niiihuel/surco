@@ -35,7 +35,10 @@ impl VideoSurface {
         };
 
         let fit = if state.mobile && state.page == Page::Playing && showing != Showing::Large {
-            Fit::Cover { width: 288., height: 512. }
+            Fit::Cover {
+                width: 288.,
+                height: 512.,
+            }
         } else {
             fit_for(showing, state.right_width)
         };
@@ -49,9 +52,15 @@ impl VideoSurface {
             let wake_cb = wake.clone();
             self.frame = None;
             self.backdrop = None;
-            self.screen = Some(Screen::start(key, footage.clone(), showing, fit, move || {
-                (wake_cb)();
-            }));
+            self.screen = Some(Screen::start(
+                key,
+                footage.clone(),
+                showing,
+                fit,
+                move || {
+                    (wake_cb)();
+                },
+            ));
         }
 
         let mut latched = false;
@@ -88,8 +97,16 @@ impl VideoSurface {
     }
 }
 
-fn retire_image(painted: &mut Option<Arc<RenderImage>>, next: &Option<Arc<RenderImage>>, window: &mut Window) {
-    if painted.as_ref().zip(next.as_ref()).is_some_and(|(left, right)| Arc::ptr_eq(left, right)) {
+fn retire_image(
+    painted: &mut Option<Arc<RenderImage>>,
+    next: &Option<Arc<RenderImage>>,
+    window: &mut Window,
+) {
+    if painted
+        .as_ref()
+        .zip(next.as_ref())
+        .is_some_and(|(left, right)| Arc::ptr_eq(left, right))
+    {
         return;
     }
     // Streamed images have a fresh atlas key for each frame. Release the last drawn image.
@@ -102,7 +119,10 @@ fn fit_for(showing: Showing, panel_width: f32) -> Fit {
     match showing {
         Showing::Loop | Showing::Small => {
             let side = (panel_width - 24.0).clamp(180.0, 320.0);
-            Fit::Cover { width: side, height: side }
+            Fit::Cover {
+                width: side,
+                height: side,
+            }
         }
         Showing::Large => Fit::Whole {
             width: 960.0,
@@ -121,7 +141,9 @@ pub fn surface_to_render_image(frame: &SurfaceFrame) -> Option<Arc<RenderImage>>
         return None;
     }
     let rgba = frame.rgba();
-    let expected = (width as usize).checked_mul(height as usize)?.checked_mul(4)?;
+    let expected = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
     if rgba.len() != expected {
         return None;
     }

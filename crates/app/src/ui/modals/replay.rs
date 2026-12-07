@@ -5,8 +5,8 @@
 use gpui_kit::component::chart::AreaChart;
 use surco_engine::replay::{self, Period, Summary};
 
-use crate::icons::glyph;
 use super::*;
+use crate::icons::glyph;
 
 // Spotify Wrapped 2025 editorial poster palette.
 const COAL: u32 = 0x1E1E1E;
@@ -49,7 +49,11 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
                 .child(
                     div()
                         .font_family(DISPLAY_FONT)
-                        .when(phone, |d| d.text_size(px(34.)).line_height(px(40.)).font_weight(FontWeight::BOLD))
+                        .when(phone, |d| {
+                            d.text_size(px(34.))
+                                .line_height(px(40.))
+                                .font_weight(FontWeight::BOLD)
+                        })
                         .when(!phone, |d| d.text_size(px(48.)).line_height(px(54.)))
                         .text_color(rgb(TEXT_PRIMARY))
                         .child(text("common-replay")),
@@ -75,7 +79,12 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(BG_CANVAS))
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: "replay-story".into() }, cx);
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: "replay-story".into(),
+                            },
+                            cx,
+                        );
                     }))
                     .child(glyph("replay", 16., BG_CANVAS))
                     .child(text("common-replay-story")),
@@ -88,28 +97,44 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
         .items_center()
         .gap_2()
         .when(!phone, |d| d.flex_wrap())
-        .when(phone, |d| d.w_full().overflow_x_scroll().restrict_scroll_to_axis())
+        .when(phone, |d| {
+            d.w_full().overflow_x_scroll().restrict_scroll_to_axis()
+        })
         .children(Period::ALL.into_iter().map(|choice| {
-        let selected = choice == period;
-        let id = format!("replay-period:{}", choice.slug());
-        let action = id.clone();
-        div()
-            .id(SharedString::from(id))
-            .when(phone, |d| d.flex_shrink_0())
-            .px_4()
-            .py_1p5()
-            .rounded_full()
-            .cursor_pointer()
-            .text_xs()
-            .font_weight(FontWeight::BOLD)
-            .bg(if selected { rgb(TEXT_PRIMARY) } else { rgb(BG_CONTROL) })
-            .text_color(if selected { rgb(BG_CANVAS) } else { rgb(TEXT_PRIMARY) })
-            .hover(|s| s.bg(if selected { rgb(0xEAEAEA) } else { rgb(BG_HOVER) }))
-            .on_click(cx.listener(move |app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
-            }))
-            .child(text(&format!("common-replay-{}", choice.slug())))
-    }));
+            let selected = choice == period;
+            let id = format!("replay-period:{}", choice.slug());
+            let action = id.clone();
+            div()
+                .id(SharedString::from(id))
+                .when(phone, |d| d.flex_shrink_0())
+                .px_4()
+                .py_1p5()
+                .rounded_full()
+                .cursor_pointer()
+                .text_xs()
+                .font_weight(FontWeight::BOLD)
+                .bg(if selected {
+                    rgb(TEXT_PRIMARY)
+                } else {
+                    rgb(BG_CONTROL)
+                })
+                .text_color(if selected {
+                    rgb(BG_CANVAS)
+                } else {
+                    rgb(TEXT_PRIMARY)
+                })
+                .hover(|s| {
+                    s.bg(if selected {
+                        rgb(0xEAEAEA)
+                    } else {
+                        rgb(BG_HOVER)
+                    })
+                })
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+                }))
+                .child(text(&format!("common-replay-{}", choice.slug())))
+        }));
 
     let mut page = div()
         .w_full()
@@ -186,7 +211,11 @@ fn card_row(cards: Vec<Div>) -> Vec<Div> {
 /// A card's slot in `card_row`: an equal-width column on desktop, full width on phones.
 fn slot(card: Div) -> Div {
     let slot = div().child(card);
-    if crate::ui::mobile_layout() { slot.w_full() } else { slot.flex_1().min_w_0() }
+    if crate::ui::mobile_layout() {
+        slot.w_full()
+    } else {
+        slot.flex_1().min_w_0()
+    }
 }
 
 fn poster(bg_hex: u32) -> Div {
@@ -290,7 +319,12 @@ fn minutes_poster(summary: &Summary) -> Div {
                 .child(localized!("common-replay-minutes", count = summary.minutes)),
         )
         .when(!equivalent.is_empty(), |d| {
-            d.child(div().text_sm().text_color(rgba(0xEFEFEACC)).child(equivalent))
+            d.child(
+                div()
+                    .text_sm()
+                    .text_color(rgba(0xEFEFEACC))
+                    .child(equivalent),
+            )
         })
         .child(
             div()
@@ -315,7 +349,11 @@ fn minutes_poster(summary: &Summary) -> Div {
 }
 
 fn songs_poster(summary: &Summary, in_story: bool, app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
-    let max_min = summary.top_songs.first().map(|r| r.minutes.max(1)).unwrap_or(1) as f32;
+    let max_min = summary
+        .top_songs
+        .first()
+        .map(|r| r.minutes.max(1))
+        .unwrap_or(1) as f32;
     let mut card = poster(COAL).child(div().flex().child(block_badge(
         text("common-replay-top-songs"),
         COAL,
@@ -323,7 +361,14 @@ fn songs_poster(summary: &Summary, in_story: bool, app: &mut SurcoApp, cx: &mut 
     )));
     for (index, rank) in summary.top_songs.iter().take(5).enumerate() {
         let art = app.cover(rank.track.artwork_url.as_deref());
-        let id = format!("{}:{index}", if in_story { "story-song" } else { "replay-song" });
+        let id = format!(
+            "{}:{index}",
+            if in_story {
+                "story-song"
+            } else {
+                "replay-song"
+            }
+        );
         let share = (rank.minutes as f32 / max_min).clamp(0.08, 1.0);
         card = card.child(ranked_row(
             id,
@@ -332,7 +377,11 @@ fn songs_poster(summary: &Summary, in_story: bool, app: &mut SurcoApp, cx: &mut 
             format!(
                 "{} · {}",
                 rank.track.artist,
-                localized!("common-replay-song-heard", plays = rank.plays, minutes = rank.minutes)
+                localized!(
+                    "common-replay-song-heard",
+                    plays = rank.plays,
+                    minutes = rank.minutes
+                )
             ),
             art,
             false,
@@ -346,7 +395,11 @@ fn songs_poster(summary: &Summary, in_story: bool, app: &mut SurcoApp, cx: &mut 
 }
 
 fn artists_poster(summary: &Summary, in_story: bool, app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
-    let max_min = summary.top_artists.first().map(|r| r.minutes.max(1)).unwrap_or(1) as f32;
+    let max_min = summary
+        .top_artists
+        .first()
+        .map(|r| r.minutes.max(1))
+        .unwrap_or(1) as f32;
     let mut card = poster(LAVENDER).child(div().flex().child(block_badge(
         text("common-replay-top-artists"),
         CREAM,
@@ -354,13 +407,24 @@ fn artists_poster(summary: &Summary, in_story: bool, app: &mut SurcoApp, cx: &mu
     )));
     for (index, rank) in summary.top_artists.iter().take(5).enumerate() {
         let art = app.cover(rank.track.artwork_url.as_deref());
-        let id = format!("{}:{index}", if in_story { "story-artist" } else { "replay-artist" });
+        let id = format!(
+            "{}:{index}",
+            if in_story {
+                "story-artist"
+            } else {
+                "replay-artist"
+            }
+        );
         let share = (rank.minutes as f32 / max_min).clamp(0.08, 1.0);
         card = card.child(ranked_row(
             id,
             index,
             rank.track.artist.clone(),
-            localized!("common-replay-song-heard", plays = rank.plays, minutes = rank.minutes),
+            localized!(
+                "common-replay-song-heard",
+                plays = rank.plays,
+                minutes = rank.minutes
+            ),
             art,
             true,
             COAL,
@@ -414,14 +478,23 @@ fn ranked_row(
         .items_center()
         .gap_3()
         .on_click(cx.listener(move |app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: click_id.clone() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: click_id.clone(),
+                },
+                cx,
+            );
         }))
         .child(
             div()
                 .w(px(if phone { 32. } else { 36. }))
                 .font_family(DISPLAY_FONT)
                 .text_xl()
-                .when(phone, |d| d.font_weight(FontWeight::BOLD).whitespace_nowrap().flex_shrink_0())
+                .when(phone, |d| {
+                    d.font_weight(FontWeight::BOLD)
+                        .whitespace_nowrap()
+                        .flex_shrink_0()
+                })
                 .text_color(rgb(ink))
                 .child(format!("{:02}", index + 1)),
         )
@@ -458,7 +531,13 @@ fn ranked_row(
                         .h(px(4.))
                         .rounded_full()
                         .bg(rgba(0x00000022))
-                        .child(div().h_full().rounded_full().bg(rgb(bar_color)).w(relative(share))),
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .bg(rgb(bar_color))
+                                .w(relative(share)),
+                        ),
                 ),
         )
 }
@@ -466,7 +545,11 @@ fn ranked_row(
 fn top_artist_spotlight(summary: &Summary, app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
     let count = summary.top_artists.len().min(5);
     let idx = if count > 0 {
-        (app.bridge.state.replay_deck(std::time::Instant::now()).floor() as usize) % count
+        (app.bridge
+            .state
+            .replay_deck(std::time::Instant::now())
+            .floor() as usize)
+            % count
     } else {
         0
     };
@@ -474,7 +557,11 @@ fn top_artist_spotlight(summary: &Summary, app: &mut SurcoApp, cx: &mut Cx<'_>) 
         return poster(YELLOW);
     };
     let art = app.cover(artist.track.artwork_url.as_deref());
-    let (ring, photo) = if crate::ui::mobile_layout() { (200., 192.) } else { (148., 140.) };
+    let (ring, photo) = if crate::ui::mobile_layout() {
+        (200., 192.)
+    } else {
+        (148., 140.)
+    };
     poster(YELLOW)
         .items_center()
         .justify_between()
@@ -490,7 +577,13 @@ fn top_artist_spotlight(summary: &Summary, app: &mut SurcoApp, cx: &mut Cx<'_>) 
                 .rounded_full()
                 .bg(rgb(CREAM))
                 .shadow_xl()
-                .child(div().size_full().rounded_full().overflow_hidden().child(cover(art, px(photo)))),
+                .child(
+                    div()
+                        .size_full()
+                        .rounded_full()
+                        .overflow_hidden()
+                        .child(cover(art, px(photo))),
+                ),
         )
         .child(
             div()
@@ -532,7 +625,12 @@ fn top_artist_spotlight(summary: &Summary, app: &mut SurcoApp, cx: &mut Cx<'_>) 
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(CREAM))
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: "replay-deck".into() }, cx);
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: "replay-deck".into(),
+                            },
+                            cx,
+                        );
                     }))
                     .child(text("common-replay-deal")),
             )
@@ -545,13 +643,13 @@ fn summary_poster(summary: &Summary, app: &mut SurcoApp) -> Div {
         .first()
         .and_then(|a| app.cover(a.track.artwork_url.as_deref()));
 
-    let mut left_col = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(LAVENDER)).child(text("common-replay-top-artists")));
+    let mut left_col = div().flex_1().min_w_0().flex().flex_col().gap_1().child(
+        div()
+            .text_xs()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(LAVENDER))
+            .child(text("common-replay-top-artists")),
+    );
     for (i, a) in summary.top_artists.iter().take(5).enumerate() {
         left_col = left_col.child(
             div()
@@ -563,13 +661,13 @@ fn summary_poster(summary: &Summary, app: &mut SurcoApp) -> Div {
         );
     }
 
-    let mut right_col = div()
-        .flex_1()
-        .min_w_0()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(YELLOW)).child(text("common-replay-top-songs")));
+    let mut right_col = div().flex_1().min_w_0().flex().flex_col().gap_1().child(
+        div()
+            .text_xs()
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(YELLOW))
+            .child(text("common-replay-top-songs")),
+    );
     for (i, s) in summary.top_songs.iter().take(5).enumerate() {
         right_col = right_col.child(
             div()
@@ -612,11 +710,21 @@ fn summary_poster(summary: &Summary, app: &mut SurcoApp) -> Div {
                                 .text_xs()
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(rgb(CREAM))
-                                .child(localized!("common-replay-minutes", count = summary.minutes)),
+                                .child(localized!(
+                                    "common-replay-minutes",
+                                    count = summary.minutes
+                                )),
                         ),
                 ),
         )
-        .child(div().w_full().flex().gap_4().child(left_col).child(right_col))
+        .child(
+            div()
+                .w_full()
+                .flex()
+                .gap_4()
+                .child(left_col)
+                .child(right_col),
+        )
         .child(
             div()
                 .pt_2()
@@ -686,7 +794,9 @@ pub(super) fn hours_area_chart(
         .tick_margin(4)
         .grid(true)
         .tooltip_title(|p: &HourPoint| p.label.clone())
-        .tooltip_value(|p: &HourPoint, idx, _| format!("{} min", p.raw.get(idx).copied().unwrap_or(0)).into());
+        .tooltip_value(|p: &HourPoint, idx, _| {
+            format!("{} min", p.raw.get(idx).copied().unwrap_or(0)).into()
+        });
 
     // Paint back-to-front (largest cumulative series first) so lower bands stay vivid on top!
     if has_rest {
@@ -760,118 +870,146 @@ pub(super) fn hours_area_chart(
 fn hours_graph_poster(summary: &Summary, period: Period) -> Div {
     let (series_names, chart) = hours_area_chart(summary, period, "replay-hours-area-chart");
 
-    let legend = div().flex().flex_wrap().gap_4().children(
-        series_names.into_iter().enumerate().map(|(i, name)| {
-            div()
-                .flex()
-                .items_center()
-                .gap_1p5()
-                .child(
-                    div()
-                        .size(px(10.))
-                        .rounded_full()
-                        .bg(rgb(CHART_COLORS[i.min(3)])),
-                )
-                .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(rgb(COAL)).child(name))
-        }),
-    );
+    let legend =
+        div()
+            .flex()
+            .flex_wrap()
+            .gap_4()
+            .children(series_names.into_iter().enumerate().map(|(i, name)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .child(
+                        div()
+                            .size(px(10.))
+                            .rounded_full()
+                            .bg(rgb(CHART_COLORS[i.min(3)])),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(rgb(COAL))
+                            .child(name),
+                    )
+            }));
 
     poster(CREAM)
-        .child(div().flex().child(block_badge(text("common-replay-when"), YELLOW, COAL)))
+        .child(
+            div()
+                .flex()
+                .child(block_badge(text("common-replay-when"), YELLOW, COAL)),
+        )
         .children(replay::part_of_day(&summary.hours).map(|part| {
-            div().text_base().font_weight(FontWeight::MEDIUM).text_color(rgb(COAL)).child(text(part))
+            div()
+                .text_base()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(rgb(COAL))
+                .child(text(part))
         }))
         .child(legend)
-        .child(div().w_full().h(px(if crate::ui::mobile_layout() { 220. } else { 230. })).text_color(rgb(COAL)).child(chart))
+        .child(
+            div()
+                .w_full()
+                .h(px(if crate::ui::mobile_layout() {
+                    220.
+                } else {
+                    230.
+                }))
+                .text_color(rgb(COAL))
+                .child(chart),
+        )
 }
 
 fn facts_row(summary: &Summary, app: &mut SurcoApp) -> Vec<Div> {
     let mut cards = Vec::new();
     if summary.streak > 1 {
-        cards.push(
-            slot(
-                poster(COAL)
-                    .items_center()
-                    .child(
-                        div()
-                            .font_family(DISPLAY_FONT)
-                            .text_base()
-                            .text_color(rgb(CREAM))
-                            .child(text("common-replay-streak-title")),
-                    )
-                    .child(
-                        div()
-                            .font_family(DISPLAY_FONT)
-                            .text_size(px(56.))
-                            .text_color(rgb(YELLOW))
-                            .child(summary.streak.to_string()),
-                    )
-                    .child(div().text_sm().text_color(rgb(CREAM)).child(text("common-replay-streak"))),
-            ),
-        );
+        cards.push(slot(
+            poster(COAL)
+                .items_center()
+                .child(
+                    div()
+                        .font_family(DISPLAY_FONT)
+                        .text_base()
+                        .text_color(rgb(CREAM))
+                        .child(text("common-replay-streak-title")),
+                )
+                .child(
+                    div()
+                        .font_family(DISPLAY_FONT)
+                        .text_size(px(56.))
+                        .text_color(rgb(YELLOW))
+                        .child(summary.streak.to_string()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(CREAM))
+                        .child(text("common-replay-streak")),
+                ),
+        ));
     }
     if let Some((day, mins)) = summary.busiest_day {
-        cards.push(
-            slot(
-                poster(CREAM)
-                    .items_center()
-                    .child(
-                        div()
-                            .font_family(DISPLAY_FONT)
-                            .text_base()
-                            .text_color(rgb(COAL))
-                            .child(text("common-replay-busiest-title")),
-                    )
-                    .child(
-                        div()
-                            .font_family(DISPLAY_FONT)
-                            .text_size(px(52.))
-                            .text_color(rgb(RED))
-                            .child(day.format("%d/%m").to_string()),
-                    )
-                    .child(
-                        div().text_sm().font_weight(FontWeight::MEDIUM).text_color(rgb(COAL)).child(
-                            localized!(
-                                "common-replay-busiest-line",
-                                minutes = mins,
-                                year = day.format("%Y").to_string()
-                            ),
-                        ),
-                    ),
-            ),
-        );
+        cards.push(slot(
+            poster(CREAM)
+                .items_center()
+                .child(
+                    div()
+                        .font_family(DISPLAY_FONT)
+                        .text_base()
+                        .text_color(rgb(COAL))
+                        .child(text("common-replay-busiest-title")),
+                )
+                .child(
+                    div()
+                        .font_family(DISPLAY_FONT)
+                        .text_size(px(52.))
+                        .text_color(rgb(RED))
+                        .child(day.format("%d/%m").to_string()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(COAL))
+                        .child(localized!(
+                            "common-replay-busiest-line",
+                            minutes = mins,
+                            year = day.format("%Y").to_string()
+                        )),
+                ),
+        ));
     }
     if let Some((track, times)) = &summary.on_repeat {
         let art = app.cover(track.artwork_url.as_deref());
-        cards.push(
-            slot(
-                poster(LAVENDER)
-                    .items_center()
-                    .child(
-                        div()
-                            .font_family(DISPLAY_FONT)
-                            .text_base()
-                            .text_color(rgb(COAL))
-                            .child(text("common-replay-on-repeat-title")),
-                    )
-                    .child(
-                        div()
-                            .size(px(86.))
-                            .p(px(3.))
-                            .rounded(px(6.))
-                            .bg(rgb(COAL))
-                            .child(cover(art, px(80.))),
-                    )
-                    .child(block_badge(track.title.clone(), CREAM, COAL))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(rgb(COAL))
-                            .child(localized!("common-replay-on-repeat-line", times = *times)),
-                    ),
-            ),
-        );
+        cards.push(slot(
+            poster(LAVENDER)
+                .items_center()
+                .child(
+                    div()
+                        .font_family(DISPLAY_FONT)
+                        .text_base()
+                        .text_color(rgb(COAL))
+                        .child(text("common-replay-on-repeat-title")),
+                )
+                .child(
+                    div()
+                        .size(px(86.))
+                        .p(px(3.))
+                        .rounded(px(6.))
+                        .bg(rgb(COAL))
+                        .child(cover(art, px(80.))),
+                )
+                .child(block_badge(track.title.clone(), CREAM, COAL))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(COAL))
+                        .child(localized!("common-replay-on-repeat-line", times = *times)),
+                ),
+        ));
     }
     cards
 }

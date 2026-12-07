@@ -7,16 +7,13 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use surco_engine::{
-    state::Page,
-    UiAction,
-};
+use surco_engine::{state::Page, UiAction};
 
 use crate::host::SurcoApp;
 use crate::icons::{glyph, icon_btn_at, with_tooltip};
 use crate::theme::{
-    encore, ACCENT, ACCENT_AVATAR, BG_CANVAS, BG_ELEVATED, BG_HOVER, TEXT_MUTED,
-    TEXT_PRIMARY, TEXT_SECONDARY,
+    encore, ACCENT, ACCENT_AVATAR, BG_CANVAS, BG_ELEVATED, BG_HOVER, TEXT_MUTED, TEXT_PRIMARY,
+    TEXT_SECONDARY,
 };
 
 use super::{menu, text};
@@ -91,7 +88,11 @@ pub(super) fn render(
     let viewport = window.viewport_size();
     let compact = viewport.width < px(840.);
     // Spotify caps the dropdown at 398px, or 590px on tall windows.
-    let panel_max = if viewport.height >= px(1200.) { px(590.) } else { px(398.) };
+    let panel_max = if viewport.height >= px(1200.) {
+        px(590.)
+    } else {
+        px(398.)
+    };
     let recent = recent::render(
         app,
         search_focused && unobstructed,
@@ -115,15 +116,32 @@ pub(super) fn render(
         .rounded_full()
         .size(px(32.))
         .p_0()
-        .icon(Icon::empty().path("surco/more.svg").size(px(16.)).text_color(rgb(TEXT_SECONDARY)))
+        .icon(
+            Icon::empty()
+                .path("surco/more.svg")
+                .size(px(16.))
+                .text_color(rgb(TEXT_SECONDARY)),
+        )
         .accessibility_label("Surco");
-    let options = [("settings", "common-settings"), ("import-open", "common-import")]
-        .into_iter()
-        .map(|(id, label)| menu::Item::new(text(label), move |app, cx| {
+    let options = [
+        ("settings", "common-settings"),
+        ("import-open", "common-import"),
+    ]
+    .into_iter()
+    .map(|(id, label)| {
+        menu::Item::new(text(label), move |app, cx| {
             app.dispatch(UiAction::Clicked { id: id.into() }, cx);
-        }))
-        .collect();
-    let menu = menu::dropdown("top-bar-menu", menu_button, 176., options, Some(("Surco", Placement::Bottom)), cx);
+        })
+    })
+    .collect();
+    let menu = menu::dropdown(
+        "top-bar-menu",
+        menu_button,
+        176.,
+        options,
+        Some(("Surco", Placement::Bottom)),
+        cx,
+    );
 
     let left = div()
         .w(px(if compact { 104. } else { 184. }))
@@ -132,15 +150,39 @@ pub(super) fn render(
         .items_center()
         .gap_1()
         .child(menu)
-        .child(icon_btn_at("back", "chevron-left", text("common-back"), Placement::Bottom, 16., 32., false, !can_back, cx))
-        .child(icon_btn_at("forward", "chevron-right", text("desktop-forward"), Placement::Bottom, 16., 32., false, !can_forward, cx));
+        .child(icon_btn_at(
+            "back",
+            "chevron-left",
+            text("common-back"),
+            Placement::Bottom,
+            16.,
+            32.,
+            false,
+            !can_back,
+            cx,
+        ))
+        .child(icon_btn_at(
+            "forward",
+            "chevron-right",
+            text("desktop-forward"),
+            Placement::Bottom,
+            16.,
+            32.,
+            false,
+            !can_forward,
+            cx,
+        ));
 
     // Spotify Encore `legacy-button` primary icon-only medium: 48px circle `#1f1f1f`, hover
     // `#2a2a2a` with scale 1.04 (`--encore-button-hover-scale`), pressed `#191919` at scale 1.
     // GPUI has no transform, so the circle grows around its centre through absolute bounds.
     let now = std::time::Instant::now();
     let nav_home = app.card_hover_progress("nav-home", now);
-    let scale = if app.bridge.state.settings.reduce_motion { 0. } else { nav_home };
+    let scale = if app.bridge.state.settings.reduce_motion {
+        0.
+    } else {
+        nav_home
+    };
     let grow = encore::CONTROL_BASE * 0.04 * scale;
     let home_circle = div()
         .relative()
@@ -154,7 +196,11 @@ pub(super) fn render(
                 .left(px(-grow / 2.))
                 .size(px(encore::CONTROL_BASE + grow))
                 .rounded_full()
-                .bg(rgb(mix(encore::BACKGROUND_ELEVATED_BASE, encore::BACKGROUND_ELEVATED_HIGHLIGHT, nav_home)))
+                .bg(rgb(mix(
+                    encore::BACKGROUND_ELEVATED_BASE,
+                    encore::BACKGROUND_ELEVATED_HIGHLIGHT,
+                    nav_home,
+                )))
                 .active(|s| s.bg(rgb(encore::BACKGROUND_ELEVATED_PRESS)))
                 .cursor_pointer()
                 .flex()
@@ -169,7 +215,11 @@ pub(super) fn render(
                 .child(glyph(
                     if at_home { "home-fill" } else { "home" },
                     24. * (1. + 0.04 * scale),
-                    if at_home { TEXT_PRIMARY } else { mix(TEXT_SECONDARY, TEXT_PRIMARY, nav_home) },
+                    if at_home {
+                        TEXT_PRIMARY
+                    } else {
+                        mix(TEXT_SECONDARY, TEXT_PRIMARY, nav_home)
+                    },
                 )),
             text("desktop-home"),
         ));
@@ -179,7 +229,13 @@ pub(super) fn render(
     // `#2a2a2a` + inset 2px white. Hover progress drives the colour; focus is applied at once.
     let nav_search = app.card_hover_progress("nav-search", now);
     let lit = if search_focused { 1. } else { nav_search };
-    let ring = div().absolute().top_0().bottom_0().left_0().right_0().rounded_full();
+    let ring = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .rounded_full();
     let ring = if search_focused {
         ring.border_2().border_color(rgb(TEXT_PRIMARY))
     } else {
@@ -209,9 +265,18 @@ pub(super) fn render(
                 app.set_card_hover("nav-clear", *entered, cx);
             }))
             .on_click(cx.listener(|app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: "search-clear".into() }, cx);
+                app.dispatch(
+                    UiAction::Clicked {
+                        id: "search-clear".into(),
+                    },
+                    cx,
+                );
             }))
-            .child(glyph("close", 24., mix(TEXT_SECONDARY, TEXT_PRIMARY, clear_lit))),
+            .child(glyph(
+                "close",
+                24.,
+                mix(TEXT_SECONDARY, TEXT_PRIMARY, clear_lit),
+            )),
         text("desktop-close-search"),
     );
     // Keyboard hint: only while hovered with an empty query. Spotify places it inline after the
@@ -228,30 +293,34 @@ pub(super) fn render(
         .flex()
         .items_center()
         .opacity(nav_search)
-        .child(div()
-            .min_w_0()
-            .truncate()
-            .text_base()
-            .invisible()
-            .child(text("common-search-placeholder")))
-        .child(div()
-            .flex()
-            .flex_shrink_0()
-            .items_center()
-            .pl_3()
-            .children(["Ctrl", "L"].map(|key| {
-                div()
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(rgb(TEXT_MUTED))
-                    .mx(px(2.))
-                    .px(px(6.))
-                    .py(px(2.))
-                    .text_base()
-                    .line_height(relative(1.5))
-                    .text_color(rgb(TEXT_SECONDARY))
-                    .child(key)
-            })));
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_base()
+                .invisible()
+                .child(text("common-search-placeholder")),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .pl_3()
+                .children(["Ctrl", "L"].map(|key| {
+                    div()
+                        .rounded(px(4.))
+                        .border_1()
+                        .border_color(rgb(TEXT_MUTED))
+                        .mx(px(2.))
+                        .px(px(6.))
+                        .py(px(2.))
+                        .text_base()
+                        .line_height(relative(1.5))
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child(key)
+                })),
+        );
     let browse_lit = app.card_hover_progress("nav-browse", now);
     let browse = with_tooltip(
         div()
@@ -269,12 +338,21 @@ pub(super) fn render(
                 app.set_card_hover("nav-browse", *entered, cx);
             }))
             .on_click(cx.listener(|app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: "browse".into() }, cx);
+                app.dispatch(
+                    UiAction::Clicked {
+                        id: "browse".into(),
+                    },
+                    cx,
+                );
             }))
             .child(glyph(
                 if at_browse { "browse-fill" } else { "browse" },
                 24.,
-                if at_browse { TEXT_PRIMARY } else { mix(TEXT_SECONDARY, TEXT_PRIMARY, browse_lit) },
+                if at_browse {
+                    TEXT_PRIMARY
+                } else {
+                    mix(TEXT_SECONDARY, TEXT_PRIMARY, browse_lit)
+                },
             )),
         text("desktop-browse"),
     );
@@ -285,7 +363,11 @@ pub(super) fn render(
         .w_full()
         .h(px(encore::CONTROL_BASE))
         .rounded_full()
-        .bg(rgb(mix(encore::BACKGROUND_ELEVATED_BASE, encore::BACKGROUND_ELEVATED_HIGHLIGHT, lit)))
+        .bg(rgb(mix(
+            encore::BACKGROUND_ELEVATED_BASE,
+            encore::BACKGROUND_ELEVATED_HIGHLIGHT,
+            lit,
+        )))
         .flex()
         .items_center()
         .on_hover(cx.listener(|app, entered: &bool, _, cx| {
@@ -293,7 +375,13 @@ pub(super) fn render(
         }))
         .child(search_icon)
         // Large inputs pad 12px themselves; Spotify starts the text 48px in, right after the icon.
-        .child(div().flex_1().min_w_0().ml(px(-12.)).child(Input::new(&app.search).appearance(false).large()))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .ml(px(-12.))
+                .child(Input::new(&app.search).appearance(false).large()),
+        )
         .when(has_query, |d| d.child(clear))
         .when(!has_query && viewport.width >= px(820.), |d| d.child(hint))
         .child(browse)
@@ -307,20 +395,22 @@ pub(super) fn render(
         .min_w_0()
         .max_w(px(474.))
         .h(px(encore::CONTROL_BASE))
-        .child(div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .child(search_pill)
-            .when_some(recent, |d, panel| {
-                d.on_mouse_down_out(move |_, window, cx| {
-                    if search_focus.is_focused(window) {
-                        window.blur(cx);
-                    }
-                })
-                .child(deferred(div().pt_1().child(panel)))
-            }));
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .child(search_pill)
+                .when_some(recent, |d, panel| {
+                    d.on_mouse_down_out(move |_, window, cx| {
+                        if search_focus.is_focused(window) {
+                            window.blur(cx);
+                        }
+                    })
+                    .child(deferred(div().pt_1().child(panel)))
+                }),
+        );
 
     let search_control = if compact && !search_focused {
         let focus = app.search.focus_handle(cx);
@@ -339,7 +429,8 @@ pub(super) fn render(
                 .on_click(move |_, window, cx| focus.focus(window, cx))
                 .child(glyph("search", 24., TEXT_SECONDARY)),
             text("common-search"),
-        ).into_any_element()
+        )
+        .into_any_element()
     } else {
         search.into_any_element()
     };
@@ -356,7 +447,17 @@ pub(super) fn render(
     let bell = div()
         .relative()
         .flex_shrink_0()
-        .child(icon_btn_at("news", if at_news { "bell-fill" } else { "bell" }, text("desktop-news"), Placement::Bottom, BELL_ICON, 32., at_news, false, cx))
+        .child(icon_btn_at(
+            "news",
+            if at_news { "bell-fill" } else { "bell" },
+            text("desktop-news"),
+            Placement::Bottom,
+            BELL_ICON,
+            32.,
+            at_news,
+            false,
+            cx,
+        ))
         .when(news_count > 0, |d| {
             d.child(
                 div()
@@ -383,7 +484,12 @@ pub(super) fn render(
             .items_center()
             .justify_center()
             .on_click(cx.listener(|app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: "account".into() }, cx);
+                app.dispatch(
+                    UiAction::Clicked {
+                        id: "account".into(),
+                    },
+                    cx,
+                );
             }))
             .child(
                 div()
@@ -396,7 +502,11 @@ pub(super) fn render(
                     .items_center()
                     .justify_center()
                     .child(if let Some(photo) = avatar_img {
-                        img(photo).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element()
+                        img(photo)
+                            .size_full()
+                            .rounded_full()
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element()
                     } else {
                         div()
                             .text_xs()
@@ -408,13 +518,20 @@ pub(super) fn render(
             ),
         avatar_tip,
     );
-    let avatar = div()
-        .relative()
-        .flex_shrink_0()
-        .child(avatar)
-        .when(app.bridge.state.update.is_some(), |d| {
-            d.child(div().absolute().top(px(0.)).right(px(0.)).size(px(8.)).rounded_full().bg(rgb(ACCENT)))
-        });
+    let avatar = div().relative().flex_shrink_0().child(avatar).when(
+        app.bridge.state.update.is_some(),
+        |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(0.))
+                    .right(px(0.))
+                    .size(px(8.))
+                    .rounded_full()
+                    .bg(rgb(ACCENT)),
+            )
+        },
+    );
 
     let right = div()
         .min_w(px(184.))
@@ -439,14 +556,39 @@ pub(super) fn render(
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(TEXT_PRIMARY))
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: "import-show".into() }, cx);
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: "import-show".into(),
+                            },
+                            cx,
+                        );
                     }))
                     .child(format!("{done}/{of}")),
             )
         })
         .child(bell)
-        .child(icon_btn_at("activity", "friends", text("desktop-activity"), Placement::Bottom, FRIENDS_ICON, 32., activity_open, false, cx))
-        .child(icon_btn_at("recognize", "listen", text("common-search"), Placement::Bottom, RECOGNIZE_ICON, 32., at_recognize, false, cx))
+        .child(icon_btn_at(
+            "activity",
+            "friends",
+            text("desktop-activity"),
+            Placement::Bottom,
+            FRIENDS_ICON,
+            32.,
+            activity_open,
+            false,
+            cx,
+        ))
+        .child(icon_btn_at(
+            "recognize",
+            "listen",
+            text("common-search"),
+            Placement::Bottom,
+            RECOGNIZE_ICON,
+            32.,
+            at_recognize,
+            false,
+            cx,
+        ))
         .child(avatar);
 
     div()
@@ -470,10 +612,24 @@ mod shortcut_tests {
     fn window_path_only_intercepts_search_chords() {
         let intercepts = |key| is_search_shortcut(&Keystroke::parse(key).unwrap());
         for key in ["ctrl-l", "ctrl-k", "cmd-l", "cmd-k"] {
-            assert!(intercepts(key), "{key} should reach search at the window level");
+            assert!(
+                intercepts(key),
+                "{key} should reach search at the window level"
+            );
         }
-        for key in ["alt-left", "alt-right", "space", "escape", "ctrl-left", "l", "k"] {
-            assert!(!intercepts(key), "{key} should stay on the normal element path");
+        for key in [
+            "alt-left",
+            "alt-right",
+            "space",
+            "escape",
+            "ctrl-left",
+            "l",
+            "k",
+        ] {
+            assert!(
+                !intercepts(key),
+                "{key} should stay on the normal element path"
+            );
         }
     }
 }

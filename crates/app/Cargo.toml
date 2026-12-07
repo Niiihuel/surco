@@ -17,13 +17,23 @@ surco-core = { path = "../core" }
 surco-engine = { path = "../engine" }
 async-channel = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+cosmic-text = "0.19"
 futures = "0.3"
 image = { version = "0.25.10", default-features = false }
 smallvec = "1"
 tokio = { version = "1", features = ["sync"] }
 
 [dev-dependencies]
+criterion = { version = "0.8.2", default-features = false }
+rodio = { version = "0.23.0", default-features = false, features = ["symphonia-all"] }
+surco-audio = { path = "../audio" }
+surco-youtube = { path = "../youtube" }
 tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
+
+[[bench]]
+name = "host_baseline"
+harness = false
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

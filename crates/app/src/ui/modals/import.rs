@@ -12,11 +12,24 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
             .child(title(text("desktop-import-title")))
             .child(detail(text("desktop-import-detail")))
             .child(row().children(ImportSource::ALL.into_iter().map(|choice| {
-                button(format!("import-source:{}", choice.slug()), choice.name(), cx)
-                    .selected(choice == source)
+                button(
+                    format!("import-source:{}", choice.slug()),
+                    choice.name(),
+                    cx,
+                )
+                .selected(choice == source)
             })))
-            .child(input(app, "import-link", &link, "desktop-import-link-placeholder", window, cx))
-            .when(unknown, |view| view.child(detail(text("desktop-import-unknown-detail"))))
+            .child(input(
+                app,
+                "import-link",
+                &link,
+                "desktop-import-link-placeholder",
+                window,
+                cx,
+            ))
+            .when(unknown, |view| {
+                view.child(detail(text("desktop-import-unknown-detail")))
+            })
             .child(
                 actions()
                     .child(button("import-cancel", text("common-cancel"), cx))
@@ -26,7 +39,9 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                     ),
             );
     }
-    let Some((_, error)) = &state.import_run else { return column() };
+    let Some((_, error)) = &state.import_run else {
+        return column();
+    };
     if let Some(error) = error {
         return column()
             .child(title(text("desktop-import-failed")))
@@ -41,7 +56,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         .child(title(text("desktop-import-running")))
         .when_some(state.import_progress, |view, (done, of)| {
             view.child(meter(done as f32 / of.max(1) as f32))
-                .child(detail(localized!("desktop-import-searching", done = done, of = of)))
+                .child(detail(localized!(
+                    "desktop-import-searching",
+                    done = done,
+                    of = of
+                )))
         })
         .when(state.import_progress.is_none(), |view| {
             view.child(detail(text("desktop-import-reading")))
@@ -56,11 +75,19 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
 pub(super) fn mobile_sheet(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {
     let state = &app.bridge.state;
     let motion = state.motion;
-    let dismiss = if state.importing.is_some() { "import-cancel" } else { "import-hide" };
+    let dismiss = if state.importing.is_some() {
+        "import-cancel"
+    } else {
+        "import-hide"
+    };
 
     let header_title = if state.importing.is_some() {
         text("desktop-import-title")
-    } else if state.import_run.as_ref().is_some_and(|(_, err)| err.is_some()) {
+    } else if state
+        .import_run
+        .as_ref()
+        .is_some_and(|(_, err)| err.is_some())
+    {
         text("desktop-import-failed")
     } else {
         text("desktop-import-running")
@@ -110,31 +137,35 @@ pub(super) fn mobile_sheet(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<
         let unknown = state.import_unknown;
         let empty = link.trim().is_empty();
 
-        let chips = div().flex().flex_wrap().gap_2().children(ImportSource::ALL.into_iter().map(|choice| {
-            let id = format!("import-source:{}", choice.slug());
-            let selected = choice == source;
-            let action = id.clone();
-            div()
-                .id(id)
-                .h(px(36.))
-                .px_4()
-                .rounded_full()
-                .flex()
-                .items_center()
-                .cursor_pointer()
-                .text_sm()
-                .font_weight(FontWeight::BOLD)
-                .when(selected, |d| d.bg(rgb(ACCENT)).text_color(rgb(0x000000)))
-                .when(!selected, |d| {
-                    d.bg(rgba(0xFFFFFF1A))
-                        .active(|s| s.bg(rgba(0xFFFFFF2E)))
-                        .text_color(rgb(TEXT_PRIMARY))
-                })
-                .child(choice.name())
-                .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
-                }))
-        }));
+        let chips = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .children(ImportSource::ALL.into_iter().map(|choice| {
+                let id = format!("import-source:{}", choice.slug());
+                let selected = choice == source;
+                let action = id.clone();
+                div()
+                    .id(id)
+                    .h(px(36.))
+                    .px_4()
+                    .rounded_full()
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .text_sm()
+                    .font_weight(FontWeight::BOLD)
+                    .when(selected, |d| d.bg(rgb(ACCENT)).text_color(rgb(0x000000)))
+                    .when(!selected, |d| {
+                        d.bg(rgba(0xFFFFFF1A))
+                            .active(|s| s.bg(rgba(0xFFFFFF2E)))
+                            .text_color(rgb(TEXT_PRIMARY))
+                    })
+                    .child(choice.name())
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+                    }))
+            }));
 
         let field = div()
             .flex()
@@ -154,8 +185,15 @@ pub(super) fn mobile_sheet(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<
                     .text_base()
                     .text_color(rgb(TEXT_PRIMARY))
                     .child(
-                        input(app, "import-link", &link, "desktop-import-link-placeholder", window, cx)
-                            .appearance(false),
+                        input(
+                            app,
+                            "import-link",
+                            &link,
+                            "desktop-import-link-placeholder",
+                            window,
+                            cx,
+                        )
+                        .appearance(false),
                     ),
             )
             .child(
@@ -174,7 +212,12 @@ pub(super) fn mobile_sheet(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<
                     .text_color(rgb(TEXT_PRIMARY))
                     .child(text("mobile-paste"))
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::PasteRequested { id: "import-link".into() }, cx);
+                        app.dispatch(
+                            UiAction::PasteRequested {
+                                id: "import-link".into(),
+                            },
+                            cx,
+                        );
                     })),
             );
 
@@ -226,10 +269,16 @@ pub(super) fn mobile_sheet(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<
         let go = if empty {
             go.opacity(0.4)
         } else {
-            go.cursor_pointer().on_click(cx.listener(|app, _, window, cx| {
-                app.root_focus.focus(window, cx);
-                app.dispatch(UiAction::Clicked { id: "import-go".into() }, cx);
-            }))
+            go.cursor_pointer()
+                .on_click(cx.listener(|app, _, window, cx| {
+                    app.root_focus.focus(window, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: "import-go".into(),
+                        },
+                        cx,
+                    );
+                }))
         };
         let footer = div().px_5().pt_3().pb_2().flex_shrink_0().child(go);
         (body, footer)
@@ -264,8 +313,18 @@ pub(super) fn mobile_sheet(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<
                 .flex()
                 .flex_col()
                 .gap_2p5()
-                .child(mobile_import_pill("import-retry", text("common-retry"), true, cx))
-                .child(mobile_import_pill("import-hide", text("common-close"), false, cx));
+                .child(mobile_import_pill(
+                    "import-retry",
+                    text("common-retry"),
+                    true,
+                    cx,
+                ))
+                .child(mobile_import_pill(
+                    "import-hide",
+                    text("common-close"),
+                    false,
+                    cx,
+                ));
             (body, footer)
         } else {
             let progress = state.import_progress;
@@ -295,7 +354,11 @@ pub(super) fn mobile_sheet(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
-                                    .child(localized!("desktop-import-searching", done = done, of = of)),
+                                    .child(localized!(
+                                        "desktop-import-searching",
+                                        done = done,
+                                        of = of
+                                    )),
                             ),
                     )
                 })
@@ -321,7 +384,12 @@ pub(super) fn mobile_sheet(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<
                 .pt_3()
                 .pb_2()
                 .flex_shrink_0()
-                .child(mobile_import_pill("import-hide", text("desktop-import-hide"), false, cx));
+                .child(mobile_import_pill(
+                    "import-hide",
+                    text("desktop-import-hide"),
+                    false,
+                    cx,
+                ));
             (body, footer)
         }
     } else {
@@ -336,11 +404,28 @@ pub(super) fn mobile_sheet(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<
         .child(top_bar)
         .child(body)
         .child(footer);
-    super::sheet::render("import-sheet", content, Some(dismiss), SheetSize::Full, motion, window, cx)
+    super::sheet::render(
+        "import-sheet",
+        content,
+        Some(dismiss),
+        SheetSize::Full,
+        motion,
+        window,
+        cx,
+    )
 }
 
-fn mobile_import_pill(id: &'static str, label: &'static str, primary: bool, cx: &mut Cx<'_>) -> Stateful<Div> {
-    let (bg, fg) = if primary { (ACCENT, 0x000000) } else { (0x2A2A2A, TEXT_PRIMARY) };
+fn mobile_import_pill(
+    id: &'static str,
+    label: &'static str,
+    primary: bool,
+    cx: &mut Cx<'_>,
+) -> Stateful<Div> {
+    let (bg, fg) = if primary {
+        (ACCENT, 0x000000)
+    } else {
+        (0x2A2A2A, TEXT_PRIMARY)
+    };
     div()
         .id(id)
         .h(px(50.))

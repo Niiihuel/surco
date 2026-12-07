@@ -2,7 +2,13 @@
 //! action bar with the search and the order, the "Add" and "Name & details" chips, the track
 //! table, and the section that finds songs to add.
 
-use std::{cell::{Cell, RefCell}, collections::HashSet, ops::Range, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashSet,
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+};
 
 use chrono::{Datelike, Utc};
 use gpui_kit::{
@@ -18,22 +24,28 @@ use gpui_kit::{
 use surco_core::Track;
 use surco_engine::{
     i18n,
-    state::{HiddenColumns, MiddleColumn, Playlist, ShownWidths, State, TableColumns, TITLE_MIN_WIDTH},
+    state::{
+        HiddenColumns, MiddleColumn, Playlist, ShownWidths, State, TableColumns, TITLE_MIN_WIDTH,
+    },
     Point as EnginePoint, TableSort, UiAction,
 };
 
-use super::{chrome::{detail_wash, list_hero, DetailChrome}, menu as detail_menu};
+use super::{
+    chrome::{detail_wash, list_hero, DetailChrome},
+    menu as detail_menu,
+};
 use crate::{
     host::SurcoApp,
     icons::{glyph, tip_at},
     theme::{encore, ACCENT, CONTROL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY},
     ui::{
-        button, cover,
-        menu,
+        button, cover, menu,
         mobile::{detail_art_size, TOUCH_TARGET},
         mobile_layout,
         modals::{localization_args, localized},
-        pages::{hero_play_button, is_current_track, playing_bars, section_heading, track_duration},
+        pages::{
+            hero_play_button, is_current_track, playing_bars, section_heading, track_duration,
+        },
         sidebar::{self, SearchBar},
         text,
     },
@@ -84,50 +96,92 @@ impl PlaylistSummary {
 }
 
 impl PlaylistView {
-    fn for_page(list: &Playlist, state: &State, window: &mut Window, cx: &mut Context<SurcoApp>) -> Rc<Self> {
+    fn for_page(
+        list: &Playlist,
+        state: &State,
+        window: &mut Window,
+        cx: &mut Context<SurcoApp>,
+    ) -> Rc<Self> {
         // Cache one projection. Player ticks and scrolling do not change the filtered order.
-        window.use_keyed_state("playlist-view", cx, |_, _| None::<Rc<Self>>).update(cx, |cache, _| {
-            let query = state.page_search.trim();
-            let revision = state.playlist_revision();
-            let previous = cache.as_ref().filter(|view| view.key.id == list.id && view.key.revision == revision);
-            if let Some(view) = previous.filter(|view| view.key.query == query && view.key.sort == state.page_sort) {
-                return Rc::clone(view);
-            }
-            let summary = previous.map_or_else(|| {
-                Rc::new(PlaylistSummary {
-                    ids: list.tracks.iter().map(|track| track.id.clone()).collect(),
-                    seconds: list.tracks.iter().map(|track| track.duration_ms / 1000).sum(),
-                    downloaded: Cell::default(),
-                })
-            }, |view| Rc::clone(&view.summary));
-            let order = (!query.is_empty() || state.page_sort.is_some()).then(|| {
-                state.page_rows().into_iter().map(|(index, _)| index).collect::<Vec<_>>()
-            });
-            let count = order.as_ref().map_or(list.tracks.len(), Vec::len);
-            let matching = order.as_ref().filter(|_| !query.is_empty()).map(|indices| {
-                indices.iter().map(|&index| list.tracks[index].id.clone()).collect()
-            });
-            let view = Rc::new(Self {
-                key: PlaylistViewKey { id: list.id, revision, query: query.to_owned(), sort: state.page_sort.clone() },
-                summary,
-                count,
-                order,
-                matching,
-            });
-            *cache = Some(Rc::clone(&view));
-            view
-        })
+        window
+            .use_keyed_state("playlist-view", cx, |_, _| None::<Rc<Self>>)
+            .update(cx, |cache, _| {
+                let query = state.page_search.trim();
+                let revision = state.playlist_revision();
+                let previous = cache
+                    .as_ref()
+                    .filter(|view| view.key.id == list.id && view.key.revision == revision);
+                if let Some(view) = previous
+                    .filter(|view| view.key.query == query && view.key.sort == state.page_sort)
+                {
+                    return Rc::clone(view);
+                }
+                let summary = previous.map_or_else(
+                    || {
+                        Rc::new(PlaylistSummary {
+                            ids: list.tracks.iter().map(|track| track.id.clone()).collect(),
+                            seconds: list
+                                .tracks
+                                .iter()
+                                .map(|track| track.duration_ms / 1000)
+                                .sum(),
+                            downloaded: Cell::default(),
+                        })
+                    },
+                    |view| Rc::clone(&view.summary),
+                );
+                let order = (!query.is_empty() || state.page_sort.is_some()).then(|| {
+                    state
+                        .page_rows()
+                        .into_iter()
+                        .map(|(index, _)| index)
+                        .collect::<Vec<_>>()
+                });
+                let count = order.as_ref().map_or(list.tracks.len(), Vec::len);
+                let matching = order.as_ref().filter(|_| !query.is_empty()).map(|indices| {
+                    indices
+                        .iter()
+                        .map(|&index| list.tracks[index].id.clone())
+                        .collect()
+                });
+                let view = Rc::new(Self {
+                    key: PlaylistViewKey {
+                        id: list.id,
+                        revision,
+                        query: query.to_owned(),
+                        sort: state.page_sort.clone(),
+                    },
+                    summary,
+                    count,
+                    order,
+                    matching,
+                });
+                *cache = Some(Rc::clone(&view));
+                view
+            })
     }
 
-    fn indices<'a>(&'a self, positions: impl Iterator<Item = usize> + 'a) -> impl Iterator<Item = usize> + 'a {
-        positions.map(|position| self.order.as_ref().map_or(position, |indices| indices[position]))
+    fn indices<'a>(
+        &'a self,
+        positions: impl Iterator<Item = usize> + 'a,
+    ) -> impl Iterator<Item = usize> + 'a {
+        positions.map(|position| {
+            self.order
+                .as_ref()
+                .map_or(position, |indices| indices[position])
+        })
     }
 
     fn playing(&self, state: &State) -> bool {
         let ids = self.matching.as_ref().unwrap_or(&self.summary.ids);
         let contains = |track: &Track| ids.contains(track.id.as_str());
-        state.player.playing && state.current().is_some_and(contains)
-            && state.player.upcoming.get(state.player.queued).is_some_and(contains)
+        state.player.playing
+            && state.current().is_some_and(contains)
+            && state
+                .player
+                .upcoming
+                .get(state.player.queued)
+                .is_some_and(contains)
     }
 }
 
@@ -148,7 +202,10 @@ pub(super) fn render(
     let reduce_motion = state.settings.reduce_motion;
     let art_url = list.cover().map(String::as_str);
     let large = art_url.map(surco_engine::state::large_cover);
-    let art = app.artwork.cover(state, large.as_deref()).or_else(|| app.artwork.cover(state, art_url));
+    let art = app
+        .artwork
+        .cover(state, large.as_deref())
+        .or_else(|| app.artwork.cover(state, art_url));
     let art_pending = art_url.is_some_and(|url| state.cover_coming(url))
         || large.as_deref().is_some_and(|url| state.cover_coming(url));
     let tint = art_url.and_then(|url| state.tints.get(url)).copied();
@@ -160,7 +217,15 @@ pub(super) fn render(
     let compact = width < 560.;
     let inset = if compact { 16. } else { 24. };
     let phone = mobile_layout();
-    let cover_size = if phone { detail_art_size(width) } else if compact { 128. } else if width < 800. { 192. } else { 232. };
+    let cover_size = if phone {
+        detail_art_size(width)
+    } else if compact {
+        128.
+    } else if width < 800. {
+        192.
+    } else {
+        232.
+    };
     let cover_tile = cover_tile(art, art_pending, cover_size, id, state.motion, cx);
 
     let editing = phone && state.editing_playlist;
@@ -172,13 +237,28 @@ pub(super) fn render(
         .flex()
         .items_end()
         .gap(px(inset))
-        .when(phone, |d| d.flex_col().items_stretch().pt(px(TOUCH_TARGET + crate::safe_area().0)))
+        .when(phone, |d| {
+            d.flex_col()
+                .items_stretch()
+                .pt(px(TOUCH_TARGET + crate::safe_area().0))
+        })
         .child(if phone {
-            div().flex().justify_center().child(cover_tile).into_any_element()
+            div()
+                .flex()
+                .justify_center()
+                .child(cover_tile)
+                .into_any_element()
         } else {
             cover_tile.into_any_element()
         })
-        .child(hero_info(list, view.summary.seconds, profile.shown(), profile_art, compact, cx));
+        .child(hero_info(
+            list,
+            view.summary.seconds,
+            profile.shown(),
+            profile_art,
+            compact,
+            cx,
+        ));
 
     let actions = BarActions {
         download: format!("pl-download:{id}"),
@@ -186,29 +266,65 @@ pub(super) fn render(
         invite: Some(id),
         dated: true,
     };
-    let action_bar = if editing { div() } else { bar(app, &actions, playing_here, width, window, cx) };
+    let action_bar = if editing {
+        div()
+    } else {
+        bar(app, &actions, playing_here, width, window, cx)
+    };
     let selecting = phone && app.bridge.state.selecting.is_some();
     // The rows clear the action bar that floats over the page while selecting.
-    let mut body = div().px(px(inset)).pb_6().flex().flex_col()
+    let mut body = div()
+        .px(px(inset))
+        .pb_6()
+        .flex()
+        .flex_col()
         .when(selecting, |d| d.pb(px(crate::safe_area().1 + 160.)))
         .child(chips(app, id, cx));
     // A phone's "Add" opens a sheet instead, so the section that finds songs is the desktop's only.
-    let find_open = !phone && if empty { !app.bridge.state.playlist_find_shut } else { app.bridge.state.playlist_find == Some(id) };
+    let find_open = !phone
+        && if empty {
+            !app.bridge.state.playlist_find_shut
+        } else {
+            app.bridge.state.playlist_find == Some(id)
+        };
     let suggestions: Vec<Track> = if selecting || editing {
         Vec::new()
     } else {
-        app.bridge.state.visible_suggestions(|id| view.summary.ids.contains(id)).cloned().collect()
+        app.bridge
+            .state
+            .visible_suggestions(|id| view.summary.ids.contains(id))
+            .cloned()
+            .collect()
     };
     if !empty {
         let rows = if editing {
             edit_rows(view, window, cx)
         } else if phone {
-            div().mb_4().child(playlist_rows(view, RowLayout::Phone, cx))
+            div()
+                .mb_4()
+                .child(playlist_rows(view, RowLayout::Phone, cx))
         } else {
-            let table = Table { row: "page-track", cover: true, index: true, header: true, sortable: true, albums: true, dates: true };
+            let table = Table {
+                row: "page-track",
+                cover: true,
+                index: true,
+                header: true,
+                sortable: true,
+                albums: true,
+                dates: true,
+            };
             let (cols, hidden) = table_columns(&mut app.bridge.state, table, width - 2. * inset);
             let rows = playlist_rows(view, RowLayout::Desktop(cols), cx);
-            table_body(&app.bridge.state, Some(&mut chrome), rows, table, cols, hidden, inset, cx)
+            table_body(
+                &app.bridge.state,
+                Some(&mut chrome),
+                rows,
+                table,
+                cols,
+                hidden,
+                inset,
+                cx,
+            )
         };
         body = body.child(rows);
     }
@@ -224,14 +340,34 @@ pub(super) fn render(
         .flex_col()
         .child(list_hero(hero, tint))
         .child(detail_wash(chrome.track_action_bar(action_bar), body, tint));
-    chrome.render(content, title, tint, playing_here, reduce_motion, window, cx)
+    chrome.render(
+        content,
+        title,
+        tint,
+        playing_here,
+        reduce_motion,
+        window,
+        cx,
+    )
 }
 
 /// The cover, which opens the details to change it. Its overlay carries the same corners.
-fn cover_tile(art: Option<Arc<Image>>, pending: bool, size: f32, id: u64, motion: bool, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+fn cover_tile(
+    art: Option<Arc<Image>>,
+    pending: bool,
+    size: f32,
+    id: u64,
+    motion: bool,
+    cx: &mut Context<SurcoApp>,
+) -> impl IntoElement {
     let face = if art.is_some() || pending {
         crate::ui::skeleton::artwork(
-            "playlist-cover-art", art, pending, size, encore::RADIUS_BASE, motion,
+            "playlist-cover-art",
+            art,
+            pending,
+            size,
+            encore::RADIUS_BASE,
+            motion,
         )
     } else {
         div()
@@ -260,10 +396,16 @@ fn cover_tile(art: Option<Arc<Image>>, pending: bool, size: f32, id: u64, motion
         .cursor_pointer()
         .on_click(cx.listener(move |app, _, _, cx| {
             // A phone opens the cover's sheet; the desktop opens the details to change it.
-            let action = if mobile_layout() { "pl-cover-menu".to_owned() } else { format!("pl-edit:{id}") };
+            let action = if mobile_layout() {
+                "pl-cover-menu".to_owned()
+            } else {
+                format!("pl-edit:{id}")
+            };
             app.dispatch(UiAction::Clicked { id: action }, cx);
         }))
-        .when(mobile_layout(), |d| d.on_prepaint(|bounds, _, _| crate::ui::modals::remember_origin(bounds)))
+        .when(mobile_layout(), |d| {
+            d.on_prepaint(|bounds, _, _| crate::ui::modals::remember_origin(bounds))
+        })
         .child(face)
         .child(
             div()
@@ -279,21 +421,39 @@ fn cover_tile(art: Option<Arc<Image>>, pending: bool, size: f32, id: u64, motion
                 .justify_center()
                 .gap_2()
                 .child(glyph("pencil", 48., 0xFFFFFF))
-                .child(div().text_base().text_color(rgb(0xFFFFFF)).child(text("desktop-choose-photo"))),
+                .child(
+                    div()
+                        .text_base()
+                        .text_color(rgb(0xFFFFFF))
+                        .child(text("desktop-choose-photo")),
+                ),
         )
 }
 
 /// The label, the title, the description, and the owner's line with the count and the length.
-fn hero_info(list: &Playlist, seconds: u64, owner: &str, owner_art: Option<Arc<Image>>, compact: bool, cx: &mut Context<SurcoApp>) -> Div {
+fn hero_info(
+    list: &Playlist,
+    seconds: u64,
+    owner: &str,
+    owner_art: Option<Arc<Image>>,
+    compact: bool,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let phone = mobile_layout();
-    let label = if list.private { text("desktop-playlist-private") } else { text("desktop-playlist-public") };
+    let label = if list.private {
+        text("desktop-playlist-private")
+    } else {
+        text("desktop-playlist-public")
+    };
     let mut info = div()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
         .gap_2()
-        .when(!phone, |d| d.child(div().text_sm().text_color(rgb(TEXT_PRIMARY)).child(label)))
+        .when(!phone, |d| {
+            d.child(div().text_sm().text_color(rgb(TEXT_PRIMARY)).child(label))
+        })
         .child(
             div()
                 .text_size(px(if compact { 32. } else { 46. }))
@@ -305,10 +465,20 @@ fn hero_info(list: &Playlist, seconds: u64, owner: &str, owner_art: Option<Arc<I
                 .child(list.name.clone()),
         );
     if !list.description.trim().is_empty() {
-        info = info.child(div().text_sm().text_color(rgba(0xFFFFFFB3)).when(compact, |d| d.line_clamp(2)).child(list.description.clone()));
+        info = info.child(
+            div()
+                .text_sm()
+                .text_color(rgba(0xFFFFFFB3))
+                .when(compact, |d| d.line_clamp(2))
+                .child(list.description.clone()),
+        );
     }
     let avatar = match owner_art {
-        Some(image) => img(image).size(px(24.)).rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+        Some(image) => img(image)
+            .size(px(24.))
+            .rounded_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
         None => div()
             .size(px(24.))
             .rounded_full()
@@ -327,29 +497,54 @@ fn hero_info(list: &Playlist, seconds: u64, owner: &str, owner_art: Option<Arc<I
             .items_center()
             .gap_2()
             .text_sm()
-            .when(!phone, |d| d.child(
-                div()
-                    .id(SharedString::from(format!("pl-collab-plus:{id}")))
-                    .size(px(24.))
-                    .rounded_full()
-                    .bg(rgba(0xFFFFFF1A))
-                    .hover(|s| s.bg(rgba(0xFFFFFF33)))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: format!("pl-collab:{id}") }, cx);
-                    }))
-                    .child(glyph("plus", 14., TEXT_PRIMARY)),
-            ))
+            .when(!phone, |d| {
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("pl-collab-plus:{id}")))
+                        .size(px(24.))
+                        .rounded_full()
+                        .bg(rgba(0xFFFFFF1A))
+                        .hover(|s| s.bg(rgba(0xFFFFFF33)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |app, _, _, cx| {
+                            app.dispatch(
+                                UiAction::Clicked {
+                                    id: format!("pl-collab:{id}"),
+                                },
+                                cx,
+                            );
+                        }))
+                        .child(glyph("plus", 14., TEXT_PRIMARY)),
+                )
+            })
             .child(avatar)
-            .child(div().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(owner.to_owned()))
-            .when(!phone && !list.tracks.is_empty(), |d| d.child(div().text_color(rgba(0xFFFFFFB3)).child(format!("• {}", meta_line(list.tracks.len(), seconds)))))
-            .when(phone && list.private, |d| d.child(div().text_color(rgba(0xFFFFFFB3)).child(label))),
+            .child(
+                div()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(TEXT_PRIMARY))
+                    .child(owner.to_owned()),
+            )
+            .when(!phone && !list.tracks.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_color(rgba(0xFFFFFFB3))
+                        .child(format!("• {}", meta_line(list.tracks.len(), seconds))),
+                )
+            })
+            .when(phone && list.private, |d| {
+                d.child(div().text_color(rgba(0xFFFFFFB3)).child(label))
+            }),
     )
     .when(phone && !list.tracks.is_empty(), |d| {
-        d.child(div().text_sm().text_color(rgba(0xFFFFFFB3)).child(phone_meta(list.tracks.len(), seconds)))
+        d.child(
+            div()
+                .text_sm()
+                .text_color(rgba(0xFFFFFFB3))
+                .child(phone_meta(list.tracks.len(), seconds)),
+        )
     })
 }
 
@@ -375,7 +570,11 @@ fn phone_meta(count: usize, total: u64) -> String {
         return songs;
     }
     let (hours, minutes) = (total / 3600, total % 3600 / 60);
-    let time = if hours > 0 { format!("{hours} h {minutes} m") } else { format!("{minutes} min") };
+    let time = if hours > 0 {
+        format!("{hours} h {minutes} m")
+    } else {
+        format!("{minutes} min")
+    };
     format!("{songs} • {time}")
 }
 
@@ -404,7 +603,10 @@ pub(super) fn bar(
     let icon_sort = width < 640.;
     let gap = if compact { 8. } else { 16. };
     // An empty playlist shows only its invite and "…" on the left, and its order on the right.
-    let empty = actions.invite.and_then(|id| app.bridge.state.collection.playlist(id)).is_some_and(|list| list.tracks.is_empty());
+    let empty = actions
+        .invite
+        .and_then(|id| app.bridge.state.collection.playlist(id))
+        .is_some_and(|list| list.tracks.is_empty());
     let shuffle = app.bridge.state.player.shuffle;
     let downloaded = actions.downloaded;
     let page_searching = app.bridge.state.page_searching;
@@ -429,8 +631,17 @@ pub(super) fn bar(
         window,
         cx,
     );
-    let order = app.bridge.state.page_sort.as_ref().map_or("own", |sort| sort.key.as_str()).to_owned();
-    let current = orders().iter().find(|(key, _)| *key == order).map_or("", |(_, label)| *label);
+    let order = app
+        .bridge
+        .state
+        .page_sort
+        .as_ref()
+        .map_or("own", |sort| sort.key.as_str())
+        .to_owned();
+    let current = orders()
+        .iter()
+        .find(|(key, _)| *key == order)
+        .map_or("", |(_, label)| *label);
     let items = order_items(&order, actions.dated);
     let sort_label = text("desktop-sort-button");
     // Text style: the ghost style paints a pill behind the trigger, which Spotify's does not.
@@ -452,7 +663,10 @@ pub(super) fn bar(
                 .text_color(rgb(TEXT_SECONDARY))
                 .group_hover("page-sort", |s| s.text_color(rgb(TEXT_PRIMARY)))
                 .when(!icon_sort, |d| d.child(current))
-                .child(glyph("sort", 16., TEXT_SECONDARY).group_hover("page-sort", |s| s.text_color(rgb(TEXT_PRIMARY)))),
+                .child(
+                    glyph("sort", 16., TEXT_SECONDARY)
+                        .group_hover("page-sort", |s| s.text_color(rgb(TEXT_PRIMARY))),
+                ),
         );
     let sort = menu::dropdown("page-sort-menu", trigger, 224., items, None, cx);
     if phone {
@@ -460,8 +674,25 @@ pub(super) fn bar(
         return div()
             .flex()
             .flex_col()
-            .child(phone_bar(app, actions, playing_here, empty, shuffle, downloaded, cx))
-            .child(div().px_4().pb_2().flex().justify_end().gap_2().when(!empty, |d| d.child(search)).child(sort));
+            .child(phone_bar(
+                app,
+                actions,
+                playing_here,
+                empty,
+                shuffle,
+                downloaded,
+                cx,
+            ))
+            .child(
+                div()
+                    .px_4()
+                    .pb_2()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .when(!empty, |d| d.child(search))
+                    .child(sort),
+            );
     }
 
     let mut actions = div()
@@ -471,16 +702,38 @@ pub(super) fn bar(
         .gap(px(if compact { gap } else { 24. }))
         .when(!empty, |d| {
             d.child(hero_play_button("page-play", playing_here, cx))
-                .child(bar_icon("page-shuffle".to_owned(), "surco/shuffle.svg", text("desktop-shuffle-on"), shuffle, cx))
+                .child(bar_icon(
+                    "page-shuffle".to_owned(),
+                    "surco/shuffle.svg",
+                    text("desktop-shuffle-on"),
+                    shuffle,
+                    cx,
+                ))
                 .child(bar_icon(
                     actions.download.clone(),
-                    if downloaded { "surco/downloaded.svg" } else { "surco/download-circle.svg" },
-                    if downloaded { text("desktop-remove-download") } else { text("desktop-download-offline") },
+                    if downloaded {
+                        "surco/downloaded.svg"
+                    } else {
+                        "surco/download-circle.svg"
+                    },
+                    if downloaded {
+                        text("desktop-remove-download")
+                    } else {
+                        text("desktop-download-offline")
+                    },
                     downloaded,
                     cx,
                 ))
         })
-        .children(actions.invite.map(|id| bar_icon(format!("pl-collab:{id}"), "icons/user-plus.svg", text("desktop-lib-invite"), false, cx)));
+        .children(actions.invite.map(|id| {
+            bar_icon(
+                format!("pl-collab:{id}"),
+                "icons/user-plus.svg",
+                text("desktop-lib-invite"),
+                false,
+                cx,
+            )
+        }));
     if let Some(more) = detail_menu::trigger(&app.bridge.state, cx) {
         actions = actions.child(more);
     }
@@ -491,13 +744,28 @@ pub(super) fn bar(
         .items_center()
         .gap(px(gap))
         .child(actions)
-        .child(div().ml_auto().flex().items_center().gap(px(gap)).when(!empty, |d| d.child(search)).child(sort))
+        .child(
+            div()
+                .ml_auto()
+                .flex()
+                .items_center()
+                .gap(px(gap))
+                .when(!empty, |d| d.child(search))
+                .child(sort),
+        )
 }
 
 /// The phone's action row in Spotify's arrangement: `left` holds the secondary actions, `right` the
 /// shuffle and the 56px play. Every phone detail page builds its row with this.
 pub(super) fn phone_row(left: Div, right: Div) -> Div {
-    div().px_4().py_2().flex().items_center().justify_between().child(left).child(right)
+    div()
+        .px_4()
+        .py_2()
+        .flex()
+        .items_center()
+        .justify_between()
+        .child(left)
+        .child(right)
 }
 
 /// The phone's bar: download and "…" on the left; shuffle and the 56px play on the right.
@@ -514,8 +782,16 @@ fn phone_bar(
     if !empty {
         left = left.child(bar_icon(
             actions.download.clone(),
-            if downloaded { "surco/downloaded.svg" } else { "surco/download-circle.svg" },
-            if downloaded { text("desktop-remove-download") } else { text("desktop-download-offline") },
+            if downloaded {
+                "surco/downloaded.svg"
+            } else {
+                "surco/download-circle.svg"
+            },
+            if downloaded {
+                text("desktop-remove-download")
+            } else {
+                text("desktop-download-offline")
+            },
             downloaded,
             cx,
         ));
@@ -526,7 +802,13 @@ fn phone_bar(
     let mut right = div().flex().items_center().gap_2();
     if !empty {
         right = right
-            .child(bar_icon("page-shuffle".to_owned(), "surco/shuffle.svg", text("desktop-shuffle-on"), shuffle, cx))
+            .child(bar_icon(
+                "page-shuffle".to_owned(),
+                "surco/shuffle.svg",
+                text("desktop-shuffle-on"),
+                shuffle,
+                cx,
+            ))
             .child(hero_play_button("page-play", playing_here, cx));
     }
     phone_row(left, right)
@@ -547,11 +829,18 @@ fn orders() -> [(&'static str, &'static str); 6] {
 /// The order menu's items, the `order` one checked; "added" is offered only when `dated`.
 fn order_items(order: &str, dated: bool) -> Vec<menu::Item> {
     let mut items = vec![menu::Item::new(text("desktop-sort-by"), |_, _| {}).disabled()];
-    for (index, (key, label)) in orders().into_iter().filter(|(key, _)| dated || *key != "added").enumerate() {
+    for (index, (key, label)) in orders()
+        .into_iter()
+        .filter(|(key, _)| dated || *key != "added")
+        .enumerate()
+    {
         let action = format!("page-sort:{key}");
-        let mut item = menu::Item::new(label, move |app: &mut SurcoApp, cx: &mut Context<SurcoApp>| {
-            app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
-        })
+        let mut item = menu::Item::new(
+            label,
+            move |app: &mut SurcoApp, cx: &mut Context<SurcoApp>| {
+                app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+            },
+        )
         .checked(order == key)
         .active(order == key);
         if index == 0 {
@@ -563,15 +852,27 @@ fn order_items(order: &str, dated: bool) -> Vec<menu::Item> {
 }
 
 /// A 32px action icon: grey, white under the pointer, lit in accent while `active`.
-fn bar_icon(id: String, path: &'static str, tip: &'static str, active: bool, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+fn bar_icon(
+    id: String,
+    path: &'static str,
+    tip: &'static str,
+    active: bool,
+    cx: &mut Context<SurcoApp>,
+) -> impl IntoElement {
     let group = SharedString::from(format!("bar-icon:{id}"));
     let action = id.clone();
     let icon = svg()
         .path(path)
         .size(px(32.))
         .flex_shrink_0()
-        .text_color(rgb(if active { encore::BRIGHT_ACCENT_BASE } else { TEXT_SECONDARY }))
-        .when(!active, |s| s.group_hover(group.clone(), |s| s.text_color(rgb(TEXT_PRIMARY))));
+        .text_color(rgb(if active {
+            encore::BRIGHT_ACCENT_BASE
+        } else {
+            TEXT_SECONDARY
+        }))
+        .when(!active, |s| {
+            s.group_hover(group.clone(), |s| s.text_color(rgb(TEXT_PRIMARY)))
+        });
     let button = div()
         .id(SharedString::from(id.clone()))
         .group(group)
@@ -592,14 +893,34 @@ fn bar_icon(id: String, path: &'static str, tip: &'static str, active: bool, cx:
 /// row that scrolls sideways, the order and the selection.
 fn chips(app: &SurcoApp, id: u64, cx: &mut Context<SurcoApp>) -> Div {
     if mobile_layout() && app.bridge.state.selecting.is_some() {
-        return div().pb_4().flex().child(chip("select-cancel".to_owned(), "close", text("mobile-select-cancel"), cx));
+        return div().pb_4().flex().child(chip(
+            "select-cancel".to_owned(),
+            "close",
+            text("mobile-select-cancel"),
+            cx,
+        ));
     }
     if mobile_layout() && app.bridge.state.editing_playlist {
-        return div().pb_4().flex().child(chip("edit-done".to_owned(), "check", text("mobile-edit-done"), cx));
+        return div().pb_4().flex().child(chip(
+            "edit-done".to_owned(),
+            "check",
+            text("mobile-edit-done"),
+            cx,
+        ));
     }
-    let find = chip(format!("pl-find:{id}"), "plus", text("common-recommended-add"), cx);
+    let find = chip(
+        format!("pl-find:{id}"),
+        "plus",
+        text("common-recommended-add"),
+        cx,
+    );
     let edit_mode = chip("edit-mode".to_owned(), "pencil", text("mobile-edit"), cx);
-    let edit = chip(format!("pl-edit:{id}"), "pencil", text("desktop-playlist-details"), cx);
+    let edit = chip(
+        format!("pl-edit:{id}"),
+        "pencil",
+        text("desktop-playlist-details"),
+        cx,
+    );
     if mobile_layout() {
         let row = div()
             .id("pl-chips")
@@ -612,10 +933,22 @@ fn chips(app: &SurcoApp, id: u64, cx: &mut Context<SurcoApp>) -> Div {
             .child(edit_mode)
             .child(edit)
             .child(sort_chip(app, cx))
-            .child(chip("select-mode".to_owned(), "check", text("mobile-select"), cx));
+            .child(chip(
+                "select-mode".to_owned(),
+                "check",
+                text("mobile-select"),
+                cx,
+            ));
         return div().pb_4().child(row);
     }
-    div().pb_4().flex().flex_wrap().items_center().gap_2().child(find).child(edit)
+    div()
+        .pb_4()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .child(find)
+        .child(edit)
 }
 
 /// The phone's action bar over the page while selecting: what the picked rows can do, dimmed and
@@ -623,13 +956,39 @@ fn chips(app: &SurcoApp, id: u64, cx: &mut Context<SurcoApp>) -> Div {
 /// Select mode's actions, floating `bottom` px above the window's foot (over the mini player).
 pub(crate) fn select_bar(app: &SurcoApp, bottom: f32, cx: &mut Context<SurcoApp>) -> Div {
     let state = &app.bridge.state;
-    let enabled = state.selecting.as_ref().is_some_and(|rows| !rows.is_empty());
-    let cancel = Button::new("select-cancel").text().size(px(TOUCH_TARGET)).p_0().flex_shrink_0()
+    let enabled = state
+        .selecting
+        .as_ref()
+        .is_some_and(|rows| !rows.is_empty());
+    let cancel = Button::new("select-cancel")
+        .text()
+        .size(px(TOUCH_TARGET))
+        .p_0()
+        .flex_shrink_0()
         .accessibility_label(text("mobile-select-cancel"))
         .child(glyph("close", 20., TEXT_PRIMARY));
-    let add = select_action("select-add", select_button("select-add", "menu-plus", text("mobile-select-add")), enabled, cx);
-    let queue = select_action("select-queue", select_button("select-queue", "menu-add-queue", text("mobile-select-queue")), enabled, cx);
-    let remove = select_action("select-remove", select_button("select-remove", "menu-delete", text("mobile-select-remove")), enabled, cx);
+    let add = select_action(
+        "select-add",
+        select_button("select-add", "menu-plus", text("mobile-select-add")),
+        enabled,
+        cx,
+    );
+    let queue = select_action(
+        "select-queue",
+        select_button(
+            "select-queue",
+            "menu-add-queue",
+            text("mobile-select-queue"),
+        ),
+        enabled,
+        cx,
+    );
+    let remove = select_action(
+        "select-remove",
+        select_button("select-remove", "menu-delete", text("mobile-select-remove")),
+        enabled,
+        cx,
+    );
     div()
         .absolute()
         .bottom(px(bottom))
@@ -648,39 +1007,79 @@ pub(crate) fn select_bar(app: &SurcoApp, bottom: f32, cx: &mut Context<SurcoApp>
 }
 
 fn select_button(id: &'static str, icon: &'static str, label: &'static str) -> Button {
-    let face = div().flex().flex_col().items_center().gap_1().text_xs().text_color(rgb(TEXT_PRIMARY))
+    let face = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap_1()
+        .text_xs()
+        .text_color(rgb(TEXT_PRIMARY))
         .child(glyph(icon, 20., TEXT_PRIMARY))
         .child(label);
-    Button::new(id).text().h(px(TOUCH_TARGET)).flex_1().p_0().child(face)
+    Button::new(id)
+        .text()
+        .h(px(TOUCH_TARGET))
+        .flex_1()
+        .p_0()
+        .child(face)
 }
 
 /// A bar's action: it dispatches `action` on a click, and takes none while `enabled` is false.
-fn select_action(action: &'static str, button: Button, enabled: bool, cx: &mut Context<SurcoApp>) -> AnyElement {
+fn select_action(
+    action: &'static str,
+    button: Button,
+    enabled: bool,
+    cx: &mut Context<SurcoApp>,
+) -> AnyElement {
     if !enabled {
         return button.opacity(0.4).into_any_element();
     }
-    button.on_click(cx.listener(move |app, _, window, cx| {
-        app.root_focus.focus(window, cx);
-        app.dispatch(UiAction::Clicked { id: action.to_owned() }, cx);
-    })).into_any_element()
+    button
+        .on_click(cx.listener(move |app, _, window, cx| {
+            app.root_focus.focus(window, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: action.to_owned(),
+                },
+                cx,
+            );
+        }))
+        .into_any_element()
 }
 
 /// The phone's "Sort" chip, which opens the order menu under it as the desktop's trigger does.
 fn sort_chip(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> impl IntoElement {
-    let order = app.bridge.state.page_sort.as_ref().map_or("own", |sort| sort.key.as_str());
+    let order = app
+        .bridge
+        .state
+        .page_sort
+        .as_ref()
+        .map_or("own", |sort| sort.key.as_str());
     let items = order_items(order, true);
-    let button = Button::new("pl-sort-chip").text().small().p_0().h(px(32.)).child(
-        div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .text_sm()
-            .font_weight(FontWeight::BOLD)
-            .text_color(rgb(TEXT_PRIMARY))
-            .child(glyph("sort", 16., TEXT_PRIMARY))
-            .child(text("desktop-sort")),
-    );
-    chip_shell().child(menu::dropdown("page-sort-menu", button, 224., items, None, cx))
+    let button = Button::new("pl-sort-chip")
+        .text()
+        .small()
+        .p_0()
+        .h(px(32.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_sm()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(TEXT_PRIMARY))
+                .child(glyph("sort", 16., TEXT_PRIMARY))
+                .child(text("desktop-sort")),
+        );
+    chip_shell().child(menu::dropdown(
+        "page-sort-menu",
+        button,
+        224.,
+        items,
+        None,
+        cx,
+    ))
 }
 
 /// A chip's pill: 32px with 12px sides on a phone, 40px with 16px sides on the desktop.
@@ -696,10 +1095,18 @@ fn chip_shell() -> Div {
         .items_center()
 }
 
-fn chip(id: String, icon: &'static str, label: &'static str, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+fn chip(
+    id: String,
+    icon: &'static str,
+    label: &'static str,
+    cx: &mut Context<SurcoApp>,
+) -> impl IntoElement {
     let action = id.clone();
     let phone = mobile_layout();
-    let text_label = div().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(label);
+    let text_label = div()
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(TEXT_PRIMARY))
+        .child(label);
     chip_shell()
         .id(SharedString::from(id))
         .gap_2()
@@ -709,7 +1116,11 @@ fn chip(id: String, icon: &'static str, label: &'static str, cx: &mut Context<Su
             app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
         }))
         .child(glyph(icon, if phone { 16. } else { 20. }, TEXT_PRIMARY))
-        .child(if phone { text_label.text_sm() } else { text_label.text_base() })
+        .child(if phone {
+            text_label.text_sm()
+        } else {
+            text_label.text_base()
+        })
 }
 
 /// The columns a table shows beyond its title: each middle column when it is wide enough, and
@@ -763,12 +1174,22 @@ fn columns(width: f32, numbered: bool, shown: Shown, widths: TableColumns) -> Co
         (true, true) => 36.,
         (true, false) => 16.,
     };
-    let end = if shown.duration { END_WIDTH } else { END_BUTTONS };
+    let end = if shown.duration {
+        END_WIDTH
+    } else {
+        END_BUTTONS
+    };
     let middle = usize::from(shown.album) + usize::from(shown.date);
     // The index when shown, the title, end, and the middle columns, with a gap between each pair.
     let gaps = CELL_GAP * (1 + usize::from(numbered) + middle) as f32;
     let flexible = (width - 2. * ROW_PAD - index - end - gaps).max(0.);
-    let wanted = [shown.album.then_some(widths.album_width), shown.date.then_some(widths.date_width)].into_iter().flatten().sum::<f32>();
+    let wanted = [
+        shown.album.then_some(widths.album_width),
+        shown.date.then_some(widths.date_width),
+    ]
+    .into_iter()
+    .flatten()
+    .sum::<f32>();
     let room = (flexible - TITLE_MIN_WIDTH).max(0.);
     let fit = if wanted > room { room / wanted } else { 1. };
     let album = shown.album.then_some(widths.album_width * fit);
@@ -787,7 +1208,12 @@ fn columns(width: f32, numbered: bool, shown: Shown, widths: TableColumns) -> Co
 
 /// The 8px strip over a boundary of two columns: dragged to resize them, and a double click
 /// gives them their default widths again. Its line shows while the head is hovered.
-fn resize_boundary(id: String, x: f32, group: SharedString, cx: &mut Context<SurcoApp>) -> impl IntoElement {
+fn resize_boundary(
+    id: String,
+    x: f32,
+    group: SharedString,
+    cx: &mut Context<SurcoApp>,
+) -> impl IntoElement {
     let drag_id = id.clone();
     div()
         .id(SharedString::from(id))
@@ -801,13 +1227,25 @@ fn resize_boundary(id: String, x: f32, group: SharedString, cx: &mut Context<Sur
             MouseButton::Left,
             cx.listener(move |app, event: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                let position = EnginePoint::new(f32::from(event.position.x), f32::from(event.position.y));
-                app.dispatch(UiAction::DragStarted { id: drag_id.clone(), position }, cx);
+                let position =
+                    EnginePoint::new(f32::from(event.position.x), f32::from(event.position.y));
+                app.dispatch(
+                    UiAction::DragStarted {
+                        id: drag_id.clone(),
+                        position,
+                    },
+                    cx,
+                );
             }),
         )
         .on_click(cx.listener(|app, event: &ClickEvent, _, cx| {
             if event.click_count() >= 2 {
-                app.dispatch(UiAction::Clicked { id: "tracks:resize:reset".into() }, cx);
+                app.dispatch(
+                    UiAction::Clicked {
+                        id: "tracks:resize:reset".into(),
+                    },
+                    cx,
+                );
             }
         }))
         .child(
@@ -825,7 +1263,13 @@ fn resize_boundary(id: String, x: f32, group: SharedString, cx: &mut Context<Sur
 
 /// The accent line where a dragged middle column will land.
 fn drop_line(x: f32) -> impl IntoElement {
-    div().absolute().top_0().bottom_0().left(px(x - 0.5)).w(px(1.)).bg(rgb(0x1ED760))
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left(px(x - 0.5))
+        .w(px(1.))
+        .bg(rgb(0x1ED760))
 }
 
 /// The "E" that marks an explicit track: a 16px square beside the artists.
@@ -872,14 +1316,19 @@ pub(in crate::ui::pages) fn track_table(
     cx: &mut Context<SurcoApp>,
 ) -> Div {
     if mobile_layout() {
-        return div().w_full().mb_4().flex().flex_col().children(rows_data.iter().map(|(index, track)| {
-            let row = format!("{}:{index}", table.row);
-            let art = table.cover.then(|| {
-                let url = track.artwork_url.as_deref();
-                row_art(&row, url, app.cover(url), 44., &app.bridge.state)
-            });
-            mobile_track_row(row, track, art, &app.bridge.state, cx)
-        }));
+        return div()
+            .w_full()
+            .mb_4()
+            .flex()
+            .flex_col()
+            .children(rows_data.iter().map(|(index, track)| {
+                let row = format!("{}:{index}", table.row);
+                let art = table.cover.then(|| {
+                    let url = track.artwork_url.as_deref();
+                    row_art(&row, url, app.cover(url), 44., &app.bridge.state)
+                });
+                mobile_track_row(row, track, art, &app.bridge.state, cx)
+            }));
     }
     let (cols, hidden) = table_columns(&mut app.bridge.state, table, width - 2. * inset);
     let mut rows = div().flex().flex_col();
@@ -889,14 +1338,36 @@ pub(in crate::ui::pages) fn track_table(
             let url = track.artwork_url.as_deref();
             row_art(&row_id, url, app.cover(url), COVER_SIZE, &app.bridge.state)
         });
-        rows = rows.child(track_row(row_id, *orig_index, track, art, None, cols, &app.bridge.state, cx));
+        rows = rows.child(track_row(
+            row_id,
+            *orig_index,
+            track,
+            art,
+            None,
+            cols,
+            &app.bridge.state,
+            cx,
+        ));
     }
-    table_body(&app.bridge.state, chrome, rows.into_any_element(), table, cols, hidden, inset, cx)
+    table_body(
+        &app.bridge.state,
+        chrome,
+        rows.into_any_element(),
+        table,
+        cols,
+        hidden,
+        inset,
+        cx,
+    )
 }
 
 fn table_columns(state: &mut State, table: Table, width: f32) -> (Columns, HiddenColumns) {
     let wide = width >= NARROW_TABLE;
-    let hidden = if table.sortable { state.settings.hidden_columns } else { HiddenColumns::default() };
+    let hidden = if table.sortable {
+        state.settings.hidden_columns
+    } else {
+        HiddenColumns::default()
+    };
     let shown = Shown {
         album: table.albums && wide && !hidden.album,
         date: table.dates && wide && !hidden.date,
@@ -930,7 +1401,9 @@ fn table_body(
         .mb_4()
         .flex()
         .flex_col()
-        .when(table.header, |d| d.child(head(cols, sort, &table, hidden, drag, "head", cx).mb_4()))
+        .when(table.header, |d| {
+            d.child(head(cols, sort, &table, hidden, drag, "head", cx).mb_4())
+        })
         .child(rows);
     match chrome {
         Some(chrome) if table.header => {
@@ -947,7 +1420,13 @@ enum RowLayout {
     Edit(Rc<RefCell<EditDrag>>),
 }
 
-fn row_window(bounds: Bounds<Pixels>, viewport: Bounds<Pixels>, height: f32, count: usize, overscan: usize) -> Range<usize> {
+fn row_window(
+    bounds: Bounds<Pixels>,
+    viewport: Bounds<Pixels>,
+    height: f32,
+    count: usize,
+    overscan: usize,
+) -> Range<usize> {
     let top = f64::from(f32::from(bounds.top()));
     let height = f64::from(height);
     let first = ((f64::from(f32::from(viewport.top())) - top) / height).floor() as usize;
@@ -983,39 +1462,64 @@ fn playlist_rows(view: Rc<PlaylistView>, layout: RowLayout, cx: &Context<SurcoAp
             }
             let now = Utc::now().timestamp() as u64;
             let id = view.key.id;
-            let mut rows = app.update(cx, |app, cx| {
-                // Fetch visible rows first, then warm thumbnails on either side of the viewport.
-                let covers = positions.clone().chain(positions.end..prefetch.end)
-                    .chain((prefetch.start..positions.start).rev());
-                let commands = app.bridge.state.playlist_row_covers(id, view.indices(covers));
-                app.send(commands);
-                let state = &app.bridge.state;
-                let Some(list) = state.collection.playlist(id) else { return Vec::new() };
-                view.indices(positions.clone()).map(|index| {
-                    let track = &list.tracks[index];
-                    let url = track.artwork_url.as_deref();
-                    let image = app.artwork.cover(state, url);
-                    let row = format!("page-track:{index}");
-                    match &layout {
-                        RowLayout::Desktop(cols) => {
-                            let date = cols.date.and_then(|_| list.added_at(index)).and_then(|at| added_label(at, now));
-                            let art = row_art(&row, url, image, COVER_SIZE, state);
-                            track_row(row, index, track, Some(art), date, *cols, state, cx).into_any_element()
-                        }
-                        RowLayout::Phone => {
-                            let art = row_art(&row, url, image, 44., state);
-                            mobile_track_row(row, track, Some(art), state, cx).into_any_element()
-                        }
-                        RowLayout::Edit(drag) => {
-                            let art = row_art(&row, url, image, 44., state);
-                            edit_row(index, track, art, drag, cx).into_any_element()
-                        }
-                    }
-                }).collect::<Vec<_>>()
-            }).unwrap_or_default();
-            let space = size(AvailableSpace::Definite(bounds.size.width), AvailableSpace::Definite(px(height)));
-            for ((row, index), position) in rows.iter_mut().zip(view.indices(positions.clone())).zip(positions) {
-                let offset = drag.filter(|(lifted, _)| *lifted == index).map_or(0., |(_, offset)| offset);
+            let mut rows = app
+                .update(cx, |app, cx| {
+                    // Fetch visible rows first, then warm thumbnails on either side of the viewport.
+                    let covers = positions
+                        .clone()
+                        .chain(positions.end..prefetch.end)
+                        .chain((prefetch.start..positions.start).rev());
+                    let commands = app
+                        .bridge
+                        .state
+                        .playlist_row_covers(id, view.indices(covers));
+                    app.send(commands);
+                    let state = &app.bridge.state;
+                    let Some(list) = state.collection.playlist(id) else {
+                        return Vec::new();
+                    };
+                    view.indices(positions.clone())
+                        .map(|index| {
+                            let track = &list.tracks[index];
+                            let url = track.artwork_url.as_deref();
+                            let image = app.artwork.cover(state, url);
+                            let row = format!("page-track:{index}");
+                            match &layout {
+                                RowLayout::Desktop(cols) => {
+                                    let date = cols
+                                        .date
+                                        .and_then(|_| list.added_at(index))
+                                        .and_then(|at| added_label(at, now));
+                                    let art = row_art(&row, url, image, COVER_SIZE, state);
+                                    track_row(row, index, track, Some(art), date, *cols, state, cx)
+                                        .into_any_element()
+                                }
+                                RowLayout::Phone => {
+                                    let art = row_art(&row, url, image, 44., state);
+                                    mobile_track_row(row, track, Some(art), state, cx)
+                                        .into_any_element()
+                                }
+                                RowLayout::Edit(drag) => {
+                                    let art = row_art(&row, url, image, 44., state);
+                                    edit_row(index, track, art, drag, cx).into_any_element()
+                                }
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            let space = size(
+                AvailableSpace::Definite(bounds.size.width),
+                AvailableSpace::Definite(px(height)),
+            );
+            for ((row, index), position) in rows
+                .iter_mut()
+                .zip(view.indices(positions.clone()))
+                .zip(positions)
+            {
+                let offset = drag
+                    .filter(|(lifted, _)| *lifted == index)
+                    .map_or(0., |(_, offset)| offset);
                 let origin = bounds.origin + point(px(0.), px(height) * position + px(offset));
                 row.prepaint_as_root(origin, space, window, cx);
             }
@@ -1033,10 +1537,20 @@ fn playlist_rows(view: Rc<PlaylistView>, layout: RowLayout, cx: &Context<SurcoAp
     .into_any_element()
 }
 
-fn row_art(row: &str, url: Option<&str>, image: Option<Arc<Image>>, side: f32, state: &State) -> Div {
+fn row_art(
+    row: &str,
+    url: Option<&str>,
+    image: Option<Arc<Image>>,
+    side: f32,
+    state: &State,
+) -> Div {
     crate::ui::skeleton::artwork(
-        format!("track-art:{row}"), image, url.is_some_and(|url| state.cover_coming(url)),
-        side, CONTROL_RADIUS, state.motion,
+        format!("track-art:{row}"),
+        image,
+        url.is_some_and(|url| state.cover_coming(url)),
+        side,
+        CONTROL_RADIUS,
+        state.motion,
     )
 }
 
@@ -1053,24 +1567,61 @@ fn mobile_track_row(
     let press = more.clone();
     // While selecting, a row's tap picks it instead of playing it, and its options are not offered.
     let selecting = state.selecting.is_some();
-    let picked = state.selecting.as_ref().is_some_and(|rows| rows.contains(&row));
-    let tap = if selecting { format!("select-toggle:{row}") } else { row.clone() };
+    let picked = state
+        .selecting
+        .as_ref()
+        .is_some_and(|rows| rows.contains(&row));
+    let tap = if selecting {
+        format!("select-toggle:{row}")
+    } else {
+        row.clone()
+    };
     let mark = selecting.then(|| {
-        let circle = div().size(px(24.)).flex_shrink_0().rounded_full().border_2().border_color(rgba(0xFFFFFF99))
-            .flex().items_center().justify_center();
+        let circle = div()
+            .size(px(24.))
+            .flex_shrink_0()
+            .rounded_full()
+            .border_2()
+            .border_color(rgba(0xFFFFFF99))
+            .flex()
+            .items_center()
+            .justify_center();
         if picked {
-            circle.bg(rgb(ACCENT)).border_color(rgb(ACCENT)).child(glyph("check", 14., 0x000000))
+            circle
+                .bg(rgb(ACCENT))
+                .border_color(rgb(ACCENT))
+                .child(glyph("check", 14., 0x000000))
         } else {
             circle
         }
     });
-    let title = div().flex().min_w_0().items_center().gap_1()
+    let title = div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap_1()
         .when(playing, |d| d.child(playing_bars(&row, state.motion)))
-        .child(div().min_w_0().truncate()
-            .text_color(rgb(if current { encore::TEXT_BRIGHT_ACCENT } else { TEXT_PRIMARY }))
-            .child(track.title.clone()));
-    let artist = div().flex().min_w_0().items_center().gap_1().text_sm().text_color(rgb(TEXT_SECONDARY))
-        .when(state.is_saved(&track.id), |d| d.child(glyph("downloaded", 14., encore::TEXT_BRIGHT_ACCENT)))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(rgb(if current {
+                    encore::TEXT_BRIGHT_ACCENT
+                } else {
+                    TEXT_PRIMARY
+                }))
+                .child(track.title.clone()),
+        );
+    let artist = div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap_1()
+        .text_sm()
+        .text_color(rgb(TEXT_SECONDARY))
+        .when(state.is_saved(&track.id), |d| {
+            d.child(glyph("downloaded", 14., encore::TEXT_BRIGHT_ACCENT))
+        })
         .when(track.explicit, |d| d.child(explicit_badge()))
         .child(div().min_w_0().truncate().child(track.artist.clone()));
     div()
@@ -1079,43 +1630,47 @@ fn mobile_track_row(
         .min_h(px(PHONE_ROW))
         .flex()
         .items_center()
-        .child(div()
-            .id(SharedString::from(row.clone()))
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .min_h(px(PHONE_ROW))
-            .items_center()
-            .gap_3()
-            .cursor_pointer()
-            .on_click(cx.listener(move |app, _, window, cx| {
-                app.root_focus.focus(window, cx);
-                app.dispatch(UiAction::Clicked { id: tap.clone() }, cx);
-            }))
-            .on_aux_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
-                // A long press opens the row's options menu, as the ⋯ does.
-                if !matches!(event, ClickEvent::Touch(tap) if tap.long_press) {
-                    return;
-                }
-                cx.stop_propagation();
-                crate::haptic();
-                app.root_focus.focus(window, cx);
-                app.open_menu_at(press.clone(), event.position(), cx);
-            }))
-            .children(mark)
-            .children(art)
-            .child(div().flex().flex_col().min_w_0().child(title).child(artist)))
-        .children((!selecting).then(|| Button::new(SharedString::from(more.clone()))
-            .text()
-            .size(px(TOUCH_TARGET))
-            .p_0()
-            .flex_shrink_0()
-            .accessibility_label(text("common-song-options"))
-            .child(glyph("more", 20., TEXT_SECONDARY))
-            .on_click(cx.listener(move |app, _, window, cx| {
-                app.root_focus.focus(window, cx);
-                app.dispatch(UiAction::Clicked { id: more.clone() }, cx);
-            }))))
+        .child(
+            div()
+                .id(SharedString::from(row.clone()))
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .min_h(px(PHONE_ROW))
+                .items_center()
+                .gap_3()
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.root_focus.focus(window, cx);
+                    app.dispatch(UiAction::Clicked { id: tap.clone() }, cx);
+                }))
+                .on_aux_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
+                    // A long press opens the row's options menu, as the ⋯ does.
+                    if !matches!(event, ClickEvent::Touch(tap) if tap.long_press) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    crate::haptic();
+                    app.root_focus.focus(window, cx);
+                    app.open_menu_at(press.clone(), event.position(), cx);
+                }))
+                .children(mark)
+                .children(art)
+                .child(div().flex().flex_col().min_w_0().child(title).child(artist)),
+        )
+        .children((!selecting).then(|| {
+            Button::new(SharedString::from(more.clone()))
+                .text()
+                .size(px(TOUCH_TARGET))
+                .p_0()
+                .flex_shrink_0()
+                .accessibility_label(text("common-song-options"))
+                .child(glyph("more", 20., TEXT_SECONDARY))
+                .on_click(cx.listener(move |app, _, window, cx| {
+                    app.root_focus.focus(window, cx);
+                    app.dispatch(UiAction::Clicked { id: more.clone() }, cx);
+                }))
+        }))
 }
 
 /// A song dragged in edit mode: the handles of the rows as they were laid out, which row is
@@ -1133,82 +1688,179 @@ struct EditDrag {
 fn edit_rows(view: Rc<PlaylistView>, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
     let id = view.key.id;
     let count = view.count;
-    let drag = window.use_keyed_state(SharedString::from(format!("playlist-edit:{id}")), cx, |_, _| Rc::new(RefCell::new(EditDrag::default())));
+    let drag = window.use_keyed_state(
+        SharedString::from(format!("playlist-edit:{id}")),
+        cx,
+        |_, _| Rc::new(RefCell::new(EditDrag::default())),
+    );
     let drag = drag.read(cx).clone();
     drag.borrow_mut().handles.clear();
     let app_weak = cx.weak_entity();
     // One listener for the list: a drag that starts on a handle lifts its row until it is let go.
     let listener = drag.clone();
-    let touch = canvas(|bounds, _, _| bounds, move |_, _, window, _| {
-        window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
-            if phase != DispatchPhase::Bubble {
-                return;
-            }
-            let mut state = listener.borrow_mut();
-            let y = f32::from(event.position.y);
-            match event.phase {
-                TouchPhase::Started => {
-                    let Some(&(index, _)) = state.handles.iter().find(|(_, handle)| handle.contains(&event.start_position)) else { return };
-                    window.prevent_default();
-                    state.from = Some(index);
-                    state.start = f32::from(event.start_position.y);
-                    state.offset = 0.;
-                    window.refresh();
+    let touch = canvas(
+        |bounds, _, _| bounds,
+        move |_, _, window, _| {
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
                 }
-                TouchPhase::Moved => {
-                    if state.from.is_some() {
-                        state.offset = y - state.start;
+                let mut state = listener.borrow_mut();
+                let y = f32::from(event.position.y);
+                match event.phase {
+                    TouchPhase::Started => {
+                        let Some(&(index, _)) = state
+                            .handles
+                            .iter()
+                            .find(|(_, handle)| handle.contains(&event.start_position))
+                        else {
+                            return;
+                        };
+                        window.prevent_default();
+                        state.from = Some(index);
+                        state.start = f32::from(event.start_position.y);
+                        state.offset = 0.;
                         window.refresh();
                     }
-                }
-                TouchPhase::Ended | TouchPhase::Cancelled => {
-                    let Some(from) = state.from.take() else { return };
-                    let to = (from as f32 + ((y - state.start) / PHONE_ROW).round()).clamp(0., count.saturating_sub(1) as f32) as usize;
-                    state.offset = 0.;
-                    window.refresh();
-                    if event.phase == TouchPhase::Ended && to != from {
-                        let _ = app_weak.update(cx, |app, cx| app.dispatch(UiAction::Clicked { id: format!("edit-move:{from}:{to}") }, cx));
+                    TouchPhase::Moved => {
+                        if state.from.is_some() {
+                            state.offset = y - state.start;
+                            window.refresh();
+                        }
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        let Some(from) = state.from.take() else {
+                            return;
+                        };
+                        let to = (from as f32 + ((y - state.start) / PHONE_ROW).round())
+                            .clamp(0., count.saturating_sub(1) as f32)
+                            as usize;
+                        state.offset = 0.;
+                        window.refresh();
+                        if event.phase == TouchPhase::Ended && to != from {
+                            let _ = app_weak.update(cx, |app, cx| {
+                                app.dispatch(
+                                    UiAction::Clicked {
+                                        id: format!("edit-move:{from}:{to}"),
+                                    },
+                                    cx,
+                                )
+                            });
+                        }
                     }
                 }
-            }
-        });
-    }).absolute().inset_0();
-    div().relative().w_full().mb_4().flex().flex_col().child(touch)
+            });
+        },
+    )
+    .absolute()
+    .inset_0();
+    div()
+        .relative()
+        .w_full()
+        .mb_4()
+        .flex()
+        .flex_col()
+        .child(touch)
         .child(playlist_rows(view, RowLayout::Edit(drag), cx))
 }
 
-fn edit_row(index: usize, track: &Track, art: Div, drag: &Rc<RefCell<EditDrag>>, cx: &Context<SurcoApp>) -> Div {
+fn edit_row(
+    index: usize,
+    track: &Track,
+    art: Div,
+    drag: &Rc<RefCell<EditDrag>>,
+    cx: &Context<SurcoApp>,
+) -> Div {
     let lifted = drag.borrow().from == Some(index);
     let handles = drag.clone();
     let remove = Button::new(SharedString::from(format!("edit-remove:{index}")))
-            .text()
-            .size(px(TOUCH_TARGET))
-            .p_0()
-            .flex_shrink_0()
-            .accessibility_label(text("mobile-select-remove"))
-            .child(div().size(px(24.)).rounded_full().bg(rgb(0xF15E6C)).flex().items_center().justify_center()
-                .child(glyph("menu-delete", 14., 0xFFFFFF)))
-            .on_click(cx.listener(move |app, _, window, cx| {
-                app.root_focus.focus(window, cx);
-                app.dispatch(UiAction::Clicked { id: format!("edit-remove:{index}") }, cx);
-            }));
-    let grip = div().relative().w(px(48.)).h(px(PHONE_ROW)).flex_shrink_0().flex().flex_col().items_center().justify_center().gap_1()
-            .child(canvas(|bounds, _, _| bounds, move |_, bounds, window, _| {
-                let viewport = window.content_mask().bounds;
-                if bounds.intersects(&viewport) {
-                    handles.borrow_mut().handles.push((index, bounds.intersect(&viewport)));
-                }
-            }).absolute().inset_0())
-            .children((0..3).map(|_| div().w(px(20.)).h(px(2.)).rounded_full().bg(rgb(TEXT_SECONDARY))));
-    let title = div().flex_1().min_w_0().flex().flex_col()
-            .child(div().truncate().text_color(rgb(TEXT_PRIMARY)).child(track.title.clone()))
-            .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist.clone()));
-    div().w_full().h(px(PHONE_ROW)).px_1().flex().items_center().gap_2()
-            .when(lifted, |d| d.bg(rgb(0x2A2A2A)).rounded(px(8.)).shadow_md())
-            .child(remove)
-            .child(art)
-            .child(title)
-            .child(grip)
+        .text()
+        .size(px(TOUCH_TARGET))
+        .p_0()
+        .flex_shrink_0()
+        .accessibility_label(text("mobile-select-remove"))
+        .child(
+            div()
+                .size(px(24.))
+                .rounded_full()
+                .bg(rgb(0xF15E6C))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(glyph("menu-delete", 14., 0xFFFFFF)),
+        )
+        .on_click(cx.listener(move |app, _, window, cx| {
+            app.root_focus.focus(window, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: format!("edit-remove:{index}"),
+                },
+                cx,
+            );
+        }));
+    let grip = div()
+        .relative()
+        .w(px(48.))
+        .h(px(PHONE_ROW))
+        .flex_shrink_0()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .child(
+            canvas(
+                |bounds, _, _| bounds,
+                move |_, bounds, window, _| {
+                    let viewport = window.content_mask().bounds;
+                    if bounds.intersects(&viewport) {
+                        handles
+                            .borrow_mut()
+                            .handles
+                            .push((index, bounds.intersect(&viewport)));
+                    }
+                },
+            )
+            .absolute()
+            .inset_0(),
+        )
+        .children((0..3).map(|_| {
+            div()
+                .w(px(20.))
+                .h(px(2.))
+                .rounded_full()
+                .bg(rgb(TEXT_SECONDARY))
+        }));
+    let title = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .truncate()
+                .text_color(rgb(TEXT_PRIMARY))
+                .child(track.title.clone()),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(TEXT_SECONDARY))
+                .truncate()
+                .child(track.artist.clone()),
+        );
+    div()
+        .w_full()
+        .h(px(PHONE_ROW))
+        .px_1()
+        .flex()
+        .items_center()
+        .gap_2()
+        .when(lifted, |d| d.bg(rgb(0x2A2A2A)).rounded(px(8.)).shadow_md())
+        .child(remove)
+        .child(art)
+        .child(title)
+        .child(grip)
 }
 
 /// The heads of the columns over a rule. A sortable head's labels sort the rows, its duration
@@ -1238,26 +1890,62 @@ fn head(
         .border_b_1()
         .border_color(rgba(0xFFFFFF1A))
         .group(group.clone())
-        .when(cols.numbered, |d| d.child(div().w(px(cols.index)).flex_shrink_0().flex().justify_end().child("#")))
-        .child(head_cell(format!("{prefix}:title"), "title", cols.title, false, sort, sortable, text("common-title"), cx));
+        .when(cols.numbered, |d| {
+            d.child(
+                div()
+                    .w(px(cols.index))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .child("#"),
+            )
+        })
+        .child(head_cell(
+            format!("{prefix}:title"),
+            "title",
+            cols.title,
+            false,
+            sort,
+            sortable,
+            text("common-title"),
+            cx,
+        ));
     for column in cols.order {
-        let Some(width) = cols.middle(column) else { continue };
+        let Some(width) = cols.middle(column) else {
+            continue;
+        };
         let (name, sort_key, label) = match column {
             MiddleColumn::Album => ("album", "album", text("common-album")),
             MiddleColumn::Date => ("date", "added", text("desktop-date-added")),
         };
         let grabbed = drag.is_some_and(|(dragged, _)| dragged == column);
         let id = format!("tracks:move:{name}");
-        let cell = head_cell(format!("{prefix}:{name}"), sort_key, width, false, sort, sortable, label, cx)
-            .cursor_grab()
-            .when(grabbed, |d| d.opacity(0.75))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |app, event: &MouseDownEvent, _, cx| {
-                    let position = EnginePoint::new(f32::from(event.position.x), f32::from(event.position.y));
-                    app.dispatch(UiAction::DragStarted { id: id.clone(), position }, cx);
-                }),
-            );
+        let cell = head_cell(
+            format!("{prefix}:{name}"),
+            sort_key,
+            width,
+            false,
+            sort,
+            sortable,
+            label,
+            cx,
+        )
+        .cursor_grab()
+        .when(grabbed, |d| d.opacity(0.75))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |app, event: &MouseDownEvent, _, cx| {
+                let position =
+                    EnginePoint::new(f32::from(event.position.x), f32::from(event.position.y));
+                app.dispatch(
+                    UiAction::DragStarted {
+                        id: id.clone(),
+                        position,
+                    },
+                    cx,
+                );
+            }),
+        );
         head = head.child(cell);
     }
     let length = glyph("clock", 16., TEXT_SECONDARY);
@@ -1266,29 +1954,63 @@ fn head(
     } else {
         // The clock stands over the rows' lengths, which the menu button's 16px and its 12px gap
         // keep off the slot's end; the ▾ takes the menu button's place.
-        head_cell(format!("{prefix}:duration"), "duration", cols.end, true, sort, sortable, length, cx).pr(px(28.)).into_any_element()
+        head_cell(
+            format!("{prefix}:duration"),
+            "duration",
+            cols.end,
+            true,
+            sort,
+            sortable,
+            length,
+            cx,
+        )
+        .pr(px(28.))
+        .into_any_element()
     });
     // Every table with a head has the Columns menu, as Spotify's album and playlist pages do.
     {
         let albums = table.albums;
         let dates = table.dates;
-        head = head.child(columns_button(format!("{prefix}:columns"), hidden, albums, dates, group.clone(), cx));
+        head = head.child(columns_button(
+            format!("{prefix}:columns"),
+            hidden,
+            albums,
+            dates,
+            group.clone(),
+            cx,
+        ));
         head = head.on_mouse_down(
             MouseButton::Right,
             cx.listener(move |app, event: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
                 let items = columns_menu(hidden, albums, dates);
-                menu::open_context(app, "tracks:columns".into(), event.position, items, window, cx);
+                menu::open_context(
+                    app,
+                    "tracks:columns".into(),
+                    event.position,
+                    items,
+                    window,
+                    cx,
+                );
             }),
         );
     }
     // Each boundary sits in the middle of the gap between two neighbouring columns.
     let mut cells = vec![("title", cols.title)];
     cells.extend(cols.order.iter().filter_map(|&column| {
-        let name = if column == MiddleColumn::Album { "album" } else { "date" };
+        let name = if column == MiddleColumn::Album {
+            "album"
+        } else {
+            "date"
+        };
         cols.middle(column).map(|width| (name, width))
     }));
-    let mut edge = ROW_PAD + if cols.numbered { cols.index + cols.gap } else { 0. };
+    let mut edge = ROW_PAD
+        + if cols.numbered {
+            cols.index + cols.gap
+        } else {
+            0.
+        };
     let mut boundaries = Vec::new();
     for (index, (name, width)) in cells.iter().enumerate() {
         edge += width;
@@ -1299,15 +2021,30 @@ fn head(
     }
     if let Some((column, true)) = drag {
         // A column passed over the other one lands on the far side of it.
-        let x = if cols.order[0] == column { Some(edge + cols.gap / 2.) } else { boundaries.first().map(|(_, x)| *x) };
+        let x = if cols.order[0] == column {
+            Some(edge + cols.gap / 2.)
+        } else {
+            boundaries.first().map(|(_, x)| *x)
+        };
         head = head.children(x.map(drop_line));
     }
-    head.children(boundaries.into_iter().map(|(id, x)| resize_boundary(id, x, group.clone(), cx)))
+    head.children(
+        boundaries
+            .into_iter()
+            .map(|(id, x)| resize_boundary(id, x, group.clone(), cx)),
+    )
 }
 
 /// Spotify's ▾ at the head's right end, shown while the head is hovered: it opens the Columns
 /// menu under itself.
-fn columns_button(id: String, hidden: HiddenColumns, albums: bool, dates: bool, group: SharedString, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+fn columns_button(
+    id: String,
+    hidden: HiddenColumns,
+    albums: bool,
+    dates: bool,
+    group: SharedString,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
     let bounds = Rc::new(Cell::new(Bounds::default()));
     let painted = bounds.clone();
     div()
@@ -1326,14 +2063,26 @@ fn columns_button(id: String, hidden: HiddenColumns, albums: bool, dates: bool, 
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |app, _, window, cx| {
             let items = columns_menu(hidden, albums, dates);
-            menu::open_under(app, "tracks:columns".into(), bounds.get(), 190., items, window, cx);
+            menu::open_under(
+                app,
+                "tracks:columns".into(),
+                bounds.get(),
+                190.,
+                items,
+                window,
+                cx,
+            );
         }))
         .child(
             canvas(
                 |_, _, _| {},
                 |bounds, _, window, _| {
                     let (left, top) = (bounds.origin.x, bounds.origin.y);
-                    let (right, middle, bottom) = (left + bounds.size.width, left + bounds.size.width / 2., top + bounds.size.height);
+                    let (right, middle, bottom) = (
+                        left + bounds.size.width,
+                        left + bounds.size.width / 2.,
+                        top + bounds.size.height,
+                    );
                     let mut path = PathBuilder::fill();
                     path.move_to(point(left, top));
                     path.line_to(point(right, top));
@@ -1363,7 +2112,11 @@ fn head_cell(
     cx: &mut Context<SurcoApp>,
 ) -> Stateful<Div> {
     let active = sort.filter(|sort| sort.key == key);
-    let color = if active.is_some() { encore::TEXT_BRIGHT_ACCENT } else { TEXT_SECONDARY };
+    let color = if active.is_some() {
+        encore::TEXT_BRIGHT_ACCENT
+    } else {
+        TEXT_SECONDARY
+    };
     div()
         .id(SharedString::from(id))
         .w(px(width))
@@ -1375,15 +2128,22 @@ fn head_cell(
         .gap_1()
         .text_color(rgb(color))
         .when(sortable, |d| {
-            d.cursor_pointer().hover(|s| s.text_color(rgb(TEXT_PRIMARY))).on_click(cx.listener(move |app, event: &ClickEvent, _, cx| {
-                // A press that travelled was a drag of the column, not a sort.
-                if let ClickEvent::Mouse(click) = event {
-                    if (click.up.position.x - click.down.position.x).abs() > px(4.) {
-                        return;
+            d.cursor_pointer()
+                .hover(|s| s.text_color(rgb(TEXT_PRIMARY)))
+                .on_click(cx.listener(move |app, event: &ClickEvent, _, cx| {
+                    // A press that travelled was a drag of the column, not a sort.
+                    if let ClickEvent::Mouse(click) = event {
+                        if (click.up.position.x - click.down.position.x).abs() > px(4.) {
+                            return;
+                        }
                     }
-                }
-                app.dispatch(UiAction::Clicked { id: format!("tracks:sort:{key}") }, cx);
-            }))
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: format!("tracks:sort:{key}"),
+                        },
+                        cx,
+                    );
+                }))
         })
         .child(label)
         .children(active.map(|sort| caret(sort.descending)))
@@ -1421,15 +2181,33 @@ fn caret(descending: bool) -> impl IntoElement {
 fn columns_menu(hidden: HiddenColumns, albums: bool, dates: bool) -> Vec<menu::Item> {
     let mut items = vec![menu::Item::heading(text("desktop-columns"))];
     let choices = [
-        ("tracks:column:album", text("common-album"), albums, hidden.album),
-        ("tracks:column:date", text("desktop-date-added"), dates, hidden.date),
-        ("tracks:column:duration", text("desktop-duration"), true, hidden.duration),
+        (
+            "tracks:column:album",
+            text("common-album"),
+            albums,
+            hidden.album,
+        ),
+        (
+            "tracks:column:date",
+            text("desktop-date-added"),
+            dates,
+            hidden.date,
+        ),
+        (
+            "tracks:column:duration",
+            text("desktop-duration"),
+            true,
+            hidden.duration,
+        ),
     ];
     for (id, label, _, put_away) in choices.into_iter().filter(|(_, _, present, _)| *present) {
         items.push(
-            menu::Item::new(label, move |app: &mut SurcoApp, cx: &mut Context<SurcoApp>| {
-                app.dispatch(UiAction::Clicked { id: id.into() }, cx);
-            })
+            menu::Item::new(
+                label,
+                move |app: &mut SurcoApp, cx: &mut Context<SurcoApp>| {
+                    app.dispatch(UiAction::Clicked { id: id.into() }, cx);
+                },
+            )
             .checkbox(!put_away),
         );
     }
@@ -1456,8 +2234,16 @@ fn track_row(
     let is_liked = state.is_liked(&track.id);
     let menu_open = state.menu.as_deref() == Some(row_id.as_str());
     let selected = menu_open || state.selected_row.as_deref() == Some(row_id.as_str());
-    let detail_color = if menu_open { TEXT_PRIMARY } else { TEXT_SECONDARY };
-    let title_color = if is_current { rgb(encore::TEXT_BRIGHT_ACCENT) } else { rgb(TEXT_PRIMARY) };
+    let detail_color = if menu_open {
+        TEXT_PRIMARY
+    } else {
+        TEXT_SECONDARY
+    };
+    let title_color = if is_current {
+        rgb(encore::TEXT_BRIGHT_ACCENT)
+    } else {
+        rgb(TEXT_PRIMARY)
+    };
 
     // The place turns into play (or pause, on the song that sounds) under the pointer, and a
     // click on it plays or pauses at once, as Spotify's does.
@@ -1467,7 +2253,12 @@ fn track_row(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |app, _, _, cx| {
             cx.stop_propagation();
-            app.dispatch(UiAction::Clicked { id: toggle_id.clone() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: toggle_id.clone(),
+                },
+                cx,
+            );
         }))
         .cursor_pointer()
         .relative()
@@ -1488,7 +2279,11 @@ fn track_row(
                 } else {
                     div()
                         .text_sm()
-                        .text_color(if is_current { rgb(encore::TEXT_BRIGHT_ACCENT) } else { rgb(detail_color) })
+                        .text_color(if is_current {
+                            rgb(encore::TEXT_BRIGHT_ACCENT)
+                        } else {
+                            rgb(detail_color)
+                        })
                         .child(format!("{}", index + 1))
                         .into_any_element()
                 }),
@@ -1502,7 +2297,15 @@ fn track_row(
                 .justify_end()
                 .opacity(0.)
                 .group_hover(group_id.clone(), |s| s.opacity(1.))
-                .child(glyph(if is_current && is_playing { "pause" } else { "play" }, 16., TEXT_PRIMARY)),
+                .child(glyph(
+                    if is_current && is_playing {
+                        "pause"
+                    } else {
+                        "play"
+                    },
+                    16.,
+                    TEXT_PRIMARY,
+                )),
         );
 
     let artist_action = format!("do:artist:{row_id}");
@@ -1521,7 +2324,13 @@ fn track_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
-                .child(div().text_base().text_color(title_color).truncate().child(track.title.clone()))
+                .child(
+                    div()
+                        .text_base()
+                        .text_color(title_color)
+                        .truncate()
+                        .child(track.title.clone()),
+                )
                 .child(
                     div()
                         .min_w_0()
@@ -1542,7 +2351,12 @@ fn track_row(
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |app, _, _, cx| {
                                     cx.stop_propagation();
-                                    app.dispatch(UiAction::Clicked { id: artist_action.clone() }, cx);
+                                    app.dispatch(
+                                        UiAction::Clicked {
+                                            id: artist_action.clone(),
+                                        },
+                                        cx,
+                                    );
                                 }))
                                 .child(track.artist.clone()),
                         ),
@@ -1561,10 +2375,18 @@ fn track_row(
             .truncate()
             .group_hover(group_id.clone(), |s| s.text_color(rgb(TEXT_PRIMARY)))
             .when(linked, |d| {
-                d.cursor_pointer().hover(|s| s.underline()).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).on_click(cx.listener(move |app, _, _, cx| {
-                    cx.stop_propagation();
-                    app.dispatch(UiAction::Clicked { id: album_action.clone() }, cx);
-                }))
+                d.cursor_pointer()
+                    .hover(|s| s.underline())
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: album_action.clone(),
+                            },
+                            cx,
+                        );
+                    }))
             })
             .child(track.album.clone().unwrap_or_default())
     });
@@ -1582,13 +2404,23 @@ fn track_row(
 
     let like_id = format!("do:like:{row_id}");
     let more_id = format!("more:{row_id}");
-    let like_tip = if is_liked { text("desktop-remove-like") } else { text("common-like") };
+    let like_tip = if is_liked {
+        text("desktop-remove-like")
+    } else {
+        text("common-like")
+    };
     let like = div()
         .id(SharedString::from(format!("track-like-control:{row_id}")))
-        .when(!is_liked && !menu_open, |d| d.invisible().group_hover(group_id.clone(), |s| s.visible()))
+        .when(!is_liked && !menu_open, |d| {
+            d.invisible().group_hover(group_id.clone(), |s| s.visible())
+        })
         .child(crate::icons::icon_btn(
             like_id,
-            if is_liked { "added-circle" } else { "add-circle" },
+            if is_liked {
+                "added-circle"
+            } else {
+                "add-circle"
+            },
             like_tip,
             16.,
             28.,
@@ -1598,7 +2430,9 @@ fn track_row(
         ));
     let more = div()
         .id(SharedString::from(format!("track-more-control:{row_id}")))
-        .when(!menu_open, |d| d.invisible().group_hover(group_id.clone(), |s| s.visible()))
+        .when(!menu_open, |d| {
+            d.invisible().group_hover(group_id.clone(), |s| s.visible())
+        })
         .child(
             div()
                 .id(SharedString::from(format!("more-btn:{row_id}")))
@@ -1610,7 +2444,11 @@ fn track_row(
                 .cursor_pointer()
                 .when(menu_open, |d| d.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
                 .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)))
-                .when(!crate::ui::mobile_layout(), |d| d.tooltip(crate::icons::spotify_tip(text("common-song-options").into())))
+                .when(!crate::ui::mobile_layout(), |d| {
+                    d.tooltip(crate::icons::spotify_tip(
+                        text("common-song-options").into(),
+                    ))
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |app, event: &MouseDownEvent, _, cx| {
@@ -1633,12 +2471,23 @@ fn track_row(
         .on_click(|_, _, cx| cx.stop_propagation())
         .child(like)
         .when(cols.end > END_BUTTONS, |d| {
-            d.child(div().w(px(LENGTH_WIDTH)).flex_shrink_0().text_right().text_sm().text_color(rgb(detail_color)).child(track_duration(track.duration_ms)))
+            d.child(
+                div()
+                    .w(px(LENGTH_WIDTH))
+                    .flex_shrink_0()
+                    .text_right()
+                    .text_sm()
+                    .text_color(rgb(detail_color))
+                    .child(track_duration(track.duration_ms)),
+            )
         })
         .child(more);
 
     // The middle columns in the order the table shows them.
-    let (mut album, mut date) = (album.map(IntoElement::into_any_element), date.map(IntoElement::into_any_element));
+    let (mut album, mut date) = (
+        album.map(IntoElement::into_any_element),
+        date.map(IntoElement::into_any_element),
+    );
     let middle: Vec<AnyElement> = cols
         .order
         .into_iter()
@@ -1661,7 +2510,11 @@ fn track_row(
         )
         .on_click(cx.listener(move |app, event: &ClickEvent, _, cx| {
             // A double click plays the row; the click before it has already selected it.
-            let id = if event.click_count() >= 2 { click_id.clone() } else { select_id.clone() };
+            let id = if event.click_count() >= 2 {
+                click_id.clone()
+            } else {
+                select_id.clone()
+            };
             app.dispatch(UiAction::Clicked { id }, cx);
         }))
         .group(group_id)
@@ -1674,7 +2527,9 @@ fn track_row(
         .border_color(transparent_black())
         .rounded(px(CONTROL_RADIUS))
         .when(selected, |d| d.bg(rgba(encore::ROW_SELECTED_BG)))
-        .when(!selected, |d| d.hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE))))
+        .when(!selected, |d| {
+            d.hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
+        })
         .flex()
         .items_center()
         .children(cols.numbered.then_some(index_cell))
@@ -1691,7 +2546,12 @@ fn added_label(at: u64, now: u64) -> Option<String> {
     }
     let (year, month, day) = calendar(at)?;
     let month = text(&format!("desktop-month-{month}"));
-    Some(localized!("desktop-added-date", month = month, day = day as usize, year = year as usize))
+    Some(localized!(
+        "desktop-added-date",
+        month = month,
+        day = day as usize,
+        year = year as usize
+    ))
 }
 
 /// The days since a track was added, while that is under a week; a day at least.
@@ -1707,35 +2567,62 @@ fn calendar(at: u64) -> Option<(i32, u32, u32)> {
 }
 
 /// The section that finds songs for the playlist: a search field, and the answers with "Add".
-fn find_section(app: &mut SurcoApp, id: u64, compact: bool, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+fn find_section(
+    app: &mut SurcoApp,
+    id: u64,
+    compact: bool,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let query = app.bridge.state.playlist_find_query.clone();
-    let input = app.text_input("pl-find-query", &query, text("desktop-find-placeholder"), window, cx);
-    let found: Vec<Track> = app.bridge.state.playlist_find_found.iter().take(FIND_LIMIT).cloned().collect();
-
-    let mut title_row = div()
-        .flex()
-        .items_center()
-        .justify_between()
-        .child(div().text_size(px(24.)).font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(text("desktop-find-title")));
-    title_row = title_row.child(
-        tip_at(
-            div()
-                .id("pl-find-close")
-                .group("pl-find-close")
-                .size(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .on_click(cx.listener(|app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: "pl-find-close".into() }, cx);
-                }))
-                .child(glyph("close", 24., TEXT_SECONDARY).group_hover("pl-find-close", |s| s.text_color(rgb(TEXT_PRIMARY)))),
-            "tip:pl-find-close",
-            text("common-close"),
-            Placement::Bottom,
-        ),
+    let input = app.text_input(
+        "pl-find-query",
+        &query,
+        text("desktop-find-placeholder"),
+        window,
+        cx,
     );
+    let found: Vec<Track> = app
+        .bridge
+        .state
+        .playlist_find_found
+        .iter()
+        .take(FIND_LIMIT)
+        .cloned()
+        .collect();
+
+    let mut title_row = div().flex().items_center().justify_between().child(
+        div()
+            .text_size(px(24.))
+            .font_weight(FontWeight::BOLD)
+            .text_color(rgb(TEXT_PRIMARY))
+            .child(text("desktop-find-title")),
+    );
+    title_row = title_row.child(tip_at(
+        div()
+            .id("pl-find-close")
+            .group("pl-find-close")
+            .size(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .on_click(cx.listener(|app, _, _, cx| {
+                app.dispatch(
+                    UiAction::Clicked {
+                        id: "pl-find-close".into(),
+                    },
+                    cx,
+                );
+            }))
+            .child(
+                glyph("close", 24., TEXT_SECONDARY)
+                    .group_hover("pl-find-close", |s| s.text_color(rgb(TEXT_PRIMARY))),
+            ),
+        "tip:pl-find-close",
+        text("common-close"),
+        Placement::Bottom,
+    ));
 
     let field = div()
         .w_full()
@@ -1748,7 +2635,14 @@ fn find_section(app: &mut SurcoApp, id: u64, compact: bool, window: &mut Window,
         .rounded(px(encore::RADIUS_BASE))
         .bg(rgba(0xFFFFFF1A))
         .child(glyph("search", 16., TEXT_SECONDARY))
-        .child(div().flex_1().min_w_0().text_sm().text_color(rgb(TEXT_PRIMARY)).child(Input::new(&input).appearance(false)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_sm()
+                .text_color(rgb(TEXT_PRIMARY))
+                .child(Input::new(&input).appearance(false)),
+        )
         .when(!query.is_empty(), |d| {
             d.child(
                 div()
@@ -1757,9 +2651,18 @@ fn find_section(app: &mut SurcoApp, id: u64, compact: bool, window: &mut Window,
                     .flex_shrink_0()
                     .cursor_pointer()
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::InputChanged { id: "pl-find-query".into(), value: String::new() }, cx);
+                        app.dispatch(
+                            UiAction::InputChanged {
+                                id: "pl-find-query".into(),
+                                value: String::new(),
+                            },
+                            cx,
+                        );
                     }))
-                    .child(glyph("close", 16., TEXT_SECONDARY).group_hover("pl-find-clear", |s| s.text_color(rgb(TEXT_PRIMARY)))),
+                    .child(
+                        glyph("close", 16., TEXT_SECONDARY)
+                            .group_hover("pl-find-clear", |s| s.text_color(rgb(TEXT_PRIMARY))),
+                    ),
             )
         });
 
@@ -1790,8 +2693,20 @@ fn find_section(app: &mut SurcoApp, id: u64, compact: bool, window: &mut Window,
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).truncate().child(track.title.clone()))
-                                .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist.clone())),
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .truncate()
+                                        .child(track.title.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .truncate()
+                                        .child(track.artist.clone()),
+                                ),
                         ),
                 )
                 .when(!compact, |d| {
@@ -1821,7 +2736,12 @@ fn find_section(app: &mut SurcoApp, id: u64, compact: bool, window: &mut Window,
                         .font_weight(FontWeight::BOLD)
                         .text_color(rgb(TEXT_PRIMARY))
                         .on_click(cx.listener(move |app, _, _, cx| {
-                            app.dispatch(UiAction::Clicked { id: format!("pl-find-add:{id}:{index}") }, cx);
+                            app.dispatch(
+                                UiAction::Clicked {
+                                    id: format!("pl-find-add:{id}:{index}"),
+                                },
+                                cx,
+                            );
                         }))
                         .child(text("common-recommended-add")),
                 ),
@@ -1873,8 +2793,19 @@ fn suggested_phone(app: &mut SurcoApp, suggestions: &[Track], cx: &mut Context<S
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().truncate().text_color(rgb(TEXT_PRIMARY)).child(track.title.clone()))
-                        .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist.clone())),
+                        .child(
+                            div()
+                                .truncate()
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .child(track.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .truncate()
+                                .child(track.artist.clone()),
+                        ),
                 )
                 .child(add_button),
         );
@@ -1892,7 +2823,12 @@ fn suggested_phone(app: &mut SurcoApp, suggestions: &[Track], cx: &mut Context<S
         .cursor_pointer()
         .on_click(cx.listener(|app, _, window, cx| {
             app.root_focus.focus(window, cx);
-            app.dispatch(UiAction::Clicked { id: "suggested-refresh".to_owned() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "suggested-refresh".to_owned(),
+                },
+                cx,
+            );
         }))
         .child(text("mobile-refresh"));
     div()
@@ -1900,8 +2836,18 @@ fn suggested_phone(app: &mut SurcoApp, suggestions: &[Track], cx: &mut Context<S
         .flex()
         .flex_col()
         .gap_2()
-        .child(div().text_xl().font_weight(FontWeight::BOLD).child(text("mobile-recommended")))
-        .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(text("common-recommended-detail")))
+        .child(
+            div()
+                .text_xl()
+                .font_weight(FontWeight::BOLD)
+                .child(text("mobile-recommended")),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(TEXT_SECONDARY))
+                .child(text("common-recommended-detail")),
+        )
         .child(list)
         .child(div().pt_2().flex().justify_center().child(refresh))
 }
@@ -1929,10 +2875,26 @@ fn suggested(app: &mut SurcoApp, suggestions: &[Track], cx: &mut Context<SurcoAp
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(track.title.clone()))
-                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist.clone())),
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .truncate()
+                                .child(track.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .truncate()
+                                .child(track.artist.clone()),
+                        ),
                 )
-                .child(button(format!("suggested-add:{index}"), text("common-recommended-add"), cx)),
+                .child(button(
+                    format!("suggested-add:{index}"),
+                    text("common-recommended-add"),
+                    cx,
+                )),
         );
     }
     div()
@@ -1957,7 +2919,10 @@ mod tests {
 
     use gpui_kit::{point, px, size, Bounds};
 
-    use super::{age_in_days, calendar, columns, row_window, Shown, COVER_PREFETCH, NARROW_TABLE, OVERSCAN, ROW_PAD};
+    use super::{
+        age_in_days, calendar, columns, row_window, Shown, COVER_PREFETCH, NARROW_TABLE, OVERSCAN,
+        ROW_PAD,
+    };
 
     #[test]
     fn a_deep_scroll_builds_only_visible_rows_with_overscan() {
@@ -1965,7 +2930,15 @@ mod tests {
         let height = 60.;
         let bounds = |top, tall| Bounds::new(point(px(0.), px(top)), size(px(400.), px(tall)));
         let viewport = bounds(0., 600.);
-        let rows = |top, overscan| row_window(bounds(top, height * count as f32), viewport, height, count, overscan);
+        let rows = |top, overscan| {
+            row_window(
+                bounds(top, height * count as f32),
+                viewport,
+                height,
+                count,
+                overscan,
+            )
+        };
         assert_eq!(rows(-300_030., OVERSCAN), 4_997..5_014);
         assert_eq!(rows(-599_400., OVERSCAN), 9_987..10_000);
         assert_eq!(rows(800., OVERSCAN), 0..0);
@@ -1975,7 +2948,11 @@ mod tests {
 
     #[test]
     fn album_and_date_leave_a_narrow_table() {
-        let all = |width| Shown { album: width >= NARROW_TABLE, date: width >= NARROW_TABLE, duration: true };
+        let all = |width| Shown {
+            album: width >= NARROW_TABLE,
+            date: width >= NARROW_TABLE,
+            duration: true,
+        };
         for width in [352., 466., NARROW_TABLE, 900., 1200.] {
             let cols = columns(width, true, all(width), TableColumns::default());
             let mut filled = 2. * ROW_PAD + cols.index + cols.title + cols.end;
@@ -1987,24 +2964,50 @@ mod tests {
             assert!(cols.title >= 120.);
         }
         let wide = columns(1200., true, all(1200.), TableColumns::default());
-        assert!(wide.title > wide.album.unwrap() && (wide.album.unwrap() - wide.date.unwrap()).abs() < 1e-3);
+        assert!(
+            wide.title > wide.album.unwrap()
+                && (wide.album.unwrap() - wide.date.unwrap()).abs() < 1e-3
+        );
     }
 
     #[test]
     fn a_put_away_column_gives_its_room_to_the_title() {
-        let shown = Shown { album: true, date: true, duration: true };
-        let hidden = Shown { album: false, date: true, duration: true };
+        let shown = Shown {
+            album: true,
+            date: true,
+            duration: true,
+        };
+        let hidden = Shown {
+            album: false,
+            date: true,
+            duration: true,
+        };
         let before = columns(1000., true, shown, TableColumns::default());
         let after = columns(1000., true, hidden, TableColumns::default());
         assert!(after.album.is_none() && after.title > before.title);
-        let no_length = columns(1000., true, Shown { duration: false, ..shown }, TableColumns::default());
+        let no_length = columns(
+            1000.,
+            true,
+            Shown {
+                duration: false,
+                ..shown
+            },
+            TableColumns::default(),
+        );
         assert!(no_length.end < before.end && no_length.title > before.title);
     }
 
     #[test]
     fn a_dragged_width_is_the_middle_column_and_the_title_takes_the_rest() {
-        let shown = Shown { album: true, date: true, duration: true };
-        let widths = TableColumns { album_width: 240., ..TableColumns::default() };
+        let shown = Shown {
+            album: true,
+            date: true,
+            duration: true,
+        };
+        let widths = TableColumns {
+            album_width: 240.,
+            ..TableColumns::default()
+        };
         let base = columns(1000., true, shown, TableColumns::default());
         let wider = columns(1000., true, shown, widths);
         assert_eq!(wider.album, Some(240.));
@@ -2013,15 +3016,33 @@ mod tests {
 
     #[test]
     fn the_order_of_the_middle_columns_is_the_order_they_show_in() {
-        let shown = Shown { album: true, date: true, duration: true };
-        let order = TableColumns { order: [MiddleColumn::Date, MiddleColumn::Album], ..TableColumns::default() };
-        assert_eq!(columns(1000., true, shown, order).order, [MiddleColumn::Date, MiddleColumn::Album]);
+        let shown = Shown {
+            album: true,
+            date: true,
+            duration: true,
+        };
+        let order = TableColumns {
+            order: [MiddleColumn::Date, MiddleColumn::Album],
+            ..TableColumns::default()
+        };
+        assert_eq!(
+            columns(1000., true, shown, order).order,
+            [MiddleColumn::Date, MiddleColumn::Album]
+        );
     }
 
     #[test]
     fn the_title_keeps_its_minimum_by_shrinking_the_middle_columns() {
-        let shown = Shown { album: true, date: true, duration: true };
-        let wide_middle = TableColumns { album_width: 400., date_width: 400., ..TableColumns::default() };
+        let shown = Shown {
+            album: true,
+            date: true,
+            duration: true,
+        };
+        let wide_middle = TableColumns {
+            album_width: 400.,
+            date_width: 400.,
+            ..TableColumns::default()
+        };
         let cols = columns(900., true, shown, wide_middle);
         assert!(cols.title >= TITLE_MIN_WIDTH - 0.01);
         assert!((cols.album.unwrap() - cols.date.unwrap()).abs() < 1e-3);

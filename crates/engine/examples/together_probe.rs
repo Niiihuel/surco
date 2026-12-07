@@ -16,14 +16,24 @@ async fn main() {
     let host = together::Relays::connect(room, host_heard);
     let guest = together::Relays::connect(typed, guest_heard);
     for _ in 0..40 {
-        if host.connected() > 0 && guest.connected() > 0 { break; }
+        if host.connected() > 0 && guest.connected() > 0 {
+            break;
+        }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
-    println!("relays: host {}, guest {}", host.connected(), guest.connected());
+    println!(
+        "relays: host {}, guest {}",
+        host.connected(),
+        guest.connected()
+    );
     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     guest.say(&together::Msg::Hello { name: "Ana".into() });
     match tokio::time::timeout(std::time::Duration::from_secs(10), host_inbox.recv()).await {
-        Ok(Some((from, msg))) => println!("host heard {msg:?} from {}…, guest is {}…", &from[..8], &guest.me()[..8]),
+        Ok(Some((from, msg))) => println!(
+            "host heard {msg:?} from {}…, guest is {}…",
+            &from[..8],
+            &guest.me()[..8]
+        ),
         _ => println!("host heard nothing"),
     }
 }

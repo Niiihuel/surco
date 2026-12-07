@@ -6,7 +6,11 @@ use surco_engine::backend::PictureFor;
 pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -> Div {
     let state = &app.bridge.state;
     let has_picture = match state.cover_menu {
-        Some(PictureFor::Playlist(id)) => state.collection.playlist(id).and_then(|list| list.picture.as_ref()).is_some(),
+        Some(PictureFor::Playlist(id)) => state
+            .collection
+            .playlist(id)
+            .and_then(|list| list.picture.as_ref())
+            .is_some(),
         Some(PictureFor::Profile) => state.profile.picture.is_some(),
         None => false,
     };
@@ -23,12 +27,41 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 .font_weight(FontWeight::BOLD)
                 .child(text("mobile-change-image")),
         )
-        .child(cover_row("cover-menu-library", "mobile-cover-library", TEXT_PRIMARY, cx))
-        .child(cover_row("cover-menu-camera", "mobile-cover-camera", TEXT_PRIMARY, cx))
-        .when(has_picture, |column| column.child(cover_row("cover-menu-remove", "mobile-cover-remove", 0xF15E6C, cx)))
-        .child(cover_row("cover-menu-close", "desktop-lib-cancel", TEXT_PRIMARY, cx));
-    sheet::render("cover-menu-sheet", content, Some("cover-menu-close"), SheetSize::Content,
-        app.bridge.state.motion, window, cx)
+        .child(cover_row(
+            "cover-menu-library",
+            "mobile-cover-library",
+            TEXT_PRIMARY,
+            cx,
+        ))
+        .child(cover_row(
+            "cover-menu-camera",
+            "mobile-cover-camera",
+            TEXT_PRIMARY,
+            cx,
+        ))
+        .when(has_picture, |column| {
+            column.child(cover_row(
+                "cover-menu-remove",
+                "mobile-cover-remove",
+                0xF15E6C,
+                cx,
+            ))
+        })
+        .child(cover_row(
+            "cover-menu-close",
+            "desktop-lib-cancel",
+            TEXT_PRIMARY,
+            cx,
+        ));
+    sheet::render(
+        "cover-menu-sheet",
+        content,
+        Some("cover-menu-close"),
+        SheetSize::Content,
+        app.bridge.state.motion,
+        window,
+        cx,
+    )
 }
 
 fn cover_row(id: &'static str, label: &str, color: u32, cx: &mut Cx<'_>) -> Stateful<Div> {

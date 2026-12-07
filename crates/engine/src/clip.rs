@@ -27,8 +27,14 @@ pub enum Showing {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fit {
     /// Filling a box of this width and height: the frame's middle at its proportions.
-    Cover { width: f32, height: f32 },
-    Whole { width: f32, room: (f32, f32) },
+    Cover {
+        width: f32,
+        height: f32,
+    },
+    Whole {
+        width: f32,
+        room: (f32, f32),
+    },
 }
 
 /// Where the song is, as the window last knew it.
@@ -57,7 +63,12 @@ impl Shared {
     /// so far: a song that is still loading says nothing new, and is not moving.
     fn now(&self) -> f64 {
         let clock = self.clock.lock().unwrap();
-        clock.position + if clock.playing { clock.at.elapsed().as_secs_f64().min(UNHEARD) } else { 0.0 }
+        clock.position
+            + if clock.playing {
+                clock.at.elapsed().as_secs_f64().min(UNHEARD)
+            } else {
+                0.0
+            }
     }
 
     fn playing(&self) -> bool {
@@ -71,7 +82,9 @@ impl Shared {
     fn show(&self, frame: &Frame, repaint: &impl Fn()) {
         {
             let mut pace = self.pace.lock().unwrap();
-            if pace.1.is_some_and(|last| last.elapsed() < pace.0) { return; }
+            if pace.1.is_some_and(|last| last.elapsed() < pace.0) {
+                return;
+            }
             pace.1 = Some(Instant::now());
         }
         let fit = *self.fit.lock().unwrap();
@@ -79,7 +92,11 @@ impl Shared {
             Fit::Cover { width, height } => covered(frame, width, height),
             Fit::Whole { width, room } => {
                 *self.backdrop.lock().unwrap() = glow(frame, room);
-                SurfaceFrame::from_rgba([frame.width, frame.height], &frame.rgba, frame.width as f32 / width.max(1.0))
+                SurfaceFrame::from_rgba(
+                    [frame.width, frame.height],
+                    &frame.rgba,
+                    frame.width as f32 / width.max(1.0),
+                )
             }
         };
         if let Some(laid) = laid {
@@ -98,23 +115,35 @@ pub struct Screen {
 
 impl Screen {
     /// `repaint` wakes the window when a frame is ready.
-    pub fn start(key: String, footage: Arc<Footage>, showing: Showing, fit: Fit, repaint: impl Fn() + Send + 'static) -> Self {
+    pub fn start(
+        key: String,
+        footage: Arc<Footage>,
+        showing: Showing,
+        fit: Fit,
+        repaint: impl Fn() + Send + 'static,
+    ) -> Self {
         let shared = Arc::new(Shared {
             frame: Mutex::new(None),
             backdrop: Mutex::new(None),
             fit: Mutex::new(fit),
-            clock: Mutex::new(Clock { position: 0.0, at: Instant::now(), playing: false }),
+            clock: Mutex::new(Clock {
+                position: 0.0,
+                at: Instant::now(),
+                playing: false,
+            }),
             stopped: AtomicBool::new(false),
             stop_fetching: tokio::sync::Notify::new(),
             pace: Mutex::new((Duration::ZERO, None)),
         });
         let theirs = shared.clone();
         // A machine that cannot spare a thread goes on showing the cover.
-        let _ = std::thread::Builder::new().name("clip".into()).spawn(move || match showing {
-            Showing::Loop => turn(&footage.clip, &theirs, &repaint),
-            Showing::Small => keep_time(&footage.small.0, &footage.small.1, &theirs, &repaint),
-            Showing::Large => keep_time(&footage.large.0, &footage.large.1, &theirs, &repaint),
-        });
+        let _ = std::thread::Builder::new()
+            .name("clip".into())
+            .spawn(move || match showing {
+                Showing::Loop => turn(&footage.clip, &theirs, &repaint),
+                Showing::Small => keep_time(&footage.small.0, &footage.small.1, &theirs, &repaint),
+                Showing::Large => keep_time(&footage.large.0, &footage.large.1, &theirs, &repaint),
+            });
         Self { key, shared }
     }
 
@@ -136,7 +165,11 @@ impl Screen {
         let mut clock = self.shared.clock.lock().unwrap();
         // The same word again is no news: the clock goes on counting from when it came.
         if clock.position != position || clock.playing != playing {
-            *clock = Clock { position, at: Instant::now(), playing };
+            *clock = Clock {
+                position,
+                at: Instant::now(),
+                playing,
+            };
         }
     }
 }
@@ -152,7 +185,9 @@ impl Drop for Screen {
 fn turn(clip: &Clip, shared: &Shared, repaint: &impl Fn()) {
     while !shared.stopped() {
         // Each round starts from the picture that stands alone, on a fresh decoder.
-        let Ok(mut decoder) = Decoder::new(&clip.parameters) else { return };
+        let Ok(mut decoder) = Decoder::new(&clip.parameters) else {
+            return;
+        };
         let mut due = Instant::now();
         for sample in &clip.samples {
             while !shared.playing() && !shared.stopped() {
@@ -184,18 +219,36 @@ const LEAD: f64 = 0.08;
 /// and the next one ahead. Where the song jumps, or a fragment is late, it goes on from
 /// the fragment the song is in.
 fn keep_time(film: &Film, url: &str, shared: &Shared, repaint: &impl Fn()) {
-    let Ok(runtime) = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build() else { return };
+    let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
     // A client of its own: connections belong to the runtime that opened them.
-    let Ok(youtube) = surco_youtube::YouTube::new().map(Arc::new) else { return };
+    let Ok(youtube) = surco_youtube::YouTube::new().map(Arc::new) else {
+        return;
+    };
     let fetch = |index: usize| {
-        if shared.stopped() { return None; }
+        if shared.stopped() {
+            return None;
+        }
         let fragment = *film.fragments.get(index)?;
         let (youtube, url) = (youtube.clone(), url.to_owned());
         let end = fragment.start.checked_add(fragment.size.checked_sub(1)?)?;
-        Some((index, runtime.spawn(async move {
-            tokio::time::timeout(Duration::from_secs(8), youtube.bytes(&url, fragment.start, end))
-                .await.ok().and_then(Result::ok)
-        })))
+        Some((
+            index,
+            runtime.spawn(async move {
+                tokio::time::timeout(
+                    Duration::from_secs(8),
+                    youtube.bytes(&url, fragment.start, end),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok)
+            }),
+        ))
     };
     // The fragment being shown, its pictures still to decode, and when the next is due.
     let mut showing: Option<(usize, Decoder, VecDeque<Sample>, f64)> = None;
@@ -203,7 +256,8 @@ fn keep_time(film: &Film, url: &str, shared: &Shared, repaint: &impl Fn()) {
     while !shared.stopped() {
         let now = shared.now() + LEAD;
         let adrift = showing.as_ref().is_none_or(|(index, .., due)| {
-            now < due - ADRIFT || (now > due + ADRIFT && film.at(now).map(|(there, _)| there) != Some(*index))
+            now < due - ADRIFT
+                || (now > due + ADRIFT && film.at(now).map(|(there, _)| there) != Some(*index))
         });
         // Out of pictures, the next fragment follows on the same decoder.
         let wanted = match &showing {
@@ -215,11 +269,15 @@ fn keep_time(film: &Film, url: &str, shared: &Shared, repaint: &impl Fn()) {
             let fetched = match ahead.take() {
                 Some((current, task)) if current == index => Some((current, task)),
                 previous => {
-                    if let Some((_, task)) = previous { task.abort(); }
+                    if let Some((_, task)) = previous {
+                        task.abort();
+                    }
                     fetch(index)
                 }
             };
-            let Some((_, mut fetching)) = fetched else { return };
+            let Some((_, mut fetching)) = fetched else {
+                return;
+            };
             let bytes = runtime.block_on(async {
                 tokio::select! {
                     biased;
@@ -231,14 +289,18 @@ fn keep_time(film: &Film, url: &str, shared: &Shared, repaint: &impl Fn()) {
                 }
             });
             // A failed fragment leaves the last picture in place instead of retrying forever.
-            let Some(bytes) = bytes.filter(|_| !shared.stopped()) else { return };
+            let Some(bytes) = bytes.filter(|_| !shared.stopped()) else {
+                return;
+            };
             let decoder = match showing.take() {
                 Some((_, decoder, ..)) if !adrift => Ok(decoder),
                 _ => Decoder::new(&film.header.parameters),
             };
             let Ok(decoder) = decoder else { return };
             let samples = surco_video::samples(&bytes, &film.header);
-            if samples.is_empty() { return; }
+            if samples.is_empty() {
+                return;
+            }
             showing = Some((index, decoder, samples.into(), starts));
             ahead = fetch(index + 1);
             continue;
@@ -248,7 +310,9 @@ fn keep_time(film: &Film, url: &str, shared: &Shared, repaint: &impl Fn()) {
             std::thread::sleep(Duration::from_millis(300));
             continue;
         };
-        let Some(sample) = pending.pop_front() else { continue };
+        let Some(sample) = pending.pop_front() else {
+            continue;
+        };
         let shown_at = *due;
         *due += sample.seconds;
         let frame = decoder.decode(&sample.data).ok().flatten();
@@ -286,11 +350,21 @@ fn glow(frame: &Frame, room: (f32, f32)) -> Option<SurfaceFrame> {
     let down = ((GLOW_ACROSS as f32 * tall / across).ceil() as usize).max(1);
     // The part of the frame that has the room's proportions.
     let wide = frame.width as f32 / frame.height as f32 > across / tall;
-    let (taken_across, taken_down) = if wide { ((frame.height as f32 * across / tall) as usize, frame.height) } else { (frame.width, (frame.width as f32 * tall / across) as usize) };
-    let (left, top) = ((frame.width - taken_across.min(frame.width)) / 2, (frame.height - taken_down.min(frame.height)) / 2);
+    let (taken_across, taken_down) = if wide {
+        ((frame.height as f32 * across / tall) as usize, frame.height)
+    } else {
+        (frame.width, (frame.width as f32 * tall / across) as usize)
+    };
+    let (left, top) = (
+        (frame.width - taken_across.min(frame.width)) / 2,
+        (frame.height - taken_down.min(frame.height)) / 2,
+    );
     // Where sample `nth` of five around glow pixel `at` falls among `taken` frame pixels:
     // the five reach into the pixels beside it, so that neighbours share what they show.
-    let place = |at: usize, nth: usize, of: usize, taken: usize| (((at as f32 + 0.5 + (nth as f32 - 2.0) * 0.6) / of as f32).clamp(0.0, 1.0) * taken.saturating_sub(1) as f32) as usize;
+    let place = |at: usize, nth: usize, of: usize, taken: usize| {
+        (((at as f32 + 0.5 + (nth as f32 - 2.0) * 0.6) / of as f32).clamp(0.0, 1.0)
+            * taken.saturating_sub(1) as f32) as usize
+    };
     let mut rgba = Vec::with_capacity(GLOW_ACROSS * down * 4);
     for row in 0..down {
         // Its last rows thin out, down to the bar under the room.
@@ -298,7 +372,8 @@ fn glow(frame: &Frame, room: (f32, f32)) -> Option<SurfaceFrame> {
         for column in 0..GLOW_ACROSS {
             let mut light = [0.0f32; 3];
             for sample in 0..25 {
-                let x = (left + place(column, sample % 5, GLOW_ACROSS, taken_across)).min(frame.width - 1);
+                let x = (left + place(column, sample % 5, GLOW_ACROSS, taken_across))
+                    .min(frame.width - 1);
                 let y = (top + place(row, sample / 5, down, taken_down)).min(frame.height - 1);
                 let pixel = frame.rgba.get((y * frame.width + x) * 4..)?;
                 for (sum, value) in light.iter_mut().zip(pixel) {
@@ -319,7 +394,11 @@ fn covered(frame: &Frame, width: f32, height: f32) -> Option<SurfaceFrame> {
     // The whole height of a frame wider than the box, the whole width of one narrower.
     let across = ((frame.height as f32 * aspect).round() as usize).clamp(1, frame.width.max(1));
     let down = ((frame.width as f32 / aspect).round() as usize).clamp(1, frame.height.max(1));
-    let (across, down) = if across < frame.width { (across, frame.height) } else { (frame.width, down) };
+    let (across, down) = if across < frame.width {
+        (across, frame.height)
+    } else {
+        (frame.width, down)
+    };
     let (left, top) = ((frame.width - across) / 2, (frame.height - down) / 2);
     let mut rgba = Vec::with_capacity(across * down * 4);
     for row in top..top + down {
@@ -336,19 +415,60 @@ mod tests {
     #[test]
     fn a_frame_gives_its_middle_at_the_boxs_proportions() {
         // Four by two, each pixel carrying its column in red.
-        let rgba: Vec<u8> = (0..2).flat_map(|_| (0..4u8).flat_map(|column| [column, 0, 0, 255])).collect();
-        let wide = Frame { width: 4, height: 2, rgba };
+        let rgba: Vec<u8> = (0..2)
+            .flat_map(|_| (0..4u8).flat_map(|column| [column, 0, 0, 255]))
+            .collect();
+        let wide = Frame {
+            width: 4,
+            height: 2,
+            rgba,
+        };
         assert_eq!(covered(&wide, 100.0, 100.0).unwrap().size(), [2, 2]);
-        assert_eq!(covered(&wide, 90.0, 145.0).unwrap().size(), [1, 2], "a tall box takes a narrow middle");
-        assert_eq!(covered(&wide, 400.0, 100.0).unwrap().size(), [4, 1], "a wider box takes the middle rows");
-        assert!(covered(&Frame { width: 4, height: 2, rgba: vec![0; 3] }, 100.0, 100.0).is_none(), "a frame with rows missing");
+        assert_eq!(
+            covered(&wide, 90.0, 145.0).unwrap().size(),
+            [1, 2],
+            "a tall box takes a narrow middle"
+        );
+        assert_eq!(
+            covered(&wide, 400.0, 100.0).unwrap().size(),
+            [4, 1],
+            "a wider box takes the middle rows"
+        );
+        assert!(
+            covered(
+                &Frame {
+                    width: 4,
+                    height: 2,
+                    rgba: vec![0; 3]
+                },
+                100.0,
+                100.0
+            )
+            .is_none(),
+            "a frame with rows missing"
+        );
     }
 
     #[test]
     fn the_glow_behind_a_frame_is_a_few_dimmed_pixels_at_the_rooms_proportions() {
-        let frame = Frame { width: 64, height: 64, rgba: [200, 100, 50, 255].repeat(64 * 64) };
+        let frame = Frame {
+            width: 64,
+            height: 64,
+            rgba: [200, 100, 50, 255].repeat(64 * 64),
+        };
         let glow = glow(&frame, (1600.0, 800.0)).unwrap();
         assert_eq!(glow.size(), [GLOW_ACROSS, GLOW_ACROSS / 2]);
-        assert!(super::glow(&frame, (0.0, 800.0)).is_none() && super::glow(&Frame { width: 0, height: 0, rgba: Vec::new() }, (16.0, 9.0)).is_none());
+        assert!(
+            super::glow(&frame, (0.0, 800.0)).is_none()
+                && super::glow(
+                    &Frame {
+                        width: 0,
+                        height: 0,
+                        rgba: Vec::new()
+                    },
+                    (16.0, 9.0)
+                )
+                .is_none()
+        );
     }
 }

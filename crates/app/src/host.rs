@@ -52,13 +52,65 @@ struct Saved {
     equalizer: String,
     output: Option<String>,
     profile: Profile,
-    session: Option<Session>,
+    session: Option<SessionMark>,
     scrobbling: Accounts,
+}
+
+/// What a saved session is compared by, without cloning its tracks on every tick.
+#[derive(Clone, Copy, PartialEq)]
+struct SessionMark {
+    /// The ids of what plays and what is still to play, as far as the session keeps them.
+    tracks: u64,
+    position: f64,
+    playing: bool,
+}
+
+/// A playing session's place is written this often; a pause or a new list writes it at once.
+const POSITION_SAVE: f64 = 30.;
+
+impl SessionMark {
+    fn of(state: &State) -> Option<Self> {
+        use std::hash::{Hash, Hasher};
+        let current = state.current()?;
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        std::iter::once(current)
+            .chain(
+                state
+                    .player
+                    .upcoming
+                    .iter()
+                    .take(surco_engine::state::SESSION_KEPT),
+            )
+            .for_each(|track| track.id.hash(&mut hasher));
+        Some(Self {
+            tracks: hasher.finish(),
+            position: state.player.position,
+            playing: state.player.playing,
+        })
+    }
+
+    /// Whether the session on disk is stale: another list, a pause, or far enough along.
+    fn stale(saved: Option<Self>, now: Option<Self>) -> bool {
+        match (saved, now) {
+            (Some(saved), Some(now)) => {
+                saved.tracks != now.tracks
+                    || saved.playing != now.playing
+                    || (!now.playing && saved.position != now.position)
+                    || (saved.position - now.position).abs() >= POSITION_SAVE
+            }
+            (saved, now) => saved.is_some() != now.is_some(),
+        }
+    }
 }
 
 impl Saved {
     fn sides(state: &State) -> (bool, bool, f32, f32) {
-        (state.library_open, state.panel_open, state.left_width, state.right_width)
+        (
+            state.library_open,
+            state.panel_open,
+            state.left_width,
+            state.right_width,
+        )
     }
 
     fn capture(state: &State) -> Self {
@@ -70,7 +122,7 @@ impl Saved {
             equalizer: surco_engine::state::equalizer_text(state.equalizer),
             output: state.output.clone(),
             profile: state.profile.clone(),
-            session: state.session(),
+            session: SessionMark::of(state),
             scrobbling: state.scrobbling.clone(),
         }
     }
@@ -83,7 +135,7 @@ impl Saved {
             || self.profile != state.profile
             || self.scrobbling != state.scrobbling
             || self.equalizer != surco_engine::state::equalizer_text(state.equalizer)
-            || self.session != state.session()
+            || SessionMark::stale(self.session, SessionMark::of(state))
             || self.collection != state.collection
     }
 }
@@ -151,7 +203,9 @@ impl HostBridge {
     }
 
     pub fn flush(&mut self, now: Instant, force: bool) -> io::Result<()> {
-        let Some(due) = self.save_due else { return Ok(()) };
+        let Some(due) = self.save_due else {
+            return Ok(());
+        };
         if !force && now < due {
             return Ok(());
         }
@@ -172,11 +226,16 @@ pub struct ArtworkCache(VecDeque<(String, Arc<Image>)>);
 
 impl ArtworkCache {
     pub(crate) fn cover(&mut self, state: &State, url: Option<&str>) -> Option<Arc<Image>> {
-        url.and_then(|url| state.artwork.get(url)).map(|image| self.get(image))
+        url.and_then(|url| state.artwork.get(url))
+            .map(|image| self.get(image))
     }
 
     pub fn get(&mut self, raster: &RasterImage) -> Arc<Image> {
-        let entry = if let Some(index) = self.0.iter().position(|(digest, _)| digest == &raster.digest) {
+        let entry = if let Some(index) = self
+            .0
+            .iter()
+            .position(|(digest, _)| digest == &raster.digest)
+        {
             self.0.remove(index).expect("cache index exists")
         } else {
             let format = match raster.format {
@@ -199,7 +258,12 @@ impl ArtworkCache {
 
 /// Shows the engine's `value` in a field, unless a keyboard is still composing a word in it:
 /// composed text reaches the engine only once committed, so until then it would be erased.
-pub(crate) fn sync_input(input: &Entity<InputState>, value: &str, window: &mut Window, cx: &mut gpui_kit::App) {
+pub(crate) fn sync_input(
+    input: &Entity<InputState>,
+    value: &str,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+) {
     use gpui_kit::EntityInputHandler;
     if input.read(cx).value().as_ref() == value {
         return;
@@ -209,6 +273,35 @@ pub(crate) fn sync_input(input: &Entity<InputState>, value: &str, window: &mut W
             input.set_value(value.to_owned(), window, cx);
         }
     });
+}
+
+/// A phone's keyboard holds the word being typed as marked text, which emits no `Change` until
+/// the word is committed (often only when something else is tapped): what is marked is sent
+/// as typed too, so a search runs while typing rather than on the next tap.
+fn follow_composition(
+    input: &Entity<InputState>,
+    id: &str,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Subscription {
+    use gpui_kit::EntityInputHandler;
+    let id = id.to_owned();
+    let mut sent = String::new();
+    cx.observe_in(input, window, move |app, input, window, cx| {
+        let marked = input.update(cx, |input, cx| input.marked_text_range(window, cx).is_some());
+        let value = input.read(cx).value().to_string();
+        if !marked || value == sent {
+            return;
+        }
+        sent.clone_from(&value);
+        app.dispatch(
+            UiAction::InputChanged {
+                id: id.clone(),
+                value,
+            },
+            cx,
+        );
+    })
 }
 
 pub(crate) struct SurcoApp {
@@ -251,7 +344,13 @@ impl SurcoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        i18n::set(bridge.state.settings.language.unwrap_or_else(Language::system));
+        i18n::set(
+            bridge
+                .state
+                .settings
+                .language
+                .unwrap_or_else(Language::system),
+        );
         // Capture our executable path at startup before any self-update replaces it on disk.
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         if let Some(exe) = surco_engine::update::running() {
@@ -302,13 +401,24 @@ impl SurcoApp {
             }
             let key = &event.keystroke;
             let overlay_escape = key.key == "escape"
-                && owner.read_with(cx, |app, _| {
-                    let state = &app.bridge.state;
-                    state.menu.is_some() || (state.mobile && (state.creating.is_some()
-                        || state.queue_open || state.sleep_open || state.device_open || state.output_open))
-                        || state.cinema || (!state.mobile && state.lyrics_open()
-                        && (app.lyrics_expanded || app.lyrics_cover || window.is_fullscreen()))
-                }).unwrap_or(false);
+                && owner
+                    .read_with(cx, |app, _| {
+                        let state = &app.bridge.state;
+                        state.menu.is_some()
+                            || (state.mobile
+                                && (state.creating.is_some()
+                                    || state.queue_open
+                                    || state.sleep_open
+                                    || state.device_open
+                                    || state.output_open))
+                            || state.cinema
+                            || (!state.mobile
+                                && state.lyrics_open()
+                                && (app.lyrics_expanded
+                                    || app.lyrics_cover
+                                    || window.is_fullscreen()))
+                    })
+                    .unwrap_or(false);
             if !crate::ui::is_search_shortcut(key) && !overlay_escape {
                 return;
             }
@@ -322,6 +432,7 @@ impl SurcoApp {
         let subscriptions = vec![
             shortcuts,
             crate::ui::subscribe_search(&search, window, cx),
+            follow_composition(&search, "search", window, cx),
             cx.on_focus_in(&search_focus, window, |_, _, cx| cx.notify()),
             cx.on_focus_out(&search_focus, window, |_, _, _, cx| cx.notify()),
             crate::ui::subscribe_slider(&seek, "seek", cx),
@@ -378,30 +489,45 @@ impl SurcoApp {
             let placeholder = placeholder.to_owned();
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
             let action_id = id.to_owned();
-            let dismiss_on_submit = crate::ui::mobile_layout() && matches!(id, "onboarding-name" | "onboarding-search" | "handoff-address");
+            let dismiss_on_submit = crate::ui::mobile_layout()
+                && matches!(
+                    id,
+                    "onboarding-name" | "onboarding-search" | "handoff-address"
+                );
             if dismiss_on_submit {
                 let focus = input.focus_handle(cx);
-                self._subscriptions.push(cx.on_focus_in(&focus, window, |_, _, cx| cx.notify()));
-                self._subscriptions.push(cx.on_focus_out(&focus, window, |_, _, _, cx| cx.notify()));
+                self._subscriptions
+                    .push(cx.on_focus_in(&focus, window, |_, _, cx| cx.notify()));
+                self._subscriptions
+                    .push(cx.on_focus_out(&focus, window, |_, _, _, cx| cx.notify()));
             }
-            let sub = cx.subscribe_in(&input, window, move |app, input, event: &InputEvent, window, cx| {
-                let value = input.read(cx).value().to_string();
-                let action = match event {
-                    InputEvent::Change => UiAction::InputChanged {
-                        id: action_id.clone(),
-                        value,
-                    },
-                    InputEvent::PressEnter { .. } => {
-                        if dismiss_on_submit {
-                            app.dismiss_keyboard(window, cx);
+            let sub = cx.subscribe_in(
+                &input,
+                window,
+                move |app, input, event: &InputEvent, window, cx| {
+                    let value = input.read(cx).value().to_string();
+                    let action = match event {
+                        InputEvent::Change => UiAction::InputChanged {
+                            id: action_id.clone(),
+                            value,
+                        },
+                        InputEvent::PressEnter { .. } => {
+                            if dismiss_on_submit {
+                                app.dismiss_keyboard(window, cx);
+                            }
+                            UiAction::Submitted {
+                                id: action_id.clone(),
+                                value,
+                            }
                         }
-                        UiAction::Submitted { id: action_id.clone(), value }
-                    }
-                    _ => return,
-                };
-                app.dispatch(action, cx);
-            });
+                        _ => return,
+                    };
+                    app.dispatch(action, cx);
+                },
+            );
             self._subscriptions.push(sub);
+            self._subscriptions
+                .push(follow_composition(&input, id, window, cx));
             self.inputs.insert(id.to_owned(), input.clone());
             input
         };
@@ -416,7 +542,9 @@ impl SurcoApp {
 
     /// The current text of a `text_input` field, or empty when it was never created.
     pub(crate) fn input_value(&self, id: &str, cx: &Context<Self>) -> String {
-        self.inputs.get(id).map_or_else(String::new, |input| input.read(cx).value().to_string())
+        self.inputs
+            .get(id)
+            .map_or_else(String::new, |input| input.read(cx).value().to_string())
     }
 
     pub(crate) fn image_for(&mut self, raster: &RasterImage) -> Arc<Image> {
@@ -424,20 +552,12 @@ impl SurcoApp {
     }
 
     pub(crate) fn shelf_scroll(&mut self, id: &str) -> gpui_kit::ScrollHandle {
-        self.shelf_scrolls
-            .entry(id.to_owned())
-            .or_default()
-            .clone()
+        self.shelf_scrolls.entry(id.to_owned()).or_default().clone()
     }
 
     /// Smoothly glides a horizontal shelf carousel to `target_x` using Encore's
     /// `cubic-bezier(.3,0,0,1)` curve over 300ms (or snaps immediately when reduced motion is on).
-    pub(crate) fn animate_shelf_scroll(
-        &mut self,
-        id: &str,
-        target_x: f32,
-        cx: &mut Context<Self>,
-    ) {
+    pub(crate) fn animate_shelf_scroll(&mut self, id: &str, target_x: f32, cx: &mut Context<Self>) {
         let handle = self.shelf_scroll(id);
         let max_x = f32::from(handle.max_offset().x).max(0.0);
         let clamped = target_x.clamp(-max_x, 0.0);
@@ -520,8 +640,11 @@ impl SurcoApp {
             return;
         }
         if let UiAction::Clicked { id } = &action {
-            if id == "mobile-playing" && self.bridge.state.page != surco_engine::state::Page::Playing {
-                self.mobile_player_scroll.set_offset(gpui_kit::Point::default());
+            if id == "mobile-playing"
+                && self.bridge.state.page != surco_engine::state::Page::Playing
+            {
+                self.mobile_player_scroll
+                    .set_offset(gpui_kit::Point::default());
             }
             if self.bridge.state.lyrics_open() {
                 match id.as_str() {
@@ -533,7 +656,11 @@ impl SurcoApp {
                         cx.notify();
                         return;
                     }
-                    "queue" | "activity" | "toggle-panel" | "toggle-panel-open" | "toggle-library"
+                    "queue"
+                    | "activity"
+                    | "toggle-panel"
+                    | "toggle-panel-open"
+                    | "toggle-library"
                     | "toggle-library-open" => self.lyrics_expanded = false,
                     "lyrics" if self.lyrics_cover => {
                         self.lyrics_cover = false;
@@ -616,6 +743,9 @@ impl SurcoApp {
                 Some("crop-cancel")
             } else if s.sharing.is_some() {
                 Some("share-close")
+            } else if s.onboarding.is_some() {
+                // Android's back arrives as escape: a step back, or out when opened from Settings.
+                Some("onboarding-cancel")
             } else if s.handoff.is_some() {
                 Some("handoff-close")
             } else if s.importing.is_some() {
@@ -657,7 +787,12 @@ impl SurcoApp {
             return true;
         }
         if mods.alt && ks.key == "right" && self.bridge.state.can_go_forward() {
-            self.dispatch(UiAction::Clicked { id: "forward".into() }, cx);
+            self.dispatch(
+                UiAction::Clicked {
+                    id: "forward".into(),
+                },
+                cx,
+            );
             return true;
         }
 
@@ -665,7 +800,12 @@ impl SurcoApp {
         if mods.control || mods.platform {
             match ks.key.as_str() {
                 "left" => {
-                    self.dispatch(UiAction::Clicked { id: "previous".into() }, cx);
+                    self.dispatch(
+                        UiAction::Clicked {
+                            id: "previous".into(),
+                        },
+                        cx,
+                    );
                     return true;
                 }
                 "right" => {
@@ -702,30 +842,65 @@ impl SurcoApp {
 
         // Plain Space toggles play/pause only when no text input is focused.
         let any_input_focused = self.search.focus_handle(cx).is_focused(window)
-            || self.inputs.values().any(|i| i.focus_handle(cx).is_focused(window));
-        if self.bridge.state.replay_story.is_some() && !any_input_focused && !mods.control && !mods.alt && !mods.platform {
+            || self
+                .inputs
+                .values()
+                .any(|i| i.focus_handle(cx).is_focused(window));
+        if self.bridge.state.replay_story.is_some()
+            && !any_input_focused
+            && !mods.control
+            && !mods.alt
+            && !mods.platform
+        {
             match ks.key.as_str() {
-                "right" => {
-                    self.dispatch(UiAction::Clicked { id: "story-next".into() }, cx);
+                "right" | "down" | "pagedown" => {
+                    self.dispatch(
+                        UiAction::Clicked {
+                            id: "story-next".into(),
+                        },
+                        cx,
+                    );
                     return true;
                 }
-                "left" => {
-                    self.dispatch(UiAction::Clicked { id: "story-back".into() }, cx);
+                "left" | "up" | "pageup" => {
+                    self.dispatch(
+                        UiAction::Clicked {
+                            id: "story-back".into(),
+                        },
+                        cx,
+                    );
                     return true;
                 }
                 "space" => {
-                    self.dispatch(UiAction::Clicked { id: "story-pause".into() }, cx);
+                    self.dispatch(
+                        UiAction::Clicked {
+                            id: "story-pause".into(),
+                        },
+                        cx,
+                    );
                     return true;
                 }
                 _ => {}
             }
         }
         if !any_input_focused && ks.key == "space" && !mods.control && !mods.alt && !mods.platform {
-            self.dispatch(UiAction::Clicked { id: "play-pause".into() }, cx);
+            self.dispatch(
+                UiAction::Clicked {
+                    id: "play-pause".into(),
+                },
+                cx,
+            );
             return true;
         }
         // Enter plays the selected row of a track table, unless a menu or a field has the keyboard.
-        if !any_input_focused && ks.key == "enter" && !mods.control && !mods.alt && !mods.platform && self.popup_menu.is_none() && self.bridge.state.menu.is_none() {
+        if !any_input_focused
+            && ks.key == "enter"
+            && !mods.control
+            && !mods.alt
+            && !mods.platform
+            && self.popup_menu.is_none()
+            && self.bridge.state.menu.is_none()
+        {
             if let Some(row) = self.bridge.state.selected_row.clone() {
                 self.dispatch(UiAction::Clicked { id: row }, cx);
                 return true;
@@ -745,7 +920,13 @@ impl SurcoApp {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
         }
         // Without a system share sheet the text goes to the clipboard instead.
-        if let Some(text) = self.bridge.state.share_out.take().filter(|text| !crate::share(text)) {
+        if let Some(text) = self
+            .bridge
+            .state
+            .share_out
+            .take()
+            .filter(|text| !crate::share(text))
+        {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
             self.bridge.state.copied = true;
         }
@@ -801,22 +982,41 @@ impl SurcoApp {
             self.send(commands);
             changed = true;
         }
-        if self.bridge.state.search_due.as_ref().is_some_and(|(_, due)| *due <= now) {
+        if self
+            .bridge
+            .state
+            .search_due
+            .as_ref()
+            .is_some_and(|(_, due)| *due <= now)
+        {
             let commands = self.bridge.state.search_tick(now);
             self.send(commands);
             changed = true;
         }
-        if self.bridge.state.playlist_find_due.as_ref().is_some_and(|(_, due)| *due <= now) {
+        if self
+            .bridge
+            .state
+            .playlist_find_due
+            .as_ref()
+            .is_some_and(|(_, due)| *due <= now)
+        {
             let commands = self.bridge.state.find_tick(now);
             self.send(commands);
             changed = true;
         }
-        if self.bridge.state.onboarding_search_due().is_some_and(|due| due <= now) {
+        if self
+            .bridge
+            .state
+            .onboarding_search_due()
+            .is_some_and(|due| due <= now)
+        {
             let commands = self.bridge.state.onboarding_tick(now);
             self.send(commands);
             changed = true;
         }
+        let story_before = self.bridge.state.replay_story;
         let story_cmds = self.bridge.state.story_tick(now);
+        changed |= story_before != self.bridge.state.replay_story;
         if !story_cmds.is_empty() {
             self.send(story_cmds);
             changed = true;
@@ -837,7 +1037,8 @@ impl SurcoApp {
         self.hover_transitions
             .retain(|_, tr| tr.is_active(now) || tr.value(now) > 0.001);
         let hover_animating = self.hover_transitions.values().any(|tr| tr.is_active(now));
-        let hover_settled = std::mem::replace(&mut self.hover_animating, hover_animating) && !hover_animating;
+        let hover_settled =
+            std::mem::replace(&mut self.hover_animating, hover_animating) && !hover_animating;
         let animating = self.bridge.state.is_sliding(now)
             || self.bridge.state.ambient()
             || hover_animating
@@ -907,7 +1108,10 @@ mod tests {
             let now = start + Duration::from_millis(ms);
             assert!(hover.is_active(now));
             let actual = hover.value(now);
-            assert!((actual - expected).abs() < 1e-5, "at {ms}ms: {actual} != {expected}");
+            assert!(
+                (actual - expected).abs() < 1e-5,
+                "at {ms}ms: {actual} != {expected}"
+            );
         }
         assert_eq!(hover.value(start + MOTION_BASE), 1.0);
         assert!(!hover.is_active(start + MOTION_BASE));
@@ -930,5 +1134,40 @@ mod tests {
             assert_eq!(hover.value(now), target);
             assert!(!hover.is_active(now));
         }
+    }
+
+    #[test]
+    fn a_playing_session_is_written_on_a_new_list_a_pause_or_every_half_minute() {
+        let mark = |tracks, position, playing| {
+            Some(SessionMark {
+                tracks,
+                position,
+                playing,
+            })
+        };
+        let saved = mark(1, 10., true);
+        assert!(
+            !SessionMark::stale(saved, mark(1, 10.2, true)),
+            "a tick is not a save"
+        );
+        assert!(!SessionMark::stale(saved, mark(1, 39., true)));
+        assert!(
+            SessionMark::stale(saved, mark(1, 40., true)),
+            "half a minute along is"
+        );
+        assert!(
+            SessionMark::stale(saved, mark(2, 10.2, true)),
+            "another list is"
+        );
+        assert!(
+            SessionMark::stale(saved, mark(1, 10.2, false)),
+            "a pause is"
+        );
+        assert!(
+            SessionMark::stale(mark(1, 10., false), mark(1, 3., false)),
+            "a seek while paused is"
+        );
+        assert!(SessionMark::stale(saved, None) && SessionMark::stale(None, saved));
+        assert!(!SessionMark::stale(None, None));
     }
 }

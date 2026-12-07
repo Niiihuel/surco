@@ -7,7 +7,11 @@
 //! - Queue view with Now Playing + Up Next + Clear Queue
 //! - Listen-together activity: the room's people, what they play, and its chat
 
-use std::{cell::Cell, rc::Rc, time::{Duration, Instant}};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
     component::{input::Input, scroll::ScrollableElement, Placement},
@@ -86,7 +90,9 @@ fn now_playing_title(
             underline: None,
             strikethrough: None,
         };
-        let line = window.text_system().shape_line(title.clone(), px(TITLE_SIZE), &[run], None);
+        let line = window
+            .text_system()
+            .shape_line(title.clone(), px(TITLE_SIZE), &[run], None);
         marquee_distance(f32::from(line.width), available, motion)
     } else {
         None
@@ -99,9 +105,15 @@ fn now_playing_title(
         .line_height(px(TITLE_HEIGHT))
         .font_weight(FontWeight::BOLD)
         .when(!is_peek, |d| {
-            d.hover(|s| s.underline()).on_click(cx.listener(|app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: "now-album".into() }, cx);
-            }))
+            d.hover(|s| s.underline())
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: "now-album".into(),
+                        },
+                        cx,
+                    );
+                }))
         });
 
     if let Some(distance) = distance {
@@ -109,16 +121,20 @@ fn now_playing_title(
         let period = 2. * (MARQUEE_PAUSE + leg);
         let animation = Animation::new(Duration::from_secs_f32(period)).repeat();
         let id = format!("title-marquee:{title}");
-        label.relative().h(px(TITLE_HEIGHT)).overflow_hidden().child(
-            div()
-                .absolute()
-                .top_0()
-                .whitespace_nowrap()
-                .child(title)
-                .with_animation(id, animation, move |el, progress| {
-                    el.left(px(-marquee_offset(progress * period, leg, distance)))
-                }),
-        )
+        label
+            .relative()
+            .h(px(TITLE_HEIGHT))
+            .overflow_hidden()
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .whitespace_nowrap()
+                    .child(title)
+                    .with_animation(id, animation, move |el, progress| {
+                        el.left(px(-marquee_offset(progress * period, leg, distance)))
+                    }),
+            )
     } else {
         label.truncate().child(title)
     }
@@ -136,9 +152,9 @@ fn card_tint(bg: Rgba, id: &str, app: &SurcoApp) -> Rgba {
 }
 
 fn hover_card(card: Div, id: &'static str, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
-    card.id(id)
-        .overflow_hidden()
-        .on_hover(cx.listener(move |app, entered: &bool, _, cx| app.set_card_hover(id, *entered, cx)))
+    card.id(id).overflow_hidden().on_hover(
+        cx.listener(move |app, entered: &bool, _, cx| app.set_card_hover(id, *entered, cx)),
+    )
 }
 
 pub(super) fn render(
@@ -156,46 +172,47 @@ pub(super) fn render(
     if layout.right_peek {
         let preview = render_now_playing_body(app, target_w, window, cx, true);
         return Some(
-            pane()
-                .w(px(panel_width))
-                .flex_shrink_0()
-                .relative()
-                .child(
-                    div()
-                        .id("panel-peek-sliver")
-                        .size_full()
-                        .overflow_hidden()
-                        .cursor_pointer()
-                        .on_click(cx.listener(|app, _, _, cx| {
-                            app.dispatch(UiAction::Clicked { id: "toggle-panel-open".into() }, cx);
-                        }))
-                        .child(div().w(px(target_w)).h_full().opacity(0.28).child(preview))
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .bg(linear_gradient(
-                                    90.0,
-                                    linear_color_stop(rgba(0x121212AA), 0.0),
-                                    linear_color_stop(rgba(0x121212E6), 1.0),
-                                ))
-                                .hover(|s| s.bg(rgba(0x1F1F1FCC)))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(icon_btn_at(
-                                    "toggle-panel-open",
-                                    "chevron-left",
-                                    text("desktop-show-now-playing"),
-                                    Placement::Left,
-                                    16.,
-                                    30.,
-                                    false,
-                                    false,
-                                    cx,
-                                )),
-                        ),
-                ),
+            pane().w(px(panel_width)).flex_shrink_0().relative().child(
+                div()
+                    .id("panel-peek-sliver")
+                    .size_full()
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: "toggle-panel-open".into(),
+                            },
+                            cx,
+                        );
+                    }))
+                    .child(div().w(px(target_w)).h_full().opacity(0.28).child(preview))
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .bg(linear_gradient(
+                                90.0,
+                                linear_color_stop(rgba(0x121212AA), 0.0),
+                                linear_color_stop(rgba(0x121212E6), 1.0),
+                            ))
+                            .hover(|s| s.bg(rgba(0x1F1F1FCC)))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(icon_btn_at(
+                                "toggle-panel-open",
+                                "chevron-left",
+                                text("desktop-show-now-playing"),
+                                Placement::Left,
+                                16.,
+                                30.,
+                                false,
+                                false,
+                                cx,
+                            )),
+                    ),
+            ),
         );
     }
 
@@ -229,7 +246,12 @@ pub(super) fn render(
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(div().text_base().font_weight(FontWeight::BOLD).child(text("desktop-now-playing")))
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(FontWeight::BOLD)
+                                .child(text("desktop-now-playing")),
+                        )
                         .child(icon_btn_at(
                             "toggle-panel",
                             "panel-right",
@@ -267,23 +289,43 @@ pub(super) fn render(
     let chrome = app.card_hover_progress(PANEL_HEADER_HOVER, now);
 
     let scrollable_body = render_now_playing_body(app, target_w, window, cx, false);
-    let panel_scroll = window.use_keyed_state("right-panel-scroll", cx, |_, _| ScrollHandle::default()).read(cx).clone();
+    let panel_scroll = window
+        .use_keyed_state("right-panel-scroll", cx, |_, _| ScrollHandle::default())
+        .read(cx)
+        .clone();
     // Spotify's header (`.QptzFzK9BPyRaxUswEDy`) lies clear over the clip at the top; once the
     // panel scrolls it takes `#121212` and a `0 6px 10px #0009` shadow, both over 0.5s.
     let scrolled = panel_scroll.offset().y < px(-1.);
-    let solid_state = window.use_keyed_state("npv-header-solid", cx, |_, _| Rc::new(Cell::new((false, Instant::now())))).read(cx).clone();
+    let solid_state = window
+        .use_keyed_state("npv-header-solid", cx, |_, _| {
+            Rc::new(Cell::new((false, Instant::now())))
+        })
+        .read(cx)
+        .clone();
     if solid_state.get().0 != scrolled {
         solid_state.set((scrolled, Instant::now()));
     }
     let solid = {
         let (on, since) = solid_state.get();
-        let t: f32 = if app.bridge.state.settings.reduce_motion { 1. } else { (since.elapsed().as_secs_f32() / 0.5).min(1.) };
+        let t: f32 = if app.bridge.state.settings.reduce_motion {
+            1.
+        } else {
+            (since.elapsed().as_secs_f32() / 0.5).min(1.)
+        };
         if t < 1. {
             window.request_animation_frame();
         }
         // CSS `ease` is close to an ease-in-out cubic.
-        let eased = if t < 0.5 { 4. * t * t * t } else { 1. - (-2. * t + 2.).powi(3) / 2. };
-        if on { eased } else { 1. - eased }
+        let eased = if t < 0.5 {
+            4. * t * t * t
+        } else {
+            1. - (-2. * t + 2.).powi(3) / 2.
+        };
+        if on {
+            eased
+        } else {
+            1. - eased
+        }
     };
 
     let floating_header = div()
@@ -319,7 +361,13 @@ pub(super) fn render(
                 .h(px(PANEL_BUTTON_SIZE))
                 .flex_shrink_0()
                 .child(
-                    div().absolute().top_0().right_0().w(px(PANEL_BUTTON_SIZE + 4.)).pr_1().opacity(chrome)
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .w(px(PANEL_BUTTON_SIZE + 4.))
+                        .pr_1()
+                        .opacity(chrome)
                         .child(icon_btn_at(
                             "toggle-panel",
                             "panel-right",
@@ -333,24 +381,27 @@ pub(super) fn render(
                         )),
                 )
         }))
-        .child(
-            with_tooltip(
-                div()
-                    .id("panel-context")
-                    .flex_1()
-                    .min_w_0()
-                    .cursor_pointer()
-                    .text_base()
-                    .font_weight(FontWeight::BOLD)
-                    .hover(|s| s.underline())
-                    .truncate()
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: context_action.into() }, cx);
-                    }))
-                    .child(context_label.clone()),
-                context_label,
-            ),
-        )
+        .child(with_tooltip(
+            div()
+                .id("panel-context")
+                .flex_1()
+                .min_w_0()
+                .cursor_pointer()
+                .text_base()
+                .font_weight(FontWeight::BOLD)
+                .hover(|s| s.underline())
+                .truncate()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: context_action.into(),
+                        },
+                        cx,
+                    );
+                }))
+                .child(context_label.clone()),
+            context_label,
+        ))
         .children((chrome > 0.).then(|| {
             div()
                 .relative()
@@ -358,8 +409,15 @@ pub(super) fn render(
                 .h(px(PANEL_BUTTON_SIZE))
                 .flex_shrink_0()
                 .child(
-                    div().absolute().top_0().left_0().w(px(PANEL_HEADER_ACTIONS_WIDTH)).opacity(chrome)
-                        .flex().items_center().gap_1()
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .w(px(PANEL_HEADER_ACTIONS_WIDTH))
+                        .opacity(chrome)
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .child(panel_track_menu(cx))
                         .child(icon_btn_at(
                             "cinema",
@@ -376,31 +434,39 @@ pub(super) fn render(
         }));
 
     Some(
-        pane()
-            .w(px(panel_width))
-            .flex_shrink_0()
-            .child(
-                div()
-                    .id("right-panel-shell")
-                    .relative()
-                    .size_full()
-                    .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
-                        hover.update(cx, |show, _| *show = *hovered);
-                        cx.notify();
-                    }))
-                    .child(
-                        div()
-                            .id("right-panel-scroll")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&panel_scroll)
-                            .child(div().w(px(target_w)).child(scrollable_body)),
-                    )
-                    // Spotify's panel scrollbar runs from under the header (`top: 64px`).
-                    .child(div().absolute().top(px(PANEL_HEADER_H)).bottom(px(4.)).left_0().right_0().child(super::page_scrollbar("right-panel-scroll-bar", &panel_scroll)))
-                    .child(floating_header)
-                    .child(super::corner_caps()),
-            ),
+        pane().w(px(panel_width)).flex_shrink_0().child(
+            div()
+                .id("right-panel-shell")
+                .relative()
+                .size_full()
+                .on_hover(cx.listener(move |_, hovered: &bool, _, cx| {
+                    hover.update(cx, |show, _| *show = *hovered);
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .id("right-panel-scroll")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&panel_scroll)
+                        .child(div().w(px(target_w)).child(scrollable_body)),
+                )
+                // Spotify's panel scrollbar runs from under the header (`top: 64px`).
+                .child(
+                    div()
+                        .absolute()
+                        .top(px(PANEL_HEADER_H))
+                        .bottom(px(4.))
+                        .left_0()
+                        .right_0()
+                        .child(super::page_scrollbar(
+                            "right-panel-scroll-bar",
+                            &panel_scroll,
+                        )),
+                )
+                .child(floating_header)
+                .child(super::corner_caps()),
+        ),
     )
 }
 
@@ -435,7 +501,11 @@ fn render_now_playing_body(
     is_peek: bool,
 ) -> Div {
     let Some(track) = app.bridge.state.current().cloned() else {
-        return div().p_4().text_sm().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-nothing-playing"));
+        return div()
+            .p_4()
+            .text_sm()
+            .text_color(rgb(TEXT_SECONDARY))
+            .child(text("desktop-nothing-playing"));
     };
 
     let side = (width - 32.).max(180.);
@@ -473,7 +543,11 @@ fn render_now_playing_body(
                 ))
                 .child(
                     div()
-                        .id(if is_peek { "peek-artist" } else { "panel-artist" })
+                        .id(if is_peek {
+                            "peek-artist"
+                        } else {
+                            "panel-artist"
+                        })
                         .cursor_pointer()
                         .text_sm()
                         .text_color(rgb(TEXT_SECONDARY))
@@ -481,7 +555,12 @@ fn render_now_playing_body(
                         .truncate()
                         .when(!is_peek, |d| {
                             d.on_click(cx.listener(|app, _, _, cx| {
-                                app.dispatch(UiAction::Clicked { id: "now-artist".into() }, cx);
+                                app.dispatch(
+                                    UiAction::Clicked {
+                                        id: "now-artist".into(),
+                                    },
+                                    cx,
+                                );
                             }))
                         })
                         .child(track.artist.clone()),
@@ -495,7 +574,11 @@ fn render_now_playing_body(
                     .flex_shrink_0()
                     .when(share_reveal > 0., |d| {
                         d.child(
-                            div().absolute().left_0().top(px(4. * (1. - share_reveal))).opacity(share_reveal)
+                            div()
+                                .absolute()
+                                .left_0()
+                                .top(px(4. * (1. - share_reveal)))
+                                .opacity(share_reveal)
                                 .child(icon_btn_at(
                                     "now-share",
                                     "share-2",
@@ -513,7 +596,11 @@ fn render_now_playing_body(
             .child(icon_btn_at(
                 "like",
                 if liked { "added-circle" } else { "add-circle" },
-                if liked { text("desktop-remove-like") } else { text("common-like") },
+                if liked {
+                    text("desktop-remove-like")
+                } else {
+                    text("common-like")
+                },
                 Placement::Top,
                 PANEL_ICON_SIZE,
                 PANEL_BUTTON_SIZE,
@@ -546,7 +633,12 @@ fn render_now_playing_body(
             .text_color(rgb(TEXT_PRIMARY))
             .on_click(cx.listener(|app, _, _, cx| {
                 cx.stop_propagation();
-                app.dispatch(UiAction::Clicked { id: "cover-clips".into() }, cx);
+                app.dispatch(
+                    UiAction::Clicked {
+                        id: "cover-clips".into(),
+                    },
+                    cx,
+                );
             }))
             .child(glyph(icon_name, 16., TEXT_PRIMARY))
             .child(label)
@@ -563,19 +655,36 @@ fn render_now_playing_body(
             .h(px(tall))
             .overflow_hidden()
             .rounded_t(px(PANEL_RADIUS))
-            .when(video_frame.is_none() && image.is_none(), |d| d.bg(rgb(BG_ELEVATED)))
+            .when(video_frame.is_none() && image.is_none(), |d| {
+                d.bg(rgb(BG_ELEVATED))
+            })
             .child(if let Some(frame) = video_frame {
-                img(frame).size_full().object_fit(ObjectFit::Cover).rounded_t(px(PANEL_RADIUS)).into_any_element()
+                img(frame)
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .rounded_t(px(PANEL_RADIUS))
+                    .into_any_element()
             } else if image.is_some() {
                 // GPUI does not clip child images to the parent's rounded corners, so round the image itself.
                 div()
                     .w_full()
                     .h(px(tall))
-                    .children(image.map(|image| img(image).size_full().rounded_t(px(PANEL_RADIUS)).object_fit(ObjectFit::Cover)))
+                    .children(image.map(|image| {
+                        img(image)
+                            .size_full()
+                            .rounded_t(px(PANEL_RADIUS))
+                            .object_fit(ObjectFit::Cover)
+                    }))
                     .into_any_element()
             } else {
-                super::skeleton::shimmer_box("skel:panel-video", relative(1.0).into(), px(tall), PANEL_RADIUS, app.bridge.state.motion)
-                    .into_any_element()
+                super::skeleton::shimmer_box(
+                    "skel:panel-video",
+                    relative(1.0).into(),
+                    px(tall),
+                    PANEL_RADIUS,
+                    app.bridge.state.motion,
+                )
+                .into_any_element()
             })
             .child(
                 div()
@@ -602,7 +711,11 @@ fn render_now_playing_body(
                     .items_start()
                     .gap_2p5()
                     // Spotify shows no switch over a playing clip; ours waits for the pointer.
-                    .children(switch_pill.filter(|_| share_reveal > 0.).map(|pill| pill.opacity(share_reveal)))
+                    .children(
+                        switch_pill
+                            .filter(|_| share_reveal > 0.)
+                            .map(|pill| pill.opacity(share_reveal)),
+                    )
                     .child(title_block),
             )
     } else {
@@ -622,7 +735,12 @@ fn render_now_playing_body(
                     .overflow_hidden()
                     .when(!is_peek, |d| {
                         d.on_click(cx.listener(|app, _, _, cx| {
-                            app.dispatch(UiAction::Clicked { id: "now-album".into() }, cx);
+                            app.dispatch(
+                                UiAction::Clicked {
+                                    id: "now-album".into(),
+                                },
+                                cx,
+                            );
                         }))
                     })
                     .child(
@@ -632,7 +750,12 @@ fn render_now_playing_body(
                             .rounded(px(PANEL_RADIUS))
                             // Placeholder fill only: a painted bg behind a loaded cover shows as a rim at the rounded edges.
                             .when(image.is_none(), |d| d.bg(rgb(BG_ELEVATED)))
-                            .children(image.map(|image| img(image).size_full().rounded(px(PANEL_RADIUS)).object_fit(ObjectFit::Cover))),
+                            .children(image.map(|image| {
+                                img(image)
+                                    .size_full()
+                                    .rounded(px(PANEL_RADIUS))
+                                    .object_fit(ObjectFit::Cover)
+                            })),
                     ),
             )
             .children(switch_pill.map(|pill| pill.self_start()))
@@ -770,7 +893,14 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Sta
         .bg(tinted)
         .overflow_hidden()
         .child(header)
-        .child(div().flex_1().min_h_0().mt_4().overflow_hidden().child(lines_col))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .mt_4()
+                .overflow_hidden()
+                .child(lines_col),
+        )
         .child(
             div()
                 .absolute()
@@ -818,7 +948,12 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Sta
                     .text_xs()
                     .font_weight(FontWeight::BOLD)
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: "lyrics".into() }, cx);
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: "lyrics".into(),
+                            },
+                            cx,
+                        );
                     }))
                     .child(show_more),
             )
@@ -827,7 +962,11 @@ fn lyrics_preview_card(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Sta
     Some(hover_card(card, HOVER_ID, cx))
 }
 
-fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>) -> Option<Stateful<Div>> {
+fn about_artist_card(
+    app: &mut SurcoApp,
+    width: f32,
+    cx: &mut Context<SurcoApp>,
+) -> Option<Stateful<Div>> {
     const HOVER_ID: &str = "panel-about-artist";
     let card_bg = card_tint(rgb(BG_ELEVATED), HOVER_ID, app);
     let (artist, words) = app.bridge.state.about_artist()?.clone();
@@ -835,8 +974,11 @@ fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>)
     let art = app.cover(artist.artwork_url.as_deref());
     let photo_h = (width * 2.0 / 3.0).round();
 
-    let quoted = words.as_deref().map(str::trim).filter(|w| !w.is_empty()).map(|w| {
-        match w.char_indices().nth(ABOUT_WORDS) {
+    let quoted = words
+        .as_deref()
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .map(|w| match w.char_indices().nth(ABOUT_WORDS) {
             Some((end, _)) => format!(
                 "{}…",
                 w[..end]
@@ -844,8 +986,7 @@ fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>)
                     .map_or(&w[..end], |(kept, _)| kept)
             ),
             None => w.to_owned(),
-        }
-    });
+        });
 
     let top_media = if let Some(photo) = art {
         div()
@@ -856,9 +997,19 @@ fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>)
             .overflow_hidden()
             .cursor_pointer()
             .on_click(cx.listener(|app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: "about-artist".into() }, cx);
+                app.dispatch(
+                    UiAction::Clicked {
+                        id: "about-artist".into(),
+                    },
+                    cx,
+                );
             }))
-            .child(img(photo).size_full().rounded_t(px(PANEL_RADIUS)).object_fit(ObjectFit::Cover))
+            .child(
+                img(photo)
+                    .size_full()
+                    .rounded_t(px(PANEL_RADIUS))
+                    .object_fit(ObjectFit::Cover),
+            )
             .child(
                 div()
                     .absolute()
@@ -914,7 +1065,12 @@ fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>)
                             .hover(|s| s.underline())
                             .truncate()
                             .on_click(cx.listener(|app, _, _, cx| {
-                                app.dispatch(UiAction::Clicked { id: "about-artist".into() }, cx);
+                                app.dispatch(
+                                    UiAction::Clicked {
+                                        id: "about-artist".into(),
+                                    },
+                                    cx,
+                                );
                             }))
                             .child(artist.name),
                     )
@@ -938,15 +1094,28 @@ fn about_artist_card(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>)
                                 cx,
                             )),
                     )
-                    .children(quoted.map(|q| div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(q))),
+                    .children(
+                        quoted.map(|q| div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(q)),
+                    ),
             ),
     )
 }
 
 /// Spotify's "Related music videos": a heading, then two 16:9 clips side by side, each with its
 /// title and artist under it. A click plays the artist's videos from that one on.
-pub(super) fn related_videos(app: &mut SurcoApp, width: f32, cx: &mut Context<SurcoApp>) -> Option<Div> {
-    let videos: Vec<surco_core::Track> = app.bridge.state.related_videos().into_iter().take(2).cloned().collect();
+pub(super) fn related_videos(
+    app: &mut SurcoApp,
+    width: f32,
+    cx: &mut Context<SurcoApp>,
+) -> Option<Div> {
+    let videos: Vec<surco_core::Track> = app
+        .bridge
+        .state
+        .related_videos()
+        .into_iter()
+        .take(2)
+        .cloned()
+        .collect();
     if videos.is_empty() {
         return None;
     }
@@ -958,8 +1127,18 @@ pub(super) fn related_videos(app: &mut SurcoApp, width: f32, cx: &mut Context<Su
         let id = format!("npv-video:{index}");
         let click = id.clone();
         let thumb = match app.cover(video.artwork_url.as_deref()) {
-            Some(image) => img(image).w(px(tile)).h(px(thumb_h)).rounded(px(encore::RADIUS_BASE)).object_fit(ObjectFit::Cover).into_any_element(),
-            None => div().w(px(tile)).h(px(thumb_h)).rounded(px(encore::RADIUS_BASE)).bg(rgb(BG_ELEVATED)).into_any_element(),
+            Some(image) => img(image)
+                .w(px(tile))
+                .h(px(thumb_h))
+                .rounded(px(encore::RADIUS_BASE))
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
+            None => div()
+                .w(px(tile))
+                .h(px(thumb_h))
+                .rounded(px(encore::RADIUS_BASE))
+                .bg(rgb(BG_ELEVATED))
+                .into_any_element(),
         };
         row = row.child(
             div()
@@ -971,11 +1150,29 @@ pub(super) fn related_videos(app: &mut SurcoApp, width: f32, cx: &mut Context<Su
                 .gap_1()
                 .cursor_pointer()
                 .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: click.clone().into() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: click.clone().into(),
+                        },
+                        cx,
+                    );
                 }))
                 .child(div().pb_1().child(thumb))
-                .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(rgb(TEXT_PRIMARY)).truncate().child(video.title.clone()))
-                .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(video.artist.clone())),
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(rgb(TEXT_PRIMARY))
+                        .truncate()
+                        .child(video.title.clone()),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .truncate()
+                        .child(video.artist.clone()),
+                ),
         );
     }
     Some(
@@ -983,7 +1180,13 @@ pub(super) fn related_videos(app: &mut SurcoApp, width: f32, cx: &mut Context<Su
             .flex()
             .flex_col()
             .gap_3()
-            .child(div().text_base().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(text("desktop-related-videos")))
+            .child(
+                div()
+                    .text_base()
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(rgb(TEXT_PRIMARY))
+                    .child(text("desktop-related-videos")),
+            )
             .child(row),
     )
 }
@@ -1020,7 +1223,12 @@ fn next_up_card(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
                             .text_color(rgb(TEXT_SECONDARY))
                             .hover(|s| s.underline().text_color(rgb(TEXT_PRIMARY)))
                             .on_click(cx.listener(|app, _, _, cx| {
-                                app.dispatch(UiAction::Clicked { id: "next-queue".into() }, cx);
+                                app.dispatch(
+                                    UiAction::Clicked {
+                                        id: "next-queue".into(),
+                                    },
+                                    cx,
+                                );
                             }))
                             .child(text("desktop-queue")),
                     ),
@@ -1036,7 +1244,12 @@ fn next_up_card(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
                     .items_center()
                     .gap_2p5()
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: "upcoming:0".into() }, cx);
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: "upcoming:0".into(),
+                            },
+                            cx,
+                        );
                     }))
                     .child(cover(art, px(40.)))
                     .child(
@@ -1045,8 +1258,20 @@ fn next_up_card(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(next.title))
-                            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(next.artist)),
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .truncate()
+                                    .child(next.title),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .truncate()
+                                    .child(next.artist),
+                            ),
                     ),
             ),
     )
@@ -1059,7 +1284,12 @@ fn render_queue_panel(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .child(div().text_base().font_weight(FontWeight::BOLD).child(text("desktop-queue")))
+        .child(
+            div()
+                .text_base()
+                .font_weight(FontWeight::BOLD)
+                .child(text("desktop-queue")),
+        )
         .child(icon_btn_at(
             "toggle-panel",
             "panel-right",
@@ -1072,12 +1302,13 @@ fn render_queue_panel(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
             cx,
         ));
 
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(div().min_h_0().flex_1().overflow_y_scrollbar().child(queue_body(app, cx)))
+    div().size_full().flex().flex_col().child(header).child(
+        div()
+            .min_h_0()
+            .flex_1()
+            .overflow_y_scrollbar()
+            .child(queue_body(app, cx)),
+    )
 }
 
 pub(super) fn queue_body(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
@@ -1118,7 +1349,13 @@ pub(super) fn queue_body(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div 
                                     .truncate()
                                     .child(current.title),
                             )
-                            .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(current.artist)),
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .truncate()
+                                    .child(current.artist),
+                            ),
                     ),
             );
     }
@@ -1136,11 +1373,18 @@ pub(super) fn queue_body(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div 
                     .text_color(rgb(TEXT_SECONDARY))
                     .child(text("common-next-song")),
             )
-            .when(!upcoming.is_empty(), |d| d.child(button("queue-clear", text("common-clear"), cx))),
+            .when(!upcoming.is_empty(), |d| {
+                d.child(button("queue-clear", text("common-clear"), cx))
+            }),
     );
 
     if upcoming.is_empty() {
-        body = body.child(div().text_sm().text_color(rgb(TEXT_MUTED)).child(text("desktop-queue-empty")));
+        body = body.child(
+            div()
+                .text_sm()
+                .text_color(rgb(TEXT_MUTED))
+                .child(text("desktop-queue-empty")),
+        );
     } else {
         for (index, track) in upcoming.iter().enumerate() {
             let art = app.cover(track.artwork_url.as_deref());
@@ -1165,7 +1409,12 @@ pub(super) fn queue_body(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div 
                             .when(phone, |d| d.min_h(px(touch)))
                             .cursor_pointer()
                             .on_click(cx.listener(move |app, _, _, cx| {
-                                app.dispatch(UiAction::Clicked { id: play_id.clone() }, cx);
+                                app.dispatch(
+                                    UiAction::Clicked {
+                                        id: play_id.clone(),
+                                    },
+                                    cx,
+                                );
                             }))
                             .child(cover(art, px(36.)))
                             .child(
@@ -1175,7 +1424,13 @@ pub(super) fn queue_body(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div 
                                     .flex()
                                     .flex_col()
                                     .child(div().text_sm().truncate().child(track.title.clone()))
-                                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist.clone())),
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .truncate()
+                                            .child(track.artist.clone()),
+                                    ),
                             ),
                     )
                     .child(icon_btn_at(
@@ -1198,7 +1453,11 @@ pub(super) fn queue_body(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Div 
 
 /// Listen-together activity, in Spotify's "Listening activity" layout: the room's people, what they
 /// play, and its chat. The body unrolls from the top when the panel opens.
-fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+fn render_activity_panel(
+    app: &mut SurcoApp,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let reduce_motion = app.bridge.state.settings.reduce_motion;
     let room = app.bridge.state.room.clone();
     let header = div()
@@ -1208,10 +1467,26 @@ fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Conte
         .flex()
         .items_center()
         .justify_between()
-        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).child(text("common-together")))
+        .child(
+            div()
+                .text_base()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(TEXT_PRIMARY))
+                .child(text("common-together")),
+        )
         // Shut from its own header, as the queue is: the same as the bar's toggle, but
         // not the bar's element id, which this button would share.
-        .child(icon_btn_at("toggle-panel", "close", text("desktop-hide-panel"), Placement::Bottom, 16., 32., false, false, cx));
+        .child(icon_btn_at(
+            "toggle-panel",
+            "close",
+            text("desktop-hide-panel"),
+            Placement::Bottom,
+            16.,
+            32.,
+            false,
+            false,
+            cx,
+        ));
 
     let mut body = div().flex().flex_col();
     match room {
@@ -1223,7 +1498,12 @@ fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Conte
                     .p_4()
                     .flex()
                     .flex_col()
-                    .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).child(text("common-together-detail")))
+                    .child(
+                        div()
+                            .text_base()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .child(text("common-together-detail")),
+                    )
                     .child(
                         div()
                             .mt_4()
@@ -1233,18 +1513,49 @@ fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Conte
                             .child(placeholder_row(0.6))
                             .child(placeholder_row(0.3)),
                     )
-                    .child(div().mt_6().child(pill("activity-host", "room-host", text("common-together-host-go"), true, true, cx)))
+                    .child(div().mt_6().child(pill(
+                        "activity-host",
+                        "room-host",
+                        text("common-together-host-go"),
+                        true,
+                        true,
+                        cx,
+                    )))
                     .child(
                         div()
                             .mt_6()
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(div().flex_1().min_w_0().h(px(40.)).px_3().rounded(px(4.)).bg(rgba(0xFFFFFF1A)).flex().items_center().child(code_input))
-                            .child(pill("activity-join", "room-join", text("common-together-join-go"), false, !code.is_empty(), cx)),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h(px(40.))
+                                    .px_3()
+                                    .rounded(px(4.))
+                                    .bg(rgba(0xFFFFFF1A))
+                                    .flex()
+                                    .items_center()
+                                    .child(code_input),
+                            )
+                            .child(pill(
+                                "activity-join",
+                                "room-join",
+                                text("common-together-join-go"),
+                                false,
+                                !code.is_empty(),
+                                cx,
+                            )),
                     )
                     .when_some(app.bridge.state.room_error.clone(), |d, error| {
-                        d.child(div().mt_3().text_sm().text_color(rgb(encore::TEXT_NEGATIVE)).child(error))
+                        d.child(
+                            div()
+                                .mt_3()
+                                .text_sm()
+                                .text_color(rgb(encore::TEXT_NEGATIVE))
+                                .child(error),
+                        )
                     }),
             );
         }
@@ -1252,15 +1563,35 @@ fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Conte
             let status = match room.phase {
                 Phase::Connecting => text("common-together-connecting").to_owned(),
                 Phase::Waiting => text("common-together-waiting").to_owned(),
-                Phase::Live if room.hosting => localized!("common-together-hosting", relays = room.relays),
+                Phase::Live if room.hosting => {
+                    localized!("common-together-hosting", relays = room.relays)
+                }
                 Phase::Live => localized!("common-together-live", relays = room.relays),
                 Phase::LostHost => text("common-together-lost").to_owned(),
                 Phase::Ended => text("common-together-ended").to_owned(),
             };
-            body = body.child(div().px_4().pt_2().pb_2().text_sm().text_color(rgb(TEXT_SECONDARY)).child(status));
-            let playing = app.bridge.state.current().map(|track| format!("{} • {}", track.title, track.artist)).unwrap_or_default();
+            body = body.child(
+                div()
+                    .px_4()
+                    .pt_2()
+                    .pb_2()
+                    .text_sm()
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .child(status),
+            );
+            let playing = app
+                .bridge
+                .state
+                .current()
+                .map(|track| format!("{} • {}", track.title, track.artist))
+                .unwrap_or_default();
             for member in &room.members {
-                let initial = member.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+                let initial = member
+                    .name
+                    .chars()
+                    .next()
+                    .map(|c| c.to_uppercase().to_string())
+                    .unwrap_or_default();
                 body = body.child(
                     div()
                         .px_4()
@@ -1308,36 +1639,79 @@ fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Conte
                                                 .child(member.name.clone()),
                                         )
                                         .when(member.host, |d| {
-                                            d.child(div().flex_shrink_0().text_sm().text_color(rgb(TEXT_SECONDARY)).child(text("common-together-host-tag")))
+                                            d.child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .text_sm()
+                                                    .text_color(rgb(TEXT_SECONDARY))
+                                                    .child(text("common-together-host-tag")),
+                                            )
                                         }),
                                 )
-                                .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(playing.clone()))
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .truncate()
+                                        .child(playing.clone()),
+                                )
                                 .child(
                                     div()
                                         .flex()
                                         .items_center()
                                         .gap_1p5()
                                         .child(glyph("music", 16., TEXT_SECONDARY))
-                                        .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(room.code.clone())),
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .text_color(rgb(TEXT_SECONDARY))
+                                                .child(room.code.clone()),
+                                        ),
                                 ),
                         ),
                 );
             }
 
             let chat = app.bridge.state.room_chat.clone();
-            let mut lines = div().id("activity-chat-lines").max_h(px(160.)).overflow_y_scroll().flex().flex_col().gap_1();
+            let mut lines = div()
+                .id("activity-chat-lines")
+                .max_h(px(160.))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_1();
             if room.chat.is_empty() {
-                lines = lines.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(text("common-together-chat-empty")));
+                lines = lines.child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child(text("common-together-chat-empty")),
+                );
             }
             for line in room.chat {
-                let name: &str = if line.mine { text("common-together-you") } else { &line.name };
-                lines = lines.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(match line.said {
-                    Said::Joined => localized!("common-together-joined", name = name),
-                    Said::Suggested => localized!("common-together-suggested", name = name, title = line.text),
-                    Said::Chat | Said::Reacted => format!("{name}: {}", line.text),
-                }));
+                let name: &str = if line.mine {
+                    text("common-together-you")
+                } else {
+                    &line.name
+                };
+                lines = lines.child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).child(
+                    match line.said {
+                        Said::Joined => localized!("common-together-joined", name = name),
+                        Said::Suggested => {
+                            localized!("common-together-suggested", name = name, title = line.text)
+                        }
+                        Said::Chat | Said::Reacted => format!("{name}: {}", line.text),
+                    },
+                ));
             }
-            let chat_input = room_input(app, "room-chat", &chat, "common-together-chat-placeholder", window, cx);
+            let chat_input = room_input(
+                app,
+                "room-chat",
+                &chat,
+                "common-together-chat-placeholder",
+                window,
+                cx,
+            );
             body = body
                 .child(
                     div()
@@ -1346,15 +1720,38 @@ fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Conte
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(div().text_sm().font_weight(FontWeight::BOLD).child(text("common-together-chat")))
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .child(text("common-together-chat")),
+                        )
                         .child(lines)
                         .child(
                             div()
                                 .flex()
                                 .items_center()
                                 .gap_2()
-                                .child(div().flex_1().min_w_0().h(px(40.)).px_3().rounded(px(4.)).bg(rgba(0xFFFFFF1A)).flex().items_center().child(chat_input))
-                                .child(pill("activity-send", "room-send", text("common-together-send"), true, !chat.trim().is_empty(), cx)),
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h(px(40.))
+                                        .px_3()
+                                        .rounded(px(4.))
+                                        .bg(rgba(0xFFFFFF1A))
+                                        .flex()
+                                        .items_center()
+                                        .child(chat_input),
+                                )
+                                .child(pill(
+                                    "activity-send",
+                                    "room-send",
+                                    text("common-together-send"),
+                                    true,
+                                    !chat.trim().is_empty(),
+                                    cx,
+                                )),
                         ),
                 )
                 .child(
@@ -1365,9 +1762,33 @@ fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Conte
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .child(icon_btn_at("room-invite", "share-2", text("common-together-invite"), Placement::Bottom, 16., 32., false, false, cx))
-                        .child(pill("activity-copy", "room-copy", text("common-together-copy"), false, true, cx))
-                        .child(pill("activity-leave", "room-leave", text("common-together-leave"), false, true, cx)),
+                        .child(icon_btn_at(
+                            "room-invite",
+                            "share-2",
+                            text("common-together-invite"),
+                            Placement::Bottom,
+                            16.,
+                            32.,
+                            false,
+                            false,
+                            cx,
+                        ))
+                        .child(pill(
+                            "activity-copy",
+                            "room-copy",
+                            text("common-together-copy"),
+                            false,
+                            true,
+                            cx,
+                        ))
+                        .child(pill(
+                            "activity-leave",
+                            "room-leave",
+                            text("common-together-leave"),
+                            false,
+                            true,
+                            cx,
+                        )),
                 );
         }
     }
@@ -1383,23 +1804,32 @@ fn render_activity_panel(app: &mut SurcoApp, window: &mut Window, cx: &mut Conte
         reveal
             .with_animation(
                 "activity-reveal",
-                Animation::new(Duration::from_millis(400)).with_easing(gpui_kit::base::animation::cubic_bezier(0.4, 0., 0.6, 1.)),
+                Animation::new(Duration::from_millis(400))
+                    .with_easing(gpui_kit::base::animation::cubic_bezier(0.4, 0., 0.6, 1.)),
                 move |el, t| el.opacity(t).when(t < 1., |el| el.max_h(px(t * reveal_h))),
             )
             .into_any_element()
     };
 
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(div().min_h_0().flex_1().overflow_y_scrollbar().child(reveal))
+    div().size_full().flex().flex_col().child(header).child(
+        div()
+            .min_h_0()
+            .flex_1()
+            .overflow_y_scrollbar()
+            .child(reveal),
+    )
 }
 
 /// A Spotify pill: white with black text for the lead action, outlined for the rest. Its element
 /// id is its own, so the same action can sit in two places at once.
-fn pill(elem: &'static str, action: &'static str, label: &'static str, lead: bool, enabled: bool, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+fn pill(
+    elem: &'static str,
+    action: &'static str,
+    label: &'static str,
+    lead: bool,
+    enabled: bool,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
     let pill = div()
         .id(elem)
         .h(px(32.))
@@ -1414,18 +1844,33 @@ fn pill(elem: &'static str, action: &'static str, label: &'static str, lead: boo
     let pill = if lead {
         pill.bg(rgb(0xFFFFFF)).text_color(rgb(0x000000))
     } else {
-        pill.border_1().border_color(rgb(0x7C7C7C)).text_color(rgb(0xFFFFFF))
+        pill.border_1()
+            .border_color(rgb(0x7C7C7C))
+            .text_color(rgb(0xFFFFFF))
     };
     if !enabled {
         return pill.opacity(0.4);
     }
-    pill.cursor_pointer().on_click(cx.listener(move |app, _, _, cx| {
-        app.dispatch(UiAction::Clicked { id: action.to_owned() }, cx);
-    }))
+    pill.cursor_pointer()
+        .on_click(cx.listener(move |app, _, _, cx| {
+            app.dispatch(
+                UiAction::Clicked {
+                    id: action.to_owned(),
+                },
+                cx,
+            );
+        }))
 }
 
 /// A room's code or chat field, on the translucent well the Spotify inputs sit in.
-fn room_input(app: &mut SurcoApp, id: &str, value: &str, placeholder: &str, window: &mut Window, cx: &mut Context<SurcoApp>) -> Input {
+fn room_input(
+    app: &mut SurcoApp,
+    id: &str,
+    value: &str,
+    placeholder: &str,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Input {
     let entity = app.text_input(id, value, text(placeholder), window, cx);
     if app.bridge.state.focus.as_deref() == Some(id) {
         app.bridge.state.focus.take();
@@ -1443,15 +1888,33 @@ fn placeholder_row(opacity: f32) -> Div {
         .items_center()
         .gap_3()
         .opacity(opacity)
-        .child(div().size(px(40.)).flex_shrink_0().rounded_full().bg(rgb(GREY)))
+        .child(
+            div()
+                .size(px(40.))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(rgb(GREY)),
+        )
         .child(
             div()
                 .flex_1()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().h(px(12.)).w(relative(0.6)).rounded(px(6.)).bg(rgb(GREY)))
-                .child(div().h(px(12.)).w(relative(0.4)).rounded(px(6.)).bg(rgb(GREY))),
+                .child(
+                    div()
+                        .h(px(12.))
+                        .w(relative(0.6))
+                        .rounded(px(6.))
+                        .bg(rgb(GREY)),
+                )
+                .child(
+                    div()
+                        .h(px(12.))
+                        .w(relative(0.4))
+                        .rounded(px(6.))
+                        .bg(rgb(GREY)),
+                ),
         )
 }
 

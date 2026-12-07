@@ -37,7 +37,10 @@ impl Sleep {
         match after {
             SleepAfter::Minutes(minutes) => {
                 let total = Duration::from_secs(u64::from(minutes) * 60);
-                Sleep::At { ends: now + total, fade: (total / 3).clamp(Duration::from_secs(5), Duration::from_secs(180)) }
+                Sleep::At {
+                    ends: now + total,
+                    fade: (total / 3).clamp(Duration::from_secs(5), Duration::from_secs(180)),
+                }
             }
             SleepAfter::EndOfSong => Sleep::EndOfSong,
         }
@@ -172,7 +175,12 @@ impl Player {
             switching_rendition: self.outgoing.is_some(),
             shuffle: self.queue.is_shuffled(),
             smart: self.smart,
-            picks: self.queue.guests().iter().map(|track| track.id.clone()).collect(),
+            picks: self
+                .queue
+                .guests()
+                .iter()
+                .map(|track| track.id.clone())
+                .collect(),
             repeat: self.queue.repeat,
             error: self.error.clone(),
             sleep: self.sleep,
@@ -183,7 +191,9 @@ impl Player {
     /// `tracks` from the first, `at` seconds in, sounding or not; no radio is asked for after them.
     fn restore(&mut self, tracks: Vec<Track>, at: f64, playing: bool) -> Vec<Effect> {
         self.queue.start(tracks, 0, &mut self.rng);
-        let Some(track) = self.queue.current().cloned() else { return Vec::new() };
+        let Some(track) = self.queue.current().cloned() else {
+            return Vec::new();
+        };
         self.resume_at = None;
         self.loaded = true;
         self.playing = playing;
@@ -200,7 +210,9 @@ impl Player {
     }
 
     fn begin(&mut self, track: Option<Track>, fade: f64) -> Vec<Effect> {
-        let Some(track) = track else { return Vec::new() };
+        let Some(track) = track else {
+            return Vec::new();
+        };
         self.resume_at = None;
         self.playing = true;
         self.loaded = true;
@@ -212,8 +224,13 @@ impl Player {
         // A lone track and the last of a list are followed by their radio, as long as the
         // user did not ask for the list to repeat. A list still to be woven asks for its picks.
         let ends = self.autoplay && self.queue.peek_next().is_none();
-        let radio = (ends || (self.smart && !self.queue.is_woven())).then(|| Effect::Radio(track.clone()));
-        let play = if fade > 0.0 { Effect::Fade(track, fade) } else { Effect::Play(track) };
+        let radio =
+            (ends || (self.smart && !self.queue.is_woven())).then(|| Effect::Radio(track.clone()));
+        let play = if fade > 0.0 {
+            Effect::Fade(track, fade)
+        } else {
+            Effect::Play(track)
+        };
         std::iter::once(play).chain(radio).collect()
     }
 
@@ -222,7 +239,10 @@ impl Player {
     pub fn reload(&mut self) -> Vec<Effect> {
         self.preloading = None;
         let current = self.queue.current().filter(|_| self.loaded);
-        current.map(|track| Effect::Restore(track.clone(), self.position, self.playing)).into_iter().collect()
+        current
+            .map(|track| Effect::Restore(track.clone(), self.position, self.playing))
+            .into_iter()
+            .collect()
     }
 
     /// Segment timestamps belong to the recording that supplies the audio.
@@ -236,7 +256,12 @@ impl Player {
 
     /// SponsorBlock's answer for `track_id`, kept while it plays.
     pub fn segments(&mut self, track_id: &str, segments: Vec<Segment>) {
-        if self.is_current(track_id) && self.segments.as_ref().is_none_or(|(held, _)| held != track_id) {
+        if self.is_current(track_id)
+            && self
+                .segments
+                .as_ref()
+                .is_none_or(|(held, _)| held != track_id)
+        {
             self.segments = Some((track_id.to_owned(), segments));
             self.jumped.clear();
         }
@@ -246,15 +271,26 @@ impl Player {
     /// when it runs to the end of this one.
     fn jump(&mut self) -> Option<Vec<Effect>> {
         let (id, segments) = self.segments.as_ref()?;
-        if !self.is_current(id) { return None; }
+        if !self.is_current(id) {
+            return None;
+        }
         let (position, duration) = (self.position, self.duration);
-        let segment = segments.iter().find(|segment| !self.jumped.contains(&segment.uuid)
-            && position >= segment.start && position < segment.end - 0.5 && segment.fits(duration))?.clone();
+        let segment = segments
+            .iter()
+            .find(|segment| {
+                !self.jumped.contains(&segment.uuid)
+                    && position >= segment.start
+                    && position < segment.end - 0.5
+                    && segment.fits(duration)
+            })?
+            .clone();
         self.jumped.push(segment.uuid);
         let count = self.skipped.as_ref().map_or(0, |(count, _)| *count) + 1;
         self.skipped = Some((count, segment.category));
         if duration > 0.0 && segment.end >= duration - 1.0 {
-            if self.queue.peek_next().is_some() { return Some(self.skip(1)); }
+            if self.queue.peek_next().is_some() {
+                return Some(self.skip(1));
+            }
             self.position = duration;
             return Some(vec![Effect::Seek(duration)]);
         }
@@ -297,17 +333,30 @@ impl Player {
             }
             // Held where the last time left it, there is nothing in the engine yet. As the
             // engine reloads a track it lost, it goes in where it was, and sounds.
-            Command::Session { tracks, position } if self.queue.current().is_none() && !tracks.is_empty() => {
+            Command::Session { tracks, position }
+                if self.queue.current().is_none() && !tracks.is_empty() =>
+            {
                 self.queue.start(tracks, 0, &mut self.rng);
-                let duration = self.queue.current().map_or(0.0, |track| track.duration_ms as f64 / 1000.0);
+                let duration = self
+                    .queue
+                    .current()
+                    .map_or(0.0, |track| track.duration_ms as f64 / 1000.0);
                 self.duration = duration;
                 // A track heard to its end starts again.
-                self.position = if position >= duration - 2.0 { 0.0 } else { position.max(0.0) };
+                self.position = if position >= duration - 2.0 {
+                    0.0
+                } else {
+                    position.max(0.0)
+                };
                 self.resume_at = Some(self.position);
                 Vec::new()
             }
             Command::Preview { track, at } => self.restore(vec![track], at, true),
-            Command::Return { tracks, position, playing } if !tracks.is_empty() => self.restore(tracks, position, playing),
+            Command::Return {
+                tracks,
+                position,
+                playing,
+            } if !tracks.is_empty() => self.restore(tracks, position, playing),
             Command::PlayPause if !self.loaded && self.resume_at.is_some() => {
                 let at = self.resume_at.unwrap_or(0.0);
                 let mut effects = self.start(self.queue.current().cloned());
@@ -322,22 +371,34 @@ impl Player {
             Command::PlayPause => {
                 self.playing = !self.playing;
                 // A timer that ran out while paused is done with.
-                if self.playing && matches!(self.sleep, Some(Sleep::At { ends, .. }) if ends <= Instant::now()) {
+                if self.playing
+                    && matches!(self.sleep, Some(Sleep::At { ends, .. }) if ends <= Instant::now())
+                {
                     self.sleep = None;
                 }
                 if !self.playing && self.outgoing.take().is_some() {
                     if let Some(track) = self.queue.current() {
-                        return vec![Effect::Restore(track.clone(), self.position.min(self.duration), false)];
+                        return vec![Effect::Restore(
+                            track.clone(),
+                            self.position.min(self.duration),
+                            false,
+                        )];
                     }
                 }
-                vec![if self.playing { Effect::Resume } else { Effect::Pause }]
+                vec![if self.playing {
+                    Effect::Resume
+                } else {
+                    Effect::Pause
+                }]
             }
             Command::Sleep(after) => {
                 self.sleep = after.map(|after| Sleep::from(after, Instant::now()));
                 self.undim()
             }
             // With nothing playing there is no "after": the track simply starts.
-            Command::PlayNext(track) | Command::Enqueue(track) if self.queue.current().is_none() => {
+            Command::PlayNext(track) | Command::Enqueue(track)
+                if self.queue.current().is_none() =>
+            {
                 self.queue.start(vec![track], 0, &mut self.rng);
                 self.start(self.queue.current().cloned())
             }
@@ -354,7 +415,9 @@ impl Player {
                 Vec::new()
             }
             Command::UnqueueIfUnchanged { index, snapshot } => {
-                if self.view().upcoming == snapshot { self.queue.remove_upcoming(index); }
+                if self.view().upcoming == snapshot {
+                    self.queue.remove_upcoming(index);
+                }
                 Vec::new()
             }
             Command::MoveQueue(from, to) => {
@@ -394,7 +457,9 @@ impl Player {
             Command::Swap(track) if self.queue.current().is_some() => {
                 let sounding = self.loaded && self.playing;
                 self.outgoing = if sounding {
-                    self.outgoing.take().or_else(|| self.queue.current().map(|current| current.id.clone()))
+                    self.outgoing
+                        .take()
+                        .or_else(|| self.queue.current().map(|current| current.id.clone()))
                 } else {
                     None
                 };
@@ -405,7 +470,11 @@ impl Player {
                 self.error = None;
                 self.preloading = None;
                 // What sounds is not cut for the other to load; what is paused has nothing to cut.
-                vec![if sounding { Effect::Handover(track, self.position) } else { Effect::Restore(track, self.position, self.playing) }]
+                vec![if sounding {
+                    Effect::Handover(track, self.position)
+                } else {
+                    Effect::Restore(track, self.position, self.playing)
+                }]
             }
             Command::Autoplay(on) => {
                 self.autoplay = on;
@@ -421,7 +490,13 @@ impl Player {
                     self.queue.set_shuffle(true, &mut self.rng);
                 } else if !self.smart {
                     self.smart = true;
-                    return self.queue.current().cloned().map(Effect::Radio).into_iter().collect();
+                    return self
+                        .queue
+                        .current()
+                        .cloned()
+                        .map(Effect::Radio)
+                        .into_iter()
+                        .collect();
                 } else {
                     self.smart = false;
                     self.queue.unweave();
@@ -445,24 +520,36 @@ impl Player {
     pub fn engine(&mut self, event: surco_audio::Event) -> Vec<Effect> {
         use surco_audio::Event;
         match event {
-            Event::Position { track_id, position_sec, duration_sec } if self.is_current(&track_id) => {
+            Event::Position {
+                track_id,
+                position_sec,
+                duration_sec,
+            } if self.is_current(&track_id) => {
                 self.outgoing = None;
                 self.position = position_sec;
                 if let Some(duration) = duration_sec.filter(|duration| *duration > 0.0) {
                     self.duration = duration;
                 }
-                if let Some(effects) = self.jump() { return effects; }
+                if let Some(effects) = self.jump() {
+                    return effects;
+                }
                 match self.sleep {
                     Some(sleep) => self.wind(sleep, Instant::now()),
                     None => self.fade().unwrap_or_else(|| self.preload()),
                 }
             }
-            Event::Position { track_id, position_sec, .. } if self.outgoing.as_deref() == Some(track_id.as_str()) => {
+            Event::Position {
+                track_id,
+                position_sec,
+                ..
+            } if self.outgoing.as_deref() == Some(track_id.as_str()) => {
                 self.position = position_sec;
                 Vec::new()
             }
             // The song the music was to stop with: the next waits, paused, for play.
-            Event::Ended { track_id } if self.is_current(&track_id) && self.sleep == Some(Sleep::EndOfSong) => {
+            Event::Ended { track_id }
+                if self.is_current(&track_id) && self.sleep == Some(Sleep::EndOfSong) =>
+            {
                 self.loaded = false;
                 self.playing = false;
                 self.sleep = None;
@@ -510,12 +597,16 @@ impl Player {
                     return effects;
                 }
                 let left = ends - now;
-                if left >= fade { return self.fade().unwrap_or_else(|| self.preload()) }
+                if left >= fade {
+                    return self.fade().unwrap_or_else(|| self.preload());
+                }
                 1.0 - left.as_secs_f64() / fade.as_secs_f64()
             }
             Sleep::EndOfSong => {
                 let left = self.duration - self.position;
-                if self.duration <= 0.0 || left >= END_FADE { return Vec::new() }
+                if self.duration <= 0.0 || left >= END_FADE {
+                    return Vec::new();
+                }
                 1.0 - left / END_FADE
             }
         };
@@ -525,17 +616,26 @@ impl Player {
 
     /// The user's own volume back, if the sleep timer had turned it down.
     fn undim(&mut self) -> Vec<Effect> {
-        std::mem::take(&mut self.dimmed).then_some(Effect::Dim(1.0)).into_iter().collect()
+        std::mem::take(&mut self.dimmed)
+            .then_some(Effect::Dim(1.0))
+            .into_iter()
+            .collect()
     }
 
     /// With a crossfade set, the next track comes in under the last seconds of this one.
     fn fade(&mut self) -> Option<Vec<Effect>> {
         // A track shorter than two fades would spend all of itself fading.
-        if self.crossfade <= 0.0 || self.duration < self.crossfade * 2.0 || self.duration - self.position > self.crossfade {
+        if self.crossfade <= 0.0
+            || self.duration < self.crossfade * 2.0
+            || self.duration - self.position > self.crossfade
+        {
             return None;
         }
         // Only onto what the standby deck was asked for: anything else cuts this track short.
-        let asked = self.queue.peek_next().is_some_and(|next| self.preloading.as_deref() == Some(next.id.as_str()));
+        let asked = self
+            .queue
+            .peek_next()
+            .is_some_and(|next| self.preloading.as_deref() == Some(next.id.as_str()));
         if !asked {
             return None;
         }
@@ -547,7 +647,9 @@ impl Player {
         if self.duration <= 0.0 || self.duration - self.position > PRELOAD_AHEAD {
             return Vec::new();
         }
-        let Some(next) = self.queue.peek_next() else { return Vec::new() };
+        let Some(next) = self.queue.peek_next() else {
+            return Vec::new();
+        };
         // Repeat-one and a one-track list lead back to the track the active deck holds.
         if self.is_current(&next.id) || self.preloading.as_deref() == Some(next.id.as_str()) {
             return Vec::new();
@@ -557,7 +659,9 @@ impl Player {
     }
 
     fn is_current(&self, track_id: &str) -> bool {
-        self.queue.current().is_some_and(|track| track.id == track_id)
+        self.queue
+            .current()
+            .is_some_and(|track| track.id == track_id)
     }
 }
 
@@ -582,54 +686,111 @@ mod tests {
 
     fn playing(ids: &[&str], index: usize) -> Player {
         let mut player = Player::default();
-        player.command(Command::PlayList { tracks: ids.iter().map(|id| track(id)).collect(), index });
+        player.command(Command::PlayList {
+            tracks: ids.iter().map(|id| track(id)).collect(),
+            index,
+        });
         player
     }
 
     fn at(id: &str, seconds: f64) -> Event {
-        Event::Position { track_id: id.into(), position_sec: seconds, duration_sec: Some(200.0) }
+        Event::Position {
+            track_id: id.into(),
+            position_sec: seconds,
+            duration_sec: Some(200.0),
+        }
     }
 
     fn ended(id: &str) -> Event {
-        Event::Ended { track_id: id.into() }
+        Event::Ended {
+            track_id: id.into(),
+        }
     }
 
     #[test]
     fn a_list_plays_from_the_chosen_track_to_its_end() {
         let mut player = Player::default();
         let tracks = vec![track("a"), track("b"), track("c")];
-        assert!(player.command(Command::PlayList { tracks: tracks.clone(), index: 9 }).is_empty());
-        assert_eq!(player.command(Command::PlayList { tracks, index: 1 }), vec![Effect::Play(track("b"))]);
+        assert!(player
+            .command(Command::PlayList {
+                tracks: tracks.clone(),
+                index: 9
+            })
+            .is_empty());
+        assert_eq!(
+            player.command(Command::PlayList { tracks, index: 1 }),
+            vec![Effect::Play(track("b"))]
+        );
         assert_eq!(player.view().duration, 200.0);
         assert_eq!(player.view().upcoming, vec![track("c")]);
-        assert_eq!(player.engine(ended("b")), vec![Effect::Play(track("c")), Effect::Radio(track("c"))]);
+        assert_eq!(
+            player.engine(ended("b")),
+            vec![Effect::Play(track("c")), Effect::Radio(track("c"))]
+        );
         assert!(player.engine(ended("c")).is_empty());
         let view = player.view();
-        assert!(!view.playing && view.position == view.duration, "the queue ended on its last track");
-        assert_eq!(player.command(Command::PlayPause).first(), Some(&Effect::Play(track("c"))), "play starts it again");
+        assert!(
+            !view.playing && view.position == view.duration,
+            "the queue ended on its last track"
+        );
+        assert_eq!(
+            player.command(Command::PlayPause).first(),
+            Some(&Effect::Play(track("c"))),
+            "play starts it again"
+        );
     }
 
     fn segment(uuid: &str, start: f64, end: f64) -> Segment {
-        Segment { start, end, category: "music_offtopic".into(), uuid: uuid.into(), video_duration: 200.0 }
+        Segment {
+            start,
+            end,
+            category: "music_offtopic".into(),
+            uuid: uuid.into(),
+            video_duration: 200.0,
+        }
     }
 
     #[test]
     fn sponsorblock_segments_are_jumped_over_once_and_one_at_the_end_leads_on() {
         let mut player = playing(&["a", "b"], 0);
-        player.segments("a", vec![segment("intro", 0.0, 12.0), segment("talk", 90.0, 100.0), segment("outro", 185.0, 200.0)]);
-        assert_eq!(player.engine(at("a", 0.3)), vec![Effect::Seek(12.0)], "the intro, as it starts");
+        player.segments(
+            "a",
+            vec![
+                segment("intro", 0.0, 12.0),
+                segment("talk", 90.0, 100.0),
+                segment("outro", 185.0, 200.0),
+            ],
+        );
+        assert_eq!(
+            player.engine(at("a", 0.3)),
+            vec![Effect::Seek(12.0)],
+            "the intro, as it starts"
+        );
         assert_eq!(player.view().skipped, Some((1, "music_offtopic".into())));
         assert!(player.engine(at("a", 50.0)).is_empty());
         assert_eq!(player.engine(at("a", 91.0)), vec![Effect::Seek(100.0)]);
         // Moved back into it, it plays: that was asked for.
         assert!(player.engine(at("a", 92.0)).is_empty());
-        assert_eq!(player.engine(at("a", 185.2)).first(), Some(&Effect::Play(track("b"))), "running to the end, it goes on with the next");
+        assert_eq!(
+            player.engine(at("a", 185.2)).first(),
+            Some(&Effect::Play(track("b"))),
+            "running to the end, it goes on with the next"
+        );
         // Another track's segments, or another cut's, are not taken.
         let mut player = playing(&["a"], 0);
         player.segments("z", vec![segment("x", 0.0, 50.0)]);
         assert!(player.engine(at("a", 1.0)).is_empty());
-        player.segments("a", vec![Segment { video_duration: 260.0, ..segment("x", 0.0, 50.0) }]);
-        assert!(player.engine(at("a", 1.0)).is_empty(), "marked on a longer cut of the video");
+        player.segments(
+            "a",
+            vec![Segment {
+                video_duration: 260.0,
+                ..segment("x", 0.0, 50.0)
+            }],
+        );
+        assert!(
+            player.engine(at("a", 1.0)).is_empty(),
+            "marked on a longer cut of the video"
+        );
     }
 
     #[test]
@@ -650,17 +811,38 @@ mod tests {
     fn the_sleep_timer_winds_the_volume_down_and_pauses_at_its_end() {
         let mut player = playing(&["a", "b"], 0);
         player.command(Command::Sleep(Some(SleepAfter::Minutes(30))));
-        let Some(Sleep::At { ends, fade }) = player.view().sleep else { panic!("a timer") };
-        assert_eq!(fade, Duration::from_secs(180), "three minutes, for a long timer");
-        assert!(!player.wind(Sleep::At { ends, fade }, ends - Duration::from_secs(600)).iter().any(|effect| matches!(effect, Effect::Dim(_))), "untouched before its last minutes");
+        let Some(Sleep::At { ends, fade }) = player.view().sleep else {
+            panic!("a timer")
+        };
+        assert_eq!(
+            fade,
+            Duration::from_secs(180),
+            "three minutes, for a long timer"
+        );
+        assert!(
+            !player
+                .wind(Sleep::At { ends, fade }, ends - Duration::from_secs(600))
+                .iter()
+                .any(|effect| matches!(effect, Effect::Dim(_))),
+            "untouched before its last minutes"
+        );
         let half = player.wind(Sleep::At { ends, fade }, ends - Duration::from_secs(90));
-        assert!(matches!(half.as_slice(), [Effect::Dim(dim)] if (dim - 0.5).abs() < 0.01), "half way down at the middle: {half:?}");
-        assert_eq!(player.wind(Sleep::At { ends, fade }, ends), vec![Effect::Pause, Effect::Dim(1.0)], "paused, and the volume given back");
+        assert!(
+            matches!(half.as_slice(), [Effect::Dim(dim)] if (dim - 0.5).abs() < 0.01),
+            "half way down at the middle: {half:?}"
+        );
+        assert_eq!(
+            player.wind(Sleep::At { ends, fade }, ends),
+            vec![Effect::Pause, Effect::Dim(1.0)],
+            "paused, and the volume given back"
+        );
         assert!(!player.view().playing && player.view().sleep.is_none());
         // A short timer winds down over a third of itself; put away, the volume comes back.
         let mut player = playing(&["a"], 0);
         player.command(Command::Sleep(Some(SleepAfter::Minutes(6))));
-        let Some(Sleep::At { ends, fade }) = player.view().sleep else { panic!("a timer") };
+        let Some(Sleep::At { ends, fade }) = player.view().sleep else {
+            panic!("a timer")
+        };
         assert_eq!(fade, Duration::from_secs(120));
         player.wind(Sleep::At { ends, fade }, ends - Duration::from_secs(10));
         assert_eq!(player.command(Command::Sleep(None)), vec![Effect::Dim(1.0)]);
@@ -670,12 +852,30 @@ mod tests {
     fn stopping_with_the_song_fades_its_end_and_leaves_the_next_waiting() {
         let mut player = playing(&["a", "b"], 0);
         player.command(Command::Sleep(Some(SleepAfter::EndOfSong)));
-        assert!(player.engine(at("a", 100.0)).is_empty(), "nothing preloaded or faded in under it");
-        assert!(matches!(player.engine(at("a", 192.5)).as_slice(), [Effect::Dim(dim)] if (dim - 0.5).abs() < 0.01));
-        assert_eq!(player.engine(ended("a")), vec![Effect::Dim(1.0)], "it stops there, its volume back");
+        assert!(
+            player.engine(at("a", 100.0)).is_empty(),
+            "nothing preloaded or faded in under it"
+        );
+        assert!(
+            matches!(player.engine(at("a", 192.5)).as_slice(), [Effect::Dim(dim)] if (dim - 0.5).abs() < 0.01)
+        );
+        assert_eq!(
+            player.engine(ended("a")),
+            vec![Effect::Dim(1.0)],
+            "it stops there, its volume back"
+        );
         let view = player.view();
-        assert!(!view.playing && view.sleep.is_none() && view.current == Some(track("b")) && view.position == 0.0);
-        assert_eq!(player.command(Command::PlayPause).first(), Some(&Effect::Play(track("b"))), "play goes on with the next");
+        assert!(
+            !view.playing
+                && view.sleep.is_none()
+                && view.current == Some(track("b"))
+                && view.position == 0.0
+        );
+        assert_eq!(
+            player.command(Command::PlayPause).first(),
+            Some(&Effect::Play(track("b"))),
+            "play goes on with the next"
+        );
     }
 
     #[test]
@@ -683,26 +883,71 @@ mod tests {
         let mut player = Player::default();
         // A story's moment, and back to what played, where it was.
         let mut story = Player::default();
-        assert_eq!(story.command(Command::Preview { track: track("chorus"), at: 60.0 }), vec![Effect::Restore(track("chorus"), 60.0, true)]);
-        assert_eq!(story.command(Command::Return { tracks: vec![track("a"), track("b")], position: 12.0, playing: false }), vec![Effect::Restore(track("a"), 12.0, false)]);
+        assert_eq!(
+            story.command(Command::Preview {
+                track: track("chorus"),
+                at: 60.0
+            }),
+            vec![Effect::Restore(track("chorus"), 60.0, true)]
+        );
+        assert_eq!(
+            story.command(Command::Return {
+                tracks: vec![track("a"), track("b")],
+                position: 12.0,
+                playing: false
+            }),
+            vec![Effect::Restore(track("a"), 12.0, false)]
+        );
         assert_eq!(story.view().upcoming, vec![track("b")]);
-        let session = Command::Session { tracks: vec![track("a"), track("b")], position: 73.0 };
-        assert!(player.command(session).is_empty(), "nothing is fetched before it is played");
+        let session = Command::Session {
+            tracks: vec![track("a"), track("b")],
+            position: 73.0,
+        };
+        assert!(
+            player.command(session).is_empty(),
+            "nothing is fetched before it is played"
+        );
         let view = player.view();
-        assert_eq!((view.current, view.upcoming, view.position, view.playing), (Some(track("a")), vec![track("b")], 73.0, false));
+        assert_eq!(
+            (view.current, view.upcoming, view.position, view.playing),
+            (Some(track("a")), vec![track("b")], 73.0, false)
+        );
         // Moved before it plays, it goes on from there.
         assert!(player.command(Command::Seek(80.0)).is_empty());
-        assert_eq!(player.command(Command::PlayPause), vec![Effect::Restore(track("a"), 80.0, true)]);
+        assert_eq!(
+            player.command(Command::PlayPause),
+            vec![Effect::Restore(track("a"), 80.0, true)]
+        );
         assert!(player.view().playing && player.view().position == 80.0);
         // Only once: a second session does not replace what is in the queue now.
-        assert!(player.command(Command::Session { tracks: vec![track("z")], position: 1.0 }).is_empty());
+        assert!(player
+            .command(Command::Session {
+                tracks: vec![track("z")],
+                position: 1.0
+            })
+            .is_empty());
         assert_eq!(player.view().current, Some(track("a")));
         // Something else chosen meanwhile starts from its beginning.
         let mut player = Player::default();
-        player.command(Command::Session { tracks: vec![track("a")], position: 50.0 });
-        assert_eq!(player.command(Command::PlayList { tracks: vec![track("c")], index: 0 }).first(), Some(&Effect::Play(track("c"))));
+        player.command(Command::Session {
+            tracks: vec![track("a")],
+            position: 50.0,
+        });
+        assert_eq!(
+            player
+                .command(Command::PlayList {
+                    tracks: vec![track("c")],
+                    index: 0
+                })
+                .first(),
+            Some(&Effect::Play(track("c")))
+        );
         player.engine(ended("c"));
-        assert_eq!(player.command(Command::PlayPause).first(), Some(&Effect::Play(track("c"))), "the session's place is forgotten");
+        assert_eq!(
+            player.command(Command::PlayPause).first(),
+            Some(&Effect::Play(track("c"))),
+            "the session's place is forgotten"
+        );
     }
 
     #[test]
@@ -712,7 +957,10 @@ mod tests {
         player.engine(at("a", 99.0));
         assert_eq!(player.view().position, 0.0);
         assert!(player.engine(ended("a")).is_empty());
-        player.engine(Event::Failed { track_id: "a".into(), message: "x".into() });
+        player.engine(Event::Failed {
+            track_id: "a".into(),
+            message: "x".into(),
+        });
         let view = player.view();
         assert_eq!(view.current, Some(track("b")));
         assert!(view.playing && view.error.is_none());
@@ -728,18 +976,31 @@ mod tests {
         player.command(Command::Next);
         let changed = player.view().upcoming;
         player.command(Command::UnqueueIfUnchanged { index: 0, snapshot });
-        assert_eq!(player.view().upcoming, changed, "late UI commands cannot remove another queue entry");
+        assert_eq!(
+            player.view().upcoming,
+            changed,
+            "late UI commands cannot remove another queue entry"
+        );
     }
 
     #[test]
     fn a_failed_track_shows_why_and_play_tries_it_again() {
         let mut player = playing(&["a"], 0);
-        player.engine(Event::Failed { track_id: "a".into(), message: "sin red".into() });
+        player.engine(Event::Failed {
+            track_id: "a".into(),
+            message: "sin red".into(),
+        });
         let view = player.view();
         assert!(!view.playing);
         assert_eq!(view.error.as_deref(), Some("sin red"));
-        assert!(player.command(Command::Seek(10.0)).is_empty(), "nothing is loaded to seek in");
-        assert_eq!(player.command(Command::PlayPause).first(), Some(&Effect::Play(track("a"))));
+        assert!(
+            player.command(Command::Seek(10.0)).is_empty(),
+            "nothing is loaded to seek in"
+        );
+        assert_eq!(
+            player.command(Command::PlayPause).first(),
+            Some(&Effect::Play(track("a")))
+        );
         assert!(player.view().error.is_none());
     }
 
@@ -748,19 +1009,28 @@ mod tests {
         let mut player = playing(&["a", "b"], 1);
         player.engine(at("b", 12.0));
         assert_eq!(player.command(Command::Previous), vec![Effect::Seek(0.0)]);
-        assert_eq!(player.command(Command::Previous), vec![Effect::Play(track("a"))]);
+        assert_eq!(
+            player.command(Command::Previous),
+            vec![Effect::Play(track("a"))]
+        );
     }
 
     #[test]
     fn transport_follows_the_commands() {
         let mut player = Player::default();
-        assert!(player.command(Command::PlayPause).is_empty(), "nothing to play yet");
+        assert!(
+            player.command(Command::PlayPause).is_empty(),
+            "nothing to play yet"
+        );
         assert!(player.command(Command::Next).is_empty());
         let mut player = playing(&["a"], 0);
         assert_eq!(player.command(Command::PlayPause), vec![Effect::Pause]);
         assert!(!player.view().playing);
         assert_eq!(player.command(Command::PlayPause), vec![Effect::Resume]);
-        assert_eq!(player.command(Command::Seek(50.0)), vec![Effect::Seek(50.0)]);
+        assert_eq!(
+            player.command(Command::Seek(50.0)),
+            vec![Effect::Seek(50.0)]
+        );
         assert_eq!(player.view().position, 50.0);
         player.command(Command::Shuffle);
         player.command(Command::Repeat);
@@ -773,13 +1043,27 @@ mod tests {
         let mut player = playing(&["a", "b", "c", "d", "e"], 0);
         assert!(player.command(Command::Shuffle).is_empty());
         assert!(player.view().shuffle && !player.view().smart);
-        assert_eq!(player.command(Command::Shuffle), vec![Effect::Radio(track("a"))], "the picks for what plays are asked for");
+        assert_eq!(
+            player.command(Command::Shuffle),
+            vec![Effect::Radio(track("a"))],
+            "the picks for what plays are asked for"
+        );
         player.radio("a", vec![track("x"), track("y")]);
         let view = player.view();
-        assert!(view.smart && view.picks == ["x"] && view.upcoming.len() == 5, "one after three of its own: {:?}", view.picks);
+        assert!(
+            view.smart && view.picks == ["x"] && view.upcoming.len() == 5,
+            "one after three of its own: {:?}",
+            view.picks
+        );
         // A list started while it is on asks for picks of its own.
         let list = vec![track("p"), track("q")];
-        assert_eq!(player.command(Command::PlayList { tracks: list, index: 0 }), vec![Effect::Play(track("p")), Effect::Radio(track("p"))]);
+        assert_eq!(
+            player.command(Command::PlayList {
+                tracks: list,
+                index: 0
+            }),
+            vec![Effect::Play(track("p")), Effect::Radio(track("p"))]
+        );
         assert!(player.command(Command::Shuffle).is_empty());
         let view = player.view();
         assert!(!view.shuffle && !view.smart && view.picks.is_empty());
@@ -788,20 +1072,50 @@ mod tests {
     #[test]
     fn another_rendition_takes_the_place_of_what_plays_and_goes_on_from_there() {
         let mut player = playing(&["a", "b"], 0);
-        player.engine(Event::Position { track_id: "a".into(), position_sec: 42.0, duration_sec: Some(200.0) });
-        assert_eq!(player.command(Command::Swap(track("video"))), vec![Effect::Handover(track("video"), 42.0)]);
+        player.engine(Event::Position {
+            track_id: "a".into(),
+            position_sec: 42.0,
+            duration_sec: Some(200.0),
+        });
+        assert_eq!(
+            player.command(Command::Swap(track("video"))),
+            vec![Effect::Handover(track("video"), 42.0)]
+        );
         let view = player.view();
-        assert_eq!((view.current, view.upcoming), (Some(track("video")), vec![track("b")]));
+        assert_eq!(
+            (view.current, view.upcoming),
+            (Some(track("video")), vec![track("b")])
+        );
         // Until the other sounds, the one on its way out still says where the song is.
-        player.engine(Event::Position { track_id: "a".into(), position_sec: 43.5, duration_sec: Some(200.0) });
+        player.engine(Event::Position {
+            track_id: "a".into(),
+            position_sec: 43.5,
+            duration_sec: Some(200.0),
+        });
         assert_eq!(player.view().position, 43.5);
-        player.engine(Event::Position { track_id: "video".into(), position_sec: 44.0, duration_sec: None });
-        player.engine(Event::Position { track_id: "a".into(), position_sec: 99.0, duration_sec: None });
+        player.engine(Event::Position {
+            track_id: "video".into(),
+            position_sec: 44.0,
+            duration_sec: None,
+        });
+        player.engine(Event::Position {
+            track_id: "a".into(),
+            position_sec: 99.0,
+            duration_sec: None,
+        });
         assert_eq!(player.view().position, 44.0, "and no longer once it does");
         // Paused, there is nothing to keep sounding: the other is loaded where the song was.
         player.command(Command::PlayPause);
-        assert_eq!(player.command(Command::Swap(track("a"))), vec![Effect::Restore(track("a"), 44.0, false)]);
-        assert!(Player::default().command(Command::Swap(track("video"))).is_empty(), "nothing plays");
+        assert_eq!(
+            player.command(Command::Swap(track("a"))),
+            vec![Effect::Restore(track("a"), 44.0, false)]
+        );
+        assert!(
+            Player::default()
+                .command(Command::Swap(track("video")))
+                .is_empty(),
+            "nothing plays"
+        );
     }
 
     #[test]
@@ -814,94 +1128,195 @@ mod tests {
             player
         };
         let mut player = switch();
-        assert_eq!(player.command(Command::PlayPause), vec![Effect::Restore(track("video"), 42.0, false)]);
+        assert_eq!(
+            player.command(Command::PlayPause),
+            vec![Effect::Restore(track("video"), 42.0, false)]
+        );
         assert!(!player.view().playing && !player.view().switching_rendition);
         let mut player = switch();
-        assert_eq!(player.command(Command::Seek(12.0)), vec![Effect::Restore(track("video"), 12.0, true)]);
+        assert_eq!(
+            player.command(Command::Seek(12.0)),
+            vec![Effect::Restore(track("video"), 12.0, true)]
+        );
         assert_eq!(player.view().position, 12.0);
     }
 
     #[test]
     fn a_lone_track_is_followed_by_its_radio() {
         let mut player = Player::default();
-        let effects = player.command(Command::PlayList { tracks: vec![track("a")], index: 0 });
-        assert_eq!(effects, vec![Effect::Play(track("a")), Effect::Radio(track("a"))]);
+        let effects = player.command(Command::PlayList {
+            tracks: vec![track("a")],
+            index: 0,
+        });
+        assert_eq!(
+            effects,
+            vec![Effect::Play(track("a")), Effect::Radio(track("a"))]
+        );
         player.radio("other", vec![track("x")]);
-        assert!(player.view().upcoming.is_empty(), "the answer to another seed is dropped");
+        assert!(
+            player.view().upcoming.is_empty(),
+            "the answer to another seed is dropped"
+        );
         player.radio("a", vec![track("a"), track("b"), track("c")]);
-        assert_eq!(player.view().upcoming, vec![track("b"), track("c")], "the seed is not repeated");
+        assert_eq!(
+            player.view().upcoming,
+            vec![track("b"), track("c")],
+            "the seed is not repeated"
+        );
         player.radio("a", vec![track("d")]);
-        assert_eq!(player.view().upcoming.len(), 2, "a second answer adds nothing");
-        assert_eq!(player.command(Command::Jump(1)), vec![Effect::Play(track("c")), Effect::Radio(track("c"))]);
-        assert!(player.command(Command::Jump(5)).is_empty(), "nowhere to jump to");
+        assert_eq!(
+            player.view().upcoming.len(),
+            2,
+            "a second answer adds nothing"
+        );
+        assert_eq!(
+            player.command(Command::Jump(1)),
+            vec![Effect::Play(track("c")), Effect::Radio(track("c"))]
+        );
+        assert!(
+            player.command(Command::Jump(5)).is_empty(),
+            "nowhere to jump to"
+        );
     }
 
     #[test]
     fn tracks_queued_by_hand_go_before_the_rest_of_the_list() {
         let mut player = Player::default();
-        assert_eq!(player.command(Command::Enqueue(track("x"))).first(), Some(&Effect::Play(track("x"))), "nothing played, so it starts");
+        assert_eq!(
+            player.command(Command::Enqueue(track("x"))).first(),
+            Some(&Effect::Play(track("x"))),
+            "nothing played, so it starts"
+        );
         let mut player = playing(&["a", "b"], 0);
         assert!(player.command(Command::Enqueue(track("x"))).is_empty());
         assert!(player.command(Command::Enqueue(track("y"))).is_empty());
         assert!(player.command(Command::PlayNext(track("w"))).is_empty());
-        assert_eq!(player.view().upcoming, vec![track("w"), track("x"), track("y"), track("b")]);
-        assert_eq!(player.command(Command::Next), vec![Effect::Play(track("w"))]);
+        assert_eq!(
+            player.view().upcoming,
+            vec![track("w"), track("x"), track("y"), track("b")]
+        );
+        assert_eq!(
+            player.command(Command::Next),
+            vec![Effect::Play(track("w"))]
+        );
     }
 
     #[test]
     fn a_crossfade_brings_the_next_track_in_before_this_one_ends() {
-        let at = |position_sec| Event::Position { track_id: "a".into(), position_sec, duration_sec: Some(200.0) };
+        let at = |position_sec| Event::Position {
+            track_id: "a".into(),
+            position_sec,
+            duration_sec: Some(200.0),
+        };
         let mut player = playing(&["a", "b"], 0);
         player.command(Command::Crossfade(5.0));
-        assert_eq!(player.engine(at(194.0)), vec![Effect::Preload(track("b"))], "outside the fade it only gets ready");
-        assert_eq!(player.engine(at(195.5)).first(), Some(&Effect::Fade(track("b"), 5.0)));
-        assert!(player.engine(at(196.0)).is_empty(), "the outgoing track is no longer the current one");
+        assert_eq!(
+            player.engine(at(194.0)),
+            vec![Effect::Preload(track("b"))],
+            "outside the fade it only gets ready"
+        );
+        assert_eq!(
+            player.engine(at(195.5)).first(),
+            Some(&Effect::Fade(track("b"), 5.0))
+        );
+        assert!(
+            player.engine(at(196.0)).is_empty(),
+            "the outgoing track is no longer the current one"
+        );
         assert_eq!(player.view().current, Some(track("b")));
 
         let mut plain = playing(&["a", "b"], 0);
         plain.engine(at(194.0));
-        assert!(plain.engine(at(195.5)).is_empty(), "with none set the track plays to its end");
+        assert!(
+            plain.engine(at(195.5)).is_empty(),
+            "with none set the track plays to its end"
+        );
     }
 
     #[test]
     fn a_reload_puts_the_current_track_back_where_it_was() {
         let mut player = playing(&["a", "b"], 0);
         assert!(Player::default().reload().is_empty(), "nothing was loaded");
-        player.engine(Event::Position { track_id: "a".into(), position_sec: 42.0, duration_sec: Some(200.0) });
+        player.engine(Event::Position {
+            track_id: "a".into(),
+            position_sec: 42.0,
+            duration_sec: Some(200.0),
+        });
         player.command(Command::PlayPause);
-        assert_eq!(player.reload(), vec![Effect::Restore(track("a"), 42.0, false)]);
+        assert_eq!(
+            player.reload(),
+            vec![Effect::Restore(track("a"), 42.0, false)]
+        );
         player.command(Command::PlayPause);
-        assert_eq!(player.engine(Event::Rerouted), vec![Effect::Restore(track("a"), 42.0, true)], "a new device picks up where the old one was");
+        assert_eq!(
+            player.engine(Event::Rerouted),
+            vec![Effect::Restore(track("a"), 42.0, true)],
+            "a new device picks up where the old one was"
+        );
     }
 
     #[test]
     fn with_autoplay_off_a_queue_that_runs_out_just_ends() {
         let mut player = Player::default();
         player.command(Command::Autoplay(false));
-        assert_eq!(player.command(Command::PlayList { tracks: vec![track("a")], index: 0 }), vec![Effect::Play(track("a"))]);
+        assert_eq!(
+            player.command(Command::PlayList {
+                tracks: vec![track("a")],
+                index: 0
+            }),
+            vec![Effect::Play(track("a"))]
+        );
         player.command(Command::Autoplay(true));
         assert_eq!(player.command(Command::PlayPause), vec![Effect::Pause]);
-        assert_eq!(player.command(Command::PlayList { tracks: vec![track("a")], index: 0 }).len(), 2, "on again, the radio is asked for");
+        assert_eq!(
+            player
+                .command(Command::PlayList {
+                    tracks: vec![track("a")],
+                    index: 0
+                })
+                .len(),
+            2,
+            "on again, the radio is asked for"
+        );
     }
 
     #[test]
     fn a_list_that_repeats_asks_for_no_radio() {
         let mut player = playing(&["a", "b"], 0);
         player.command(Command::Repeat);
-        assert_eq!(player.command(Command::Next), vec![Effect::Play(track("b"))]);
+        assert_eq!(
+            player.command(Command::Next),
+            vec![Effect::Play(track("b"))]
+        );
     }
 
     #[test]
     fn the_next_track_is_preloaded_once_near_the_end() {
         let mut player = playing(&["a", "b"], 0);
         assert!(player.engine(at("a", 100.0)).is_empty(), "too early");
-        assert_eq!(player.engine(at("a", 185.0)), vec![Effect::Preload(track("b"))]);
+        assert_eq!(
+            player.engine(at("a", 185.0)),
+            vec![Effect::Preload(track("b"))]
+        );
         assert!(player.engine(at("a", 186.0)).is_empty(), "asked once");
-        assert_eq!(player.engine(ended("a")).first(), Some(&Effect::Play(track("b"))));
-        assert!(player.engine(at("b", 190.0)).is_empty(), "nothing follows the last track");
+        assert_eq!(
+            player.engine(ended("a")).first(),
+            Some(&Effect::Play(track("b")))
+        );
+        assert!(
+            player.engine(at("b", 190.0)).is_empty(),
+            "nothing follows the last track"
+        );
         player.command(Command::Repeat);
-        assert_eq!(player.engine(at("b", 191.0)), vec![Effect::Preload(track("a"))], "repeat-all wraps around");
+        assert_eq!(
+            player.engine(at("b", 191.0)),
+            vec![Effect::Preload(track("a"))],
+            "repeat-all wraps around"
+        );
         player.command(Command::Repeat);
-        assert!(player.engine(at("b", 192.0)).is_empty(), "repeat-one replays what is already loaded");
+        assert!(
+            player.engine(at("b", 192.0)).is_empty(),
+            "repeat-one replays what is already loaded"
+        );
     }
 }

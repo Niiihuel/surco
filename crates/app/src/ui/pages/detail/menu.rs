@@ -6,20 +6,41 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use surco_engine::{state::{Page, State}, UiAction};
+use surco_engine::{
+    state::{Page, State},
+    UiAction,
+};
 
-use crate::{host::SurcoApp, icons::glyph, theme::TEXT_SECONDARY, ui::{menu, sidebar, text}};
+use crate::{
+    host::SurcoApp,
+    icons::glyph,
+    theme::TEXT_SECONDARY,
+    ui::{menu, sidebar, text},
+};
 
 type Action = (&'static str, &'static str);
 
 fn actions(state: &State) -> Vec<Action> {
-    let download = state.page_downloaded().map(|downloaded| (
-        "page-download",
-        if downloaded { "desktop-remove-download" } else { "desktop-download-offline" },
-    ));
+    let download = state.page_downloaded().map(|downloaded| {
+        (
+            "page-download",
+            if downloaded {
+                "desktop-remove-download"
+            } else {
+                "desktop-download-offline"
+            },
+        )
+    });
     match &state.page {
         Page::Artist(_) => {
-            let mut actions = vec![("keep", if state.keeps_page() { "native-unfollow" } else { "common-follow" })];
+            let mut actions = vec![(
+                "keep",
+                if state.keeps_page() {
+                    "native-unfollow"
+                } else {
+                    "common-follow"
+                },
+            )];
             if state.artist_radio().is_some() {
                 actions.push(("artist-radio", "desktop-artist-radio"));
             }
@@ -27,7 +48,14 @@ fn actions(state: &State) -> Vec<Action> {
             actions
         }
         Page::Album(_) => {
-            let mut actions = vec![("keep", if state.keeps_page() { "native-remove-from-library" } else { "native-save-to-library" })];
+            let mut actions = vec![(
+                "keep",
+                if state.keeps_page() {
+                    "native-remove-from-library"
+                } else {
+                    "native-save-to-library"
+                },
+            )];
             actions.extend(download);
             actions
         }
@@ -94,16 +122,20 @@ pub(super) fn trigger(state: &State, cx: &Context<SurcoApp>) -> Option<impl Into
     let mut rows: Vec<menu::Item> = match state.page {
         // A playlist's options are the library's, as its row in the library has them.
         Page::Playlist(id) => sidebar::playlist_menu(state, id),
-        _ => actions(state).into_iter().map(|action @ (id, label)| {
-            let expected = expected.clone();
-            menu::Item::new(text(label), move |app, cx| {
-                let state = &app.bridge.state;
-                // Invalidate a popup row if the page or the meaning of its toggle changed.
-                if expected.matches(&state.page) && actions(state).contains(&action) {
-                    app.dispatch(UiAction::Clicked { id: id.into() }, cx);
-                }
-            }).icon(action_icon(action))
-        }).collect(),
+        _ => actions(state)
+            .into_iter()
+            .map(|action @ (id, label)| {
+                let expected = expected.clone();
+                menu::Item::new(text(label), move |app, cx| {
+                    let state = &app.bridge.state;
+                    // Invalidate a popup row if the page or the meaning of its toggle changed.
+                    if expected.matches(&state.page) && actions(state).contains(&action) {
+                        app.dispatch(UiAction::Clicked { id: id.into() }, cx);
+                    }
+                })
+                .icon(action_icon(action))
+            })
+            .collect(),
     };
     // A phone's menu sheet takes a leading heading as its bold title.
     if profile && crate::ui::mobile_layout() {
@@ -118,11 +150,28 @@ pub(super) fn trigger(state: &State, cx: &Context<SurcoApp>) -> Option<impl Into
         .rounded_full()
         .size(px(if crate::ui::mobile_layout() {
             crate::ui::mobile::TOUCH_TARGET
-        } else if artist { 44. } else if profile || playlist { 32. } else { 36. }))
+        } else if artist {
+            44.
+        } else if profile || playlist {
+            32.
+        } else {
+            36.
+        }))
         .p_0()
-        .child(glyph("more", if artist { 26. } else { 20. }, TEXT_SECONDARY))
+        .child(glyph(
+            "more",
+            if artist { 26. } else { 20. },
+            TEXT_SECONDARY,
+        ))
         .accessibility_label(text("common-options"));
-    Some(menu::dropdown("detail-options", button, 224., rows, Some((text("common-options"), Placement::Top)), cx))
+    Some(menu::dropdown(
+        "detail-options",
+        button,
+        224.,
+        rows,
+        Some((text("common-options"), Placement::Top)),
+        cx,
+    ))
 }
 
 #[cfg(test)]
@@ -143,8 +192,14 @@ mod tests {
 
     fn track() -> Track {
         Track {
-            id: "song".into(), title: "Song".into(), artist: "Artist".into(),
-            artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 0,
+            id: "song".into(),
+            title: "Song".into(),
+            artist: "Artist".into(),
+            artist_id: None,
+            album: None,
+            album_id: None,
+            artwork_url: None,
+            duration_ms: 0,
             explicit: false,
         }
     }
@@ -153,15 +208,33 @@ mod tests {
     fn artist_options_follow_share_and_open_the_matching_radio() {
         let mut state = State::default();
         state.page = Page::Artist(Artist {
-            id: "artist".into(), name: "Artist".into(), subscribers: None, artwork_url: None,
-            albums: vec![], singles: vec![], songs: vec![track()],
-            videos: Vec::new(), related: Vec::new(),
+            id: "artist".into(),
+            name: "Artist".into(),
+            subscribers: None,
+            artwork_url: None,
+            albums: vec![],
+            singles: vec![],
+            songs: vec![track()],
+            videos: Vec::new(),
+            related: Vec::new(),
         });
         let menu = actions(&state);
-        assert_eq!(menu, [("keep", "common-follow"), ("artist-copy-link", "desktop-copy-artist-link")]);
-        assert_eq!(click(&mut state, menu[0].0), vec![Command::ArtistPageAbout("artist".into())]);
+        assert_eq!(
+            menu,
+            [
+                ("keep", "common-follow"),
+                ("artist-copy-link", "desktop-copy-artist-link")
+            ]
+        );
+        assert_eq!(
+            click(&mut state, menu[0].0),
+            vec![Command::ArtistPageAbout("artist".into())]
+        );
         assert!(click(&mut state, menu[1].0).is_empty());
-        assert_eq!(state.copy.as_deref(), Some("https://music.youtube.com/browse/artist"));
+        assert_eq!(
+            state.copy.as_deref(),
+            Some("https://music.youtube.com/browse/artist")
+        );
         assert!(state.keeps_page());
         let menu = actions(&state);
         assert_eq!(menu[0], ("keep", "native-unfollow"));
@@ -171,8 +244,14 @@ mod tests {
         let seed = track();
         state.because.push((seed.clone(), vec![seed.clone()]));
         assert!(!actions(&state).iter().any(|(id, _)| *id == "artist-radio"));
-        let seed = Track { artist_id: Some("artist".into()), ..seed };
-        let related = Track { id: "related".into(), ..track() };
+        let seed = Track {
+            artist_id: Some("artist".into()),
+            ..seed
+        };
+        let related = Track {
+            id: "related".into(),
+            ..track()
+        };
         state.because.push((seed.clone(), vec![related.clone()]));
         assert_eq!(actions(&state)[1], ("artist-radio", "desktop-artist-radio"));
         assert!(click(&mut state, "artist-radio").is_empty());
@@ -188,7 +267,10 @@ mod tests {
             ("artist-copy-link", "desktop-copy-artist-link"),
         ] {
             let path = action_icon(action);
-            assert!(crate::icons::SurcoAssets.load(path).unwrap().is_some(), "missing {path}");
+            assert!(
+                crate::icons::SurcoAssets.load(path).unwrap().is_some(),
+                "missing {path}"
+            );
         }
     }
 
@@ -196,8 +278,13 @@ mod tests {
     fn album_menu_uses_library_and_offline_state_without_offering_an_empty_download() {
         let mut state = State::default();
         let mut album = Album {
-            id: "album".into(), title: "Album".into(), artist: "Artist".into(), artist_id: None,
-            year: String::new(), artwork_url: None, tracks: vec![],
+            id: "album".into(),
+            title: "Album".into(),
+            artist: "Artist".into(),
+            artist_id: None,
+            year: String::new(),
+            artwork_url: None,
+            tracks: vec![],
         };
         state.page = Page::Album(album.clone());
         let menu = actions(&state);
@@ -207,12 +294,21 @@ mod tests {
         album.tracks.push(track());
         state.page = Page::Album(album);
         let menu = actions(&state);
-        assert_eq!(menu, [("keep", "native-remove-from-library"), ("page-download", "desktop-download-offline")]);
+        assert_eq!(
+            menu,
+            [
+                ("keep", "native-remove-from-library"),
+                ("page-download", "desktop-download-offline")
+            ]
+        );
         assert_eq!(click(&mut state, menu[1].0), vec![Command::Save(track())]);
         state.saved.push(track());
         let menu = actions(&state);
         assert_eq!(menu[1], ("page-download", "desktop-remove-download"));
-        assert_eq!(click(&mut state, menu[1].0), vec![Command::Unsave("song".into())]);
+        assert_eq!(
+            click(&mut state, menu[1].0),
+            vec![Command::Unsave("song".into())]
+        );
         assert!(click(&mut state, menu[0].0).is_empty());
         assert!(!state.keeps_page());
     }
@@ -226,7 +322,9 @@ mod tests {
         assert!(actions(&state).is_empty());
         assert!(sidebar::playlist_menu(&state, 99).is_empty());
         click(&mut state, "create:playlist");
-        let Page::Playlist(id) = state.page else { panic!("expected new playlist") };
+        let Page::Playlist(id) = state.page else {
+            panic!("expected new playlist")
+        };
         assert!(!sidebar::playlist_menu(&state, id).is_empty());
         assert!(click(&mut state, &format!("pl-delete:{id}")).is_empty());
         assert_eq!(state.confirm_delete, Some(id));
@@ -240,7 +338,11 @@ mod tests {
         state.page = Page::Profile;
         assert_eq!(
             actions(&state),
-            [("profile-edit", "desktop-profile-edit-menu"), ("replay", "desktop-replay"), ("account-handoff", "desktop-handoff")]
+            [
+                ("profile-edit", "desktop-profile-edit-menu"),
+                ("replay", "desktop-replay"),
+                ("account-handoff", "desktop-handoff")
+            ]
         );
         assert!(click(&mut state, "profile-edit").is_empty());
         assert_eq!(state.profile_draft.as_deref(), Some(""));

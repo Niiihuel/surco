@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 /// is replaced the system no longer says.
 pub fn running() -> Option<&'static Path> {
     static RUNNING: OnceLock<Option<PathBuf>> = OnceLock::new();
-    RUNNING.get_or_init(|| std::env::current_exe().ok()).as_deref()
+    RUNNING
+        .get_or_init(|| std::env::current_exe().ok())
+        .as_deref()
 }
 
 /// How a release names this system's program, after its version.
@@ -34,7 +36,9 @@ pub fn program_name(version: &str) -> Option<String> {
 /// comment: `<!-- surco:minimum=1.2.0 -->`.
 pub fn minimum(notes: &str) -> Option<&str> {
     let after = notes.split("surco:minimum=").nth(1)?;
-    let version = after.split(|c: char| !(c.is_ascii_digit() || c == '.')).next()?;
+    let version = after
+        .split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .next()?;
     (!version.is_empty()).then_some(version)
 }
 
@@ -59,9 +63,12 @@ fn text_and_videos(notes: &mut Vec<Note>, text: &str) {
     };
     for line in text.lines() {
         let address = line.trim();
-        let video = address.starts_with("https://") && !address.contains(char::is_whitespace)
+        let video = address.starts_with("https://")
+            && !address.contains(char::is_whitespace)
             && (address.starts_with("https://github.com/user-attachments/assets/")
-                || [".mp4", ".mov", ".webm"].iter().any(|kind| address.to_ascii_lowercase().ends_with(kind)));
+                || [".mp4", ".mov", ".webm"]
+                    .iter()
+                    .any(|kind| address.to_ascii_lowercase().ends_with(kind)));
         if video {
             flush(notes, &mut lines);
             notes.push(Note::Video(address.to_owned()));
@@ -88,15 +95,22 @@ pub fn notes(body: &str) -> Vec<Note> {
     let mut notes = Vec::new();
     let mut rest = said.as_str();
     loop {
-        let picture = [("![", "](", ")"), ("<img", "src=\"", ">")].into_iter().filter_map(|(opens, before, closes)| {
-            let at = rest.find(opens)?;
-            let address = at + rest[at..].find(before)? + before.len();
-            let end = address + rest[address..].find(closes)?;
-            // The address ends where its quote or its title begins.
-            let address = rest[address..end].split(['"', ' ', ')']).next().unwrap_or_default();
-            Some((at, end + closes.len(), address))
-        });
-        let Some((at, end, address)) = picture.min_by_key(|(at, ..)| *at) else { break };
+        let picture = [("![", "](", ")"), ("<img", "src=\"", ">")]
+            .into_iter()
+            .filter_map(|(opens, before, closes)| {
+                let at = rest.find(opens)?;
+                let address = at + rest[at..].find(before)? + before.len();
+                let end = address + rest[address..].find(closes)?;
+                // The address ends where its quote or its title begins.
+                let address = rest[address..end]
+                    .split(['"', ' ', ')'])
+                    .next()
+                    .unwrap_or_default();
+                Some((at, end + closes.len(), address))
+            });
+        let Some((at, end, address)) = picture.min_by_key(|(at, ..)| *at) else {
+            break;
+        };
         text_and_videos(&mut notes, &rest[..at]);
         if address.starts_with("https://") {
             notes.push(Note::Picture(address.to_owned()));
@@ -117,7 +131,10 @@ pub fn sum_for<'a>(sums: &'a str, name: &str) -> Option<&'a str> {
 
 /// Whether `bytes` are the file whose SHA-256 is `sum`.
 pub fn matches(bytes: &[u8], sum: &str) -> bool {
-    let own: String = Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+    let own: String = Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     own.eq_ignore_ascii_case(sum.trim())
 }
 
@@ -156,7 +173,10 @@ mod tests {
 
     #[test]
     fn a_release_says_its_minimum_in_a_comment_of_its_notes() {
-        assert_eq!(minimum("<!-- surco:minimum=1.2.0 -->\n## What's Changed"), Some("1.2.0"));
+        assert_eq!(
+            minimum("<!-- surco:minimum=1.2.0 -->\n## What's Changed"),
+            Some("1.2.0")
+        );
         assert_eq!(minimum("notes\n<!-- surco:minimum=0.10 -->"), Some("0.10"));
         assert_eq!(minimum("## What's Changed"), None);
         assert_eq!(minimum("surco:minimum= -->"), None);
@@ -167,8 +187,19 @@ mod tests {
         let body = "<!-- surco:minimum=0.1.0 -->\n## Novedades\n- Importar de Spotify\n\n![captura](https://github.com/user-attachments/assets/abc \"título\")\nY más.\n<img width=\"600\" alt=\"x\" src=\"https://example.com/b.png\" />\n![no](http://example.com/c.png)";
         let text = |text: &str| Note::Text(text.into());
         let picture = |address: &str| Note::Picture(address.into());
-        assert_eq!(notes(body), [text("## Novedades\n- Importar de Spotify"), picture("https://github.com/user-attachments/assets/abc"), text("Y más."), picture("https://example.com/b.png")]);
-        assert_eq!(notes("Solo texto, con un ![ suelto"), [text("Solo texto, con un ![ suelto")]);
+        assert_eq!(
+            notes(body),
+            [
+                text("## Novedades\n- Importar de Spotify"),
+                picture("https://github.com/user-attachments/assets/abc"),
+                text("Y más."),
+                picture("https://example.com/b.png")
+            ]
+        );
+        assert_eq!(
+            notes("Solo texto, con un ![ suelto"),
+            [text("Solo texto, con un ![ suelto")]
+        );
         let video = "https://github.com/user-attachments/assets/9f1c-2b";
         assert_eq!(notes(&format!("Mirá:\n{video}\n\nY sigue [aquí](https://example.com/a.mp4).\nhttps://example.com/demo.MP4")),
             [text("Mirá:"), Note::Video(video.into()), text("Y sigue [aquí](https://example.com/a.mp4)."), Note::Video("https://example.com/demo.MP4".into())],
@@ -195,11 +226,18 @@ mod tests {
         fs::write(&running, b"old").unwrap();
         install(b"new", &running).unwrap();
         assert_eq!(fs::read(&running).unwrap(), b"new");
-        assert!(!running.with_extension("new").exists(), "nothing is left beside it");
+        assert!(
+            !running.with_extension("new").exists(),
+            "nothing is left beside it"
+        );
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(fs::metadata(&running).unwrap().permissions().mode() & 0o111, 0o111, "and it can be started");
+            assert_eq!(
+                fs::metadata(&running).unwrap().permissions().mode() & 0o111,
+                0o111,
+                "and it can be started"
+            );
         }
         fs::remove_dir_all(&directory).unwrap();
     }

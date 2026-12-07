@@ -5,7 +5,10 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    component::{button::{Button, ButtonVariants}, Placement},
+    component::{
+        button::{Button, ButtonVariants},
+        Placement,
+    },
     prelude::*,
     *,
 };
@@ -213,10 +216,26 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
     };
 
     if phone {
-        return div().size_full().flex().flex_col().overflow_hidden().font_family(UI_FONT)
-            .bg(linear_gradient(180., linear_color_stop(wash, 0.), linear_color_stop(rgb(BG_SURFACE), 1.)))
+        return div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .font_family(UI_FONT)
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(wash, 0.),
+                linear_color_stop(rgb(BG_SURFACE), 1.),
+            ))
             .child(mobile_header(app, &track, cx))
-            .child(div().relative().flex_1().min_h_0().overflow_hidden().child(body))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(body),
+            )
             .child(super::mobile::lyrics_transport(app, window, cx));
     }
 
@@ -240,7 +259,12 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
 fn mobile_header(app: &mut SurcoApp, track: &Track, cx: &mut Context<SurcoApp>) -> Div {
     let target = px(super::mobile::TOUCH_TARGET);
     let action = |id: &'static str, icon, label, color, cx: &Context<SurcoApp>| {
-        Button::new(id).text().size(target).p_0().flex_shrink_0().accessibility_label(label)
+        Button::new(id)
+            .text()
+            .size(target)
+            .p_0()
+            .flex_shrink_0()
+            .accessibility_label(label)
             .child(glyph(icon, 20., color))
             .on_click(cx.listener(move |app, _, _, cx| {
                 app.dispatch(UiAction::Clicked { id: id.into() }, cx);
@@ -249,18 +273,88 @@ fn mobile_header(app: &mut SurcoApp, track: &Track, cx: &mut Context<SurcoApp>) 
     let top = crate::safe_area().0;
     let art = app.cover(track.artwork_url.as_deref());
     let state = &app.bridge.state;
-    div().flex().flex_col().flex_shrink_0().pt(px(top)).px_4().pb_3()
-        .bg(linear_gradient(180., linear_color_stop(rgba(0x00000050), 0.), linear_color_stop(rgba(0x00000000), 1.)))
-        .child(div().flex().items_center().h(px(56.)).gap_2()
-            .child(action("back", "chevron-left", text("common-back"), TEXT_PRIMARY, cx).ml(px(-8.)))
-            .child(super::cover(art, px(36.)).flex_shrink_0())
-            .child(div().flex_1().min_w_0().flex().flex_col()
-                .child(div().text_sm().font_weight(FontWeight::BOLD).truncate().child(track.title.clone()))
-                .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist.clone())))
-            .when(state.translatable(), |d| d.child(action("lyrics-translate", "languages", text("common-translate-lyrics"),
-                if state.settings.translate_lyrics { ACCENT } else { TEXT_PRIMARY }, cx)))
-            .child(action("more:current", "more", text("common-song-options"), TEXT_PRIMARY, cx).mr(px(-8.))))
-        .child(div().pl_2().pt_3().text_xl().font_weight(FontWeight::BOLD).child(text("desktop-lyrics")))
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .pt(px(top))
+        .px_4()
+        .pb_3()
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(rgba(0x00000050), 0.),
+            linear_color_stop(rgba(0x00000000), 1.),
+        ))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .h(px(56.))
+                .gap_2()
+                .child(
+                    action(
+                        "back",
+                        "chevron-left",
+                        text("common-back"),
+                        TEXT_PRIMARY,
+                        cx,
+                    )
+                    .ml(px(-8.)),
+                )
+                .child(super::cover(art, px(36.)).flex_shrink_0())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .truncate()
+                                .child(track.title.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .truncate()
+                                .child(track.artist.clone()),
+                        ),
+                )
+                .when(state.translatable(), |d| {
+                    d.child(action(
+                        "lyrics-translate",
+                        "languages",
+                        text("common-translate-lyrics"),
+                        if state.settings.translate_lyrics {
+                            ACCENT
+                        } else {
+                            TEXT_PRIMARY
+                        },
+                        cx,
+                    ))
+                })
+                .child(
+                    action(
+                        "more:current",
+                        "more",
+                        text("common-song-options"),
+                        TEXT_PRIMARY,
+                        cx,
+                    )
+                    .mr(px(-8.)),
+                ),
+        )
+        .child(
+            div()
+                .pl_2()
+                .pt_3()
+                .text_xl()
+                .font_weight(FontWeight::BOLD)
+                .child(text("desktop-lyrics")),
+        )
 }
 
 // Eases the scrim toward its target, restarting from the current opacity on a reversal.
@@ -320,7 +414,11 @@ fn lyrics_stage(
     // Spotify steps the lyric size at container widths of 800px and 1600px; zero falls back to 32.
     let phone = super::mobile_layout();
     let size = if phone {
-        if width > 0. && width < 365. { 26. } else { 30. }
+        if width > 0. && width < 365. {
+            26.
+        } else {
+            30.
+        }
     } else if width > 1600.0 {
         64.0
     } else if width > 800.0 {
@@ -418,7 +516,11 @@ fn lyrics_stage(
             for (index, line) in lines.iter().enumerate() {
                 // A touch screen has no hover: the pointer stays where the last tap was, and the
                 // line scrolling under it would light up as if it were sung.
-                let hover = if phone { 0.0 } else { state.hover_tone(index, now, reduce) };
+                let hover = if phone {
+                    0.0
+                } else {
+                    state.hover_tone(index, now, reduce)
+                };
                 let opacity = lerp(state.line_tone(index, now), 1.0, hover);
                 let translated = app
                     .bridge
@@ -547,7 +649,9 @@ fn lyrics_stage(
         .relative()
         .size_full()
         .child(scroll)
-        .when(!phone, |d| d.child(super::page_scrollbar("lyrics-scroll-bar", &handle)))
+        .when(!phone, |d| {
+            d.child(super::page_scrollbar("lyrics-scroll-bar", &handle))
+        })
         .child(after_layout)
         .when(synced && !phone, |d| {
             d.child(
@@ -1036,8 +1140,11 @@ fn arm_resume(view: Rc<RefCell<View>>, wait: Duration, cx: &mut Context<SurcoApp
 }
 
 fn focus_y(height: f32) -> f32 {
-    if super::mobile_layout() { (height * 0.24).clamp(72., 148.) }
-    else { (height * 0.39).max(HEADER_HEIGHT + 52.0) }
+    if super::mobile_layout() {
+        (height * 0.24).clamp(72., 148.)
+    } else {
+        (height * 0.39).max(HEADER_HEIGHT + 52.0)
+    }
 }
 
 fn target_y(handle: &ScrollHandle, line: usize) -> Option<f32> {

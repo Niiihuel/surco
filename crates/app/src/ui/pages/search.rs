@@ -9,7 +9,9 @@ use gpui_kit::{prelude::*, *};
 use surco_core::search::{pick_top_result, TopPick};
 use surco_core::Track;
 use surco_engine::i18n;
-use surco_engine::state::{SearchFilter, Searched, SEARCH_CARD_PREVIEW, SEARCH_SONGS_PREVIEW, SEARCH_TOP_SONGS};
+use surco_engine::state::{
+    SearchFilter, Searched, SEARCH_CARD_PREVIEW, SEARCH_SONGS_PREVIEW, SEARCH_TOP_SONGS,
+};
 use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
@@ -21,10 +23,14 @@ use crate::theme::{
 use crate::ui::genres::GENRES;
 use crate::ui::text;
 
-use super::{is_current_track, media_card, section::preview_heading, section_heading};
 use super::detail::{track_table, Table};
+use super::{is_current_track, media_card, section::preview_heading, section_heading};
 
-pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+pub(super) fn render_search(
+    app: &mut SurcoApp,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let searching = app.bridge.state.searching;
     let error = app.bridge.state.search_error.clone();
     let filter = app.bridge.state.search_filter;
@@ -37,8 +43,16 @@ pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Co
     let filters = [
         (SearchFilter::All, "search-filter:all", text("common-all")),
         (SearchFilter::Tracks, "search-filter:tracks", songs_label),
-        (SearchFilter::Artists, "search-filter:artists", text("common-artists")),
-        (SearchFilter::Albums, "search-filter:albums", text("common-albums")),
+        (
+            SearchFilter::Artists,
+            "search-filter:artists",
+            text("common-artists"),
+        ),
+        (
+            SearchFilter::Albums,
+            "search-filter:albums",
+            text("common-albums"),
+        ),
     ];
 
     let filter_bar = div()
@@ -87,14 +101,49 @@ pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Co
         let skel = |id| super::skeleton::shimmer_box(id, px(144.).into(), px(22.), 6., motion);
         return match filter {
             SearchFilter::All => page
-                .child(top_results_layout()
-                    .child(top_result_column().child(skel("search-top-heading")).child(super::skeleton::search_top_skeleton(motion)))
-                    .child(top_songs_column().child(skel("search-tracks-heading")).child(super::skeleton::search_track_skeleton(SEARCH_TOP_SONGS, motion))))
-                .child(super::skeleton::home_shelf_skeleton("sr-artists", SEARCH_CARD_PREVIEW, true, motion))
-                .child(super::skeleton::home_shelf_skeleton("sr-albums", SEARCH_CARD_PREVIEW, false, motion)),
-            SearchFilter::Tracks => page.child(skel("search-tracks-heading")).child(super::skeleton::search_track_skeleton(SEARCH_TOP_SONGS, motion)),
-            SearchFilter::Artists => page.child(super::skeleton::home_shelf_skeleton("sr-artists", SEARCH_CARD_PREVIEW, true, motion)),
-            SearchFilter::Albums => page.child(super::skeleton::home_shelf_skeleton("sr-albums", SEARCH_CARD_PREVIEW, false, motion)),
+                .child(
+                    top_results_layout()
+                        .child(
+                            top_result_column()
+                                .child(skel("search-top-heading"))
+                                .child(super::skeleton::search_top_skeleton(motion)),
+                        )
+                        .child(
+                            top_songs_column()
+                                .child(skel("search-tracks-heading"))
+                                .child(super::skeleton::search_track_skeleton(
+                                    SEARCH_TOP_SONGS,
+                                    motion,
+                                )),
+                        ),
+                )
+                .child(super::skeleton::home_shelf_skeleton(
+                    "sr-artists",
+                    SEARCH_CARD_PREVIEW,
+                    true,
+                    motion,
+                ))
+                .child(super::skeleton::home_shelf_skeleton(
+                    "sr-albums",
+                    SEARCH_CARD_PREVIEW,
+                    false,
+                    motion,
+                )),
+            SearchFilter::Tracks => page.child(skel("search-tracks-heading")).child(
+                super::skeleton::search_track_skeleton(SEARCH_TOP_SONGS, motion),
+            ),
+            SearchFilter::Artists => page.child(super::skeleton::home_shelf_skeleton(
+                "sr-artists",
+                SEARCH_CARD_PREVIEW,
+                true,
+                motion,
+            )),
+            SearchFilter::Albums => page.child(super::skeleton::home_shelf_skeleton(
+                "sr-albums",
+                SEARCH_CARD_PREVIEW,
+                false,
+                motion,
+            )),
         };
     }
     if let Some(err) = error {
@@ -127,126 +176,133 @@ pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Co
                 rgb(0x181818)
             };
 
-            let (art_url, circular, title, card_action, play_action, is_cur, subtitle_el) = match pick {
-                TopPick::Artist(idx) => {
-                    let artist = &found.artists[idx];
-                    let sub = div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_sm()
-                        .child(
+            let (art_url, circular, title, card_action, play_action, is_cur, subtitle_el) =
+                match pick {
+                    TopPick::Artist(idx) => {
+                        let artist = &found.artists[idx];
+                        let sub = div().flex().items_center().gap_2().text_sm().child(
                             div()
                                 .flex_shrink_0()
                                 .text_color(rgb(TEXT_SECONDARY))
                                 .child(text("common-artist")),
                         );
-                    (
-                        artist.artwork_url.clone(),
-                        true,
-                        artist.name.clone(),
-                        format!("artist:{idx}"),
-                        format!("tile-play:artist:{idx}"),
-                        false,
-                        sub,
-                    )
-                }
-                TopPick::Album(idx) => {
-                    let album = &found.albums[idx];
-                    let mut sub = div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_sm()
-                        .child(
+                        (
+                            artist.artwork_url.clone(),
+                            true,
+                            artist.name.clone(),
+                            format!("artist:{idx}"),
+                            format!("tile-play:artist:{idx}"),
+                            false,
+                            sub,
+                        )
+                    }
+                    TopPick::Album(idx) => {
+                        let album = &found.albums[idx];
+                        let mut sub = div().flex().items_center().gap_2().text_sm().child(
                             div()
                                 .flex_shrink_0()
                                 .text_color(rgb(TEXT_SECONDARY))
                                 .child(text("common-album")),
                         );
-                    if let Some(artist) = album.artist.as_ref().filter(|a| !a.is_empty()) {
-                        sub = sub
-                            .child(div().flex_shrink_0().text_color(rgb(TEXT_SECONDARY)).child("•"))
+                        if let Some(artist) = album.artist.as_ref().filter(|a| !a.is_empty()) {
+                            sub = sub
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .child("•"),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .truncate()
+                                        .child(artist.clone()),
+                                );
+                        }
+                        (
+                            album.artwork_url.clone(),
+                            false,
+                            album.title.clone(),
+                            format!("album:{idx}"),
+                            format!("tile-play:album:{idx}"),
+                            false,
+                            sub,
+                        )
+                    }
+                    TopPick::Track(idx) => {
+                        let top = &found.tracks[idx];
+                        let is_cur = is_current_track(&app.bridge.state, &top.id);
+                        let artist_click = format!("do:artist:track:{idx}");
+                        let sub = div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_sm()
                             .child(
                                 div()
+                                    .flex_shrink_0()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child(songs_label),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .text_color(rgb(TEXT_SECONDARY))
+                                    .child("•"),
+                            )
+                            .child(
+                                div()
+                                    .id("search-top-artist")
                                     .min_w_0()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(rgb(TEXT_PRIMARY))
+                                    .cursor_pointer()
+                                    .hover(|s| s.underline())
                                     .truncate()
-                                    .child(artist.clone()),
+                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                        cx.stop_propagation()
+                                    })
+                                    .on_click(cx.listener(move |app, _, _, cx| {
+                                        cx.stop_propagation();
+                                        app.dispatch(
+                                            UiAction::Clicked {
+                                                id: artist_click.clone(),
+                                            },
+                                            cx,
+                                        );
+                                    }))
+                                    .child(top.artist.clone()),
                             );
-                    }
-                    (
-                        album.artwork_url.clone(),
-                        false,
-                        album.title.clone(),
-                        format!("album:{idx}"),
-                        format!("tile-play:album:{idx}"),
-                        false,
-                        sub,
-                    )
-                }
-                TopPick::Track(idx) => {
-                    let top = &found.tracks[idx];
-                    let is_cur = is_current_track(&app.bridge.state, &top.id);
-                    let artist_click = format!("do:artist:track:{idx}");
-                    let sub = div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_sm()
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .child(songs_label),
+                        let play_id = if is_cur && playing_now {
+                            "play-pause".to_owned()
+                        } else {
+                            format!("track:{idx}")
+                        };
+                        (
+                            top.artwork_url.clone(),
+                            false,
+                            top.title.clone(),
+                            format!("track:{idx}"),
+                            play_id,
+                            is_cur,
+                            sub,
                         )
-                        .child(div().flex_shrink_0().text_color(rgb(TEXT_SECONDARY)).child("•"))
-                        .child(
-                            div()
-                                .id("search-top-artist")
-                                .min_w_0()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .cursor_pointer()
-                                .hover(|s| s.underline())
-                                .truncate()
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    cx.stop_propagation();
-                                    app.dispatch(
-                                        UiAction::Clicked {
-                                            id: artist_click.clone(),
-                                        },
-                                        cx,
-                                    );
-                                }))
-                                .child(top.artist.clone()),
-                        );
-                    let play_id = if is_cur && playing_now {
-                        "play-pause".to_owned()
-                    } else {
-                        format!("track:{idx}")
-                    };
-                    (
-                        top.artwork_url.clone(),
-                        false,
-                        top.title.clone(),
-                        format!("track:{idx}"),
-                        play_id,
-                        is_cur,
-                        sub,
-                    )
-                }
-            };
+                    }
+                };
 
             let art_url = art_url.as_deref();
             let art = app.cover(art_url);
             let artwork_box = super::skeleton::artwork(
-                "search-top-art", art,
+                "search-top-art",
+                art,
                 art_url.is_some_and(|url| app.bridge.state.cover_coming(url)),
-                92., if circular { 46. } else { CONTROL_RADIUS }, app.bridge.state.motion,
-            ).shadow_xl();
+                92.,
+                if circular { 46. } else { CONTROL_RADIUS },
+                app.bridge.state.motion,
+            )
+            .shadow_xl();
 
             let top_card = div()
                 .id("search-top-result")
@@ -265,7 +321,12 @@ pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Co
                     app.set_card_hover("search-top-result", *entered, cx);
                 }))
                 .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: card_action.clone() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: card_action.clone(),
+                        },
+                        cx,
+                    );
                 }))
                 .child(artwork_box)
                 .child(
@@ -319,7 +380,11 @@ pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Co
                                 );
                             }))
                             .child(glyph(
-                                if is_cur && playing_now { "pause" } else { "play" },
+                                if is_cur && playing_now {
+                                    "pause"
+                                } else {
+                                    "play"
+                                },
                                 18.,
                                 BG_CANVAS,
                             )),
@@ -332,8 +397,13 @@ pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Co
                     .child(top_card),
             );
             if !found.tracks.is_empty() {
-                let top: Vec<(usize, Track)> =
-                    found.tracks.iter().take(SEARCH_TOP_SONGS).cloned().enumerate().collect();
+                let top: Vec<(usize, Track)> = found
+                    .tracks
+                    .iter()
+                    .take(SEARCH_TOP_SONGS)
+                    .cloned()
+                    .enumerate()
+                    .collect();
                 let top_songs = songs_list(app, &top, "track", "top", window, cx);
                 layout = layout.child(
                     top_songs_column()
@@ -349,11 +419,21 @@ pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Co
             page = page.child(layout);
         }
     } else if matches!(filter, SearchFilter::Tracks) && !found.tracks.is_empty() {
-        let rows_data: Vec<(usize, surco_core::Track)> = found.tracks.iter().take(SEARCH_SONGS_PREVIEW).cloned().enumerate().collect();
+        let rows_data: Vec<(usize, surco_core::Track)> = found
+            .tracks
+            .iter()
+            .take(SEARCH_SONGS_PREVIEW)
+            .cloned()
+            .enumerate()
+            .collect();
         let list = songs_list(app, &rows_data, "track", "preview", window, cx);
         page = page
-            .child(preview_heading(text("common-songs-heading"),
-                (found.tracks.len() > SEARCH_SONGS_PREVIEW).then_some("search-songs"), app, cx))
+            .child(preview_heading(
+                text("common-songs-heading"),
+                (found.tracks.len() > SEARCH_SONGS_PREVIEW).then_some("search-songs"),
+                app,
+                cx,
+            ))
             .child(list);
     }
 
@@ -372,8 +452,12 @@ pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Co
             ));
         }
         page = page
-            .child(preview_heading(text("common-artists"),
-                (found.artists.len() > SEARCH_CARD_PREVIEW).then_some("search-artists"), app, cx))
+            .child(preview_heading(
+                text("common-artists"),
+                (found.artists.len() > SEARCH_CARD_PREVIEW).then_some("search-artists"),
+                app,
+                cx,
+            ))
             .child(shelf);
     }
 
@@ -392,8 +476,12 @@ pub(super) fn render_search(app: &mut SurcoApp, window: &mut Window, cx: &mut Co
             ));
         }
         page = page
-            .child(preview_heading(text("common-albums"),
-                (found.albums.len() > SEARCH_CARD_PREVIEW).then_some("search-albums"), app, cx))
+            .child(preview_heading(
+                text("common-albums"),
+                (found.albums.len() > SEARCH_CARD_PREVIEW).then_some("search-albums"),
+                app,
+                cx,
+            ))
             .child(shelf);
     }
 
@@ -410,13 +498,32 @@ pub(super) fn songs_list(
     window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> Div {
-    let measured = window.use_keyed_state(SharedString::from(format!("search-songs-width:{key}")), cx, |_, _| Rc::new(Cell::new(600.)));
+    let measured = window.use_keyed_state(
+        SharedString::from(format!("search-songs-width:{key}")),
+        cx,
+        |_, _| Rc::new(Cell::new(600.)),
+    );
     let width = measured.read(cx).get();
     let cell = measured.read(cx).clone();
-    let table = Table { row, cover: true, index: false, header: false, sortable: false, albums: false, dates: false };
+    let table = Table {
+        row,
+        cover: true,
+        index: false,
+        header: false,
+        sortable: false,
+        albums: false,
+        dates: false,
+    };
     track_table(app, None, rows, table, 0., width, cx)
         .relative()
-        .child(canvas(move |bounds, _, _| cell.set(f32::from(bounds.size.width)), |_, _, _, _| {}).absolute().inset_0())
+        .child(
+            canvas(
+                move |bounds, _, _| cell.set(f32::from(bounds.size.width)),
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .inset_0(),
+        )
 }
 
 fn top_results_layout() -> Div {
@@ -453,7 +560,11 @@ fn browse_columns(content_width: f32) -> u16 {
     (columns as u16).clamp(1, GENRES.len() as u16)
 }
 
-pub(crate) fn render_browse(app: &mut SurcoApp, pane_width: f32, cx: &mut Context<SurcoApp>) -> Div {
+pub(crate) fn render_browse(
+    app: &mut SurcoApp,
+    pane_width: f32,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let recent: Vec<(usize, String)> = app
         .bridge
         .state
@@ -507,7 +618,12 @@ pub(crate) fn render_browse(app: &mut SurcoApp, pane_width: f32, cx: &mut Contex
                             .text_color(rgb(TEXT_PRIMARY))
                             .hover(|s| s.underline())
                             .on_click(cx.listener(move |app, _, _, cx| {
-                                app.dispatch(UiAction::Clicked { id: open_id.clone() }, cx);
+                                app.dispatch(
+                                    UiAction::Clicked {
+                                        id: open_id.clone(),
+                                    },
+                                    cx,
+                                );
                             }))
                             .child(label),
                     )
@@ -523,7 +639,12 @@ pub(crate) fn render_browse(app: &mut SurcoApp, pane_width: f32, cx: &mut Contex
                             .items_center()
                             .justify_center()
                             .on_click(cx.listener(move |app, _, _, cx| {
-                                app.dispatch(UiAction::Clicked { id: remove_id.clone() }, cx);
+                                app.dispatch(
+                                    UiAction::Clicked {
+                                        id: remove_id.clone(),
+                                    },
+                                    cx,
+                                );
                             }))
                             .child(glyph("close", 12., TEXT_SECONDARY)),
                     ),
@@ -575,7 +696,12 @@ pub(crate) fn render_browse(app: &mut SurcoApp, pane_width: f32, cx: &mut Contex
         let id = format!("browse:{}", genre.query);
         let action = id.clone();
         let artwork = match genre.cover(cover_size) {
-            Some(cover) => div().right_2().bottom_1().rounded(px(4.)).shadow_sm().child(cover),
+            Some(cover) => div()
+                .right_2()
+                .bottom_1()
+                .rounded(px(4.))
+                .shadow_sm()
+                .child(cover),
             None => record(genre.color, cover_size + 12.)
                 .right(px(-18.))
                 .bottom(px(-18.)),
@@ -670,7 +796,9 @@ mod tests {
     #[test]
     fn search_top_results_wrap_before_songs_controls_squeeze() {
         assert_eq!(top_results_layout().style().flex_wrap, Some(FlexWrap::Wrap));
-        for (mut column, preferred_width) in [(top_result_column(), 260.), (top_songs_column(), 320.)] {
+        for (mut column, preferred_width) in
+            [(top_result_column(), 260.), (top_songs_column(), 320.)]
+        {
             let style = column.style();
             // Flex line breaking uses these preferred sizes plus the gap. On its own
             // line each column must also be able to fill (or shrink to) the pane.

@@ -28,7 +28,11 @@ impl ScalarTransition {
 
     pub fn value(&self, now: Instant) -> f32 {
         if self.duration.is_zero() || now <= self.started {
-            return if self.duration.is_zero() { self.to } else { self.from };
+            return if self.duration.is_zero() {
+                self.to
+            } else {
+                self.from
+            };
         }
         let elapsed = now.saturating_duration_since(self.started);
         if elapsed >= self.duration {
@@ -44,7 +48,13 @@ impl ScalarTransition {
         !self.duration.is_zero() && now.saturating_duration_since(self.started) < self.duration
     }
 
-    pub fn retarget_with_motion(&mut self, to: f32, now: Instant, duration: Duration, instant: bool) {
+    pub fn retarget_with_motion(
+        &mut self,
+        to: f32,
+        now: Instant,
+        duration: Duration,
+        instant: bool,
+    ) {
         let current = self.value(now);
         if instant || duration.is_zero() || (to - current).abs() < 1e-5 {
             self.from = to;
@@ -171,7 +181,8 @@ mod tests {
     #[test]
     fn spring_releases_and_settles() {
         let t0 = Instant::now();
-        let mut spring = ScalarSpring::new(0.0, t0).motion(SpringMotion::settling_in(Duration::from_millis(300)));
+        let mut spring = ScalarSpring::new(0.0, t0)
+            .motion(SpringMotion::settling_in(Duration::from_millis(300)));
         spring.release(48.0, 0.0, 96.0, t0);
         assert_eq!(spring.value(t0), 48.0);
         assert!(spring.is_active(t0 + Duration::from_millis(50)));

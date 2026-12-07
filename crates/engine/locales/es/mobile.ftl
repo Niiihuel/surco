@@ -229,3 +229,39 @@ mobile-profile-edit = Editar
 mobile-profile-manage = Administrar
 mobile-profile-edit-title = Editar perfil
 mobile-profile-name = Nombre
+
+## Replay
+mobile-replay-local = Basado en tu historial de escucha en Surco.
+mobile-replay-top-song = La canción que más escuchaste
+mobile-replay-top-artist = El artista que más escuchaste
+mobile-replay-albums = Tus discos
+mobile-replay-open-pack = Abrir el sobre de artistas
+mobile-replay-flip-card = Dar vuelta
+mobile-replay-next-card = Siguiente tarjeta
+mobile-replay-next-album = Siguiente álbum
+mobile-replay-recap = Tu tarjeta de Replay
+mobile-replay-share = Compartir Replay
+mobile-replay-restart = Volver al inicio
+mobile-replay-next = Continuar
+mobile-replay-done = Listo
+mobile-replay-listening = Tiempo de escucha
+mobile-replay-seconds = { $count ->
+    [one] 1 segundo
+   *[other] { $count } segundos
+}
+common-replay-back = Volver
+mobile-replay-busiest = { $minutes } min en tu día de más escucha
+mobile-replay-preview = Escuchar un fragmento
+mobile-replay-songs-view = Canciones
+mobile-replay-artists-view = Artistas
+mobile-replay-stats-view = Estadísticas
+mobile-replay-seconds-unit = segundos de escucha
+mobile-replay-minutes-unit = minutos de escucha
+mobile-replay-first = Tu primera canción registrada
+mobile-replay-empty-detail = Una canción cuenta después de 30 segundos o cuando escuchaste la mitad de una más corta.
+mobile-replay-intro = Repasá las canciones que marcaron tu año.
+mobile-replay-swipe-hint = Deslizá hacia arriba para continuar
+mobile-replay-chip = Replay
+mobile-replay-artists-print = ARTISTAS
+mobile-replay-rip-hint = Deslizá para abrir el sobre
+mobile-replay-close = Cerrar Replay

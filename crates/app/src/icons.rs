@@ -72,7 +72,9 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
         "languages.svg" => include_bytes!("../assets/icons/languages.svg"),
         "listen.svg" => include_bytes!("../assets/icons/glyph/listen.svg"),
         "menu-add-queue.svg" => include_bytes!("../assets/icons/glyph/menu-add-queue.svg"),
-        "menu-create-playlist.svg" => include_bytes!("../assets/icons/glyph/menu-create-playlist.svg"),
+        "menu-create-playlist.svg" => {
+            include_bytes!("../assets/icons/glyph/menu-create-playlist.svg")
+        }
         "menu-delete.svg" => include_bytes!("../assets/icons/glyph/menu-delete.svg"),
         "menu-exclude.svg" => include_bytes!("../assets/icons/glyph/menu-exclude.svg"),
         "menu-folder.svg" => include_bytes!("../assets/icons/glyph/menu-folder.svg"),
@@ -144,7 +146,9 @@ fn encore_glyph(bytes: &[u8]) -> Option<()> {
         if !data.starts_with(['M', 'm'])
             || !data.bytes().any(|b| b.is_ascii_digit())
             || !data.bytes().all(|b| {
-                b.is_ascii_digit() || b.is_ascii_whitespace() || b"MmZzLlHhVvCcSsQqTtAaEe.,+-".contains(&b)
+                b.is_ascii_digit()
+                    || b.is_ascii_whitespace()
+                    || b"MmZzLlHhVvCcSsQqTtAaEe.,+-".contains(&b)
             })
         {
             return None;
@@ -176,7 +180,11 @@ impl AssetSource for SurcoAssets {
                 None => Cow::Borrowed(bytes),
             }));
         }
-        let path = if path == "surco/copy.svg" { "icons/copy.svg" } else { path };
+        let path = if path == "surco/copy.svg" {
+            "icons/copy.svg"
+        } else {
+            path
+        };
         if let Some(bytes) = DetailMenuIcons.load(path)? {
             return Ok(Some(bytes));
         }
@@ -215,7 +223,17 @@ pub(crate) fn icon_btn(
     disabled: bool,
     cx: &mut Context<SurcoApp>,
 ) -> impl IntoElement {
-    icon_btn_at(id, icon_name, tip, Placement::Top, icon_size, box_size, active, disabled, cx)
+    icon_btn_at(
+        id,
+        icon_name,
+        tip,
+        Placement::Top,
+        icon_size,
+        box_size,
+        active,
+        disabled,
+        cx,
+    )
 }
 
 /// Anchored circular icon button. Drawn directly rather than with gpui_kit's `Button`, whose
@@ -292,7 +310,9 @@ pub(crate) fn with_tooltip(el: Stateful<Div>, tip: impl Into<SharedString>) -> S
 }
 
 /// Spotify desktop tooltip: #282828 box, white 14px text, 4px radius, no border, 200ms fade.
-pub(crate) fn spotify_tip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+pub(crate) fn spotify_tip(
+    text: SharedString,
+) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
     move |_, cx| cx.new(|_| SpotifyTip { text: text.clone() }).into()
 }
 
@@ -324,7 +344,11 @@ pub(crate) fn hover_tip(
     let above = placement == Placement::Top;
     HoverCard::new(id)
         // The card sits on the opposite side of the anchor: `BottomCenter` puts it above the trigger.
-        .anchor(if above { Anchor::BottomCenter } else { Anchor::TopCenter })
+        .anchor(if above {
+            Anchor::BottomCenter
+        } else {
+            Anchor::TopCenter
+        })
         .appearance(false)
         .open_delay(std::time::Duration::from_millis(400))
         .close_delay(std::time::Duration::from_millis(30))
@@ -363,7 +387,10 @@ pub(crate) fn tooltip_surface() -> Div {
     div()
         .rounded(px(crate::theme::encore::RADIUS_BASE))
         .bg(rgb(crate::theme::encore::CONTEXT_MENU_BG))
-        .shadow(vec![shadow(16., 24., 0x0000004D), shadow(6., 8., 0x00000033)])
+        .shadow(vec![
+            shadow(16., 24., 0x0000004D),
+            shadow(6., 8., 0x00000033),
+        ])
 }
 
 /// The card shared by `spotify_tip` and `tip_at`.
@@ -390,10 +417,7 @@ mod tests {
 
     #[test]
     fn encore_keeps_equalizer_on_builtin_slider_glyph() {
-        let bytes = SurcoAssets
-            .load("surco/equalizer.svg")
-            .unwrap()
-            .unwrap();
+        let bytes = SurcoAssets.load("surco/equalizer.svg").unwrap().unwrap();
         assert!(std::str::from_utf8(&bytes).unwrap().contains("M3 1.5v13"));
     }
 
@@ -422,10 +446,14 @@ mod tests {
                 Some(include_bytes!("../assets/icons/glyph/fullscreen.svg").as_slice())
             );
             for name in ["home-fill", "equalizer", "close"] {
-                assert!(matches!(load(name), std::borrow::Cow::Borrowed(_)), "{name}");
+                assert!(
+                    matches!(load(name), std::borrow::Cow::Borrowed(_)),
+                    "{name}"
+                );
             }
             assert!(!matches!(
-                SurcoAssets.load("surco/../search.svg"), Ok(Some(_))
+                SurcoAssets.load("surco/../search.svg"),
+                Ok(Some(_))
             ));
             return;
         }
@@ -463,8 +491,23 @@ mod tests {
 
     #[test]
     fn menu_icon_paths_load_from_the_gpui_kit_catalog() {
-        for path in ["icons/copy.svg", "icons/folder.svg", "icons/folder-plus.svg", "icons/folder-input.svg", "icons/lock.svg", "icons/pin.svg", "icons/pin-off.svg", "icons/user-plus.svg", "icons/trash.svg", "icons/circle-minus.svg", "icons/list-plus.svg"] {
-            assert!(SurcoAssets.load(path).expect("asset load").is_some(), "missing menu icon: {path}");
+        for path in [
+            "icons/copy.svg",
+            "icons/folder.svg",
+            "icons/folder-plus.svg",
+            "icons/folder-input.svg",
+            "icons/lock.svg",
+            "icons/pin.svg",
+            "icons/pin-off.svg",
+            "icons/user-plus.svg",
+            "icons/trash.svg",
+            "icons/circle-minus.svg",
+            "icons/list-plus.svg",
+        ] {
+            assert!(
+                SurcoAssets.load(path).expect("asset load").is_some(),
+                "missing menu icon: {path}"
+            );
         }
     }
 

@@ -1,8 +1,14 @@
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Instant};
 
 use chrono::{Datelike, Timelike, Weekday};
-use gpui_kit::{component::button::{Button, ButtonVariants}, prelude::*, *};
-use surco_engine::state::{greeting, Entry, MixKind, Page, HOME_CARD_PREVIEW, HOME_RELEASE_PREVIEW};
+use gpui_kit::{
+    component::button::{Button, ButtonVariants},
+    prelude::*,
+    *,
+};
+use surco_engine::state::{
+    greeting, Entry, MixKind, Page, HOME_CARD_PREVIEW, HOME_RELEASE_PREVIEW,
+};
 use surco_engine::{i18n, UiAction};
 
 use crate::host::SurcoApp;
@@ -38,18 +44,29 @@ struct QuickTile {
     liked: bool,
 }
 
-pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+pub(super) fn render(
+    app: &mut SurcoApp,
+    width: f32,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let now = Instant::now();
     let wash = app.bridge.state.home_wash(now);
     // Preserve the engine's animated alpha, including the transition back to
     // the default wash when a Quick Access cover has no extracted tint.
     // Spotify's backdrop: the cover's color over gray, the tint fading in with the wash.
-    let base = rgb(0x535353).blend(rgba(u32::from_be_bytes([wash.r, wash.g, wash.b, (wash.a as f32 / 150.0 * 255.0) as u8])));
+    let base = rgb(0x535353).blend(rgba(u32::from_be_bytes([
+        wash.r,
+        wash.g,
+        wash.b,
+        (wash.a as f32 / 150.0 * 255.0) as u8,
+    ])));
     let sticky_bg = base.blend(rgba(0x00000099));
     let phone = crate::ui::mobile_layout();
     let top = if phone { crate::safe_area().0 } else { 0. };
     let mobile_header_height = top + MOBILE_HEADER_ROW;
-    let stuck_state = window.use_keyed_state("home-sticky-pills", cx, |_, _| Rc::new(Cell::new(false)));
+    let stuck_state =
+        window.use_keyed_state("home-sticky-pills", cx, |_, _| Rc::new(Cell::new(false)));
     let stuck = stuck_state.read(cx).clone();
     let pills_bottom = Rc::new(Cell::new(None::<Pixels>));
     let reduce_motion = app.bridge.state.settings.reduce_motion;
@@ -67,9 +84,24 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
         .iter()
         .take(QUICK_TILES)
         .enumerate()
-        .map(|(i, e)| (i, Category::for_entry(e), e.title().to_owned(), e.artwork().clone()))
+        .map(|(i, e)| {
+            (
+                i,
+                Category::for_entry(e),
+                e.title().to_owned(),
+                e.artwork().clone(),
+            )
+        })
         .collect();
-    let heard: Vec<_> = app.bridge.state.collection.heard.iter().take(HOME_CARD_PREVIEW).cloned().collect();
+    let heard: Vec<_> = app
+        .bridge
+        .state
+        .collection
+        .heard
+        .iter()
+        .take(HOME_CARD_PREVIEW)
+        .cloned()
+        .collect();
     let mixes = app.bridge.state.mixes();
     let because = app.bridge.state.because.clone();
     let recent_picks = app.bridge.state.recent_picks.clone();
@@ -86,13 +118,19 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
         music: !heard.is_empty()
             || !recent_picks.is_empty()
             || !picked_albums.is_empty()
-            || more_of.as_ref().is_some_and(|(_, albums)| !albums.is_empty())
+            || more_of
+                .as_ref()
+                .is_some_and(|(_, albums)| !albums.is_empty())
             || fans_of.iter().take(2).any(|(_, albums)| !albums.is_empty())
-            || recent.iter().any(|(_, category, _, _)| *category == Category::Music),
+            || recent
+                .iter()
+                .any(|(_, category, _, _)| *category == Category::Music),
         mixes: !mixes.is_empty() || editorial_available,
         artists: !picked_artists.is_empty()
             || !favorite_artists.is_empty()
-            || recent.iter().any(|(_, category, _, _)| *category == Category::Artists),
+            || recent
+                .iter()
+                .any(|(_, category, _, _)| *category == Category::Artists),
     };
     let requested = cx.try_global::<Category>().copied().unwrap_or_default();
     let selected = available.selection(requested);
@@ -116,7 +154,13 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
     // Spotify's Quick Access is full: library entries fill the slots the recents leave.
     if tiles.len() < QUICK_TILES {
         let library = &app.bridge.state.collection;
-        let shown_artists: Vec<&str> = app.bridge.state.collection.recent.iter().take(QUICK_TILES)
+        let shown_artists: Vec<&str> = app
+            .bridge
+            .state
+            .collection
+            .recent
+            .iter()
+            .take(QUICK_TILES)
             .filter_map(|entry| match entry {
                 Entry::Artist(artist) => Some(artist.id.as_str()),
                 Entry::Album(_) => None,
@@ -124,18 +168,39 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
             .collect();
         let mut fill = Vec::new();
         if selected.includes(Category::Music) && !library.liked.is_empty() {
-            fill.push(QuickTile { key: "liked".into(), title: text("common-liked-songs").to_owned(), artwork: None, open: "liked".into(), play: None, liked: true });
+            fill.push(QuickTile {
+                key: "liked".into(),
+                title: text("common-liked-songs").to_owned(),
+                artwork: None,
+                open: "liked".into(),
+                play: None,
+                liked: true,
+            });
         }
         if selected.includes(Category::Music) {
             for (index, playlist) in library.playlists.iter().enumerate() {
-                fill.push(QuickTile { key: format!("playlist:{index}"), title: playlist.name.clone(), artwork: playlist.cover().cloned(), open: format!("playlist:{index}"), play: None, liked: false });
+                fill.push(QuickTile {
+                    key: format!("playlist:{index}"),
+                    title: playlist.name.clone(),
+                    artwork: playlist.cover().cloned(),
+                    open: format!("playlist:{index}"),
+                    play: None,
+                    liked: false,
+                });
             }
         }
         if selected.includes(Category::Artists) {
             for (index, entry) in library.kept.iter().enumerate() {
                 if let Entry::Artist(artist) = entry {
                     if !shown_artists.contains(&artist.id.as_str()) {
-                        fill.push(QuickTile { key: format!("kept:{index}"), title: entry.title().to_owned(), artwork: entry.artwork().clone(), open: format!("kept:{index}"), play: Some(format!("tile-play:kept:{index}")), liked: false });
+                        fill.push(QuickTile {
+                            key: format!("kept:{index}"),
+                            title: entry.title().to_owned(),
+                            artwork: entry.artwork().clone(),
+                            open: format!("kept:{index}"),
+                            play: Some(format!("tile-play:kept:{index}")),
+                            liked: false,
+                        });
                     }
                 }
             }
@@ -157,57 +222,79 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
         .flex_col()
         .gap_4()
         .when(phone, |d| d.px_4().pt(px(mobile_header_height + 8.)).pb_4())
-        .when(!phone, |d| d.child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(div().text_size(px(30.)).font_weight(FontWeight::EXTRA_BOLD).child(greet))
-                .when(has_plays, |d| {
-                    d.child(
+        .when(!phone, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
                         div()
-                            .id("home-replay")
-                            .px_3p5()
-                            .py_1p5()
-                            .rounded_full()
-                            .bg(rgba(0xFFFFFF1A))
-                            .hover(|s| s.bg(rgba(0xFFFFFF2A)))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .gap_1p5()
-                            .text_xs()
-                            .font_weight(FontWeight::BOLD)
-                            .on_click(cx.listener(|app, _, _, cx| {
-                                app.dispatch(UiAction::Clicked { id: "replay".into() }, cx);
-                            }))
-                            .child(glyph("replay", 13., TEXT_PRIMARY))
-                            .child("Replay"),
+                            .text_size(px(30.))
+                            .font_weight(FontWeight::EXTRA_BOLD)
+                            .child(greet),
                     )
-                }),
-        ))
-        .when(!phone, |d| d.child({
-            let pills_bottom = pills_bottom.clone();
-            div()
-                .relative()
-                .child(category_pills(&available, selected, "home-pill", cx))
-                .child(
-                    canvas(
-                        move |bounds, _, _| pills_bottom.set(Some(bounds.bottom())),
-                        |_, _, _, _| {},
+                    .when(has_plays, |d| {
+                        d.child(
+                            div()
+                                .id("home-replay")
+                                .px_3p5()
+                                .py_1p5()
+                                .rounded_full()
+                                .bg(rgba(0xFFFFFF1A))
+                                .hover(|s| s.bg(rgba(0xFFFFFF2A)))
+                                .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .gap_1p5()
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .on_click(cx.listener(|app, _, _, cx| {
+                                    app.dispatch(
+                                        UiAction::Clicked {
+                                            id: "replay".into(),
+                                        },
+                                        cx,
+                                    );
+                                }))
+                                .child(glyph("replay", 13., TEXT_PRIMARY))
+                                .child("Replay"),
+                        )
+                    }),
+            )
+        })
+        .when(!phone, |d| {
+            d.child({
+                let pills_bottom = pills_bottom.clone();
+                div()
+                    .relative()
+                    .child(category_pills(&available, selected, "home-pill", cx))
+                    .child(
+                        canvas(
+                            move |bounds, _, _| pills_bottom.set(Some(bounds.bottom())),
+                            |_, _, _, _| {},
+                        )
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .size_0(),
                     )
-                    .absolute()
-                    .bottom_0()
-                    .left_0()
-                    .size_0(),
-                )
-        }));
+            })
+        });
 
     if !tiles.is_empty() {
         // Spotify drops Quick Access to two columns when the centre pane is narrow.
-        let columns = if !phone && width - 48. >= 4. * 200. + 3. * 8. { 4 } else { 2 };
+        let columns = if !phone && width - 48. >= 4. * 200. + 3. * 8. {
+            4
+        } else {
+            2
+        };
         // Whole rows only, so no hole is left; fewer than one row shows as it is.
-        let shown = if tiles.len() >= columns { tiles.len() - tiles.len() % columns } else { tiles.len() };
+        let shown = if tiles.len() >= columns {
+            tiles.len() - tiles.len() % columns
+        } else {
+            tiles.len()
+        };
         let mut grid = div().flex().flex_col().gap_2();
         for chunk in tiles[..shown].chunks(columns) {
             let mut row = div().w_full().flex().gap_2();
@@ -248,7 +335,12 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                         .opacity(0.)
                         .group_hover(group_id.clone(), |s| s.opacity(1.))
                         .on_click(cx.listener(move |app, _, _, cx| {
-                            app.dispatch(UiAction::Clicked { id: play_id.clone() }, cx);
+                            app.dispatch(
+                                UiAction::Clicked {
+                                    id: play_id.clone(),
+                                },
+                                cx,
+                            );
                         }))
                         .child(glyph("play", 14., BG_CANVAS))
                 });
@@ -281,7 +373,12 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                                 .gap_2p5()
                                 .cursor_pointer()
                                 .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.dispatch(UiAction::Clicked { id: open_id.clone() }, cx);
+                                    app.dispatch(
+                                        UiAction::Clicked {
+                                            id: open_id.clone(),
+                                        },
+                                        cx,
+                                    );
                                 }))
                                 .child(art)
                                 .child(
@@ -303,7 +400,13 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
         top_section = top_section.child(grid);
     }
 
-    let mut body = div().px_6().when(phone, |d| d.px_4()).pb_8().flex().flex_col().gap_7();
+    let mut body = div()
+        .px_6()
+        .when(phone, |d| d.px_4())
+        .pb_8()
+        .flex()
+        .flex_col()
+        .gap_7();
 
     // Featured "TU MOMENTO" hero banner with 2x2 collage art
     if let Some((moment_idx, moment_mix)) = mixes
@@ -329,14 +432,38 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                 .child(
                     div()
                         .flex()
-                        .child(fade_in(img(covers[0].clone()).size(px(58.)).rounded_tl(px(CONTROL_RADIUS)).object_fit(ObjectFit::Cover), &covers[0]))
-                        .child(fade_in(img(covers[1].clone()).size(px(58.)).rounded_tr(px(CONTROL_RADIUS)).object_fit(ObjectFit::Cover), &covers[1])),
+                        .child(fade_in(
+                            img(covers[0].clone())
+                                .size(px(58.))
+                                .rounded_tl(px(CONTROL_RADIUS))
+                                .object_fit(ObjectFit::Cover),
+                            &covers[0],
+                        ))
+                        .child(fade_in(
+                            img(covers[1].clone())
+                                .size(px(58.))
+                                .rounded_tr(px(CONTROL_RADIUS))
+                                .object_fit(ObjectFit::Cover),
+                            &covers[1],
+                        )),
                 )
                 .child(
                     div()
                         .flex()
-                        .child(fade_in(img(covers[2].clone()).size(px(58.)).rounded_bl(px(CONTROL_RADIUS)).object_fit(ObjectFit::Cover), &covers[2]))
-                        .child(fade_in(img(covers[3].clone()).size(px(58.)).rounded_br(px(CONTROL_RADIUS)).object_fit(ObjectFit::Cover), &covers[3])),
+                        .child(fade_in(
+                            img(covers[2].clone())
+                                .size(px(58.))
+                                .rounded_bl(px(CONTROL_RADIUS))
+                                .object_fit(ObjectFit::Cover),
+                            &covers[2],
+                        ))
+                        .child(fade_in(
+                            img(covers[3].clone())
+                                .size(px(58.))
+                                .rounded_br(px(CONTROL_RADIUS))
+                                .object_fit(ObjectFit::Cover),
+                            &covers[3],
+                        )),
                 )
                 .into_any_element()
         } else {
@@ -367,7 +494,12 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                 .gap_5()
                 .cursor_pointer()
                 .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: open_id.clone() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: open_id.clone(),
+                        },
+                        cx,
+                    );
                 }))
                 .child(art_widget)
                 .child(
@@ -417,7 +549,12 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                         .shadow_xl()
                         .on_click(cx.listener(move |app, _, _, cx| {
                             cx.stop_propagation();
-                            app.dispatch(UiAction::Clicked { id: play_id.clone() }, cx);
+                            app.dispatch(
+                                UiAction::Clicked {
+                                    id: play_id.clone(),
+                                },
+                                cx,
+                            );
                         }))
                         .child(glyph("play", 20., BG_CANVAS)),
                 ),
@@ -483,7 +620,15 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                             .overflow_hidden()
                             .shadow_md()
                             .bg(rgb(BG_CONTROL))
-                            .children(art.map(|image| fade_in(img(image.clone()).size_full().object_fit(ObjectFit::Cover).rounded(px(CONTROL_RADIUS)), &image)))
+                            .children(art.map(|image| {
+                                fade_in(
+                                    img(image.clone())
+                                        .size_full()
+                                        .object_fit(ObjectFit::Cover)
+                                        .rounded(px(CONTROL_RADIUS)),
+                                    &image,
+                                )
+                            }))
                             .child(
                                 div()
                                     .absolute()
@@ -506,8 +651,21 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                                             .min_w_0()
                                             .flex()
                                             .flex_col()
-                                            .child(div().text_xs().font_weight(FontWeight::BOLD).text_color(rgba(0xFFFFFFCC)).child("MIX"))
-                                            .child(div().text_sm().font_weight(FontWeight::BOLD).text_color(rgb(TEXT_PRIMARY)).truncate().child(badge_title)),
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(rgba(0xFFFFFFCC))
+                                                    .child("MIX"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_sm()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(rgb(TEXT_PRIMARY))
+                                                    .truncate()
+                                                    .child(badge_title),
+                                            ),
                                     )
                                     .child(
                                         div()
@@ -521,7 +679,15 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                                             .child(format!("{:02}", slot + 1)),
                                     ),
                             )
-                            .child(div().absolute().left_0().right_0().bottom_0().h(px(4.)).bg(rgb(stripe)))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .bottom_0()
+                                    .h(px(4.))
+                                    .bg(rgb(stripe)),
+                            )
                             .when(hover > 0.01, |d| {
                                 d.child(
                                     div()
@@ -538,10 +704,17 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                            cx.stop_propagation()
+                                        })
                                         .on_click(cx.listener(move |app, _, _, cx| {
                                             cx.stop_propagation();
-                                            app.dispatch(UiAction::Clicked { id: play_action.clone() }, cx);
+                                            app.dispatch(
+                                                UiAction::Clicked {
+                                                    id: play_action.clone(),
+                                                },
+                                                cx,
+                                            );
                                         }))
                                         .child(glyph("play", 18., BG_CANVAS)),
                                 )
@@ -556,14 +729,23 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                             .truncate()
                             .child(card_title),
                     )
-                    .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(subtitle))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .truncate()
+                            .child(subtitle),
+                    )
                     .into_any_element(),
             );
         }
         body = body.child(horizontal_shelf(
             "shelf-mixes",
-            ShelfHeader::plain(Some(text("desktop-made-for-you")), text("desktop-your-mixes"))
-                .section("mixes", total),
+            ShelfHeader::plain(
+                Some(text("desktop-made-for-you")),
+                text("desktop-your-mixes"),
+            )
+            .section("mixes", total),
             cards,
             app,
             cx,
@@ -650,7 +832,12 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
             cx,
         ));
     } else if show_artists && (artists_loading || (selected == Category::All && picks_loading)) {
-        body = body.child(skeleton::home_shelf_skeleton("artists", 6, true, app.bridge.state.motion));
+        body = body.child(skeleton::home_shelf_skeleton(
+            "artists",
+            6,
+            true,
+            app.bridge.state.motion,
+        ));
     }
 
     // Horizontal Carousel: "Inspirado en lo que escuchaste hace poco / Recomendado para hoy"
@@ -672,14 +859,22 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
         }
         body = body.child(horizontal_shelf(
             "shelf-today",
-            ShelfHeader::plain(Some(text("desktop-inspired-recent")), text("desktop-recommended-today"))
-                .section("today", recent_picks.len()),
+            ShelfHeader::plain(
+                Some(text("desktop-inspired-recent")),
+                text("desktop-recommended-today"),
+            )
+            .section("today", recent_picks.len()),
             cards,
             app,
             cx,
         ));
     } else if show_music && (tracks_loading || (selected == Category::All && picks_loading)) {
-        body = body.child(skeleton::home_shelf_skeleton("today", 6, false, app.bridge.state.motion));
+        body = body.child(skeleton::home_shelf_skeleton(
+            "today",
+            6,
+            false,
+            app.bridge.state.motion,
+        ));
     }
 
     // Editorial radios: "Made for you" preview cards in a two-column grid.
@@ -707,17 +902,28 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
             let slot_track = slot.checked_sub(1).and_then(|n| tracks.get(n));
             let (slot_title, slot_id, slot_art_src) = match slot_track {
                 Some(t) => (t.title.clone(), t.id.clone(), t.artwork_url.clone()),
-                None => (seed.title.clone(), seed.id.clone(), seed.artwork_url.clone()),
+                None => (
+                    seed.title.clone(),
+                    seed.id.clone(),
+                    seed.artwork_url.clone(),
+                ),
             };
-            let large_bg = slot_art_src.as_deref().map(surco_engine::state::large_cover);
-            let bg_art = app.cover(large_bg.as_deref()).or_else(|| app.cover(slot_art_src.as_deref()));
+            let large_bg = slot_art_src
+                .as_deref()
+                .map(surco_engine::state::large_cover);
+            let bg_art = app
+                .cover(large_bg.as_deref())
+                .or_else(|| app.cover(slot_art_src.as_deref()));
             let mini_art = app.cover(seed.artwork_url.as_deref());
             let (top_c, bot_c) = TALL_GRADIENTS[idx % TALL_GRADIENTS.len()];
 
             let mut artist_links: Vec<(String, String)> = Vec::new();
             for (slot, t) in tracks.iter().enumerate() {
                 if !artist_links.iter().any(|(name, _)| name == &t.artist) {
-                    artist_links.push((t.artist.clone(), format!("do:artist:because:{idx}:{}", slot + 1)));
+                    artist_links.push((
+                        t.artist.clone(),
+                        format!("do:artist:because:{idx}:{}", slot + 1),
+                    ));
                 }
                 if artist_links.len() >= 4 {
                     break;
@@ -732,9 +938,9 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
             let slot_liked = app.bridge.state.is_liked(&slot_id);
             let playing_slot = playing_now && current_id.as_deref() == Some(slot_id.as_str());
             let playing_radio = playing_now
-                && current_id.as_deref().is_some_and(|cid| {
-                    cid == seed.id || tracks.iter().any(|t| t.id == cid)
-                });
+                && current_id
+                    .as_deref()
+                    .is_some_and(|cid| cid == seed.id || tracks.iter().any(|t| t.id == cid));
             let play_btn_action = if playing_radio {
                 "play-pause".to_owned()
             } else {
@@ -765,7 +971,12 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |app, _, _, cx| {
                             cx.stop_propagation();
-                            app.dispatch(UiAction::Clicked { id: artist_action.clone() }, cx);
+                            app.dispatch(
+                                UiAction::Clicked {
+                                    id: artist_action.clone(),
+                                },
+                                cx,
+                            );
                         }))
                         .child(format!("{artist_name}{suffix}")),
                 );
@@ -782,7 +993,13 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                     .inset_0()
                     .rounded(px(PANEL_RADIUS))
                     .overflow_hidden()
-                    .child(fade_in(img(photo.clone()).size_full().rounded(px(PANEL_RADIUS)).object_fit(ObjectFit::Cover), &photo));
+                    .child(fade_in(
+                        img(photo.clone())
+                            .size_full()
+                            .rounded(px(PANEL_RADIUS))
+                            .object_fit(ObjectFit::Cover),
+                        &photo,
+                    ));
                 if reduce_motion {
                     layer.into_any_element()
                 } else {
@@ -819,26 +1036,28 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                     .child(glyph("chevron-left", 16., TEXT_PRIMARY))
             });
             let next_cell = slot_cell.clone();
-            let next_stepper = (expanded >= 0.05).then(|| div()
-                .id(SharedString::from(format!("preview-next:{idx}")))
-                .absolute()
-                .right_4()
-                .top(px(224.))
-                .size(px(32.))
-                .rounded_full()
-                .bg(rgba(0x00000099))
-                .hover(|s| s.bg(rgba(0x000000CC)))
-                .flex()
-                .items_center()
-                .justify_center()
-                .opacity(expanded)
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.stop_propagation();
-                    next_cell.set((slot + 1) % slot_count);
-                    cx.notify();
-                }))
-                .child(glyph("chevron-right", 16., TEXT_PRIMARY)));
+            let next_stepper = (expanded >= 0.05).then(|| {
+                div()
+                    .id(SharedString::from(format!("preview-next:{idx}")))
+                    .absolute()
+                    .right_4()
+                    .top(px(224.))
+                    .size(px(32.))
+                    .rounded_full()
+                    .bg(rgba(0x00000099))
+                    .hover(|s| s.bg(rgba(0x000000CC)))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .opacity(expanded)
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.stop_propagation();
+                        next_cell.set((slot + 1) % slot_count);
+                        cx.notify();
+                    }))
+                    .child(glyph("chevron-right", 16., TEXT_PRIMARY))
+            });
 
             let card = div()
                 .id(SharedString::from(format!("tall-discovery:{idx}")))
@@ -1074,7 +1293,12 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                     .flex()
                     .flex_col()
                     .gap_3()
-                    .child(div().text_base().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-made-for-you")))
+                    .child(
+                        div()
+                            .text_base()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(text("desktop-made-for-you")),
+                    )
                     .child(card)
                     .into_any_element(),
             );
@@ -1087,7 +1311,11 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
             while let Some(first) = cells.next() {
                 let mut row = div().flex().flex_shrink_0().gap_6().child(first);
                 if two {
-                    row = row.child(cells.next().unwrap_or_else(|| div().flex_1().into_any_element()));
+                    row = row.child(
+                        cells
+                            .next()
+                            .unwrap_or_else(|| div().flex_1().into_any_element()),
+                    );
                 }
                 grid = grid.child(row);
             }
@@ -1153,7 +1381,11 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
     }
 
     // Horizontal Carousels: "Para fans de <artista>" with circular artist portrait & clickable header (`Image #8`)
-    for (group_idx, (artist, albums)) in fans_of.into_iter().take(if show_music { 2 } else { 0 }).enumerate() {
+    for (group_idx, (artist, albums)) in fans_of
+        .into_iter()
+        .take(if show_music { 2 } else { 0 })
+        .enumerate()
+    {
         if albums.is_empty() {
             continue;
         }
@@ -1174,7 +1406,11 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
             );
         }
         body = body.child(horizontal_shelf(
-            if group_idx == 0 { "shelf-fans-0" } else { "shelf-fans-1" },
+            if group_idx == 0 {
+                "shelf-fans-0"
+            } else {
+                "shelf-fans-1"
+            },
             ShelfHeader::artist(
                 text("desktop-for-fans-of"),
                 artist.name,
@@ -1189,29 +1425,53 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
     }
 
     // Nothing to show yet, not even on its way: an invitation to choose, as Spotify's empty home.
-    if selected == Category::All && !available.music && !available.artists && !available.mixes && !picks_loading {
+    if selected == Category::All
+        && !available.music
+        && !available.artists
+        && !available.mixes
+        && !picks_loading
+    {
         body = body.child(
             div()
                 .flex()
                 .flex_col()
                 .gap_3()
                 .py_6()
-                .child(div().text_size(px(28.)).line_height(px(34.)).font_weight(FontWeight::EXTRA_BOLD).child(text("mobile-home-title")))
-                .child(div().text_color(rgb(TEXT_SECONDARY)).child(text("mobile-home-intro")))
+                .child(
+                    div()
+                        .text_size(px(28.))
+                        .line_height(px(34.))
+                        .font_weight(FontWeight::EXTRA_BOLD)
+                        .child(text("mobile-home-title")),
+                )
+                .child(
+                    div()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child(text("mobile-home-intro")),
+                )
                 .child(
                     div()
                         .flex()
                         .flex_wrap()
                         .gap_3()
                         .pt_3()
-                        .child(primary_button("onboarding-taste", text("common-onboarding-taste"), cx))
+                        .child(primary_button(
+                            "onboarding-taste",
+                            text("common-onboarding-taste"),
+                            cx,
+                        ))
                         .child(button("browse", text("mobile-home-discover"), cx))
                         .child(button("import-open", text("common-import"), cx)),
                 ),
         );
     }
 
-    let content = div().relative().flex().flex_col().child(top_section).child(body);
+    let content = div()
+        .relative()
+        .flex()
+        .flex_col()
+        .child(top_section)
+        .child(body);
     // On a phone the page is the whole screen, without a pane's corners.
     let corner = px(if phone { 0. } else { PANEL_RADIUS });
     // The cover's backdrop behind the content, as Spotify's 332px layer; children do not clip to the rounded corners.
@@ -1223,21 +1483,24 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
         .h(px(332.))
         .bg(base)
         .rounded_t(corner)
-        .child(
-            div()
-                .size_full()
-                .rounded_t(corner)
-                .bg(linear_gradient(
-                    180.0,
-                    linear_color_stop(rgba(0x00000099), 0.0),
-                    linear_color_stop(rgb(BG_SURFACE), 1.0),
-                )),
-        );
+        .child(div().size_full().rounded_t(corner).bg(linear_gradient(
+            180.0,
+            linear_color_stop(rgba(0x00000099), 0.0),
+            linear_color_stop(rgb(BG_SURFACE), 1.0),
+        )));
     let mobile_wash_height = mobile_header_height + MOBILE_HEADER_FADE;
     let backdrop = if phone {
-        div().absolute().top_0().left_0().right_0().h(px(mobile_wash_height))
-            .bg(linear_gradient(180., linear_color_stop(sticky_bg, mobile_header_height / mobile_wash_height),
-                linear_color_stop(rgb(BG_SURFACE), 1.)))
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(mobile_wash_height))
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(sticky_bg, mobile_header_height / mobile_wash_height),
+                linear_color_stop(rgb(BG_SURFACE), 1.),
+            ))
     } else {
         backdrop
     };
@@ -1287,15 +1550,33 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
         }
     });
 
-    let stage_scroll = window.use_keyed_state("home-stage", cx, |_, _| ScrollHandle::default()).read(cx).clone();
-    let mobile_header = phone.then(|| mobile_home_header(app, &available, selected, sticky_bg,
-        stage_scroll.clone(), top, window, cx));
+    let stage_scroll = window
+        .use_keyed_state("home-stage", cx, |_, _| ScrollHandle::default())
+        .read(cx)
+        .clone();
+    let mobile_header = phone.then(|| {
+        mobile_home_header(
+            app,
+            &available,
+            selected,
+            sticky_bg,
+            stage_scroll.clone(),
+            top,
+            window,
+            cx,
+        )
+    });
     div()
         .relative()
         .size_full()
         .overflow_hidden()
         .when(!reduce_motion, |d| {
-            d.child(crate::ui::smooth_wheel("home-stage", stage_scroll.clone(), window, cx))
+            d.child(crate::ui::smooth_wheel(
+                "home-stage",
+                stage_scroll.clone(),
+                window,
+                cx,
+            ))
         })
         .child(
             div()
@@ -1305,10 +1586,15 @@ pub(super) fn render(app: &mut SurcoApp, width: f32, window: &mut Window, cx: &m
                 .restrict_scroll_to_axis()
                 .track_scroll(&stage_scroll)
                 .child(content)
-                .when(phone, |d| d.child(div().h(px(crate::ui::mobile::bottom_clearance(&app.bridge.state))))),
+                .when(phone, |d| {
+                    d.child(div().h(px(crate::ui::mobile::bottom_clearance(&app.bridge.state))))
+                }),
         )
         // Read the marker only after the scroll viewport applies its offset.
-        .when(!phone, |d| d.child(crate::ui::page_scrollbar("home-stage-bar", &stage_scroll)).child(observe))
+        .when(!phone, |d| {
+            d.child(crate::ui::page_scrollbar("home-stage-bar", &stage_scroll))
+                .child(observe)
+        })
         .children(sticky_bar)
         .children(mobile_header)
 }
@@ -1332,11 +1618,28 @@ fn mobile_home_header(
     let side_insets = window.insets().safe_area;
     let has_news = app.bridge.state.has_news();
     let at_news = app.bridge.state.page == Page::News;
-    let avatar = div().size(px(32.)).rounded_full().overflow_hidden().bg(rgb(ACCENT_AVATAR))
-        .flex().items_center().justify_center()
+    let avatar = div()
+        .size(px(32.))
+        .rounded_full()
+        .overflow_hidden()
+        .bg(rgb(ACCENT_AVATAR))
+        .flex()
+        .items_center()
+        .justify_center()
         .child(match image {
-            Some(photo) => fade_in(img(photo.clone()).size_full().object_fit(ObjectFit::Cover).rounded_full(), &photo).into_any_element(),
-            None => div().font_weight(FontWeight::BOLD).text_color(rgb(BG_CANVAS)).child(initial).into_any_element(),
+            Some(photo) => fade_in(
+                img(photo.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Cover)
+                    .rounded_full(),
+                &photo,
+            )
+            .into_any_element(),
+            None => div()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(BG_CANVAS))
+                .child(initial)
+                .into_any_element(),
         });
     let background = canvas(
         move |bounds, _, _| {
@@ -1344,40 +1647,81 @@ fn mobile_home_header(
             (bounds, tint.blend(rgb(BG_SURFACE).opacity(depth)))
         },
         |_, (bounds, color), window, _| window.paint_quad(fill(bounds, color)),
-    ).absolute().inset_0();
-    div().id("mobile-home-header").absolute().top_0().left_0().right_0()
-        .h(px(safe_top + MOBILE_HEADER_ROW)).pt(px(safe_top))
-        .pl(side_insets.left.max(px(8.))).pr(side_insets.right.max(px(8.)))
-        .flex().items_center().gap_1().block_mouse_except_scroll()
+    )
+    .absolute()
+    .inset_0();
+    div()
+        .id("mobile-home-header")
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .h(px(safe_top + MOBILE_HEADER_ROW))
+        .pt(px(safe_top))
+        .pl(side_insets.left.max(px(8.)))
+        .pr(side_insets.right.max(px(8.)))
+        .flex()
+        .items_center()
+        .gap_1()
+        .block_mouse_except_scroll()
         .child(background)
-        .child(Button::new("mobile-home-account").text().size(touch).p_0().flex_shrink_0()
-            .accessibility_label(name).child(avatar)
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: "account".into() }, cx);
-            })))
-        .child(div().id("mobile-home-filters").flex_1().min_w_0().overflow_x_scroll().restrict_scroll_to_axis()
-            .child(category_pills(available, selected, "mobile-home-pill", cx)))
-        .child(Button::new("mobile-home-news").text().size(touch).p_0().flex_shrink_0()
-            .accessibility_label(text("desktop-news"))
-            .child(
-                div()
-                    .relative()
-                    .child(glyph(if at_news { "bell-fill" } else { "bell" }, 22., TEXT_PRIMARY))
-                    .when(has_news, |d| {
-                        d.child(
-                            div()
-                                .absolute()
-                                .top(px(-2.))
-                                .right(px(-2.))
-                                .size(px(8.))
-                                .rounded_full()
-                                .bg(rgb(ACCENT_AVATAR)),
-                        )
-                    }),
-            )
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: "news".into() }, cx);
-            })))
+        .child(
+            Button::new("mobile-home-account")
+                .text()
+                .size(touch)
+                .p_0()
+                .flex_shrink_0()
+                .accessibility_label(name)
+                .child(avatar)
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: "account".into(),
+                        },
+                        cx,
+                    );
+                })),
+        )
+        .child(
+            div()
+                .id("mobile-home-filters")
+                .flex_1()
+                .min_w_0()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .child(category_pills(available, selected, "mobile-home-pill", cx)),
+        )
+        .child(
+            Button::new("mobile-home-news")
+                .text()
+                .size(touch)
+                .p_0()
+                .flex_shrink_0()
+                .accessibility_label(text("desktop-news"))
+                .child(
+                    div()
+                        .relative()
+                        .child(glyph(
+                            if at_news { "bell-fill" } else { "bell" },
+                            22.,
+                            TEXT_PRIMARY,
+                        ))
+                        .when(has_news, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .top(px(-2.))
+                                    .right(px(-2.))
+                                    .size(px(8.))
+                                    .rounded_full()
+                                    .bg(rgb(ACCENT_AVATAR)),
+                            )
+                        }),
+                )
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: "news".into() }, cx);
+                })),
+        )
 }
 
 fn category_pills(
@@ -1433,7 +1777,13 @@ struct ShelfSection {
 
 impl ShelfHeader {
     fn plain(eyebrow: Option<&'static str>, title: impl Into<SharedString>) -> Self {
-        Self { eyebrow, title: title.into(), action: None, avatar: None, section: None }
+        Self {
+            eyebrow,
+            title: title.into(),
+            action: None,
+            avatar: None,
+            section: None,
+        }
     }
 
     fn artist(
@@ -1449,7 +1799,10 @@ impl ShelfHeader {
     }
 
     fn section(mut self, key: impl Into<String>, total: usize) -> Self {
-        self.section = Some(ShelfSection { key: key.into(), total });
+        self.section = Some(ShelfSection {
+            key: key.into(),
+            total,
+        });
         self
     }
 }
@@ -1474,7 +1827,9 @@ fn horizontal_shelf(
 
     let edges = shelf_edges(handle.offset().x, handle.max_offset().x);
     let mut header = header;
-    let more = header.section.take()
+    let more = header
+        .section
+        .take()
         .filter(|section| section.total > cards.len() || (cards.len() > 1 && (edges.0 || edges.1)));
     let more = more.and_then(|section| show_all(&section.key, app, cx));
     let header_el = shelf_header(id, header, more, cx);
@@ -1500,33 +1855,29 @@ fn horizontal_shelf(
     let scroll_strip = div()
         .id(SharedString::from(format!("shelf-scroll:{id}")))
         .w_full()
-        .overflow_x_scroll().restrict_scroll_to_axis()
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis()
         .track_scroll(&handle)
         .flex()
         .flex_nowrap()
         .gap_2()
         .children(cards);
 
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(header_el)
-        .child(
-            div()
-                .id(id)
-                .group(group_id.clone())
-                .relative()
-                .w_full()
-                .child(scroll_strip)
-                .child(after_layout)
-                .when(edges.0, |d| {
-                    d.child(shelf_arrow(id, group_id.clone(), &handle, false, cx))
-                })
-                .when(edges.1, |d| {
-                    d.child(shelf_arrow(id, group_id, &handle, true, cx))
-                }),
-        )
+    div().flex().flex_col().gap_2().child(header_el).child(
+        div()
+            .id(id)
+            .group(group_id.clone())
+            .relative()
+            .w_full()
+            .child(scroll_strip)
+            .child(after_layout)
+            .when(edges.0, |d| {
+                d.child(shelf_arrow(id, group_id.clone(), &handle, false, cx))
+            })
+            .when(edges.1, |d| {
+                d.child(shelf_arrow(id, group_id, &handle, true, cx))
+            }),
+    )
 }
 
 fn shelf_arrow(
@@ -1583,7 +1934,12 @@ fn shelf_arrow(
         )
 }
 
-fn shelf_header(id: &'static str, header: ShelfHeader, more: Option<Stateful<Div>>, cx: &mut Context<SurcoApp>) -> Div {
+fn shelf_header(
+    id: &'static str,
+    header: ShelfHeader,
+    more: Option<Stateful<Div>>,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let title_el = if let Some(action) = header.action.clone() {
         div()
             .id(SharedString::from(format!("shelf-title-link:{id}")))
@@ -1624,7 +1980,11 @@ fn shelf_header(id: &'static str, header: ShelfHeader, more: Option<Stateful<Div
                         app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
                     }))
                     .child(if let Some(photo) = header.avatar {
-                        img(photo).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element()
+                        img(photo)
+                            .size_full()
+                            .rounded_full()
+                            .object_fit(ObjectFit::Cover)
+                            .into_any_element()
                     } else {
                         div()
                             .size_full()

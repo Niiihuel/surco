@@ -41,3 +41,4 @@ backend-recognize-unsupported = Reconocer canciones todavía no está en el iPho
 backend-handoff-stopped = Alguien probó demasiados códigos en la red, así que se dejó de compartir. Cambiá una opción o cerrá y abrí de nuevo para tener otro código.
 backend-handoff-push-failed = No pudimos llegar a la tele. Fijate que los dos estén en la misma red Wi-Fi.
 backend-picture = Foto elegida
+backend-update-other-key = Esta copia de Surco tiene otra firma y Android no deja actualizarla encima. Desinstalala en el aviso que se abrió y después abrí Descargas › Surco.apk para instalar la nueva. Tu biblioteca de este teléfono se pierde.

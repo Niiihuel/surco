@@ -12,7 +12,12 @@ pub(super) struct CardHoverTransition {
 
 impl CardHoverTransition {
     pub(super) fn new(initial: f32, now: Instant) -> Self {
-        Self { from: initial, to: initial, started: now, duration: Duration::ZERO }
+        Self {
+            from: initial,
+            to: initial,
+            started: now,
+            duration: Duration::ZERO,
+        }
     }
 
     pub(super) fn target(&self) -> f32 {
@@ -35,11 +40,21 @@ impl CardHoverTransition {
         now.saturating_duration_since(self.started) < self.duration
     }
 
-    pub(super) fn retarget_with_motion(&mut self, to: f32, now: Instant, duration: Duration, instant: bool) {
+    pub(super) fn retarget_with_motion(
+        &mut self,
+        to: f32,
+        now: Instant,
+        duration: Duration,
+        instant: bool,
+    ) {
         self.from = self.value(now);
         self.to = to;
         self.started = now;
-        self.duration = if instant || (self.from - to).abs() < 1e-5 { Duration::ZERO } else { duration };
+        self.duration = if instant || (self.from - to).abs() < 1e-5 {
+            Duration::ZERO
+        } else {
+            duration
+        };
     }
 }
 

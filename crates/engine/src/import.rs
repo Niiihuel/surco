@@ -19,22 +19,48 @@ type Reader = fn(&str) -> Option<(String, Vec<Wanted>)>;
 /// The list a link names, as the catalog has it: its name, its songs in order, and the
 /// ones the catalog does not have, by whose they are and their name. `told` hears how
 /// many of its songs have been looked for, out of how many: a long list takes minutes.
-pub async fn list(youtube: &YouTube, link: &str, told: &(dyn Fn(usize, usize) + Sync)) -> Result<(String, Vec<Track>, Vec<String>), String> {
+pub async fn list(
+    youtube: &YouTube,
+    link: &str,
+    told: &(dyn Fn(usize, usize) + Sync),
+) -> Result<(String, Vec<Track>, Vec<String>), String> {
     // The others name their songs; the catalog's own lists them as it has them.
-    let (address, read): (String, Reader) = match transfer::source(link).ok_or(t!("state-import-unknown-link"))? {
-        Source::YouTube(id) => {
-            let (name, tracks) = youtube.playlist_named(&id).await.map_err(|_| t!("state-import-unreadable-playlist"))?;
-            return if tracks.is_empty() { Err(t!("state-import-empty-playlist").into_owned()) } else { Ok((name, tracks, Vec::new())) };
-        }
-        Source::Spotify(kind, id) => (format!("https://open.spotify.com/embed/{kind}/{id}"), spotify),
-        Source::Apple(address) => (address, apple),
-    };
+    let (address, read): (String, Reader) =
+        match transfer::source(link).ok_or(t!("state-import-unknown-link"))? {
+            Source::YouTube(id) => {
+                let (name, tracks) = youtube
+                    .playlist_named(&id)
+                    .await
+                    .map_err(|_| t!("state-import-unreadable-playlist"))?;
+                return if tracks.is_empty() {
+                    Err(t!("state-import-empty-playlist").into_owned())
+                } else {
+                    Ok((name, tracks, Vec::new()))
+                };
+            }
+            Source::Spotify(kind, id) => (
+                format!("https://open.spotify.com/embed/{kind}/{id}"),
+                spotify,
+            ),
+            Source::Apple(address) => (address, apple),
+        };
     let page = youtube.http().get(address).header("User-Agent", BROWSER);
-    let page = page.send().await.map_err(|error| error.to_string())?.text().await.map_err(|error| error.to_string())?;
+    let page = page
+        .send()
+        .await
+        .map_err(|error| error.to_string())?
+        .text()
+        .await
+        .map_err(|error| error.to_string())?;
     let (name, mut wanted) = read(&page).ok_or(t!("state-import-unreadable-list"))?;
     // Spotify's page stops at a hundred songs: a playlist that fills it may go on.
-    if let (Some(Source::Spotify("playlist", id)), true) = (transfer::source(link), wanted.len() >= SPOTIFY_PAGE) {
-        if let Some(whole) = spotify_whole(youtube, &id).await.filter(|whole| whole.len() > wanted.len()) {
+    if let (Some(Source::Spotify("playlist", id)), true) =
+        (transfer::source(link), wanted.len() >= SPOTIFY_PAGE)
+    {
+        if let Some(whole) = spotify_whole(youtube, &id)
+            .await
+            .filter(|whole| whole.len() > wanted.len())
+        {
             wanted = whole;
         }
     }
@@ -50,7 +76,9 @@ pub async fn list(youtube: &YouTube, link: &str, told: &(dyn Fn(usize, usize) + 
         for (song, found) in some.iter().zip(found) {
             match found {
                 // Two songs that turn out to be the same one are it once.
-                Ok(Some(track)) if tracks.iter().all(|taken| taken.id != track.id) => tracks.push(track),
+                Ok(Some(track)) if tracks.iter().all(|taken| taken.id != track.id) => {
+                    tracks.push(track)
+                }
                 Ok(Some(_)) => {}
                 Ok(None) | Err(()) => missed.push(format!("{} — {}", song.artist, song.title)),
             }
@@ -75,7 +103,9 @@ async fn find(youtube: &YouTube, song: &Wanted) -> Result<Option<Track>, ()> {
             Ok(answers) => answers,
             Err(_) => {
                 tokio::time::sleep(std::time::Duration::from_millis(800)).await;
-                let Ok(answers) = youtube.songs(query).await else { continue };
+                let Ok(answers) = youtube.songs(query).await else {
+                    continue;
+                };
                 answers
             }
         };
@@ -86,7 +116,9 @@ async fn find(youtube: &YouTube, song: &Wanted) -> Result<Option<Track>, ()> {
     }
     if kept.is_none() {
         for query in song.exact_queries() {
-            let Ok(answers) = youtube.songs_exact(&query).await else { continue };
+            let Ok(answers) = youtube.songs_exact(&query).await else {
+                continue;
+            };
             answered = true;
             if keep(&mut kept, song, &answers) {
                 break;
@@ -101,12 +133,18 @@ async fn find(youtube: &YouTube, song: &Wanted) -> Result<Option<Track>, ()> {
             return Ok(transfer::best_video(song, &answers).map(|(_, track)| track.clone()));
         }
     }
-    if answered { Ok(None) } else { Err(()) }
+    if answered {
+        Ok(None)
+    } else {
+        Err(())
+    }
 }
 
 /// Keeps the best of `answers` when it beats what was kept; true once it is sure enough to stop.
 fn keep(kept: &mut Option<(f32, Track)>, song: &Wanted, answers: &[Track]) -> bool {
-    let Some((score, track)) = transfer::best(song, answers) else { return false };
+    let Some((score, track)) = transfer::best(song, answers) else {
+        return false;
+    };
     if kept.as_ref().is_none_or(|(best, _)| score > *best) {
         *kept = Some((score, track.clone()));
     }
@@ -115,9 +153,11 @@ fn keep(kept: &mut Option<(f32, Track)>, song: &Wanted, answers: &[Track]) -> bo
 
 /// Where the secret Spotify's web player proves itself with is kept, by its version, by
 /// people who follow its changes.
-const SPOTIFY_SECRETS: &str = "https://raw.githubusercontent.com/xyloflake/spot-secrets-go/main/secrets/secretDict.json";
+const SPOTIFY_SECRETS: &str =
+    "https://raw.githubusercontent.com/xyloflake/spot-secrets-go/main/secrets/secretDict.json";
 /// The name the web player's service knows the question for a playlist's songs by.
-const SPOTIFY_PLAYLIST_QUESTION: &str = "86dde7b9d9356e2369414647cf6950cfed96e778e129cfdfc99aea6c1613b3b0";
+const SPOTIFY_PLAYLIST_QUESTION: &str =
+    "86dde7b9d9356e2369414647cf6950cfed96e778e129cfdfc99aea6c1613b3b0";
 /// How many songs Spotify's page shows, and its service hands over at a time.
 const SPOTIFY_PAGE: usize = 100;
 
@@ -129,21 +169,56 @@ async fn spotify_whole(youtube: &YouTube, id: &str) -> Option<Vec<Wanted>> {
     let http = youtube.http();
     let get = |address: &str| http.get(address).header("User-Agent", BROWSER);
     let secrets: Value = get(SPOTIFY_SECRETS).send().await.ok()?.json().await.ok()?;
-    let (version, secret) = secrets.as_object()?.iter().filter_map(|(version, secret)| Some((version.parse::<u32>().ok()?, secret))).max_by_key(|(version, _)| *version)?;
+    let (version, secret) = secrets
+        .as_object()?
+        .iter()
+        .filter_map(|(version, secret)| Some((version.parse::<u32>().ok()?, secret)))
+        .max_by_key(|(version, _)| *version)?;
     // The code is made of the secret, each number of it turned by its place, and of the
     // time: Spotify's own, which a clock set wrong does not tell.
-    let key: String = secret.as_array()?.iter().enumerate().filter_map(|(place, number)| Some((number.as_u64()? ^ (place as u64 % 33 + 9)).to_string())).collect();
+    let key: String = secret
+        .as_array()?
+        .iter()
+        .enumerate()
+        .filter_map(|(place, number)| {
+            Some((number.as_u64()? ^ (place as u64 % 33 + 9)).to_string())
+        })
+        .collect();
     let front = get("https://open.spotify.com/").send().await.ok()?;
-    let theirs = front.headers().get("date").and_then(|date| chrono::DateTime::parse_from_rfc2822(date.to_str().ok()?).ok());
-    let code = totp(key.as_bytes(), theirs.map_or_else(|| chrono::Utc::now().timestamp(), |date| date.timestamp()) as u64);
+    let theirs = front
+        .headers()
+        .get("date")
+        .and_then(|date| chrono::DateTime::parse_from_rfc2822(date.to_str().ok()?).ok());
+    let code = totp(
+        key.as_bytes(),
+        theirs.map_or_else(|| chrono::Utc::now().timestamp(), |date| date.timestamp()) as u64,
+    );
     let token = format!("https://open.spotify.com/api/token?reason=init&productType=web-player&totp={code}&totpServer={code}&totpVer={version}");
-    let token: Value = get(&token).header("Referer", "https://open.spotify.com/").send().await.ok()?.json().await.ok()?;
+    let token: Value = get(&token)
+        .header("Referer", "https://open.spotify.com/")
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
     let (access, client) = (token["accessToken"].as_str()?, token["clientId"].as_str()?);
     let device = format!("{:032x}", fastrand::u128(..));
-    let device = format!("{}-{}-{}-{}-{}", &device[..8], &device[8..12], &device[12..16], &device[16..20], &device[20..]);
+    let device = format!(
+        "{}-{}-{}-{}-{}",
+        &device[..8],
+        &device[8..12],
+        &device[12..16],
+        &device[16..20],
+        &device[20..]
+    );
     let player = json!({ "client_data": { "client_version": "1.2.99", "client_id": client, "js_sdk_data": {
         "device_brand": "unknown", "device_model": "unknown", "os": "windows", "os_version": "NT 10.0", "device_id": device, "device_type": "computer" } } });
-    let granted = http.post("https://clienttoken.spotify.com/v1/clienttoken").header("User-Agent", BROWSER).header("Accept", "application/json").json(&player);
+    let granted = http
+        .post("https://clienttoken.spotify.com/v1/clienttoken")
+        .header("User-Agent", BROWSER)
+        .header("Accept", "application/json")
+        .json(&player);
     let granted: Value = granted.send().await.ok()?.json().await.ok()?;
     let client_token = granted["granted_token"]["token"].as_str()?;
 
@@ -152,17 +227,50 @@ async fn spotify_whole(youtube: &YouTube, id: &str) -> Option<Vec<Wanted>> {
         let question = json!({ "operationName": "fetchPlaylist",
             "variables": { "uri": format!("spotify:playlist:{id}"), "offset": from, "limit": SPOTIFY_PAGE, "enableWatchFeedEntrypoint": false, "includeEpisodeContentRatingsV2": true },
             "extensions": { "persistedQuery": { "version": 1, "sha256Hash": SPOTIFY_PLAYLIST_QUESTION } } });
-        let asked = http.post("https://api-partner.spotify.com/pathfinder/v1/query").bearer_auth(access).header("client-token", client_token).header("app-platform", "WebPlayer");
-        let asked = asked.header("User-Agent", BROWSER).header("Origin", "https://open.spotify.com").header("Referer", "https://open.spotify.com/").json(&question);
+        let asked = http
+            .post("https://api-partner.spotify.com/pathfinder/v1/query")
+            .bearer_auth(access)
+            .header("client-token", client_token)
+            .header("app-platform", "WebPlayer");
+        let asked = asked
+            .header("User-Agent", BROWSER)
+            .header("Origin", "https://open.spotify.com")
+            .header("Referer", "https://open.spotify.com/")
+            .json(&question);
         let answer: Option<Value> = async { asked.send().await.ok()?.json().await.ok() }.await;
-        let Some(page) = answer.as_ref().and_then(|answer| answer["data"]["playlistV2"]["content"].as_object()) else { break };
-        let items = page.get("items").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+        let Some(page) = answer
+            .as_ref()
+            .and_then(|answer| answer["data"]["playlistV2"]["content"].as_object())
+        else {
+            break;
+        };
+        let items = page
+            .get("items")
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
         songs.extend(items.iter().filter_map(|item| {
             let song = &item["itemV2"]["data"];
-            let artists = song["artists"]["items"].as_array()?.iter().filter_map(|artist| artist["profile"]["name"].as_str()).collect::<Vec<_>>().join(", ");
-            Some(Wanted { title: song["name"].as_str().filter(|_| song["__typename"] == "Track")?.to_owned(), artist: artists, duration_ms: song["trackDuration"]["totalMilliseconds"].as_u64().unwrap_or(0) })
+            let artists = song["artists"]["items"]
+                .as_array()?
+                .iter()
+                .filter_map(|artist| artist["profile"]["name"].as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            Some(Wanted {
+                title: song["name"]
+                    .as_str()
+                    .filter(|_| song["__typename"] == "Track")?
+                    .to_owned(),
+                artist: artists,
+                duration_ms: song["trackDuration"]["totalMilliseconds"]
+                    .as_u64()
+                    .unwrap_or(0),
+            })
         }));
-        if items.is_empty() || from + SPOTIFY_PAGE >= page.get("totalCount").and_then(Value::as_u64).unwrap_or(0) as usize {
+        if items.is_empty()
+            || from + SPOTIFY_PAGE
+                >= page.get("totalCount").and_then(Value::as_u64).unwrap_or(0) as usize
+        {
             break;
         }
     }
@@ -179,8 +287,14 @@ fn totp(key: &[u8], seconds: u64) -> String {
     } else {
         block[..key.len()].copy_from_slice(key);
     }
-    let inner = Sha1::new().chain_update(block.map(|byte| byte ^ 0x36)).chain_update((seconds / 30).to_be_bytes()).finalize();
-    let hash = Sha1::new().chain_update(block.map(|byte| byte ^ 0x5c)).chain_update(inner).finalize();
+    let inner = Sha1::new()
+        .chain_update(block.map(|byte| byte ^ 0x36))
+        .chain_update((seconds / 30).to_be_bytes())
+        .finalize();
+    let hash = Sha1::new()
+        .chain_update(block.map(|byte| byte ^ 0x5c))
+        .chain_update(inner)
+        .finalize();
     let at = usize::from(hash[19] & 0xf);
     let number = u32::from_be_bytes([hash[at] & 0x7f, hash[at + 1], hash[at + 2], hash[at + 3]]);
     format!("{:06}", number % 1_000_000)
@@ -189,9 +303,23 @@ fn totp(key: &[u8], seconds: u64) -> String {
 /// The name and the songs of the list a page of Apple Music shows. The page carries its
 /// name for search engines and its songs for its own script.
 fn apple(page: &str) -> Option<(String, Vec<Wanted>)> {
-    let script = |opening: &str| Some(page.split_once(opening)?.1.split_once('>')?.1.split_once("</script>")?.0);
+    let script = |opening: &str| {
+        Some(
+            page.split_once(opening)?
+                .1
+                .split_once('>')?
+                .1
+                .split_once("</script>")?
+                .0,
+        )
+    };
     let said = |opening: &str| serde_json::from_str::<serde_json::Value>(script(opening)?).ok();
-    let name = ["<script id=schema:music-playlist", "<script id=schema:music-album"].into_iter().find_map(|about| said(about)?["name"].as_str().map(str::to_owned))?;
+    let name = [
+        "<script id=schema:music-playlist",
+        "<script id=schema:music-album",
+    ]
+    .into_iter()
+    .find_map(|about| said(about)?["name"].as_str().map(str::to_owned))?;
     let mut songs = Vec::new();
     songs_in(&said(r#"id="serialized-server-data""#)?, &mut songs);
     Some((name, songs))
@@ -202,8 +330,16 @@ fn apple(page: &str) -> Option<(String, Vec<Wanted>)> {
 fn songs_in(value: &serde_json::Value, songs: &mut Vec<Wanted>) {
     use serde_json::Value;
     match value {
-        Value::Object(fields) => match (fields.get("title").and_then(Value::as_str), fields.get("artistName").and_then(Value::as_str), fields.get("duration").and_then(Value::as_u64)) {
-            (Some(title), Some(artist), Some(duration_ms)) => songs.push(Wanted { title: title.to_owned(), artist: artist.to_owned(), duration_ms }),
+        Value::Object(fields) => match (
+            fields.get("title").and_then(Value::as_str),
+            fields.get("artistName").and_then(Value::as_str),
+            fields.get("duration").and_then(Value::as_u64),
+        ) {
+            (Some(title), Some(artist), Some(duration_ms)) => songs.push(Wanted {
+                title: title.to_owned(),
+                artist: artist.to_owned(),
+                duration_ms,
+            }),
             _ => fields.values().for_each(|inner| songs_in(inner, songs)),
         },
         Value::Array(items) => items.iter().for_each(|inner| songs_in(inner, songs)),
@@ -222,7 +358,10 @@ fn spotify(page: &str) -> Option<(String, Vec<Wanted>)> {
         Some(Wanted {
             title: song["title"].as_str()?.to_owned(),
             // Its artists come as one text, a hard space after each comma.
-            artist: song["subtitle"].as_str().unwrap_or_default().replace('\u{a0}', " "),
+            artist: song["subtitle"]
+                .as_str()
+                .unwrap_or_default()
+                .replace('\u{a0}', " "),
             duration_ms: song["duration"].as_u64().unwrap_or(0),
         })
     });
@@ -237,7 +376,8 @@ mod tests {
     #[ignore = "reads public YouTube Music lists over the network"]
     async fn public_youtube_music_album_and_playlist_links_import() {
         let youtube = YouTube::new().unwrap();
-        let album = "https://music.youtube.com/playlist?list=OLAK5uy_khL-3qIv3An2R3B0mBXdO7vgCo3P-GA5c";
+        let album =
+            "https://music.youtube.com/playlist?list=OLAK5uy_khL-3qIv3An2R3B0mBXdO7vgCo3P-GA5c";
         let (name, tracks, missed) = list(&youtube, album, &|_, _| ()).await.unwrap();
         assert_eq!(name, "Cigarettes After Sex");
         assert_eq!(tracks.len(), 10);
@@ -256,7 +396,13 @@ mod tests {
     #[ignore = "reads a public YouTube Music playlist with multiple pages over the network"]
     async fn public_youtube_music_playlist_imports_past_its_first_page() {
         let youtube = YouTube::new().unwrap();
-        let (name, tracks, _) = list(&youtube, "https://music.youtube.com/playlist?list=PLFDRC9rgfQf8", &|_, _| ()).await.unwrap();
+        let (name, tracks, _) = list(
+            &youtube,
+            "https://music.youtube.com/playlist?list=PLFDRC9rgfQf8",
+            &|_, _| (),
+        )
+        .await
+        .unwrap();
         assert_eq!(name, "SjK 1000 Songs");
         assert!(tracks.len() > 100, "only {} tracks imported", tracks.len());
     }
@@ -265,9 +411,13 @@ mod tests {
     #[ignore = "reads a public Spotify playlist of more than a hundred songs over the network"]
     async fn a_spotify_playlist_is_read_past_the_hundred_songs_its_page_shows() {
         let youtube = YouTube::new().unwrap();
-        let whole = spotify_whole(&youtube, "37i9dQZF1DX4UtSsGT1Sbe").await.unwrap();
+        let whole = spotify_whole(&youtube, "37i9dQZF1DX4UtSsGT1Sbe")
+            .await
+            .unwrap();
         assert!(whole.len() > 100, "only {} songs read", whole.len());
-        assert!(whole.iter().all(|song| !song.title.is_empty() && !song.artist.is_empty() && song.duration_ms > 0));
+        assert!(whole
+            .iter()
+            .all(|song| !song.title.is_empty() && !song.artist.is_empty() && song.duration_ms > 0));
     }
 
     #[test]
@@ -282,10 +432,26 @@ mod tests {
     fn spotifys_page_for_embedded_players_names_the_list_and_its_songs() {
         let page = r#"<html><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"state":{"data":{"entity":{"name":"Viaje",
             "trackList":[{"title":"Global Warming (feat. Sensato)","subtitle":"Pitbull, Sensato","duration":85400},{"title":"Sin autor"},{"subtitle":"sin título"}]}}}}}}</script></html>"#;
-        let song = |title: &str, artist: &str, duration_ms| Wanted { title: title.into(), artist: artist.into(), duration_ms };
-        assert_eq!(spotify(page), Some(("Viaje".into(), vec![song("Global Warming (feat. Sensato)", "Pitbull, Sensato", 85400), song("Sin autor", "", 0)])));
+        let song = |title: &str, artist: &str, duration_ms| Wanted {
+            title: title.into(),
+            artist: artist.into(),
+            duration_ms,
+        };
+        assert_eq!(
+            spotify(page),
+            Some((
+                "Viaje".into(),
+                vec![
+                    song("Global Warming (feat. Sensato)", "Pitbull, Sensato", 85400),
+                    song("Sin autor", "", 0)
+                ]
+            ))
+        );
         assert_eq!(spotify("<html>Update your browser</html>"), None);
-        assert_eq!(spotify(r#"<script id="__NEXT_DATA__">{"props":{}}</script>"#), None);
+        assert_eq!(
+            spotify(r#"<script id="__NEXT_DATA__">{"props":{}}</script>"#),
+            None
+        );
     }
 
     #[test]
@@ -293,9 +459,18 @@ mod tests {
         let page = r#"<script id=schema:music-album type="application/ld+json">{"name":"Música de Fondo"}</script>
             <script type="application/json" id="serialized-server-data">[{"data":{"title":"not a song","sections":[{"items":[
             {"title":"Sombras","artistName":"Zoé","duration":252322},{"title":"Soñé","artistName":"Zoé","duration":226627}]}]}}]</script>"#;
-        let song = |title: &str, duration_ms| Wanted { title: title.into(), artist: "Zoé".into(), duration_ms };
-        assert_eq!(apple(page), Some(("Música de Fondo".into(), vec![song("Sombras", 252322), song("Soñé", 226627)])));
+        let song = |title: &str, duration_ms| Wanted {
+            title: title.into(),
+            artist: "Zoé".into(),
+            duration_ms,
+        };
+        assert_eq!(
+            apple(page),
+            Some((
+                "Música de Fondo".into(),
+                vec![song("Sombras", 252322), song("Soñé", 226627)]
+            ))
+        );
         assert_eq!(apple("<html></html>"), None);
     }
 }
-

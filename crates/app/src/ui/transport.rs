@@ -19,7 +19,13 @@ use crate::theme::{encore, ACCENT, BG_CANVAS, TEXT_MUTED, TEXT_PRIMARY, TEXT_SEC
 use super::{cover, format_time, text};
 
 pub(crate) fn slider(value: f32, cx: &mut Context<SurcoApp>) -> Entity<SliderState> {
-    cx.new(|_| SliderState::new().min(0.).max(1.).step(0.001).default_value(value))
+    cx.new(|_| {
+        SliderState::new()
+            .min(0.)
+            .max(1.)
+            .step(0.001)
+            .default_value(value)
+    })
 }
 
 pub(crate) fn subscribe_slider(
@@ -75,7 +81,11 @@ pub(crate) fn spotify_slider(
                         .disabled(disabled)
                         .flex()
                         .items_center()
-                        .h(px(if super::mobile_layout() { super::mobile::TOUCH_TARGET } else { 14. }))
+                        .h(px(if super::mobile_layout() {
+                            super::mobile::TOUCH_TARGET
+                        } else {
+                            14.
+                        }))
                         .w_full()
                         .when(!disabled, |d| d.cursor_pointer())
                         .child(
@@ -93,7 +103,11 @@ pub(crate) fn spotify_slider(
                                         .left_0()
                                         .w(relative(pct))
                                         .rounded_full()
-                                        .bg(if disabled { rgb(0x6E6E6E) } else { rgb(TEXT_PRIMARY) })
+                                        .bg(if disabled {
+                                            rgb(0x6E6E6E)
+                                        } else {
+                                            rgb(TEXT_PRIMARY)
+                                        })
                                         .when(!disabled, |d| {
                                             d.group_hover(group_name, |s| s.bg(rgb(ACCENT)))
                                         }),
@@ -118,7 +132,10 @@ pub(crate) fn spotify_slider(
                                                     inset: false,
                                                 }])
                                                 // A finger has no hover: on a phone the thumb always shows.
-                                                .when(!super::mobile_layout(), |t| t.opacity(0.).group_hover(group_name, |s| s.opacity(1.)))
+                                                .when(!super::mobile_layout(), |t| {
+                                                    t.opacity(0.)
+                                                        .group_hover(group_name, |s| s.opacity(1.))
+                                                })
                                         }),
                                 ),
                         ),
@@ -156,9 +173,10 @@ fn transport_icon(
         .items_center()
         .justify_center()
         .when(!disabled, |d| {
-            d.cursor_pointer().on_click(cx.listener(move |app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
-            }))
+            d.cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: action.clone() }, cx);
+                }))
         })
         // An svg does not inherit text colour, so the glyph carries its own tint and hover colour.
         // Hover only at rest: an active control keeps its green.
@@ -168,10 +186,20 @@ fn transport_icon(
                 .size(px(16.))
                 .flex_shrink_0()
                 .text_color(tint)
-                .when(!disabled && !active, |s| s.group_hover(group, |s| s.text_color(rgb(TEXT_PRIMARY)))),
+                .when(!disabled && !active, |s| {
+                    s.group_hover(group, |s| s.text_color(rgb(TEXT_PRIMARY)))
+                }),
         )
         .when(dot && active && !disabled, |d| {
-            d.child(div().absolute().bottom_0().left(px(14.)).size(px(4.)).rounded_full().bg(rgb(ACCENT)))
+            d.child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left(px(14.))
+                    .size(px(4.))
+                    .rounded_full()
+                    .bg(rgb(ACCENT)),
+            )
         });
     tip_at(control, format!("tip:{id}"), tip, Placement::Top)
 }
@@ -229,62 +257,79 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .flex()
         .items_center()
         .when_some(track.clone(), |d, t| {
-            let title_action = if t.album_id.is_some() { "now-album" } else { "now-artist" };
+            let title_action = if t.album_id.is_some() {
+                "now-album"
+            } else {
+                "now-artist"
+            };
             d.child(
                 div()
                     .id("transport-cover")
                     .mr_3()
                     .cursor_pointer()
                     .on_click(cx.listener(move |app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: title_action.into() }, cx);
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: title_action.into(),
+                            },
+                            cx,
+                        );
                     }))
                     .child(cover(art, px(56.))),
             )
-                .child(
-                    div()
-                        .min_w_0()
-                        .max_w(px(220.))
-                        .flex()
-                        .flex_col()
-                        .gap_0p5()
-                        .child(
-                            div()
-                                .id("transport-title")
-                                .cursor_pointer()
-                                .text_sm()
-                                .text_color(rgb(TEXT_PRIMARY))
-                                .hover(|s| s.underline())
-                                .truncate()
-                                .on_click(cx.listener(move |app, _, _, cx| {
-                                    app.dispatch(UiAction::Clicked { id: title_action.into() }, cx);
-                                }))
-                                .child(t.title),
-                        )
-                        .child(
-                            div()
-                                .id("transport-artist")
-                                .cursor_pointer()
-                                .text_xs()
-                                .text_color(rgb(TEXT_SECONDARY))
-                                .hover(|s| s.underline().text_color(rgb(TEXT_PRIMARY)))
-                                .truncate()
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.dispatch(UiAction::Clicked { id: "now-artist".into() }, cx);
-                                }))
-                                .child(t.artist),
-                        ),
-                )
-                .child(
-                    div().ml_2().child(transport_icon(
-                        "like",
-                        if liked { "added-circle" } else { "add-circle" },
-                        like_tip,
-                        liked,
-                        false,
-                        false,
-                        cx,
-                    )),
-                )
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w(px(220.))
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .child(
+                        div()
+                            .id("transport-title")
+                            .cursor_pointer()
+                            .text_sm()
+                            .text_color(rgb(TEXT_PRIMARY))
+                            .hover(|s| s.underline())
+                            .truncate()
+                            .on_click(cx.listener(move |app, _, _, cx| {
+                                app.dispatch(
+                                    UiAction::Clicked {
+                                        id: title_action.into(),
+                                    },
+                                    cx,
+                                );
+                            }))
+                            .child(t.title),
+                    )
+                    .child(
+                        div()
+                            .id("transport-artist")
+                            .cursor_pointer()
+                            .text_xs()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .hover(|s| s.underline().text_color(rgb(TEXT_PRIMARY)))
+                            .truncate()
+                            .on_click(cx.listener(|app, _, _, cx| {
+                                app.dispatch(
+                                    UiAction::Clicked {
+                                        id: "now-artist".into(),
+                                    },
+                                    cx,
+                                );
+                            }))
+                            .child(t.artist),
+                    ),
+            )
+            .child(div().ml_2().child(transport_icon(
+                "like",
+                if liked { "added-circle" } else { "add-circle" },
+                like_tip,
+                liked,
+                false,
+                false,
+                cx,
+            )))
         });
 
     // Centre (40%, max 722): transport buttons, then the progress bar 8px below.
@@ -298,7 +343,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .size(px(encore::CONTROL_SM))
         .flex_shrink_0()
         .rounded_full()
-        .bg(if has_track { rgba(0xFFFFFFF0) } else { rgb(encore::ESSENTIAL_SUBDUED) })
+        .bg(if has_track {
+            rgba(0xFFFFFFF0)
+        } else {
+            rgb(encore::ESSENTIAL_SUBDUED)
+        })
         .flex()
         .items_center()
         .justify_center()
@@ -307,7 +356,12 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 .hover(|s| s.bg(rgb(encore::TEXT_BASE)).shadow_sm())
                 .active(|s| s.bg(rgb(encore::TEXT_SUBDUED)).shadow_none())
                 .on_click(cx.listener(|app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: "play-pause".into() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: "play-pause".into(),
+                        },
+                        cx,
+                    );
                 }))
         })
         .child(glyph(
@@ -316,7 +370,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             BG_CANVAS,
         ));
 
-    let shuffle_icon = if shuffle_smart { "shuffle-smart" } else { "shuffle" };
+    let shuffle_icon = if shuffle_smart {
+        "shuffle-smart"
+    } else {
+        "shuffle"
+    };
     let shuffle_tip = if shuffle {
         text("desktop-shuffle-off")
     } else {
@@ -341,11 +399,48 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(transport_icon("shuffle", shuffle_icon, shuffle_tip, shuffle, false, true, cx))
-                .child(transport_icon("previous", "previous", text("desktop-previous"), false, !has_track, false, cx))
-                .child(tip_at(play_circle, "tip:play-pause", play_tip, Placement::Top))
-                .child(transport_icon("next", "next", text("desktop-next"), false, !has_track, false, cx))
-                .child(transport_icon("repeat", repeat_icon, text("desktop-repeat"), repeat != Repeat::Off, false, true, cx)),
+                .child(transport_icon(
+                    "shuffle",
+                    shuffle_icon,
+                    shuffle_tip,
+                    shuffle,
+                    false,
+                    true,
+                    cx,
+                ))
+                .child(transport_icon(
+                    "previous",
+                    "previous",
+                    text("desktop-previous"),
+                    false,
+                    !has_track,
+                    false,
+                    cx,
+                ))
+                .child(tip_at(
+                    play_circle,
+                    "tip:play-pause",
+                    play_tip,
+                    Placement::Top,
+                ))
+                .child(transport_icon(
+                    "next",
+                    "next",
+                    text("desktop-next"),
+                    false,
+                    !has_track,
+                    false,
+                    cx,
+                ))
+                .child(transport_icon(
+                    "repeat",
+                    repeat_icon,
+                    text("desktop-repeat"),
+                    repeat != Repeat::Off,
+                    false,
+                    true,
+                    cx,
+                )),
         )
         .child(
             div()
@@ -361,7 +456,13 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
                         .text_right()
                         .child(format_time(f64::from(progress) * duration)),
                 )
-                .child(spotify_slider("seek-bar", &app.seek, progress, !has_track || duration <= 0., cx))
+                .child(spotify_slider(
+                    "seek-bar",
+                    &app.seek,
+                    progress,
+                    !has_track || duration <= 0.,
+                    cx,
+                ))
                 .child(div().min_w(px(40.)).child(format_time(duration))),
         );
 
@@ -389,18 +490,59 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             true,
             cx,
         ))
-        .child(transport_icon("lyrics", "microphone", text("desktop-lyrics"), lyrics_open, false, false, cx))
-        .child(transport_icon("queue", "queue", text("desktop-queue"), queue_open, false, false, cx))
-        .child(transport_icon("device", "connect-device", text("desktop-connect-device"), device_open, false, false, cx))
-        .child(transport_icon("mute", volume_icon, text("native-volume"), false, false, false, cx))
+        .child(transport_icon(
+            "lyrics",
+            "microphone",
+            text("desktop-lyrics"),
+            lyrics_open,
+            false,
+            false,
+            cx,
+        ))
+        .child(transport_icon(
+            "queue",
+            "queue",
+            text("desktop-queue"),
+            queue_open,
+            false,
+            false,
+            cx,
+        ))
+        .child(transport_icon(
+            "device",
+            "connect-device",
+            text("desktop-connect-device"),
+            device_open,
+            false,
+            false,
+            cx,
+        ))
+        .child(transport_icon(
+            "mute",
+            volume_icon,
+            text("native-volume"),
+            false,
+            false,
+            false,
+            cx,
+        ))
         .child(
             div()
-                .w(px(volume_width)).flex_shrink_0()
+                .w(px(volume_width))
+                .flex_shrink_0()
                 .flex()
                 .items_center()
                 .child(spotify_slider("volume-bar", &app.volume, volume, false, cx)),
         )
-        .child(transport_icon("cinema", "fullscreen", "Cinema", false, !has_track, false, cx));
+        .child(transport_icon(
+            "cinema",
+            "fullscreen",
+            "Cinema",
+            false,
+            !has_track,
+            false,
+            cx,
+        ));
 
     div()
         .h(px(encore::NOW_PLAYING_BAR_HEIGHT + 16.))

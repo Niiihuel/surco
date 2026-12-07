@@ -56,8 +56,17 @@ pub struct Bundle {
 impl Bundle {
     /// The names of the pictures of its own the account has: its face and its lists'.
     pub fn picture_names(&self) -> Vec<String> {
-        let profile = self.profile.iter().filter_map(|profile| profile.picture.clone());
-        profile.chain(self.playlists.iter().filter_map(|playlist| playlist.picture.clone())).collect()
+        let profile = self
+            .profile
+            .iter()
+            .filter_map(|profile| profile.picture.clone());
+        profile
+            .chain(
+                self.playlists
+                    .iter()
+                    .filter_map(|playlist| playlist.picture.clone()),
+            )
+            .collect()
     }
 }
 
@@ -76,7 +85,15 @@ pub struct Parts {
 impl Default for Parts {
     /// Everything but what was played, which is the device's own.
     fn default() -> Self {
-        Self { profile: true, playlists: true, liked: true, library: true, history: false, settings: true, equalizer: true }
+        Self {
+            profile: true,
+            playlists: true,
+            liked: true,
+            library: true,
+            history: false,
+            settings: true,
+            equalizer: true,
+        }
     }
 }
 
@@ -139,8 +156,13 @@ fn local_address() -> Option<IpAddr> {
 /// `token`. It carries the whole address, so it reads the same whatever network the other
 /// device reaches out by.
 fn encode(ip: Ipv4Addr, slot: u16, token: u32) -> String {
-    let value = (u64::from(ip.to_bits()) << (TOKEN_BITS + 3)) | (u64::from(slot) << TOKEN_BITS) | u64::from(token);
-    let digits: String = (0..CODE_LENGTH).rev().map(|place| DIGITS[(value >> (place * 5)) as usize & 31] as char).collect();
+    let value = (u64::from(ip.to_bits()) << (TOKEN_BITS + 3))
+        | (u64::from(slot) << TOKEN_BITS)
+        | u64::from(token);
+    let digits: String = (0..CODE_LENGTH)
+        .rev()
+        .map(|place| DIGITS[(value >> (place * 5)) as usize & 31] as char)
+        .collect();
     format!("{}-{}-{}", &digits[..4], &digits[4..8], &digits[8..])
 }
 
@@ -149,11 +171,17 @@ fn decode(code: &str) -> Option<String> {
     let mut value = 0u64;
     let mut count = 0;
     for c in code.chars().filter(|c| !matches!(c, '-' | ' ')) {
-        let c = match c.to_ascii_uppercase() { 'O' => '0', 'I' | 'L' => '1', c => c };
+        let c = match c.to_ascii_uppercase() {
+            'O' => '0',
+            'I' | 'L' => '1',
+            c => c,
+        };
         value = (value << 5) | DIGITS.iter().position(|digit| *digit as char == c)? as u64;
         count += 1;
     }
-    if count != CODE_LENGTH { return None; }
+    if count != CODE_LENGTH {
+        return None;
+    }
     let ip = Ipv4Addr::from_bits((value >> (TOKEN_BITS + 3)) as u32);
     let slot = (value >> TOKEN_BITS) as u16 & (PORTS - 1);
     let token = value as u32 & ((1 << TOKEN_BITS) - 1);
@@ -163,7 +191,9 @@ fn decode(code: &str) -> Option<String> {
 /// A port on the local network and a token behind it, and the code and link (under `scheme`)
 /// that name them.
 async fn open(scheme: &str) -> Result<(TcpListener, String, Offer), String> {
-    let Some(IpAddr::V4(ip)) = local_address() else { return Err(t!("backend-handoff-no-network").into_owned()) };
+    let Some(IpAddr::V4(ip)) = local_address() else {
+        return Err(t!("backend-handoff-no-network").into_owned());
+    };
     let mut bound = None;
     for slot in 0..PORTS {
         if let Ok(listener) = TcpListener::bind((ip, FIRST_PORT + slot)).await {
@@ -175,13 +205,26 @@ async fn open(scheme: &str) -> Result<(TcpListener, String, Offer), String> {
     let token = fastrand::u32(..1 << TOKEN_BITS);
     let path = format!("/{token:07x}");
     let address = format!("http://{ip}:{}{path}", FIRST_PORT + slot);
-    let link = format!("{scheme}{}", percent_encoding::utf8_percent_encode(&address, percent_encoding::NON_ALPHANUMERIC));
-    Ok((listener, path, Offer { code: encode(ip, slot, token), link }))
+    let link = format!(
+        "{scheme}{}",
+        percent_encoding::utf8_percent_encode(&address, percent_encoding::NON_ALPHANUMERIC)
+    );
+    Ok((
+        listener,
+        path,
+        Offer {
+            code: encode(ip, slot, token),
+            link,
+        },
+    ))
 }
 
 /// Starts answering `body` on the local network, to the one who has its token. Asked for too
 /// many wrong tokens, it stops, and says so to `stopped` with the offer it made.
-pub async fn serve(body: Vec<u8>, stopped: impl FnOnce(Offer) + Send + 'static) -> Result<Serving, String> {
+pub async fn serve(
+    body: Vec<u8>,
+    stopped: impl FnOnce(Offer) + Send + 'static,
+) -> Result<Serving, String> {
     let (listener, path, offer) = open(SCHEME).await?;
     let body = Arc::new(Mutex::new(body));
     let served = body.clone();
@@ -210,7 +253,12 @@ struct Guard {
 }
 
 /// One request: the bundle to `GET` its path, nothing to anything else.
-async fn answer(mut stream: tokio::net::TcpStream, path: String, body: Arc<Mutex<Vec<u8>>>, guard: Arc<Guard>) {
+async fn answer(
+    mut stream: tokio::net::TcpStream,
+    path: String,
+    body: Arc<Mutex<Vec<u8>>>,
+    guard: Arc<Guard>,
+) {
     use std::sync::atomic::Ordering;
     let mut request = Vec::new();
     let mut chunk = [0u8; 1024];
@@ -229,14 +277,20 @@ async fn answer(mut stream: tokio::net::TcpStream, path: String, body: Arc<Mutex
     };
     // Only a guess at a token counts against it: a scan of the network or a browser's
     // favicon does not.
-    let guessed = asked.is_some_and(|asked| asked.len() == path.len() && asked[1..].chars().all(|c| c.is_ascii_hexdigit()));
+    let guessed = asked.is_some_and(|asked| {
+        asked.len() == path.len() && asked[1..].chars().all(|c| c.is_ascii_hexdigit())
+    });
     // Checked as each one is answered: requests opened together are not all let through.
     let spent = guard.misses.load(Ordering::SeqCst) >= MISSES_MOST;
     let asked = !spent && asked == Some(path.as_str());
     if guessed && !asked && guard.misses.fetch_add(1, Ordering::SeqCst) + 1 == MISSES_MOST {
         guard.spent.notify_one();
     }
-    let (status, kind, body) = if asked { ("200 OK", "application/json", body.lock().unwrap().clone()) } else { ("404 Not Found", "text/plain", Vec::new()) };
+    let (status, kind, body) = if asked {
+        ("200 OK", "application/json", body.lock().unwrap().clone())
+    } else {
+        ("404 Not Found", "text/plain", Vec::new())
+    };
     let head = format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
     let _ = stream.write_all(head.as_bytes()).await;
     let _ = stream.write_all(&body).await;
@@ -247,7 +301,10 @@ async fn answer(mut stream: tokio::net::TcpStream, path: String, body: Arc<Mutex
 /// television's, which a phone sends its account to. Each that comes, whole and no heavier
 /// than [`BUNDLE_MOST`], goes to `received`; what to do with it is asked there. Sent too
 /// many wrong tokens, it stops, as [`serve`] does.
-pub async fn inbox(received: impl Fn(Vec<u8>) + Send + Sync + 'static, stopped: impl FnOnce(Offer) + Send + 'static) -> Result<Serving, String> {
+pub async fn inbox(
+    received: impl Fn(Vec<u8>) + Send + Sync + 'static,
+    stopped: impl FnOnce(Offer) + Send + 'static,
+) -> Result<Serving, String> {
     let (listener, path, offer) = open(INBOX).await?;
     let made = offer.clone();
     let received = Arc::new(received);
@@ -264,11 +321,20 @@ pub async fn inbox(received: impl Fn(Vec<u8>) + Send + Sync + 'static, stopped: 
         }
         stopped(made);
     });
-    Ok(Serving { body: Arc::default(), task, offer })
+    Ok(Serving {
+        body: Arc::default(),
+        task,
+        offer,
+    })
 }
 
 /// One request to an inbox: a bundle `POST`ed to its path is taken, nothing else is.
-async fn take(mut stream: tokio::net::TcpStream, path: String, received: Arc<impl Fn(Vec<u8>) + Send + Sync>, guard: Arc<Guard>) {
+async fn take(
+    mut stream: tokio::net::TcpStream,
+    path: String,
+    received: Arc<impl Fn(Vec<u8>) + Send + Sync>,
+    guard: Arc<Guard>,
+) {
     use std::sync::atomic::Ordering;
     let mut request = Vec::new();
     let mut chunk = [0u8; 8192];
@@ -278,14 +344,18 @@ async fn take(mut stream: tokio::net::TcpStream, path: String, received: Arc<imp
             Ok(read) => request.extend_from_slice(&chunk[..read]),
         }
     }
-    let Some(end) = request.windows(4).position(|end| end == b"\r\n\r\n") else { return };
+    let Some(end) = request.windows(4).position(|end| end == b"\r\n\r\n") else {
+        return;
+    };
     let head = String::from_utf8_lossy(&request[..end]).into_owned();
     let mut first = head.lines().next().unwrap_or_default().split(' ');
     let asked = match (first.next(), first.next()) {
         (Some("POST"), Some(asked)) => Some(asked),
         _ => None,
     };
-    let guessed = asked.is_some_and(|asked| asked.len() == path.len() && asked[1..].chars().all(|c| c.is_ascii_hexdigit()));
+    let guessed = asked.is_some_and(|asked| {
+        asked.len() == path.len() && asked[1..].chars().all(|c| c.is_ascii_hexdigit())
+    });
     let spent = guard.misses.load(Ordering::SeqCst) >= MISSES_MOST;
     let right = !spent && asked == Some(path.as_str());
     if guessed && !right && guard.misses.fetch_add(1, Ordering::SeqCst) + 1 == MISSES_MOST {
@@ -293,7 +363,10 @@ async fn take(mut stream: tokio::net::TcpStream, path: String, received: Arc<imp
     }
     let length = head.lines().find_map(|line| {
         let (name, value) = line.split_once(':')?;
-        name.trim().eq_ignore_ascii_case("content-length").then(|| value.trim().parse::<usize>().ok()).flatten()
+        name.trim()
+            .eq_ignore_ascii_case("content-length")
+            .then(|| value.trim().parse::<usize>().ok())
+            .flatten()
     });
     let status = match length {
         _ if !right => "404 Not Found",
@@ -307,12 +380,22 @@ async fn take(mut stream: tokio::net::TcpStream, path: String, received: Arc<imp
                 }
             }
             // Cut short, it is not a bundle.
-            if body.len() == length { received(body); "200 OK" } else { "400 Bad Request" }
+            if body.len() == length {
+                received(body);
+                "200 OK"
+            } else {
+                "400 Bad Request"
+            }
         }
         Some(_) => "413 Payload Too Large",
         None => "411 Length Required",
     };
-    let _ = stream.write_all(format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await;
+    let _ = stream
+        .write_all(
+            format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .as_bytes(),
+        )
+        .await;
     let _ = stream.shutdown().await;
 }
 
@@ -320,7 +403,9 @@ async fn take(mut stream: tokio::net::TcpStream, path: String, received: Arc<imp
 /// any other link.
 pub fn inbox_of(link: &str) -> Option<String> {
     let encoded = link.trim().strip_prefix(INBOX)?;
-    let address = percent_encoding::percent_decode_str(encoded).decode_utf8().ok()?;
+    let address = percent_encoding::percent_decode_str(encoded)
+        .decode_utf8()
+        .ok()?;
     // As a bundle's own place: a host and port and a token, on the local network.
     locate(&address)
 }
@@ -329,21 +414,28 @@ pub fn inbox_of(link: &str) -> Option<String> {
 /// QR code, or the address an earlier version showed, with or without its scheme.
 pub fn locate(said: &str) -> Option<String> {
     let said = said.trim();
-    if let Some(found) = decode(said) { return Some(found); }
+    if let Some(found) = decode(said) {
+        return Some(found);
+    }
     let said = match said.strip_prefix(SCHEME) {
-        Some(encoded) => percent_encoding::percent_decode_str(encoded).decode_utf8().ok()?.into_owned(),
+        Some(encoded) => percent_encoding::percent_decode_str(encoded)
+            .decode_utf8()
+            .ok()?
+            .into_owned(),
         None => said.to_owned(),
     };
     let address = said.strip_prefix("http://").unwrap_or(&said);
     // A host and port and a token, and nothing else: not a page on the internet.
     let (host, token) = address.split_once('/')?;
-    let ok = host.contains(':') && !token.is_empty() && token.chars().all(|c| c.is_ascii_hexdigit());
+    let ok =
+        host.contains(':') && !token.is_empty() && token.chars().all(|c| c.is_ascii_hexdigit());
     ok.then(|| format!("http://{address}"))
 }
 
 /// Reads a bundle as it came: one of a later version, or not one, is said so.
 pub fn read(bytes: &[u8]) -> Result<Bundle, String> {
-    let bundle: Bundle = serde_json::from_slice(bytes).map_err(|_| t!("backend-handoff-unreadable").into_owned())?;
+    let bundle: Bundle =
+        serde_json::from_slice(bytes).map_err(|_| t!("backend-handoff-unreadable").into_owned())?;
     if bundle.version > VERSION {
         return Err(t!("backend-handoff-newer").into_owned());
     }
@@ -359,13 +451,22 @@ pub fn code(link: &str, scale: u32) -> Option<Vec<u8>> {
     let side = (squares + 2 * MARGIN) * scale;
     let colors = code.to_colors();
     let picture = image::GrayImage::from_fn(side, side, |x, y| {
-        let (column, row) = ((x / scale).checked_sub(MARGIN), (y / scale).checked_sub(MARGIN));
-        let dark = column.zip(row).filter(|(column, row)| *column < squares && *row < squares)
-            .is_some_and(|(column, row)| colors[(row * squares + column) as usize] == qrcode::Color::Dark);
+        let (column, row) = (
+            (x / scale).checked_sub(MARGIN),
+            (y / scale).checked_sub(MARGIN),
+        );
+        let dark = column
+            .zip(row)
+            .filter(|(column, row)| *column < squares && *row < squares)
+            .is_some_and(|(column, row)| {
+                colors[(row * squares + column) as usize] == qrcode::Color::Dark
+            });
         image::Luma([if dark { 0 } else { 255 }])
     });
     let mut png = Vec::new();
-    picture.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    picture
+        .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .ok()?;
     Some(png)
 }
 
@@ -378,8 +479,15 @@ mod tests {
         let found = Some("http://192.168.1.20:48213/3f9cab".to_owned());
         assert_eq!(locate(" 192.168.1.20:48213/3f9cab "), found);
         assert_eq!(locate("http://192.168.1.20:48213/3f9cab"), found);
-        assert_eq!(locate("surco://receive?from=http%3A%2F%2F192%2E168%2E1%2E20%3A48213%2F3f9cab"), found);
-        assert_eq!(locate("https://example.com/page"), None, "not a page on the internet");
+        assert_eq!(
+            locate("surco://receive?from=http%3A%2F%2F192%2E168%2E1%2E20%3A48213%2F3f9cab"),
+            found
+        );
+        assert_eq!(
+            locate("https://example.com/page"),
+            None,
+            "not a page on the internet"
+        );
         assert_eq!(locate("192.168.1.20:48213/../etc"), None);
         assert_eq!(locate("192.168.1.20/3f9cab"), None, "a port is part of it");
     }
@@ -388,21 +496,60 @@ mod tests {
     fn a_short_code_names_the_whole_address_port_and_token() {
         let code = encode(Ipv4Addr::new(192, 168, 1, 20), 3, 0x1a2b3);
         assert_eq!(code.len(), 14);
-        assert_eq!(decode(&code).as_deref(), Some("http://192.168.1.20:47313/001a2b3"));
-        assert_eq!(decode(&code.to_lowercase().replace('-', " ")), decode(&code), "typed as it comes");
-        assert_eq!(decode(&code.replace('0', "O")), decode(&code), "an O read for a zero");
+        assert_eq!(
+            decode(&code).as_deref(),
+            Some("http://192.168.1.20:47313/001a2b3")
+        );
+        assert_eq!(
+            decode(&code.to_lowercase().replace('-', " ")),
+            decode(&code),
+            "typed as it comes"
+        );
+        assert_eq!(
+            decode(&code.replace('0', "O")),
+            decode(&code),
+            "an O read for a zero"
+        );
         assert_eq!(decode(&code[..13]), None, "a character short");
         assert_eq!(decode("192.168.1.20:48213/3f9cab"), None);
         // Wherever the largest values land, they come back.
-        let code = encode(Ipv4Addr::new(255, 255, 255, 255), PORTS - 1, (1 << TOKEN_BITS) - 1);
-        assert_eq!(decode(&code).as_deref(), Some("http://255.255.255.255:47317/1ffffff"));
+        let code = encode(
+            Ipv4Addr::new(255, 255, 255, 255),
+            PORTS - 1,
+            (1 << TOKEN_BITS) - 1,
+        );
+        assert_eq!(
+            decode(&code).as_deref(),
+            Some("http://255.255.255.255:47317/1ffffff")
+        );
     }
 
     #[test]
     fn a_bundle_reads_back_and_one_from_a_later_version_is_refused() {
-        let bundle = Bundle { version: VERSION, liked: vec![Track { id: "a".into(), title: "A".into(), artist: "Ana".into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 1, explicit: false }], ..Bundle::default() };
+        let bundle = Bundle {
+            version: VERSION,
+            liked: vec![Track {
+                id: "a".into(),
+                title: "A".into(),
+                artist: "Ana".into(),
+                artist_id: None,
+                album: None,
+                album_id: None,
+                artwork_url: None,
+                duration_ms: 1,
+                explicit: false,
+            }],
+            ..Bundle::default()
+        };
         assert_eq!(read(&serde_json::to_vec(&bundle).unwrap()), Ok(bundle));
-        assert!(read(&serde_json::to_vec(&Bundle { version: VERSION + 1, ..Bundle::default() }).unwrap()).is_err());
+        assert!(read(
+            &serde_json::to_vec(&Bundle {
+                version: VERSION + 1,
+                ..Bundle::default()
+            })
+            .unwrap()
+        )
+        .is_err());
         assert!(read(b"<html>").is_err());
     }
 
@@ -419,26 +566,51 @@ mod tests {
     async fn get(address: &str) -> Option<(String, Vec<u8>)> {
         let (host, path) = address.split_once('/')?;
         let mut stream = tokio::net::TcpStream::connect(host).await.ok()?;
-        stream.write_all(format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes()).await.ok()?;
+        stream
+            .write_all(format!("GET /{path} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())
+            .await
+            .ok()?;
         let mut answer = Vec::new();
         stream.read_to_end(&mut answer).await.ok()?;
         let end = answer.windows(4).position(|end| end == b"\r\n\r\n")?;
-        let status = String::from_utf8_lossy(&answer[..end]).lines().next()?.to_owned();
+        let status = String::from_utf8_lossy(&answer[..end])
+            .lines()
+            .next()?
+            .to_owned();
         Some((status, answer[end + 4..].to_vec()))
     }
 
     #[test]
     fn a_televisions_code_names_its_inbox_and_nothing_else() {
-        assert_eq!(inbox_of("surco://send?to=http%3A%2F%2F192%2E168%2E1%2E20%3A47310%2F3f9cab").as_deref(), Some("http://192.168.1.20:47310/3f9cab"));
-        assert_eq!(inbox_of("surco://receive?from=http%3A%2F%2F192%2E168%2E1%2E20%3A47310%2F3f9cab"), None, "a bundle to fetch is not an inbox");
-        assert_eq!(inbox_of("surco://send?to=https%3A%2F%2Fexample.com%2Fpage"), None, "not a page on the internet");
+        assert_eq!(
+            inbox_of("surco://send?to=http%3A%2F%2F192%2E168%2E1%2E20%3A47310%2F3f9cab").as_deref(),
+            Some("http://192.168.1.20:47310/3f9cab")
+        );
+        assert_eq!(
+            inbox_of("surco://receive?from=http%3A%2F%2F192%2E168%2E1%2E20%3A47310%2F3f9cab"),
+            None,
+            "a bundle to fetch is not an inbox"
+        );
+        assert_eq!(
+            inbox_of("surco://send?to=https%3A%2F%2Fexample.com%2Fpage"),
+            None,
+            "not a page on the internet"
+        );
     }
 
     /// A bundle sent as a phone sends it, and the answer's status line.
     async fn post(address: &str, body: &[u8], length: usize) -> Option<String> {
         let (host, path) = address.split_once('/')?;
         let mut stream = tokio::net::TcpStream::connect(host).await.ok()?;
-        stream.write_all(format!("POST /{path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {length}\r\n\r\n").as_bytes()).await.ok()?;
+        stream
+            .write_all(
+                format!(
+                    "POST /{path} HTTP/1.1\r\nHost: {host}\r\nContent-Length: {length}\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .ok()?;
         stream.write_all(body).await.ok()?;
         let mut answer = Vec::new();
         stream.read_to_end(&mut answer).await.ok()?;
@@ -449,14 +621,51 @@ mod tests {
     async fn an_inbox_takes_a_whole_bundle_sent_to_its_token_only() {
         let (got, came) = std::sync::mpsc::channel();
         // A machine with no network has nothing to take on.
-        let Ok(inbox) = inbox(move |body| { let _ = got.send(body); }, |_| {}).await else { return };
-        let address = inbox_of(&inbox.offer.link).unwrap().trim_start_matches("http://").to_owned();
+        let Ok(inbox) = inbox(
+            move |body| {
+                let _ = got.send(body);
+            },
+            |_| {},
+        )
+        .await
+        else {
+            return;
+        };
+        let address = inbox_of(&inbox.offer.link)
+            .unwrap()
+            .trim_start_matches("http://")
+            .to_owned();
         let bundle = b"{\"version\":1}";
-        assert!(post(&address, bundle, bundle.len()).await.unwrap().contains("200"));
-        assert_eq!(came.recv_timeout(std::time::Duration::from_secs(2)).ok().as_deref(), Some(&bundle[..]));
-        assert!(post(&format!("{address}0"), bundle, bundle.len()).await.unwrap().contains("404"), "nothing from another token");
-        assert!(post(&address, bundle, BUNDLE_MOST + 1).await.unwrap().contains("413"), "too heavy");
-        assert!(get(&address).await.is_some_and(|(status, _)| status.contains("404")), "it gives nothing out");
+        assert!(post(&address, bundle, bundle.len())
+            .await
+            .unwrap()
+            .contains("200"));
+        assert_eq!(
+            came.recv_timeout(std::time::Duration::from_secs(2))
+                .ok()
+                .as_deref(),
+            Some(&bundle[..])
+        );
+        assert!(
+            post(&format!("{address}0"), bundle, bundle.len())
+                .await
+                .unwrap()
+                .contains("404"),
+            "nothing from another token"
+        );
+        assert!(
+            post(&address, bundle, BUNDLE_MOST + 1)
+                .await
+                .unwrap()
+                .contains("413"),
+            "too heavy"
+        );
+        assert!(
+            get(&address)
+                .await
+                .is_some_and(|(status, _)| status.contains("404")),
+            "it gives nothing out"
+        );
         assert!(came.try_recv().is_err(), "none of those was taken");
     }
 
@@ -464,24 +673,67 @@ mod tests {
     async fn a_bundle_is_served_to_its_token_only_until_it_is_dropped() {
         // A machine with no network has nothing to serve on.
         let (stopped, told) = tokio::sync::oneshot::channel();
-        let Ok(serving) = serve(b"{\"version\":1}".to_vec(), move |offer| { let _ = stopped.send(offer); }).await else { return };
-        let address = decode(&serving.offer.code).unwrap().trim_start_matches("http://").to_owned();
-        assert_eq!(locate(&serving.offer.link).as_deref(), Some(format!("http://{address}").as_str()), "the QR code's link says the same");
-        assert_eq!(get(&address).await.map(|(_, body)| body).as_deref(), Some(&b"{\"version\":1}"[..]));
+        let Ok(serving) = serve(b"{\"version\":1}".to_vec(), move |offer| {
+            let _ = stopped.send(offer);
+        })
+        .await
+        else {
+            return;
+        };
+        let address = decode(&serving.offer.code)
+            .unwrap()
+            .trim_start_matches("http://")
+            .to_owned();
+        assert_eq!(
+            locate(&serving.offer.link).as_deref(),
+            Some(format!("http://{address}").as_str()),
+            "the QR code's link says the same"
+        );
+        assert_eq!(
+            get(&address).await.map(|(_, body)| body).as_deref(),
+            Some(&b"{\"version\":1}"[..])
+        );
         serving.replace(b"{\"version\":1,\"liked\":[]}".to_vec());
-        assert_eq!(get(&address).await.map(|(_, body)| body).as_deref(), Some(&b"{\"version\":1,\"liked\":[]}"[..]), "another bundle in its place");
+        assert_eq!(
+            get(&address).await.map(|(_, body)| body).as_deref(),
+            Some(&b"{\"version\":1,\"liked\":[]}"[..]),
+            "another bundle in its place"
+        );
         let (status, body) = get(&format!("{address}0")).await.unwrap();
-        assert!(status.contains("404") && body.is_empty(), "nothing to another token");
+        assert!(
+            status.contains("404") && body.is_empty(),
+            "nothing to another token"
+        );
         // A scan of the network is not a guess.
         let (host, token) = address.split_once('/').unwrap();
-        for _ in 0..MISSES_MOST { get(&format!("{host}/favicon.ico")).await; }
-        assert!(get(&address).await.is_some_and(|(status, _)| status.contains("200")), "still served after a scan");
+        for _ in 0..MISSES_MOST {
+            get(&format!("{host}/favicon.ico")).await;
+        }
+        assert!(
+            get(&address)
+                .await
+                .is_some_and(|(status, _)| status.contains("200")),
+            "still served after a scan"
+        );
         // Guesses opened together count each as it is answered, and stop it at the limit.
         let token = u32::from_str_radix(token, 16).unwrap();
-        let guesses = (1..=MISSES_MOST as u32).map(|step| format!("{host}/{:07x}", (token + step) % (1 << TOKEN_BITS)));
+        let guesses = (1..=MISSES_MOST as u32)
+            .map(|step| format!("{host}/{:07x}", (token + step) % (1 << TOKEN_BITS)));
         futures_util::future::join_all(guesses.map(|guess| async move { get(&guess).await })).await;
-        assert_eq!(tokio::time::timeout(std::time::Duration::from_secs(2), told).await.ok().and_then(Result::ok), Some(serving.offer.clone()), "it says it stopped");
-        assert!(get(&address).await.is_none_or(|(status, _)| status.contains("404")), "the right token too, once stopped");
+        assert_eq!(
+            tokio::time::timeout(std::time::Duration::from_secs(2), told)
+                .await
+                .ok()
+                .and_then(Result::ok),
+            Some(serving.offer.clone()),
+            "it says it stopped"
+        );
+        assert!(
+            get(&address)
+                .await
+                .is_none_or(|(status, _)| status.contains("404")),
+            "the right token too, once stopped"
+        );
         drop(serving);
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         assert!(get(&address).await.is_none(), "gone");

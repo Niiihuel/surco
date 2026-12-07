@@ -174,7 +174,10 @@ impl Item {
 
     /// Opens a second panel of `items` to the right of this row on hover, or on Right.
     pub(crate) fn submenu(mut self, items: Vec<Item>) -> Self {
-        self.submenu = Some(Submenu { items, search: None });
+        self.submenu = Some(Submenu {
+            items,
+            search: None,
+        });
         self
     }
 
@@ -289,7 +292,15 @@ pub(crate) fn open_under(
         dismiss(app, true, window, cx);
         return;
     }
-    open(app, id, AnchorAt::Trigger(trigger), px(width), items, window, cx);
+    open(
+        app,
+        id,
+        AnchorAt::Trigger(trigger),
+        px(width),
+        items,
+        window,
+        cx,
+    );
 }
 
 pub(crate) fn open_context(
@@ -340,7 +351,10 @@ fn open(
     if let Some(index) = selection {
         scroll.scroll_to_item(index);
     }
-    let rows = items.iter().map(|_| Rc::new(Cell::new(Bounds::default()))).collect();
+    let rows = items
+        .iter()
+        .map(|_| Rc::new(Cell::new(Bounds::default())))
+        .collect();
     focus.focus(window, cx);
     app.popup_menu = Some(Menu {
         id,
@@ -380,13 +394,23 @@ fn dismiss(
 
 /// Opens the submenu of row `index`, or closes the open one when the row has none.
 fn open_submenu(app: &mut SurcoApp, index: usize, window: &mut Window, cx: &mut Context<SurcoApp>) {
-    let Some(menu) = &mut app.popup_menu else { return };
+    let Some(menu) = &mut app.popup_menu else {
+        return;
+    };
     if menu.open.as_ref().is_some_and(|open| open.index == index) {
         return;
     }
-    let search = menu.items.get(index).and_then(|item| item.submenu.as_ref()).map(|sub| sub.search.clone());
+    let search = menu
+        .items
+        .get(index)
+        .and_then(|item| item.submenu.as_ref())
+        .map(|sub| sub.search.clone());
     // The field of the submenu that closes holds the focus; the menu takes it back first.
-    let field = menu.open.as_ref().and_then(|open| open.query.as_ref()).map(|query| query.read(cx).focus_handle(cx));
+    let field = menu
+        .open
+        .as_ref()
+        .and_then(|open| open.query.as_ref())
+        .map(|query| query.read(cx).focus_handle(cx));
     if field.is_some_and(|field| field.is_focused(window)) {
         menu.focus.focus(window, cx);
     }
@@ -397,7 +421,8 @@ fn open_submenu(app: &mut SurcoApp, index: usize, window: &mut Window, cx: &mut 
     };
     let (query, changed) = match search {
         Some(placeholder) => {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.to_string()));
+            let input =
+                cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.to_string()));
             let changed = cx.subscribe(&input, |_, _, _: &InputEvent, cx| cx.notify());
             (Some(input), Some(changed))
         }
@@ -418,7 +443,13 @@ fn open_submenu(app: &mut SurcoApp, index: usize, window: &mut Window, cx: &mut 
 
 /// Runs row `index` of the menu, or opens its submenu.
 fn choose(app: &mut SurcoApp, index: usize, window: &mut Window, cx: &mut Context<SurcoApp>) {
-    let Some(item) = app.popup_menu.as_ref().and_then(|menu| menu.items.get(index)) else { return };
+    let Some(item) = app
+        .popup_menu
+        .as_ref()
+        .and_then(|menu| menu.items.get(index))
+    else {
+        return;
+    };
     if item.disabled {
         return;
     }
@@ -432,7 +463,13 @@ fn choose(app: &mut SurcoApp, index: usize, window: &mut Window, cx: &mut Contex
 }
 
 /// Runs row `child` of the submenu of row `parent`.
-fn choose_sub(app: &mut SurcoApp, parent: usize, child: usize, window: &mut Window, cx: &mut Context<SurcoApp>) {
+fn choose_sub(
+    app: &mut SurcoApp,
+    parent: usize,
+    child: usize,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) {
     let run = app
         .popup_menu
         .as_ref()
@@ -463,7 +500,11 @@ fn handle_key(
     let Some(menu) = &mut app.popup_menu else {
         return;
     };
-    let typing = menu.open.as_ref().and_then(|open| open.query.as_ref()).is_some_and(|query| query.read(cx).focus_handle(cx).is_focused(window));
+    let typing = menu
+        .open
+        .as_ref()
+        .and_then(|open| open.query.as_ref())
+        .is_some_and(|query| query.read(cx).focus_handle(cx).is_focused(window));
     if typing && event.keystroke.key != "escape" {
         return;
     }
@@ -510,7 +551,9 @@ fn filter_items(items: &[Item], query: &str) -> Vec<(usize, Item)> {
         .iter()
         .cloned()
         .enumerate()
-        .filter(|(_, item)| query.is_empty() || !item.searchable || item.label.to_lowercase().contains(&query))
+        .filter(|(_, item)| {
+            query.is_empty() || !item.searchable || item.label.to_lowercase().contains(&query)
+        })
         .collect()
 }
 
@@ -522,38 +565,75 @@ fn first_visible(items: &[Item], query: &str) -> Option<usize> {
 /// The child index of filtered row `position` among the submenu's list children: its field,
 /// then one per row and one more for each separator before it.
 fn list_child_index(rows: &[(usize, Item)], position: usize, field: bool) -> usize {
-    let before: usize = rows.iter().take(position).map(|(_, item)| 1 + usize::from(item.separator)).sum();
-    usize::from(field) + before + rows.get(position).map_or(0, |(_, item)| usize::from(item.separator))
+    let before: usize = rows
+        .iter()
+        .take(position)
+        .map(|(_, item)| 1 + usize::from(item.separator))
+        .sum();
+    usize::from(field)
+        + before
+        + rows
+            .get(position)
+            .map_or(0, |(_, item)| usize::from(item.separator))
 }
 
 /// The submenu's rows, after its search field's filter.
 fn submenu_rows(menu: &Menu, parent: usize, query: &str) -> Vec<(usize, Item)> {
-    let Some(sub) = menu.items.get(parent).and_then(|item| item.submenu.as_ref()) else { return Vec::new() };
+    let Some(sub) = menu
+        .items
+        .get(parent)
+        .and_then(|item| item.submenu.as_ref())
+    else {
+        return Vec::new();
+    };
     filter_items(&sub.items, query)
 }
 
 /// Sets the keyboard highlight of the open submenu, scrolling it to the row.
-fn set_highlight(app: &mut SurcoApp, highlight: Option<usize>, field: bool, rows: &[(usize, Item)]) {
-    let Some(open) = app.popup_menu.as_mut().and_then(|menu| menu.open.as_mut()) else { return };
+fn set_highlight(
+    app: &mut SurcoApp,
+    highlight: Option<usize>,
+    field: bool,
+    rows: &[(usize, Item)],
+) {
+    let Some(open) = app.popup_menu.as_mut().and_then(|menu| menu.open.as_mut()) else {
+        return;
+    };
     open.highlight = highlight;
     if let Some(position) = highlight {
-        open.scroll.scroll_to_item(list_child_index(rows, position, field));
+        open.scroll
+            .scroll_to_item(list_child_index(rows, position, field));
     }
 }
 
 /// Keys of an open submenu's search field and its rows. Returns whether the key was used.
 /// Down from the field moves to the first row, Up from the first row returns to the field,
 /// and Enter runs the first visible row from the field or the highlighted row.
-fn handle_submenu_key(app: &mut SurcoApp, key: &str, window: &mut Window, cx: &mut Context<SurcoApp>) -> bool {
-    let Some(menu) = app.popup_menu.as_ref() else { return false };
-    let Some(open) = menu.open.as_ref() else { return false };
-    let Some(input) = open.query.clone() else { return false };
+fn handle_submenu_key(
+    app: &mut SurcoApp,
+    key: &str,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> bool {
+    let Some(menu) = app.popup_menu.as_ref() else {
+        return false;
+    };
+    let Some(open) = menu.open.as_ref() else {
+        return false;
+    };
+    let Some(input) = open.query.clone() else {
+        return false;
+    };
     let parent = open.index;
     let highlight = open.highlight;
     let field_focused = input.read(cx).focus_handle(cx).is_focused(window);
     let query = input.read(cx).value().to_string();
     let rows = submenu_rows(menu, parent, &query);
-    let first = menu.items.get(parent).and_then(|item| item.submenu.as_ref()).and_then(|sub| first_visible(&sub.items, &query));
+    let first = menu
+        .items
+        .get(parent)
+        .and_then(|item| item.submenu.as_ref())
+        .and_then(|sub| first_visible(&sub.items, &query));
     let menu_focus = menu.focus.clone();
     let input_focus = input.read(cx).focus_handle(cx);
 
@@ -576,9 +656,13 @@ fn handle_submenu_key(app: &mut SurcoApp, key: &str, window: &mut Window, cx: &m
         return true;
     }
 
-    let Some(position) = highlight else { return false };
+    let Some(position) = highlight else {
+        return false;
+    };
     match key {
-        "down" if !rows.is_empty() => set_highlight(app, Some((position + 1) % rows.len()), true, &rows),
+        "down" if !rows.is_empty() => {
+            set_highlight(app, Some((position + 1) % rows.len()), true, &rows)
+        }
         "up" if position == 0 => {
             set_highlight(app, None, true, &rows);
             input_focus.focus(window, cx);
@@ -608,7 +692,9 @@ fn scroll_while_hovered(
     cx: &mut Context<SurcoApp>,
 ) {
     cx.spawn(async move |this, cx| loop {
-        let Some(current) = arrow.upgrade() else { break };
+        let Some(current) = arrow.upgrade() else {
+            break;
+        };
         if current.get() != epoch {
             break;
         }
@@ -634,7 +720,13 @@ fn scroll_while_hovered(
 /// Spotify's check box: 16px, radius 2; filled in the accent color with a dark check while
 /// checked, else a grey outline.
 fn check_box(checked: bool) -> Div {
-    let face = div().size(px(16.)).flex_shrink_0().rounded(px(2.)).flex().items_center().justify_center();
+    let face = div()
+        .size(px(16.))
+        .flex_shrink_0()
+        .rounded(px(2.))
+        .flex()
+        .items_center()
+        .justify_center();
     if checked {
         face.bg(rgb(ACCENT)).child(glyph("check", 12., 0x000000))
     } else {
@@ -660,8 +752,15 @@ fn aims_at(from: Point<Pixels>, to: Point<Pixels>, panel: Bounds<Pixels>) -> boo
     if panel.size.width <= px(0.) || from == to {
         return false;
     }
-    let edge = if panel.left() >= from.x { panel.left() } else { panel.right() };
-    let (a, b) = (point(edge, panel.top() - px(8.)), point(edge, panel.bottom() + px(8.)));
+    let edge = if panel.left() >= from.x {
+        panel.left()
+    } else {
+        panel.right()
+    };
+    let (a, b) = (
+        point(edge, panel.top() - px(8.)),
+        point(edge, panel.bottom() + px(8.)),
+    );
     let side = |p: Point<Pixels>, q: Point<Pixels>, r: Point<Pixels>| {
         f32::from(q.x - p.x) * f32::from(r.y - p.y) - f32::from(q.y - p.y) * f32::from(r.x - p.x)
     };
@@ -675,13 +774,27 @@ fn aims_at(from: Point<Pixels>, to: Point<Pixels>, panel: Bounds<Pixels>) -> boo
 /// closes the open one. While the pointer heads for the open submenu, a row it crosses waits
 /// `AIM_DELAY` and takes over only if the pointer is still on it. Off the rows the open submenu
 /// stays, as Spotify's does.
-fn track_pointer(app: &mut SurcoApp, position: Point<Pixels>, window: &mut Window, cx: &mut Context<SurcoApp>) {
-    let Some(menu) = &mut app.popup_menu else { return };
+fn track_pointer(
+    app: &mut SurcoApp,
+    position: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) {
+    let Some(menu) = &mut app.popup_menu else {
+        return;
+    };
     let last = menu.pointer.replace(Some(position));
     let (_, epoch) = menu.pending.get();
     let next = epoch.wrapping_add(1);
-    let in_submenu = menu.open.as_ref().is_some_and(|open| open.panel.get().contains(&position));
-    let row = menu.rows.iter().position(|row| row.get().contains(&position)).filter(|_| !in_submenu);
+    let in_submenu = menu
+        .open
+        .as_ref()
+        .is_some_and(|open| open.panel.get().contains(&position));
+    let row = menu
+        .rows
+        .iter()
+        .position(|row| row.get().contains(&position))
+        .filter(|_| !in_submenu);
     let Some(index) = row else {
         menu.pending.set((None, next));
         if menu.selection.is_some() && !window.last_input_was_keyboard() {
@@ -690,13 +803,16 @@ fn track_pointer(app: &mut SurcoApp, position: Point<Pixels>, window: &mut Windo
         }
         return;
     };
-    let settled = menu.selection == Some(index) && menu.open.as_ref().is_none_or(|open| open.index == index);
+    let settled =
+        menu.selection == Some(index) && menu.open.as_ref().is_none_or(|open| open.index == index);
     if settled {
         menu.pending.set((None, next));
         return;
     }
     let aiming = match (last, menu.open.as_ref()) {
-        (Some(last), Some(open)) => open.index != index && aims_at(last, position, open.panel.get()),
+        (Some(last), Some(open)) => {
+            open.index != index && aims_at(last, position, open.panel.get())
+        }
         _ => false,
     };
     if !aiming {
@@ -711,13 +827,20 @@ fn track_pointer(app: &mut SurcoApp, position: Point<Pixels>, window: &mut Windo
     let pending = Rc::downgrade(&menu.pending);
     cx.spawn_in(window, async move |this, cx| {
         cx.background_executor().timer(AIM_DELAY).await;
-        if pending.upgrade().is_none_or(|pending| pending.get() != (Some(index), next)) {
+        if pending
+            .upgrade()
+            .is_none_or(|pending| pending.get() != (Some(index), next))
+        {
             return;
         }
         let _ = this.update_in(cx, |app, window, cx| {
             let Some(menu) = &app.popup_menu else { return };
             menu.pending.set((None, next.wrapping_add(1)));
-            let still = menu.pointer.get().is_some_and(|at| menu.rows.get(index).is_some_and(|row| row.get().contains(&at)));
+            let still = menu.pointer.get().is_some_and(|at| {
+                menu.rows
+                    .get(index)
+                    .is_some_and(|row| row.get().contains(&at))
+            });
             if still {
                 enter_row(app, index, window, cx);
             }
@@ -728,8 +851,12 @@ fn track_pointer(app: &mut SurcoApp, position: Point<Pixels>, window: &mut Windo
 
 /// The pointer rests on row `index`: it is highlighted and opens its submenu, or closes the open one.
 fn enter_row(app: &mut SurcoApp, index: usize, window: &mut Window, cx: &mut Context<SurcoApp>) {
-    let Some(menu) = &mut app.popup_menu else { return };
-    let Some(item) = menu.items.get(index) else { return };
+    let Some(menu) = &mut app.popup_menu else {
+        return;
+    };
+    let Some(item) = menu.items.get(index) else {
+        return;
+    };
     let (enabled, nested) = (!item.disabled, item.submenu.is_some());
     menu.selection = enabled.then_some(index);
     if enabled && nested {
@@ -756,23 +883,49 @@ mod aim_tests {
     fn a_pointer_heading_right_into_the_submenu_aims_at_it() {
         let panel = Bounds::new(point(px(300.), px(100.)), size(px(200.), px(300.)));
         // Down and to the right, toward the panel's left edge.
-        assert!(aims_at(point(px(200.), px(150.)), point(px(220.), px(170.)), panel));
+        assert!(aims_at(
+            point(px(200.), px(150.)),
+            point(px(220.), px(170.)),
+            panel
+        ));
         // Straight down along the menu, away from the panel.
-        assert!(!aims_at(point(px(200.), px(150.)), point(px(200.), px(190.)), panel));
+        assert!(!aims_at(
+            point(px(200.), px(150.)),
+            point(px(200.), px(190.)),
+            panel
+        ));
         // Left, back into the menu.
-        assert!(!aims_at(point(px(200.), px(150.)), point(px(180.), px(150.)), panel));
+        assert!(!aims_at(
+            point(px(200.), px(150.)),
+            point(px(180.), px(150.)),
+            panel
+        ));
         // No panel painted yet.
-        assert!(!aims_at(point(px(200.), px(150.)), point(px(220.), px(150.)), Bounds::default()));
+        assert!(!aims_at(
+            point(px(200.), px(150.)),
+            point(px(220.), px(150.)),
+            Bounds::default()
+        ));
     }
 }
 
-pub(crate) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Option<Div> {
+pub(crate) fn render(
+    app: &SurcoApp,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Option<Div> {
     let menu = app.popup_menu.as_ref()?;
     if crate::ui::mobile_layout() {
         return Some(render_sheet(app, menu, window, cx));
     }
     let viewport = window.viewport_size();
-    let height = (viewport.height - px(24.)).min(px(if crate::ui::mobile_layout() { 360. } else { 440. })).max(px(0.));
+    let height = (viewport.height - px(24.))
+        .min(px(if crate::ui::mobile_layout() {
+            360.
+        } else {
+            440.
+        }))
+        .max(px(0.));
     // Phones keep the top of the panel below the status bar; desktop has no safe area.
     let margin = Edges {
         top: px(crate::safe_area().0) + MARGIN,
@@ -789,7 +942,15 @@ pub(crate) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Context<Surco
         let enabled = !item.disabled;
         let highlighted = enabled && (selected == Some(index) || open_index == Some(index));
         if item.separator {
-            rows.push(div().my_1().h(px(1.)).w_full().flex_shrink_0().bg(rgba(0xFFFFFF1A)).into_any_element());
+            rows.push(
+                div()
+                    .my_1()
+                    .h(px(1.))
+                    .w_full()
+                    .flex_shrink_0()
+                    .bg(rgba(0xFFFFFF1A))
+                    .into_any_element(),
+            );
         }
         if item.heading {
             rows.push(
@@ -838,10 +999,15 @@ pub(crate) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Context<Surco
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .when(item.active || (item.checkbox && item.checked == Some(true)), |d| d.text_color(rgb(ACCENT)))
+                    .when(
+                        item.active || (item.checkbox && item.checked == Some(true)),
+                        |d| d.text_color(rgb(ACCENT)),
+                    )
                     .child(item.label.clone()),
             )
-            .when(item.checkbox, |d| d.child(check_box(item.checked == Some(true))))
+            .when(item.checkbox, |d| {
+                d.child(check_box(item.checked == Some(true)))
+            })
             .when(!item.checkbox && item.checked == Some(true), |d| {
                 d.child(glyph("check", 16., encore::TEXT_BRIGHT_ACCENT))
             })
@@ -869,8 +1035,13 @@ pub(crate) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Context<Surco
         .track_focus(&menu.focus)
         .on_key_down(cx.listener(handle_key))
         .on_mouse_down_out(cx.listener(move |app, event: &MouseDownEvent, window, cx| {
-            let in_trigger = matches!(anchor, AnchorAt::Trigger(bounds) if bounds.contains(&event.position));
-            let in_submenu = app.popup_menu.as_ref().and_then(|menu| menu.open.as_ref()).is_some_and(|open| open.panel.get().contains(&event.position));
+            let in_trigger =
+                matches!(anchor, AnchorAt::Trigger(bounds) if bounds.contains(&event.position));
+            let in_submenu = app
+                .popup_menu
+                .as_ref()
+                .and_then(|menu| menu.open.as_ref())
+                .is_some_and(|open| open.panel.get().contains(&event.position));
             if !in_trigger && !in_submenu {
                 dismiss(app, true, window, cx);
             }
@@ -880,14 +1051,16 @@ pub(crate) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Context<Surco
     if let (Some(open), Some(parent)) = (open, open_index) {
         if let Some(sub) = render_submenu(menu, open, parent, height, window, cx) {
             let cell = menu.rows[parent].get();
-            panel = panel.child(deferred(
-                anchored()
-                    .snap_to_window_with_margin(margin)
-                    .attach(cell, Anchor::TopRight)
-                    .offset(point(SUBMENU_GAP, px(0.)))
-                    .child(sub),
-            )
-            .with_priority(POPUP_PRIORITY));
+            panel = panel.child(
+                deferred(
+                    anchored()
+                        .snap_to_window_with_margin(margin)
+                        .attach(cell, Anchor::TopRight)
+                        .offset(point(SUBMENU_GAP, px(0.)))
+                        .child(sub),
+                )
+                .with_priority(POPUP_PRIORITY),
+            );
         }
     }
 
@@ -907,7 +1080,8 @@ pub(crate) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Context<Surco
             let view = view.clone();
             window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                 if phase == DispatchPhase::Bubble && event.pressed_button.is_none() {
-                    let _ = view.update(cx, |app, cx| track_pointer(app, event.position, window, cx));
+                    let _ =
+                        view.update(cx, |app, cx| track_pointer(app, event.position, window, cx));
                 }
             });
         },
@@ -925,12 +1099,21 @@ pub(crate) fn render(app: &SurcoApp, window: &mut Window, cx: &mut Context<Surco
 
 /// Phones: the menu is a bottom sheet of full-width rows. A submenu replaces the rows, behind a
 /// back row. Tapping outside the sheet closes the menu, as a scrim tap does.
-fn render_sheet(app: &SurcoApp, menu: &Menu, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+fn render_sheet(
+    app: &SurcoApp,
+    menu: &Menu,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let mut header = None;
     let mut rows: Vec<AnyElement> = Vec::new();
     if let Some(open) = menu.open.as_ref() {
         let parent = open.index;
-        let label = menu.items.get(parent).map(|item| item.label.clone()).unwrap_or_default();
+        let label = menu
+            .items
+            .get(parent)
+            .map(|item| item.label.clone())
+            .unwrap_or_default();
         rows.push(
             row_base(SharedString::from("sheet-back"), true)
                 .min_h(px(52.))
@@ -959,20 +1142,37 @@ fn render_sheet(app: &SurcoApp, menu: &Menu, window: &mut Window, cx: &mut Conte
                             .flex()
                             .items_center()
                             .text_sm()
-                            .child(svg().path("surco/search.svg").size(px(16.)).flex_shrink_0().text_color(rgb(0xB3B3B3)))
-                            .child(div().flex_1().min_w_0().child(Input::new(input).appearance(false))),
+                            .child(
+                                svg()
+                                    .path("surco/search.svg")
+                                    .size(px(16.))
+                                    .flex_shrink_0()
+                                    .text_color(rgb(0xB3B3B3)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(input).appearance(false)),
+                            ),
                     )
                     .into_any_element(),
             );
         }
-        let query = open.query.as_ref().map(|input| input.read(cx).value().to_string()).unwrap_or_default();
+        let query = open
+            .query
+            .as_ref()
+            .map(|input| input.read(cx).value().to_string())
+            .unwrap_or_default();
         for (child, item) in submenu_rows(menu, parent, &query) {
             if item.separator {
                 rows.push(sheet_rule());
             }
             rows.push(
                 sheet_row(SharedString::from(format!("sheet:{parent}:{child}")), &item)
-                    .on_click(cx.listener(move |app, _, window, cx| choose_sub(app, parent, child, window, cx)))
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        choose_sub(app, parent, child, window, cx)
+                    }))
                     .into_any_element(),
             );
         }
@@ -1032,7 +1232,15 @@ fn render_sheet(app: &SurcoApp, menu: &Menu, window: &mut Window, cx: &mut Conte
                 .flex_col()
                 .children(rows),
         );
-    sheet("menu-sheet", content, Some("popup-menu-close"), SheetSize::Content, app.bridge.state.motion, window, cx)
+    sheet(
+        "menu-sheet",
+        content,
+        Some("popup-menu-close"),
+        SheetSize::Content,
+        app.bridge.state.motion,
+        window,
+        cx,
+    )
 }
 
 /// A phone row: Spotify's 52px row with a 16px gutter, a 22px icon and a 16px label.
@@ -1046,32 +1254,56 @@ fn sheet_row(id: SharedString, item: &Item) -> Stateful<Div> {
         .gap_4()
         .text_size(px(16.))
         .when(!enabled, |d| d.opacity(0.4))
-        .role(if item.checked.is_some() { Role::MenuItemRadio } else { Role::MenuItem })
+        .role(if item.checked.is_some() {
+            Role::MenuItemRadio
+        } else {
+            Role::MenuItem
+        })
         .aria_label(item.label.clone())
         .when_some(item.icon, |d, path| {
-            d.child(svg().path(path).size(px(22.)).flex_shrink_0().text_color(rgba(0xFFFFFFE6)))
+            d.child(
+                svg()
+                    .path(path)
+                    .size(px(22.))
+                    .flex_shrink_0()
+                    .text_color(rgba(0xFFFFFFE6)),
+            )
         })
         .child(
             div()
                 .flex_1()
                 .min_w_0()
                 .truncate()
-                .when(item.active || (item.checkbox && checked), |d| d.text_color(rgb(ACCENT)))
+                .when(item.active || (item.checkbox && checked), |d| {
+                    d.text_color(rgb(ACCENT))
+                })
                 .child(item.label.clone()),
         )
         .when(item.checkbox, |d| d.child(check_box(checked)))
-        .when(!item.checkbox && checked, |d| d.child(glyph("check", 18., encore::TEXT_BRIGHT_ACCENT)))
-        .when(item.submenu.is_some(), |d| d.child(glyph("caret-right", 18., TEXT_PRIMARY).flex_shrink_0()))
+        .when(!item.checkbox && checked, |d| {
+            d.child(glyph("check", 18., encore::TEXT_BRIGHT_ACCENT))
+        })
+        .when(item.submenu.is_some(), |d| {
+            d.child(glyph("caret-right", 18., TEXT_PRIMARY).flex_shrink_0())
+        })
 }
 
 fn sheet_rule() -> AnyElement {
-    div().my_2().h(px(1.)).w_full().flex_shrink_0().bg(rgba(0xFFFFFF1A)).into_any_element()
+    div()
+        .my_2()
+        .h(px(1.))
+        .w_full()
+        .flex_shrink_0()
+        .bg(rgba(0xFFFFFF1A))
+        .into_any_element()
 }
 
 /// Phones: the back row closes the submenu that replaced the rows.
 fn close_submenu(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) {
     let field = submenu_field_focused(app, window, cx);
-    let Some(menu) = &mut app.popup_menu else { return };
+    let Some(menu) = &mut app.popup_menu else {
+        return;
+    };
     if field {
         menu.focus.focus(window, cx);
     }
@@ -1090,7 +1322,11 @@ fn render_submenu(
     cx: &mut Context<SurcoApp>,
 ) -> Option<Stateful<Div>> {
     menu.items.get(parent)?.submenu.as_ref()?;
-    let query = open.query.as_ref().map(|input| input.read(cx).value().to_string()).unwrap_or_default();
+    let query = open
+        .query
+        .as_ref()
+        .map(|input| input.read(cx).value().to_string())
+        .unwrap_or_default();
     let panel_cell = open.panel.clone();
     let mut head = None;
     if let Some(input) = &open.query {
@@ -1100,41 +1336,71 @@ fn render_submenu(
         }
         // Spotify's field: 40px, 12px from its magnifier to its text, placeholder #b3b3b3.
         head = Some(
-            div()
-                .px_1()
-                .pb_1()
-                .w_full()
-                .flex_shrink_0()
-                .child(
-                    div()
-                        .h(px(40.))
-                        .px_3()
-                        .gap_2()
-                        .rounded(px(encore::RADIUS_BASE))
-                        .bg(rgba(encore::BACKGROUND_TINTED_BASE))
-                        .flex()
-                        .items_center()
-                        .text_sm()
-                        .child(svg().path("surco/search.svg").size(px(16.)).flex_shrink_0().text_color(rgb(0xB3B3B3)))
-                        .child(div().flex_1().min_w_0().child(Input::new(input).appearance(false))),
-                ),
+            div().px_1().pb_1().w_full().flex_shrink_0().child(
+                div()
+                    .h(px(40.))
+                    .px_3()
+                    .gap_2()
+                    .rounded(px(encore::RADIUS_BASE))
+                    .bg(rgba(encore::BACKGROUND_TINTED_BASE))
+                    .flex()
+                    .items_center()
+                    .text_sm()
+                    .child(
+                        svg()
+                            .path("surco/search.svg")
+                            .size(px(16.))
+                            .flex_shrink_0()
+                            .text_color(rgb(0xB3B3B3)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(input).appearance(false)),
+                    ),
+            ),
         );
     }
     let mut rows = Vec::new();
     for (position, (child, item)) in submenu_rows(menu, parent, &query).into_iter().enumerate() {
         let enabled = !item.disabled;
         if item.separator {
-            rows.push(div().my_1().h(px(1.)).w_full().flex_shrink_0().bg(rgba(0xFFFFFF1A)).into_any_element());
+            rows.push(
+                div()
+                    .my_1()
+                    .h(px(1.))
+                    .w_full()
+                    .flex_shrink_0()
+                    .bg(rgba(0xFFFFFF1A))
+                    .into_any_element(),
+            );
         }
         let highlighted = open.highlight == Some(position);
         let mut row = row_base(SharedString::from(format!("sub:{parent}:{child}")), enabled)
             .aria_label(item.label.clone())
-            .when(item.checked == Some(true) || highlighted, |d| d.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
-            .on_click(cx.listener(move |app, _, window, cx| choose_sub(app, parent, child, window, cx)));
+            .when(item.checked == Some(true) || highlighted, |d| {
+                d.bg(rgba(encore::BACKGROUND_TINTED_BASE))
+            })
+            .on_click(
+                cx.listener(move |app, _, window, cx| choose_sub(app, parent, child, window, cx)),
+            );
         if let Some(path) = item.icon {
-            row = row.child(svg().path(path).size(px(16.)).flex_shrink_0().text_color(rgba(0xFFFFFFE6)));
+            row = row.child(
+                svg()
+                    .path(path)
+                    .size(px(16.))
+                    .flex_shrink_0()
+                    .text_color(rgba(0xFFFFFFE6)),
+            );
         }
-        row = row.child(div().flex_1().min_w_0().truncate().child(item.label.clone()));
+        row = row.child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .child(item.label.clone()),
+        );
         rows.push(row.into_any_element());
     }
 
@@ -1247,13 +1513,23 @@ mod tests {
 
     #[test]
     fn rows_that_are_not_searchable_stay_visible() {
-        let items = vec![row("Rock"), Item::new("Create folder", |_: &mut SurcoApp, _: &mut Context<SurcoApp>| {})];
+        let items = vec![
+            row("Rock"),
+            Item::new(
+                "Create folder",
+                |_: &mut SurcoApp, _: &mut Context<SurcoApp>| {},
+            ),
+        ];
         assert_eq!(first_visible(&items, "zzz"), Some(1));
     }
 
     #[test]
     fn list_child_index_counts_field_and_separators() {
-        let rows = vec![(0, row("a")), (1, row("b").separator_before()), (2, row("c"))];
+        let rows = vec![
+            (0, row("a")),
+            (1, row("b").separator_before()),
+            (2, row("c")),
+        ];
         assert_eq!(list_child_index(&rows, 0, false), 0);
         assert_eq!(list_child_index(&rows, 0, true), 1);
         assert_eq!(list_child_index(&rows, 1, false), 2);

@@ -59,10 +59,12 @@ pub mod encore {
 
     // --encore-spacing-*: tighter-5 through looser-6, in logical pixels.
     pub const SPACING_PX: [f32; 12] = [2., 4., 6., 8., 12., 16., 20., 24., 32., 40., 48., 64.];
-    pub const SPACING_LARGE_PX: [f32; 12] = [2., 4., 6., 8., 12., 16., 24., 32., 48., 64., 96., 128.];
+    pub const SPACING_LARGE_PX: [f32; 12] =
+        [2., 4., 6., 8., 12., 16., 24., 32., 48., 64., 96., 128.];
 
     // --encore-text-size-*: smaller-3 through larger-5 (CSS rem, not device pixels).
-    pub const TEXT_SCALE_REM: [f32; 10] = [0.5625, 0.6875, 0.8125, 1., 1.125, 1.25, 1.5, 2., 2.5, 3.];
+    pub const TEXT_SCALE_REM: [f32; 10] =
+        [0.5625, 0.6875, 0.8125, 1., 1.125, 1.25, 1.5, 2., 2.5, 3.];
     pub const TEXT_SCALE_LARGE_REM: [f32; 10] = [0.625, 0.75, 0.875, 1., 1.25, 1.5, 2., 3., 4., 6.];
 
     // --encore-overlay-box-shadow, as GPUI logical pixels and packed RGBA.
@@ -128,7 +130,9 @@ fn encore_assets_root() -> Option<PathBuf> {
         return (path.is_absolute() && path.is_dir()).then_some(path);
     }
     let candidates = [
-        std::env::current_dir().ok().map(|d| d.join(".encore-assets")),
+        std::env::current_dir()
+            .ok()
+            .map(|d| d.join(".encore-assets")),
         std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|d| d.join(".encore-assets"))),
@@ -188,7 +192,13 @@ pub fn install(cx: &mut App) -> Result<()> {
         }
     });
     DISPLAY_FAMILY.get_or_init(|| {
-        if load_encore_fonts(cx, &["SpotifyMixUITitle-Bold.ttf", "SpotifyMixUITitle-Extrabold.ttf"]) {
+        if load_encore_fonts(
+            cx,
+            &[
+                "SpotifyMixUITitle-Bold.ttf",
+                "SpotifyMixUITitle-Extrabold.ttf",
+            ],
+        ) {
             "Spotify Mix UI Title"
         } else {
             DISPLAY_FONT.1

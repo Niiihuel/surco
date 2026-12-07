@@ -8,13 +8,13 @@ use surco_engine::motion::{ScalarSpring, SpringMotion};
 
 use super::*;
 
-const HANDLE_HEIGHT: f32 = 30.;
+const HANDLE_HEIGHT: f32 = 34.;
 /// How long a height change or a released drag takes, critically damped like UIKit's sheets.
 const SETTLE: Duration = Duration::from_millis(350);
 /// UIKit's normal deceleration loses 0.998 of its speed per millisecond: 2.002 per second.
 const DECAY_PER_SECOND: f32 = 2.002;
 /// A fling down faster than this (points per second) dismisses even before half the sheet is gone.
-const FLING_DISMISS: f32 = 1000.;
+const FLING_DISMISS: f32 = 900.;
 
 #[derive(Clone, Copy)]
 pub(crate) enum SheetSize {
@@ -23,7 +23,15 @@ pub(crate) enum SheetSize {
     Full,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DragSource {
+    Touch,
+    Mouse,
+}
+
 struct Drag {
+    source: DragSource,
+    start_y: f32,
     start_height: f32,
     rest: f32,
     height: f32,
@@ -40,15 +48,16 @@ struct Sheet {
     // Drives the height. A retarget keeps its position and speed, so a change never jumps.
     spring: Option<ScalarSpring>,
     closing: bool,
+    dismissed: bool,
     natural: Rc<Cell<f32>>,
 }
 
 impl Sheet {
     /// Sends the spring to `target` from wherever it is now; without motion the height snaps.
     fn glide(&mut self, target: f32, motion: bool, now: Instant) {
-        let spring = self
-            .spring
-            .get_or_insert_with(|| ScalarSpring::new(target, now).motion(SpringMotion::settling_in(SETTLE)));
+        let spring = self.spring.get_or_insert_with(|| {
+            ScalarSpring::new(target, now).motion(SpringMotion::settling_in(SETTLE))
+        });
         if (spring.target() - target).abs() <= 0.5 {
             return;
         }
@@ -122,11 +131,32 @@ pub(crate) fn render(
     window: &mut Window,
     cx: &mut Cx<'_>,
 ) -> Div {
+    render_with_drag_zone(id, content, dismiss, size, 0., motion, window, cx)
+}
+
+/// Like `render`, extending the drag-to-dismiss hitbox downward by `extra_drag_height` logical
+/// pixels over a non-interactive top header (such as the Wrapped TOP 20 banner).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_with_drag_zone(
+    id: &'static str,
+    content: impl IntoElement,
+    dismiss: Option<&'static str>,
+    size: SheetSize,
+    extra_drag_height: f32,
+    motion: bool,
+    window: &mut Window,
+    cx: &mut Cx<'_>,
+) -> Div {
     let now = Instant::now();
     let (top, bottom) = crate::safe_area();
     let keyboard = f32::from(window.insets().ime.bottom);
     let viewport = f32::from(window.viewport_size().height);
-    let available = (viewport - keyboard - top - 8.).max(0.);
+    let top_margin = if matches!(size, SheetSize::Full) {
+        top.max(44.)
+    } else {
+        top + 8.
+    };
+    let available = (viewport - keyboard - top_margin).max(0.);
     let default_height = match size {
         SheetSize::Content => None,
         SheetSize::Peek(fraction) => Some(available * fraction),
@@ -136,22 +166,36 @@ pub(crate) fn render(
     let entity = window.use_keyed_state(id, cx, |_, _| RefCell::new(Sheet::default()));
     let natural = Rc::clone(&entity.read(cx).borrow().natural);
     let chrome = padding + if dismiss.is_some() { HANDLE_HEIGHT } else { 0. };
-    let (height, closing, scrim) = {
+    let (height, closing, dismissed, dragging, scrim) = {
         let mut state = entity.read(cx).borrow_mut();
+        // If a previous close already completed, reset cleanly for the newly opened sheet.
+        if state.dismissed {
+            *state = Sheet::default();
+        }
         // The content's height comes from the canvas below, one frame late.
         let rest = match size {
-            SheetSize::Content => (natural.get() > 0.).then(|| (natural.get() + chrome).min(available)),
+            SheetSize::Content => {
+                (natural.get() > 0.).then(|| (natural.get() + chrome).min(available))
+            }
             _ => default_height,
         };
         state.resting = rest.or(state.resting);
         if state.drag.is_none() && !state.closing {
-            let open = if state.expanded { Some(available) } else { rest };
+            let open = if state.expanded {
+                Some(available)
+            } else {
+                rest
+            };
             if let Some(target) = open {
                 state.glide(target, motion, now);
             }
         }
         let height = state.height(now);
-        if state.spring.as_ref().is_some_and(|spring| spring.is_active(now)) {
+        let spring_active = state
+            .spring
+            .as_ref()
+            .is_some_and(|spring| spring.is_active(now));
+        if spring_active {
             window.request_animation_frame();
         }
         // The scrim dims only while the sheet is pulled or dismissed.
@@ -161,12 +205,24 @@ pub(crate) fn render(
             }
             _ => 1.,
         };
-        (height, state.closing, scrim)
+        let done_closing = state.closing && (!spring_active || height.is_some_and(|h| h <= 0.5));
+        if done_closing {
+            state.dismissed = true;
+        }
+        (
+            height,
+            done_closing,
+            state.dismissed,
+            state.drag.is_some(),
+            scrim,
+        )
     };
-    if closing && height == Some(0.) {
+    if closing && dismissed {
         if let Some(action) = dismiss {
             let app = cx.weak_entity();
+            let reset_entity = entity.clone();
             window.on_next_frame(move |window, cx| {
+                *reset_entity.read(cx).borrow_mut() = Sheet::default();
                 let _ = app.update(cx, |app, cx| {
                     app.root_focus.focus(window, cx);
                     app.dispatch(UiAction::Clicked { id: action.into() }, cx);
@@ -183,21 +239,33 @@ pub(crate) fn render(
         .flex()
         .items_center()
         .justify_center()
+        .when(dragging, |d| d.cursor_grabbing())
+        .when(!dragging, |d| d.cursor_grab())
         .child(
             div()
                 .w(px(36.))
                 .h(px(4.))
                 .rounded_full()
                 .bg(rgba(0xFFFFFF66)),
-        )
-        .child(drag_handle(
-            entity.clone(),
-            cx.weak_entity(),
-            viewport - keyboard,
-            available,
-            motion,
-            dismiss.is_some(),
-        ));
+        );
+    let drag_overlay = dismiss.is_some().then(|| {
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .h(px(HANDLE_HEIGHT + extra_drag_height.max(0.)))
+            .when(dragging, |d| d.cursor_grabbing())
+            .when(!dragging, |d| d.cursor_grab())
+            .child(drag_handle(
+                entity.clone(),
+                cx.weak_entity(),
+                viewport - keyboard,
+                available,
+                motion,
+                dismiss.is_some(),
+            ))
+    });
     let surface = div()
         .id(id)
         .absolute()
@@ -213,11 +281,7 @@ pub(crate) fn render(
         .rounded_t(px(20.))
         .bg(rgb(encore::BACKGROUND_ELEVATED_HIGHLIGHT))
         .when(matches!(size, SheetSize::Full), |d| {
-            d.bg(linear_gradient(
-                180.,
-                linear_color_stop(rgb(0x303036), 0.),
-                linear_color_stop(rgb(BG_ELEVATED), 1.),
-            ))
+            d.bg(rgb(0x232323))
         })
         .pb(px(padding))
         .when(dismiss.is_some(), |d| d.child(grip))
@@ -247,7 +311,8 @@ pub(crate) fn render(
                 )
                 .into_any_element(),
             _ => content.into_any_element(),
-        });
+        })
+        .children(drag_overlay);
 
     let backdrop = div()
         .id(format!("{id}-scrim"))
@@ -260,10 +325,7 @@ pub(crate) fn render(
                 app.root_focus.focus(window, cx);
                 let mut state = entity.read(cx).borrow_mut();
                 let now = Instant::now();
-                let height = state
-                    .height(now)
-                    .or(state.resting)
-                    .unwrap_or(available);
+                let height = state.height(now).or(state.resting).unwrap_or(available);
                 state.drag = None;
                 state.settle(height, 0., 0., app.bridge.state.motion, now);
                 drop(state);
@@ -292,6 +354,53 @@ pub(crate) fn render(
     div().absolute().inset_0().child(backdrop).child(surface)
 }
 
+#[allow(clippy::too_many_arguments)]
+fn finish_drag(
+    state: &mut Sheet,
+    drag: Drag,
+    y: f32,
+    available: f32,
+    motion: bool,
+    dismissible: bool,
+    cancelled: bool,
+    now: Instant,
+) {
+    let delta = y - drag.start_y;
+    let height = follow_finger(drag.start_height - delta, drag.rest, available, dismissible);
+    let elapsed = now.saturating_duration_since(drag.sampled_at).as_secs_f32();
+    let rest = drag.rest;
+    let velocity = if elapsed < 0.1 { drag.velocity } else { 0. };
+    let projected = project(height, velocity);
+    let target = if cancelled {
+        if state.expanded {
+            available
+        } else {
+            rest
+        }
+    } else if dismissible && dismisses(projected, velocity, rest) {
+        0.
+    } else if (delta.abs() < 6. && !state.expanded)
+        || (delta.abs() >= 6. && projected > (rest + available) * 0.5)
+    {
+        available
+    } else {
+        rest
+    };
+    state.expanded = target > rest + 1.;
+    state.settle(height, velocity, target, motion, now);
+}
+
+fn update_drag(drag: &mut Drag, y: f32, available: f32, dismissible: bool, now: Instant) {
+    let delta = y - drag.start_y;
+    let height = follow_finger(drag.start_height - delta, drag.rest, available, dismissible);
+    let elapsed = now.saturating_duration_since(drag.sampled_at).as_secs_f32();
+    if elapsed > 0.003 {
+        drag.velocity = (height - drag.height) / elapsed;
+        drag.sampled_at = now;
+    }
+    drag.height = height;
+}
+
 fn drag_handle(
     entity: Entity<RefCell<Sheet>>,
     app: WeakEntity<SurcoApp>,
@@ -303,13 +412,14 @@ fn drag_handle(
     canvas(
         |bounds, _, _| bounds,
         move |_, bounds, window, _| {
+            let touch_entity = entity.clone();
+            let touch_app = app.clone();
             window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
                 if phase != DispatchPhase::Bubble {
                     return;
                 }
-                let mut state = entity.read(cx).borrow_mut();
+                let mut state = touch_entity.read(cx).borrow_mut();
                 let y = f32::from(event.position.y);
-                let delta = y - f32::from(event.start_position.y);
                 let now = Instant::now();
                 if event.phase == TouchPhase::Started {
                     if !bounds.contains(&event.start_position)
@@ -321,6 +431,8 @@ fn drag_handle(
                     window.prevent_default();
                     let height = (bottom - f32::from(bounds.top())).max(0.);
                     state.drag = Some(Drag {
+                        source: DragSource::Touch,
+                        start_y: f32::from(event.start_position.y),
                         start_height: height,
                         rest: state.resting.unwrap_or(height),
                         height,
@@ -328,45 +440,122 @@ fn drag_handle(
                         velocity: 0.,
                     });
                     state.spring = None;
-                } else if let Some(mut drag) = state.drag.take() {
-                    let height = follow_finger(
-                        drag.start_height - delta,
-                        drag.rest,
-                        available,
-                        dismissible,
-                    );
-                    let elapsed = now.saturating_duration_since(drag.sampled_at).as_secs_f32();
-                    if event.phase == TouchPhase::Moved {
-                        if elapsed > 0.003 {
-                            drag.velocity = (height - drag.height) / elapsed;
-                            drag.sampled_at = now;
-                        }
-                        drag.height = height;
-                        state.drag = Some(drag);
-                    } else {
-                        let rest = drag.rest;
-                        let velocity = if elapsed < 0.1 { drag.velocity } else { 0. };
-                        let projected = project(height, velocity);
-                        let target = if event.phase == TouchPhase::Cancelled {
-                            if state.expanded { available } else { rest }
-                        } else if dismissible && dismisses(projected, velocity, rest) {
-                            0.
-                        } else if (delta.abs() < 6. && !state.expanded)
-                            || (delta.abs() >= 6. && projected > (rest + available) * 0.5)
-                        {
-                            available
+                } else if state
+                    .drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.source == DragSource::Touch)
+                {
+                    if let Some(mut drag) = state.drag.take() {
+                        if event.phase == TouchPhase::Moved {
+                            update_drag(&mut drag, y, available, dismissible, now);
+                            state.drag = Some(drag);
                         } else {
-                            rest
-                        };
-                        state.expanded = target > rest + 1.;
-                        state.settle(height, velocity, target, motion, now);
+                            finish_drag(
+                                &mut state,
+                                drag,
+                                y,
+                                available,
+                                motion,
+                                dismissible,
+                                event.phase == TouchPhase::Cancelled,
+                                now,
+                            );
+                        }
                     }
                 } else {
                     return;
                 }
                 let closing_now = state.closing;
                 drop(state);
-                let _ = app.update(cx, |app, cx| {
+                let _ = touch_app.update(cx, |app, cx| {
+                    if closing_now {
+                        app.root_focus.focus(window, cx);
+                    }
+                    cx.notify();
+                });
+                cx.stop_propagation();
+            });
+
+            let down_entity = entity.clone();
+            let down_app = app.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                    return;
+                }
+                if !bounds.contains(&event.position) {
+                    return;
+                }
+                let mut state = down_entity.read(cx).borrow_mut();
+                if state.drag.is_some() || state.closing {
+                    return;
+                }
+                let now = Instant::now();
+                let height = (bottom - f32::from(bounds.top())).max(0.);
+                state.drag = Some(Drag {
+                    source: DragSource::Mouse,
+                    start_y: f32::from(event.position.y),
+                    start_height: height,
+                    rest: state.resting.unwrap_or(height),
+                    height,
+                    sampled_at: now,
+                    velocity: 0.,
+                });
+                state.spring = None;
+                drop(state);
+                window.prevent_default();
+                let _ = down_app.update(cx, |_, cx| cx.notify());
+                cx.stop_propagation();
+            });
+
+            let move_entity = entity.clone();
+            let move_app = app.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                let mut state = move_entity.read(cx).borrow_mut();
+                if !state
+                    .drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.source == DragSource::Mouse)
+                {
+                    return;
+                }
+                let y = f32::from(event.position.y);
+                let now = Instant::now();
+                if !event.dragging() {
+                    if let Some(drag) = state.drag.take() {
+                        finish_drag(&mut state, drag, y, available, motion, dismissible, false, now);
+                    }
+                } else if let Some(drag) = state.drag.as_mut() {
+                    update_drag(drag, y, available, dismissible, now);
+                }
+                drop(state);
+                let _ = move_app.update(cx, |_, cx| cx.notify());
+            });
+
+            let up_entity = entity.clone();
+            let up_app = app.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                let mut state = up_entity.read(cx).borrow_mut();
+                if !state
+                    .drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.source == DragSource::Mouse)
+                {
+                    return;
+                }
+                let y = f32::from(event.position.y);
+                let now = Instant::now();
+                if let Some(drag) = state.drag.take() {
+                    finish_drag(&mut state, drag, y, available, motion, dismissible, false, now);
+                }
+                let closing_now = state.closing;
+                drop(state);
+                let _ = up_app.update(cx, |app, cx| {
                     if closing_now {
                         app.root_focus.focus(window, cx);
                     }

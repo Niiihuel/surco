@@ -38,28 +38,43 @@ void surco_ios_free(uint8_t *ptr) {
     free(ptr);
 }
 
+static void SurcoShareItem(id item) {
+    void (^present)(void) = ^{
+        UIViewController *top = SurcoTopController();
+        if (!top) return;
+        UIActivityViewController *controller = [[UIActivityViewController alloc] initWithActivityItems:@[item] applicationActivities:nil];
+        UIPopoverPresentationController *popover = controller.popoverPresentationController;
+        if (popover) {
+            popover.sourceView = top.view;
+            popover.sourceRect = CGRectMake(CGRectGetMidX(top.view.bounds), CGRectGetMidY(top.view.bounds), 1.0, 1.0);
+            popover.permittedArrowDirections = 0;
+        }
+        [top presentViewController:controller animated:YES completion:nil];
+    };
+    if ([NSThread isMainThread]) {
+        present();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), present);
+    }
+}
+
 int surco_ios_share(const char *text) {
     if (!text) return 0;
     @autoreleasepool {
-        NSString *sharedText = [NSString stringWithUTF8String:text];
-        if (!sharedText) return 0;
-        void (^present)(void) = ^{
-            UIViewController *top = SurcoTopController();
-            if (!top) return;
-            UIActivityViewController *controller = [[UIActivityViewController alloc] initWithActivityItems:@[sharedText] applicationActivities:nil];
-            UIPopoverPresentationController *popover = controller.popoverPresentationController;
-            if (popover) {
-                popover.sourceView = top.view;
-                popover.sourceRect = CGRectMake(CGRectGetMidX(top.view.bounds), CGRectGetMidY(top.view.bounds), 1.0, 1.0);
-                popover.permittedArrowDirections = 0;
-            }
-            [top presentViewController:controller animated:YES completion:nil];
-        };
-        if ([NSThread isMainThread]) {
-            present();
-        } else {
-            dispatch_async(dispatch_get_main_queue(), present);
-        }
+        NSString *item = [NSString stringWithUTF8String:text];
+        if (!item) return 0;
+        SurcoShareItem(item);
+        return 1;
+    }
+}
+
+int surco_ios_share_image(const uint8_t *bytes, size_t length) {
+    if (!bytes || length == 0) return 0;
+    @autoreleasepool {
+        NSData *data = [NSData dataWithBytes:bytes length:length];
+        UIImage *item = [UIImage imageWithData:data];
+        if (!item) return 0;
+        SurcoShareItem(item);
         return 1;
     }
 }

@@ -7668,6 +7668,7 @@ version = "1.0.3"
 dependencies = [
  "async-channel",
  "chrono",
+ "cosmic-text",
  "futures",
  "gpui-kit",
  "image",

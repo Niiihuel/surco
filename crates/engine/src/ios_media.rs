@@ -157,7 +157,10 @@ mod native {
             13 => MediaEvent::Session(SessionEvent::RouteChanged),
             14 => MediaEvent::Session(SessionEvent::MediaReset),
             15 if value.is_finite() => {
-                LATENCY.store(value.clamp(0.0, 10.0).to_bits(), std::sync::atomic::Ordering::Relaxed);
+                LATENCY.store(
+                    value.clamp(0.0, 10.0).to_bits(),
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 return 1;
             }
             _ => return 0,
@@ -262,14 +265,26 @@ mod tests {
         let mut state = Lifecycle::default();
         state.event(SessionEvent::Interrupted, Some("a"), true);
         state.user_decision();
-        assert!(!state.can_activate(false), "an engine completion cannot restart interrupted audio");
-        assert!(state.can_activate(true), "a deliberate Play may ask the system to reactivate");
-        assert!(state.interrupted(), "a failed activation must retain the interruption");
+        assert!(
+            !state.can_activate(false),
+            "an engine completion cannot restart interrupted audio"
+        );
+        assert!(
+            state.can_activate(true),
+            "a deliberate Play may ask the system to reactivate"
+        );
+        assert!(
+            state.interrupted(),
+            "a failed activation must retain the interruption"
+        );
         state.activated();
         assert!(!state.interrupted());
         assert!(state.can_activate(false));
-        assert_eq!(state.event(SessionEvent::InterruptionEnded(true), Some("a"), false), SessionAction::None,
-            "a late ended notification cannot restart audio a second time");
+        assert_eq!(
+            state.event(SessionEvent::InterruptionEnded(true), Some("a"), false),
+            SessionAction::None,
+            "a late ended notification cannot restart audio a second time"
+        );
     }
 
     #[test]

@@ -9,18 +9,20 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use surco_core::{Repeat, Track, lyrics};
+use surco_core::{lyrics, Repeat, Track};
 use surco_engine::{
-    UiAction,
     motion::{ScalarSpring, ScalarTransition, SpringMotion},
+    UiAction,
 };
 
 use crate::host::SurcoApp;
 use crate::icons::glyph;
 use crate::theme::{ACCENT, BG_ELEVATED, BG_SURFACE, TEXT_PRIMARY, TEXT_SECONDARY};
-use crate::ui::{button, cover, format_time, lyrics as lyrics_view, right_panel, text, transport::spotify_slider};
+use crate::ui::{
+    button, cover, format_time, lyrics as lyrics_view, right_panel, text, transport::spotify_slider,
+};
 
-use super::{GUTTER, TOUCH_TARGET, progress, shade};
+use super::{progress, shade, GUTTER, TOUCH_TARGET};
 
 const HEADER: f32 = 56.;
 const COMPACT_SCROLL: f32 = 132.;
@@ -96,8 +98,10 @@ pub(super) fn render(
     let motion = state.motion && !state.settings.reduce_motion;
     // The line being sung fills as it is sung, word by word where the lyrics are timed so.
     let playhead = (position * 1000.) as u64;
-    let filmed_line = sung.map(|line| lyrics_view::line_content(line, playhead, 22., true, motion, 0., 1., window));
-    let preview_fill = sung.map(|line| lyrics_view::line_content(line, playhead, 20., true, motion, 0., 1., window));
+    let filmed_line = sung
+        .map(|line| lyrics_view::line_content(line, playhead, 22., true, motion, 0., 1., window));
+    let preview_fill = sung
+        .map(|line| lyrics_view::line_content(line, playhead, 20., true, motion, 0., 1., window));
     let preview_key = active.unwrap_or(0);
     let art = app.cover(track.artwork_url.as_deref());
 
@@ -110,7 +114,9 @@ pub(super) fn render(
     // The header takes the title and its own play button only once the big controls are under
     // it, so the two play buttons are never on screen together.
     let controls_bottom = window
-        .use_keyed_state("mobile-player-controls-bottom", cx, |_, _| Rc::new(Cell::new(f32::MAX)))
+        .use_keyed_state("mobile-player-controls-bottom", cx, |_, _| {
+            Rc::new(Cell::new(f32::MAX))
+        })
         .read(cx)
         .clone();
     let compact = controls_bottom.get() < header_end;
@@ -434,7 +440,11 @@ pub(super) fn render(
         if close || spring.is_none() {
             state.spring = None;
         }
-        let offset = if close { viewport } else { dragging.or(spring).unwrap_or(0.) };
+        let offset = if close {
+            viewport
+        } else {
+            dragging.or(spring).unwrap_or(0.)
+        };
         (offset, close)
     };
     if close {
@@ -471,7 +481,14 @@ pub(super) fn render(
                             .flex()
                             .flex_col()
                             .gap_4()
-                            .child(lyrics_card(preview, preview_fill, preview_key, motion, shade(tint, 2), cx))
+                            .child(lyrics_card(
+                                preview,
+                                preview_fill,
+                                preview_key,
+                                motion,
+                                shade(tint, 2),
+                                cx,
+                            ))
                             .child(artist)
                             .child(track_details(&track, duration, cx))
                             .children(related),
@@ -518,7 +535,14 @@ struct PlayerDrag {
     closing: bool,
 }
 
-fn settle(state: &mut PlayerDrag, from: f32, velocity: f32, target: f32, motion: bool, now: Instant) {
+fn settle(
+    state: &mut PlayerDrag,
+    from: f32,
+    velocity: f32,
+    target: f32,
+    motion: bool,
+    now: Instant,
+) {
     let mut spring =
         ScalarSpring::new(from, now).motion(SpringMotion::settling_in(Duration::from_millis(280)));
     if motion {
@@ -627,7 +651,11 @@ fn drag_surface(
 }
 
 fn active_color(active: bool) -> u32 {
-    if active { ACCENT } else { TEXT_PRIMARY }
+    if active {
+        ACCENT
+    } else {
+        TEXT_PRIMARY
+    }
 }
 
 fn control(
@@ -677,7 +705,12 @@ fn play_button(id: &'static str, playing: bool, large: bool, cx: &mut AppContext
 /// Lerps `a` toward `b` by `t`, keeping `a`'s hue.
 fn mix(a: Hsla, b: Hsla, t: f32) -> Hsla {
     let lerp = |x: f32, y: f32| x + (y - x) * t;
-    Hsla { h: a.h, s: lerp(a.s, b.s), l: lerp(a.l, b.l), a: lerp(a.a, b.a) }
+    Hsla {
+        h: a.h,
+        s: lerp(a.s, b.s),
+        l: lerp(a.l, b.l),
+        a: lerp(a.a, b.a),
+    }
 }
 
 fn header(
@@ -740,7 +773,10 @@ fn header(
             let wash = linear_gradient(
                 180.,
                 linear_color_stop(mix(color, black(0.55), scrim), fade_start),
-                linear_color_stop(mix(color.opacity(0.08 + depth * 0.92), black(0.), scrim), 1.),
+                linear_color_stop(
+                    mix(color.opacity(0.08 + depth * 0.92), black(0.), scrim),
+                    1.,
+                ),
             );
             fill(bounds, wash)
         },
@@ -767,7 +803,13 @@ fn header(
                 .right_0()
                 .flex()
                 .justify_center()
-                .child(div().w(px(36.)).h(px(4.)).rounded_full().bg(rgba(0xFFFFFF66))),
+                .child(
+                    div()
+                        .w(px(36.))
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(rgba(0xFFFFFF66)),
+                ),
         )
         .child(
             div()
@@ -835,7 +877,7 @@ fn lyrics_card(
                     "desktop-lyrics"
                 } else {
                     "mobile-lyrics-preview"
-                }))
+                })),
         )
         .when(!lines.is_empty(), |d| {
             let block = div().flex().flex_col().gap_1().min_h(px(80.)).children(
@@ -869,8 +911,7 @@ fn lyrics_card(
             } else {
                 block.into_any_element()
             };
-            d.child(block)
-            .child(
+            d.child(block).child(
                 div()
                     .mt_1()
                     .h(px(32.))

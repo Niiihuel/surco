@@ -127,7 +127,12 @@ pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
             .overflow_hidden()
             .bg(rgb(BG_CANVAS))
             .shadow_lg()
-            .child(img(frame).size_full().rounded(px(PANEL_RADIUS)).object_fit(ObjectFit::Contain))
+            .child(
+                img(frame)
+                    .size_full()
+                    .rounded(px(PANEL_RADIUS))
+                    .object_fit(ObjectFit::Contain),
+            )
     } else {
         div()
             .rounded(px(PANEL_RADIUS))

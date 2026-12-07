@@ -126,9 +126,10 @@ impl Liquid {
     /// Pushes the fluid where the stroke or the autoplay path is. Its travel this step sets the push,
     /// so a faster stroke pushes harder and a change of frame rate does not change the total push.
     fn apply_force(&mut self, dt: f32) {
-        let stroke = self
-            .pointer
-            .filter(|_| self.last_pointer.is_some_and(|t| self.time - t <= STROKE_WINDOW));
+        let stroke = self.pointer.filter(|_| {
+            self.last_pointer
+                .is_some_and(|t| self.time - t <= STROKE_WINDOW)
+        });
         let (center, travel, gust) = match stroke {
             Some(now) => {
                 let before = self.previous.unwrap_or(now);
@@ -139,7 +140,12 @@ impl Liquid {
                 // Forget the old stroke, so the next one does not jump from where it was.
                 self.previous = None;
                 self.phase += dt * AUTOPLAY_RATE;
-                let at = |phase: f32| (0.5 + 0.41 * phase.sin(), 0.5 + 0.41 * (phase * 1.7 + 1.3).sin());
+                let at = |phase: f32| {
+                    (
+                        0.5 + 0.41 * phase.sin(),
+                        0.5 + 0.41 * (phase * 1.7 + 1.3).sin(),
+                    )
+                };
                 let now = at(self.phase);
                 let before = at(self.phase - dt * AUTOPLAY_RATE);
                 // Gusts swell and ease, so the autoplay path does not stir at a constant strength.
@@ -223,7 +229,12 @@ fn neighbors(pressure: &[f32], i: usize, j: usize) -> [f32; 4] {
     let right = if i + 1 < W { k + 1 } else { k };
     let up = if j > 0 { k - W } else { k };
     let down = if j + 1 < H { k + W } else { k };
-    [pressure[left], pressure[right], pressure[up], pressure[down]]
+    [
+        pressure[left],
+        pressure[right],
+        pressure[up],
+        pressure[down],
+    ]
 }
 
 /// The divergence of the velocity at each cell. Velocity beyond the walls counts as zero.

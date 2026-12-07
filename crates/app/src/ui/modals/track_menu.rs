@@ -72,7 +72,9 @@ pub(super) fn matching_playlists<'a>(
     query: &str,
 ) -> impl Iterator<Item = &'a Playlist> {
     let query = query.trim().to_lowercase();
-    playlists.iter().filter(move |p| p.name.to_lowercase().contains(&query))
+    playlists
+        .iter()
+        .filter(move |p| p.name.to_lowercase().contains(&query))
 }
 
 pub(super) fn can_remove_from_playlist(state: &State, row: &str) -> bool {
@@ -93,7 +95,11 @@ pub(super) fn flyout_actions(action: FlyoutAction, row: &str) -> Vec<String> {
         FlyoutAction::Sleep(id) => vec!["menu-close".into(), id.into()],
         FlyoutAction::ShareDialog => vec![format!("do:share:{row}")],
         // Reuse the engine's link selection and clipboard effect without showing the dialog.
-        FlyoutAction::CopyLink => vec![format!("do:share:{row}"), "share-copy".into(), "share-close".into()],
+        FlyoutAction::CopyLink => vec![
+            format!("do:share:{row}"),
+            "share-copy".into(),
+            "share-close".into(),
+        ],
     }
 }
 
@@ -116,7 +122,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         + DIVIDER * (2 + usize::from(in_playlist)) as f32)
         .min(available_height);
     let (left, top) = track_menu_position(vp_w, vp_h, anchor, width, height);
-    let adjacent_left = if phone { None } else { flyout_left(left, width, vp_w) };
+    let adjacent_left = if phone {
+        None
+    } else {
+        flyout_left(left, width, vp_w)
+    };
     let adjacent = adjacent_left.is_some();
 
     // Search belongs to this mounted menu, not the library search or playback state.
@@ -135,17 +145,35 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                     let _ = parent.update(cx, |_, cx| cx.notify());
                 }
             });
-            FlyoutState { open: None, anchor_y: 0., search, _changes: changes }
+            FlyoutState {
+                open: None,
+                anchor_y: 0.,
+                search,
+                _changes: changes,
+            }
         },
     );
-    let open = if phone { app.track_menu_section } else { flyout.read(cx).open };
+    let open = if phone {
+        app.track_menu_section
+    } else {
+        flyout.read(cx).open
+    };
 
     let dismiss = |app: &mut SurcoApp, _: &MouseDownEvent, _: &mut Window, cx: &mut Cx<'_>| {
         cx.stop_propagation();
-        app.dispatch(UiAction::Clicked { id: "menu-close".into() }, cx);
+        app.dispatch(
+            UiAction::Clicked {
+                id: "menu-close".into(),
+            },
+            cx,
+        );
     };
     let mut overlay = div().absolute().inset_0().child(
-        div().id("track-menu-backdrop").absolute().inset_0().occlude()
+        div()
+            .id("track-menu-backdrop")
+            .absolute()
+            .inset_0()
+            .occlude()
             .on_mouse_down(MouseButton::Left, cx.listener(dismiss))
             .on_mouse_down(MouseButton::Right, cx.listener(dismiss)),
     );
@@ -157,11 +185,19 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
             let click = flyout.clone();
             menu_row(id, icon, TEXT_SECONDARY, kind.label())
                 .child(div().ml_auto().flex_shrink_0().child(glyph(
-                    if phone { "chevron-right" } else if points_left { "chevron-left" } else { "caret-right" },
+                    if phone {
+                        "chevron-right"
+                    } else if points_left {
+                        "chevron-left"
+                    } else {
+                        "caret-right"
+                    },
                     11.,
                     TEXT_PRIMARY,
                 )))
-                .when(open == Some(kind), |el| el.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
+                .when(open == Some(kind), |el| {
+                    el.bg(rgba(encore::BACKGROUND_TINTED_BASE))
+                })
                 .on_hover(cx.listener(move |_, entered: &bool, window, cx| {
                     if adjacent && *entered {
                         open_at_pointer(&hover, kind, window, cx);
@@ -178,12 +214,13 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
         };
         let action = |verb, icon, color, label, cx: &mut Cx<'_>| {
             let flyout = flyout.clone();
-            action_row(format!("do:{verb}:{row}"), icon, color, label, cx)
-                .on_hover(cx.listener(move |_, entered: &bool, _, cx| {
+            action_row(format!("do:{verb}:{row}"), icon, color, label, cx).on_hover(cx.listener(
+                move |_, entered: &bool, _, cx| {
                     if !phone && *entered {
                         set_open(&flyout, None, 0., cx);
                     }
-                }))
+                },
+            ))
         };
         let liked_row = row_surface(SharedString::from(format!("do:like:{row}")))
             .on_hover(cx.listener({
@@ -199,9 +236,15 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 move |app, _, _, cx| app.dispatch(UiAction::Clicked { id: id.clone() }, cx)
             }))
             .child(if liked {
-                div().flex_shrink_0().child(glyph("added-circle", if phone { 20. } else { 16. }, ACCENT))
+                div().flex_shrink_0().child(glyph(
+                    "added-circle",
+                    if phone { 20. } else { 16. },
+                    ACCENT,
+                ))
             } else if phone {
-                div().flex_shrink_0().child(glyph("add-circle", 20., TEXT_SECONDARY))
+                div()
+                    .flex_shrink_0()
+                    .child(glyph("add-circle", 20., TEXT_SECONDARY))
             } else {
                 div()
                     .size(px(16.))
@@ -217,49 +260,149 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                     .justify_center()
                     .child(glyph("heart-fill", 9., TEXT_PRIMARY))
             })
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(if liked { text("desktop-remove-like") } else { text("common-like") }),
-            );
-        let rows = column().gap_0()
-            .child(trigger(Flyout::Playlist, "track-add-to-playlist", "plus", cx))
+            .child(div().min_w_0().truncate().child(if liked {
+                text("desktop-remove-like")
+            } else {
+                text("common-like")
+            }));
+        let rows = column()
+            .gap_0()
+            .child(trigger(
+                Flyout::Playlist,
+                "track-add-to-playlist",
+                "plus",
+                cx,
+            ))
             .child(liked_row)
-            .child(action("queue", "queue-add", TEXT_SECONDARY, text("desktop-add-to-queue"), cx))
-            .child(action("next", "next", TEXT_SECONDARY, text("desktop-play-next"), cx))
+            .child(action(
+                "queue",
+                "queue-add",
+                TEXT_SECONDARY,
+                text("desktop-add-to-queue"),
+                cx,
+            ))
+            .child(action(
+                "next",
+                "next",
+                TEXT_SECONDARY,
+                text("desktop-play-next"),
+                cx,
+            ))
             .child(separator())
-            .child(action(if saved { "unsave" } else { "save" },
-                if saved { "downloaded" } else { "download-circle" },
+            .child(action(
+                if saved { "unsave" } else { "save" },
+                if saved {
+                    "downloaded"
+                } else {
+                    "download-circle"
+                },
                 if saved { ACCENT } else { TEXT_SECONDARY },
-                if saved { text("desktop-remove-download") } else { text("desktop-download-offline") }, cx))
-            .child(action("artist", "profile", TEXT_SECONDARY, text("desktop-go-to-artist"), cx))
-            .when(has_album, |el| el.child(action("album", "disc", TEXT_SECONDARY, text("desktop-go-to-album"), cx)))
-            .child(separator())
-            .child(trigger(Flyout::Sleep, "track-sleep-timer", "sleep-timer", cx))
-            .child(trigger(Flyout::Share, "track-share", "share-2", cx))
-            .when(phone && row == "current" && state.page == Page::Playing && !state.settings.reduce_motion, |el| {
-                let label = if state.settings.clips { "mobile-motion-art-off" } else { "mobile-motion-art-on" };
-                el.child(action_row("setting:clips".into(), "video", TEXT_SECONDARY, text(label), cx))
+                if saved {
+                    text("desktop-remove-download")
+                } else {
+                    text("desktop-download-offline")
+                },
+                cx,
+            ))
+            .child(action(
+                "artist",
+                "profile",
+                TEXT_SECONDARY,
+                text("desktop-go-to-artist"),
+                cx,
+            ))
+            .when(has_album, |el| {
+                el.child(action(
+                    "album",
+                    "disc",
+                    TEXT_SECONDARY,
+                    text("desktop-go-to-album"),
+                    cx,
+                ))
             })
-            .when(in_playlist, |el| el.child(separator()).child(action("remove", "close", TEXT_SECONDARY,
-                text("desktop-remove-from-playlist"), cx)));
+            .child(separator())
+            .child(trigger(
+                Flyout::Sleep,
+                "track-sleep-timer",
+                "sleep-timer",
+                cx,
+            ))
+            .child(trigger(Flyout::Share, "track-share", "share-2", cx))
+            .when(
+                phone
+                    && row == "current"
+                    && state.page == Page::Playing
+                    && !state.settings.reduce_motion,
+                |el| {
+                    let label = if state.settings.clips {
+                        "mobile-motion-art-off"
+                    } else {
+                        "mobile-motion-art-on"
+                    };
+                    el.child(action_row(
+                        "setting:clips".into(),
+                        "video",
+                        TEXT_SECONDARY,
+                        text(label),
+                        cx,
+                    ))
+                },
+            )
+            .when(in_playlist, |el| {
+                el.child(separator()).child(action(
+                    "remove",
+                    "close",
+                    TEXT_SECONDARY,
+                    text("desktop-remove-from-playlist"),
+                    cx,
+                ))
+            });
         if phone {
             let track = track.cloned();
-            let art = track.as_ref().and_then(|track| app.cover(track.artwork_url.as_deref()));
-            let header = div().flex_1().min_w_0().flex().items_center().gap_3()
+            let art = track
+                .as_ref()
+                .and_then(|track| app.cover(track.artwork_url.as_deref()));
+            let header = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .gap_3()
                 .children(track.map(|track| {
-                    div().flex().min_w_0().items_center().gap_3()
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap_3()
                         .child(cover(art, px(44.)).flex_shrink_0())
-                        .child(div().flex().flex_col().min_w_0()
-                            .child(div().font_weight(FontWeight::BOLD).truncate().child(track.title))
-                            .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist)))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .font_weight(FontWeight::BOLD)
+                                        .truncate()
+                                        .child(track.title),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .text_color(rgb(TEXT_SECONDARY))
+                                        .truncate()
+                                        .child(track.artist),
+                                ),
+                        )
                 }));
             return sheet(app, header, rows, "track-sheet-actions", window, cx);
         }
         overlay = overlay.child(fade_in(
-            card("track-menu-popover", left, top, width, height)
-                .child(scroll_card("track-menu-scroll", height, rows)),
+            card("track-menu-popover", left, top, width, height).child(scroll_card(
+                "track-menu-scroll",
+                height,
+                rows,
+            )),
             "anim:track-menu",
             state.motion,
             true,
@@ -269,22 +412,48 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     if let Some(kind) = open {
         let back = flyout.clone();
         let rows = column().gap_0().when(!phone && !adjacent, |el| {
-            el.child(menu_row("track-menu-back", "chevron-left", TEXT_SECONDARY, kind.label())
-                .on_click(cx.listener(move |_, _, _, cx| set_open(&back, None, 0., cx))))
+            el.child(
+                menu_row(
+                    "track-menu-back",
+                    "chevron-left",
+                    TEXT_SECONDARY,
+                    kind.label(),
+                )
+                .on_click(cx.listener(move |_, _, _, cx| set_open(&back, None, 0., cx))),
+            )
         });
         let back_height = if adjacent { 0. } else { ROW };
         let (rows, content_height) = match kind {
-            Flyout::Playlist => playlist_rows(state, row, rows, back_height, available_height, &flyout, cx),
+            Flyout::Playlist => {
+                playlist_rows(state, row, rows, back_height, available_height, &flyout, cx)
+            }
             Flyout::Sleep => {
                 let options = sleep_options();
                 let height = ROW * options.len() as f32;
-                (rows.children(options.map(|(id, label)| {
-                    flyout_action_row(id, "clock", label, FlyoutAction::Sleep(id), row, cx)
-                })), height)
+                (
+                    rows.children(options.map(|(id, label)| {
+                        flyout_action_row(id, "clock", label, FlyoutAction::Sleep(id), row, cx)
+                    })),
+                    height,
+                )
             }
             Flyout::Share => (
-                rows.child(flyout_action_row("track-share-copy", "copy", text("desktop-copy-link"), FlyoutAction::CopyLink, row, cx))
-                    .child(flyout_action_row("track-share-dialog", "share-2", text("common-share-song"), FlyoutAction::ShareDialog, row, cx)),
+                rows.child(flyout_action_row(
+                    "track-share-copy",
+                    "copy",
+                    text("desktop-copy-link"),
+                    FlyoutAction::CopyLink,
+                    row,
+                    cx,
+                ))
+                .child(flyout_action_row(
+                    "track-share-dialog",
+                    "share-2",
+                    text("common-share-song"),
+                    FlyoutAction::ShareDialog,
+                    row,
+                    cx,
+                )),
                 2. * ROW,
             ),
         };
@@ -300,21 +469,49 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                     app.root_focus.focus(window, cx);
                     cx.notify();
                 }));
-            let header = div().flex_1().min_w_0().flex().items_center().child(back)
-                .child(div().min_w_0().font_weight(FontWeight::BOLD).truncate().child(kind.label()));
+            let header = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .child(back)
+                .child(
+                    div()
+                        .min_w_0()
+                        .font_weight(FontWeight::BOLD)
+                        .truncate()
+                        .child(kind.label()),
+                );
             return sheet(app, header, rows, "track-sheet-submenu", window, cx);
         }
         let flyout_height = (2. * PADDING + back_height + content_height).min(available_height);
-        let flyout_top = if adjacent { flyout.read(cx).anchor_y } else { top };
+        let flyout_top = if adjacent {
+            flyout.read(cx).anchor_y
+        } else {
+            top
+        };
         overlay = overlay.child(
-            card("track-menu-flyout", adjacent_left.unwrap_or(left), fit(flyout_top, vp_h, flyout_height), width, flyout_height)
-                .child(scroll_card("track-menu-flyout-scroll", flyout_height, rows)),
+            card(
+                "track-menu-flyout",
+                adjacent_left.unwrap_or(left),
+                fit(flyout_top, vp_h, flyout_height),
+                width,
+                flyout_height,
+            )
+            .child(scroll_card("track-menu-flyout-scroll", flyout_height, rows)),
         );
     }
     overlay
 }
 
-fn sheet(app: &SurcoApp, header: Div, rows: Div, scroll_id: &'static str, window: &mut Window, cx: &mut Cx<'_>) -> Div {
+fn sheet(
+    app: &SurcoApp,
+    header: Div,
+    rows: Div,
+    scroll_id: &'static str,
+    window: &mut Window,
+    cx: &mut Cx<'_>,
+) -> Div {
     let dismiss = Button::new("track-sheet-close")
         .text()
         .size(px(TOUCH_TARGET))
@@ -323,16 +520,54 @@ fn sheet(app: &SurcoApp, header: Div, rows: Div, scroll_id: &'static str, window
         .child(glyph("close", 20., TEXT_SECONDARY))
         .on_click(cx.listener(|app, _, window, cx| {
             app.root_focus.focus(window, cx);
-            app.dispatch(UiAction::Clicked { id: "menu-close".into() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "menu-close".into(),
+                },
+                cx,
+            );
         }));
-    let content = div().flex().flex_col().min_h_0().text_color(rgb(TEXT_PRIMARY))
-        .child(div().flex().items_center().flex_shrink_0().pl_4().pr_2().pb_2()
-            .border_b_1().border_color(rgba(0xFFFFFF1A)).child(header).child(dismiss))
-        .child(div().id("track-sheet-scroll").min_h_0().overflow_y_scroll().p_2().child(rows));
+    let content = div()
+        .flex()
+        .flex_col()
+        .min_h_0()
+        .text_color(rgb(TEXT_PRIMARY))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .flex_shrink_0()
+                .pl_4()
+                .pr_2()
+                .pb_2()
+                .border_b_1()
+                .border_color(rgba(0xFFFFFF1A))
+                .child(header)
+                .child(dismiss),
+        )
+        .child(
+            div()
+                .id("track-sheet-scroll")
+                .min_h_0()
+                .overflow_y_scroll()
+                .p_2()
+                .child(rows),
+        );
     // A deeper dim than the sheet's own scrim, so the list behind recedes (GPUI has no blur).
     let dim = div().absolute().inset_0().bg(rgba(0x000000A6));
-    div().absolute().inset_0().child(dim)
-        .child(super::sheet::render(scroll_id, content, Some("menu-close"), SheetSize::Content, app.bridge.state.motion, window, cx))
+    div()
+        .absolute()
+        .inset_0()
+        .child(dim)
+        .child(super::sheet::render(
+            scroll_id,
+            content,
+            Some("menu-close"),
+            SheetSize::Content,
+            app.bridge.state.motion,
+            window,
+            cx,
+        ))
 }
 
 fn playlist_rows(
@@ -373,18 +608,44 @@ fn playlist_rows(
                         .items_center()
                         .gap_2()
                         .child(glyph("search", 16., TEXT_SECONDARY))
-                        .child(div().flex_1().min_w_0().child(Input::new(&search).appearance(false))),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(Input::new(&search).appearance(false)),
+                        ),
                 ),
         )
-        .child(action_row(format!("do:add-new:{row}"), "plus", TEXT_SECONDARY, text("desktop-new-playlist"), cx));
+        .child(action_row(
+            format!("do:add-new:{row}"),
+            "plus",
+            TEXT_SECONDARY,
+            text("desktop-new-playlist"),
+            cx,
+        ));
     if list_height > 0. {
-        let results = div().id("track-playlist-results").children(playlists.map(|p| {
-            action_row(format!("do:add-{}:{row}", p.id), "music", TEXT_SECONDARY, p.name.clone(), cx)
-        }));
+        let results = div()
+            .id("track-playlist-results")
+            .children(playlists.map(|p| {
+                action_row(
+                    format!("do:add-{}:{row}", p.id),
+                    "music",
+                    TEXT_SECONDARY,
+                    p.name.clone(),
+                    cx,
+                )
+            }));
         rows = rows.child(separator()).child(if phone {
-            results.min_h(px(list_height)).flex().flex_col().into_any_element()
+            results
+                .min_h(px(list_height))
+                .flex()
+                .flex_col()
+                .into_any_element()
         } else {
-            results.h(px(list_height)).overflow_y_scrollbar().into_any_element()
+            results
+                .h(px(list_height))
+                .overflow_y_scrollbar()
+                .into_any_element()
         });
     }
     let separator_height = if list_height > 0. { DIVIDER } else { 0. };
@@ -421,21 +682,37 @@ fn card(id: &'static str, left: f32, top: f32, width: f32, height: f32) -> State
 }
 
 fn scroll_card(id: &'static str, height: f32, rows: Div) -> impl IntoElement {
-    div().id(id).h(px(height)).overflow_y_scrollbar().p(px(PADDING)).child(rows)
+    div()
+        .id(id)
+        .h(px(height))
+        .overflow_y_scrollbar()
+        .p(px(PADDING))
+        .child(rows)
 }
 
 fn separator() -> Div {
-    div().my(px(4.)).h(px(1.)).flex_shrink_0().bg(rgba(0xFFFFFF1A))
+    div()
+        .my(px(4.))
+        .h(px(1.))
+        .flex_shrink_0()
+        .bg(rgba(0xFFFFFF1A))
 }
 
-fn action_row(id: String, icon: &'static str, color: u32, label: impl Into<SharedString>, cx: &mut Cx<'_>) -> Stateful<Div> {
-    menu_row(SharedString::from(id.clone()), icon, color, label)
-        .on_click(cx.listener(move |app, _, window, cx| {
+fn action_row(
+    id: String,
+    icon: &'static str,
+    color: u32,
+    label: impl Into<SharedString>,
+    cx: &mut Cx<'_>,
+) -> Stateful<Div> {
+    menu_row(SharedString::from(id.clone()), icon, color, label).on_click(cx.listener(
+        move |app, _, window, cx| {
             if crate::ui::mobile_layout() {
                 app.root_focus.focus(window, cx);
             }
             app.dispatch(UiAction::Clicked { id: id.clone() }, cx);
-        }))
+        },
+    ))
 }
 
 fn flyout_action_row(
@@ -454,14 +731,27 @@ fn flyout_action_row(
     }))
 }
 
-fn menu_row(id: impl Into<ElementId>, icon: &'static str, color: u32, label: impl Into<SharedString>) -> Stateful<Div> {
+fn menu_row(
+    id: impl Into<ElementId>,
+    icon: &'static str,
+    color: u32,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
     row_surface(id)
-        .child(div().flex_shrink_0().child(glyph(icon, if crate::ui::mobile_layout() { 20. } else { 16. }, color)))
+        .child(div().flex_shrink_0().child(glyph(
+            icon,
+            if crate::ui::mobile_layout() { 20. } else { 16. },
+            color,
+        )))
         .child(div().min_w_0().truncate().child(label.into()))
 }
 
 fn row_surface(id: impl Into<ElementId>) -> Stateful<Div> {
     menu::row(id).when(crate::ui::mobile_layout(), |d| {
-        d.h(px(TOUCH_TARGET)).flex_shrink_0().px_3().gap_3().text_base()
+        d.h(px(TOUCH_TARGET))
+            .flex_shrink_0()
+            .px_3()
+            .gap_3()
+            .text_base()
     })
 }

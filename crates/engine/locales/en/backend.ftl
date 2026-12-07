@@ -41,3 +41,4 @@ backend-recognize-unsupported = Naming songs is not on the iPhone yet.
 backend-handoff-stopped = Too many wrong codes were tried on the network, so sharing stopped. Switch an option or close and reopen for a new code.
 backend-handoff-push-failed = We couldn't reach the TV. Check that both are on the same Wi-Fi network.
 backend-picture = Chosen photo
+backend-update-other-key = This copy of Surco has another signature, so Android won't update it in place. Uninstall it in the prompt that opened, then open Downloads › Surco.apk to install the new one. The library on this phone is lost.

@@ -68,25 +68,33 @@ mod native {
 
     /// Runs `run` with the app's class and its Context on an attached thread.
     /// Errors are logged and the pending Java exception cleared; nothing panics.
-    fn with_class(
-        run: impl FnOnce(&mut Env, &JClass, &JObject) -> jni::errors::Result<()>,
-    ) {
+    fn with_class(run: impl FnOnce(&mut Env, &JClass, &JObject) -> jni::errors::Result<()>) {
+        if let Err(error) = with_app_class(CLASS, run) {
+            eprintln!("Surco media: {error}");
+        }
+    }
+
+    /// Runs `run` with the app's class `name` and its Context on an attached thread, clearing
+    /// a pending Java exception so it reaches the caller as an error, not a crash.
+    pub(crate) fn with_app_class<T>(
+        name: &str,
+        run: impl FnOnce(&mut Env, &JClass, &JObject) -> jni::errors::Result<T>,
+    ) -> jni::errors::Result<T> {
         let context = ndk_context::android_context();
         let vm = JAVA_VM.get_or_init(|| unsafe { JavaVM::from_raw(context.vm().cast()) });
-        let result = vm.attach_current_thread(|env: &mut Env| -> jni::errors::Result<()> {
+        let result = vm.attach_current_thread(|env: &mut Env| -> jni::errors::Result<T> {
             // The Context is a process-lifetime global ref: wrapping it must not delete it.
             let context = ManuallyDrop::new(unsafe {
                 JObject::from_raw(env, context.context() as jni::sys::jobject)
             });
-            let outcome = app_class(env, &context).and_then(|class| run(env, &class, &context));
+            let outcome =
+                app_class(env, &context, name).and_then(|class| run(env, &class, &context));
             if outcome.is_err() {
                 env.exception_clear();
             }
             outcome
         });
-        if let Err(error) = result {
-            eprintln!("Surco media: {error}");
-        }
+        result
     }
 
     /// The app's class, found through the Context's class loader: a native thread's
@@ -94,6 +102,7 @@ mod native {
     fn app_class<'local>(
         env: &mut Env<'local>,
         context: &JObject,
+        name: &str,
     ) -> jni::errors::Result<JClass<'local>> {
         let loader = env
             .call_method(
@@ -103,7 +112,7 @@ mod native {
                 &[],
             )?
             .l()?;
-        let name = env.new_string(CLASS)?;
+        let name = env.new_string(name)?;
         let loaded = ManuallyDrop::new(
             env.call_method(
                 &loader,
@@ -212,6 +221,8 @@ mod native {
 
 #[cfg(target_os = "android")]
 pub use native::{artwork, Controls};
+#[cfg(target_os = "android")]
+pub(crate) use native::with_app_class;
 
 #[cfg(test)]
 mod tests {

@@ -18,7 +18,11 @@ fn resolve_data_dir(app_id: &str) -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let home = std::env::var_os("HOME")?;
-        Some(PathBuf::from(home).join("Library/Application Support").join(app_id))
+        Some(
+            PathBuf::from(home)
+                .join("Library/Application Support")
+                .join(app_id),
+        )
     }
     #[cfg(target_os = "windows")]
     {
@@ -50,7 +54,10 @@ mod tests {
     #[test]
     fn storage_path_lives_inside_data_dir() {
         let dir = Path::new("/tmp/surco-test");
-        assert_eq!(storage_path(dir), PathBuf::from("/tmp/surco-test/state.json"));
+        assert_eq!(
+            storage_path(dir),
+            PathBuf::from("/tmp/surco-test/state.json")
+        );
     }
 
     #[test]

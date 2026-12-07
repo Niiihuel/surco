@@ -6,9 +6,9 @@ use std::{sync::Arc, time::Duration};
 use gpui_kit::{prelude::*, *};
 use surco_engine::backend::Target;
 
-use crate::theme::{encore, BG_ELEVATED, BG_SURFACE, CONTROL_RADIUS, PANEL_RADIUS};
 use crate::host::SurcoApp;
 use crate::icons::glyph;
+use crate::theme::{encore, BG_ELEVATED, BG_SURFACE, CONTROL_RADIUS, PANEL_RADIUS};
 
 const SHIMMER_DURATION: Duration = Duration::from_secs(2);
 const SHIMMER_BASE: u32 = 0xFFFFFF1A;
@@ -150,14 +150,32 @@ pub(crate) fn artwork(
     let id = id.into();
     let side = px(size);
     let fallback = move || {
-        let icon = if radius >= size * 0.5 { "profile" } else { "music" };
-        div().size(side).flex().items_center().justify_center()
-            .child(glyph(icon, (size * 0.42).min(40.), crate::theme::TEXT_SECONDARY))
+        let icon = if radius >= size * 0.5 {
+            "profile"
+        } else {
+            "music"
+        };
+        div()
+            .size(side)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(glyph(
+                icon,
+                (size * 0.42).min(40.),
+                crate::theme::TEXT_SECONDARY,
+            ))
             .into_any_element()
     };
     let content = if let Some(image) = image {
-        img(image).id(id).size(side).rounded(px(radius)).object_fit(ObjectFit::Cover)
-            .with_loading(move || shimmer_box("decode", side.into(), side, radius, motion).into_any_element())
+        img(image)
+            .id(id)
+            .size(side)
+            .rounded(px(radius))
+            .object_fit(ObjectFit::Cover)
+            .with_loading(move || {
+                shimmer_box("decode", side.into(), side, radius, motion).into_any_element()
+            })
             .with_fallback(fallback)
             .into_any_element()
     } else if pending {
@@ -165,8 +183,13 @@ pub(crate) fn artwork(
     } else {
         fallback()
     };
-    div().size(side).flex_shrink_0().rounded(px(radius)).bg(rgb(BG_ELEVATED))
-        .overflow_hidden().child(content)
+    div()
+        .size(side)
+        .flex_shrink_0()
+        .rounded(px(radius))
+        .bg(rgb(BG_ELEVATED))
+        .overflow_hidden()
+        .child(content)
 }
 
 /// Cover artwork placeholder used while an image is loading.
@@ -194,7 +217,12 @@ pub(crate) fn home_shelf_skeleton(
     // The captured web shelf uses an 8px card, 16px inset, 12px shelf gap,
     // one square art block and two pill-shaped text lines. Keep circular art
     // for Surco's artist shelf to match the portraits that replace it.
-    let mut cards = div().min_w_0().flex().flex_nowrap().overflow_hidden().gap_2();
+    let mut cards = div()
+        .min_w_0()
+        .flex()
+        .flex_nowrap()
+        .overflow_hidden()
+        .gap_2();
     for i in 0..count {
         let art = shimmer_shape(
             format!("skel:{prefix}:art:{i}"),
@@ -213,59 +241,200 @@ pub(crate) fn home_shelf_skeleton(
                 .flex_col()
                 .gap_2()
                 .child(art)
-                .child(shimmer_box(format!("skel:{prefix}:t:{i}"), px(114.).into(), px(16.), 6., motion))
-                .child(shimmer_box(format!("skel:{prefix}:s:{i}"), px(72.).into(), px(14.), 5., motion)),
+                .child(shimmer_box(
+                    format!("skel:{prefix}:t:{i}"),
+                    px(114.).into(),
+                    px(16.),
+                    6.,
+                    motion,
+                ))
+                .child(shimmer_box(
+                    format!("skel:{prefix}:s:{i}"),
+                    px(72.).into(),
+                    px(14.),
+                    5.,
+                    motion,
+                )),
         );
     }
     div()
         .flex()
         .flex_col()
         .gap_2()
-        .child(shimmer_box(format!("skel:{prefix}:hdr"), relative(0.55).into(), px(24.), 6., motion).max_w(px(262.)))
+        .child(
+            shimmer_box(
+                format!("skel:{prefix}:hdr"),
+                relative(0.55).into(),
+                px(24.),
+                6.,
+                motion,
+            )
+            .max_w(px(262.)),
+        )
         .child(cards)
 }
 
 /// Match the stacked mobile detail pages while the catalog loads.
-pub(super) fn mobile_detail_skeleton(target: &Target, width: f32, motion: bool, cx: &mut Context<SurcoApp>) -> Div {
+pub(super) fn mobile_detail_skeleton(
+    target: &Target,
+    width: f32,
+    motion: bool,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let top = crate::safe_area().0;
     let artist = matches!(target, Target::Artist(_) | Target::ArtistNamed(_));
     let song = matches!(target, Target::Song(_));
-    let labels = div().w_full().flex().flex_col().gap_3()
-        .child(shimmer_box("mobile-load-title", relative(0.55).into(), px(if artist { 35. } else { 28. }), 6., motion))
-        .child(shimmer_box("mobile-load-meta", relative(0.34).into(), px(12.), 4., motion));
+    let labels = div()
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(shimmer_box(
+            "mobile-load-title",
+            relative(0.55).into(),
+            px(if artist { 35. } else { 28. }),
+            6.,
+            motion,
+        ))
+        .child(shimmer_box(
+            "mobile-load-meta",
+            relative(0.34).into(),
+            px(12.),
+            4.,
+            motion,
+        ));
     let hero = if artist {
-        div().relative().h(px(264. + top)).flex_shrink_0()
-            .child(shimmer_shape("mobile-load-artist", relative(1.).into(), px(264. + top), 0., rgb(0x27272A), motion))
-            .child(div().absolute().inset_0().bg(linear_gradient(180.,
-                linear_color_stop(rgba(0x12121200), 0.25), linear_color_stop(rgb(BG_SURFACE), 1.))))
+        div()
+            .relative()
+            .h(px(264. + top))
+            .flex_shrink_0()
+            .child(shimmer_shape(
+                "mobile-load-artist",
+                relative(1.).into(),
+                px(264. + top),
+                0.,
+                rgb(0x27272A),
+                motion,
+            ))
+            .child(div().absolute().inset_0().bg(linear_gradient(
+                180.,
+                linear_color_stop(rgba(0x12121200), 0.25),
+                linear_color_stop(rgb(BG_SURFACE), 1.),
+            )))
             .child(div().absolute().left_4().right_4().bottom_4().child(labels))
     } else {
         let art = super::mobile::detail_art_size(width);
-        div().w_full().px_4().pt(px(top + super::mobile::TOUCH_TARGET)).pb_4()
-            .bg(linear_gradient(180., linear_color_stop(rgb(0x27272A), 0.), linear_color_stop(rgb(BG_SURFACE), 1.)))
-            .flex().flex_col().flex_shrink_0().gap_4()
+        div()
+            .w_full()
+            .px_4()
+            .pt(px(top + super::mobile::TOUCH_TARGET))
+            .pb_4()
+            .bg(linear_gradient(
+                180.,
+                linear_color_stop(rgb(0x27272A), 0.),
+                linear_color_stop(rgb(BG_SURFACE), 1.),
+            ))
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_4()
             .child(shimmer_cover("mobile-load-cover", px(art), false, motion).mx_auto())
             .child(labels)
     };
-    div().size_full().relative().overflow_hidden().flex().flex_col()
+    div()
+        .size_full()
+        .relative()
+        .overflow_hidden()
+        .flex()
+        .flex_col()
         .child(hero)
-        .child(div().px_4().py_2().flex().items_center().justify_between()
-            .child(div().flex().items_center().gap_5()
-                .child(shimmer_circle("mobile-load-action", 24., motion))
-                .child(shimmer_circle("mobile-load-more-action", 24., motion)))
-            .child(div().flex().items_center().gap_5()
-                .child(shimmer_circle("mobile-load-shuffle", 24., motion))
-                .child(shimmer_circle("mobile-load-play", 56., motion))))
-        .when(!song, |d| d.child(div().px_4().flex().flex_col().min_w_0()
-            .when(artist, |d| d.child(shimmer_box("mobile-load-section", px(90.).into(), px(22.), 5., motion).mb_2()))
-            .children((0..7).map(|index| {
-                div().w_full().h(px(60.)).flex().items_center().gap_3()
-                    .when(artist, |d| d.child(shimmer_cover(format!("mobile-load-art:{index}"), px(44.), false, motion)))
-                    .child(div().flex_1().min_w_0().flex().flex_col().gap_2()
-                        .child(shimmer_box(format!("mobile-load-track:{index}"), relative(0.74 - (index % 3) as f32 * 0.12).into(), px(13.), 4., motion))
-                        .child(shimmer_box(format!("mobile-load-artist:{index}"), relative(0.38).into(), px(10.), 4., motion)))
-                    .child(shimmer_box(format!("mobile-load-more:{index}"), px(20.).into(), px(4.), 2., motion).mx_3())
-            }))))
+        .child(
+            div()
+                .px_4()
+                .py_2()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_5()
+                        .child(shimmer_circle("mobile-load-action", 24., motion))
+                        .child(shimmer_circle("mobile-load-more-action", 24., motion)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_5()
+                        .child(shimmer_circle("mobile-load-shuffle", 24., motion))
+                        .child(shimmer_circle("mobile-load-play", 56., motion)),
+                ),
+        )
+        .when(!song, |d| {
+            d.child(
+                div()
+                    .px_4()
+                    .flex()
+                    .flex_col()
+                    .min_w_0()
+                    .when(artist, |d| {
+                        d.child(
+                            shimmer_box("mobile-load-section", px(90.).into(), px(22.), 5., motion)
+                                .mb_2(),
+                        )
+                    })
+                    .children((0..7).map(|index| {
+                        div()
+                            .w_full()
+                            .h(px(60.))
+                            .flex()
+                            .items_center()
+                            .gap_3()
+                            .when(artist, |d| {
+                                d.child(shimmer_cover(
+                                    format!("mobile-load-art:{index}"),
+                                    px(44.),
+                                    false,
+                                    motion,
+                                ))
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap_2()
+                                    .child(shimmer_box(
+                                        format!("mobile-load-track:{index}"),
+                                        relative(0.74 - (index % 3) as f32 * 0.12).into(),
+                                        px(13.),
+                                        4.,
+                                        motion,
+                                    ))
+                                    .child(shimmer_box(
+                                        format!("mobile-load-artist:{index}"),
+                                        relative(0.38).into(),
+                                        px(10.),
+                                        4.,
+                                        motion,
+                                    )),
+                            )
+                            .child(
+                                shimmer_box(
+                                    format!("mobile-load-more:{index}"),
+                                    px(20.).into(),
+                                    px(4.),
+                                    2.,
+                                    motion,
+                                )
+                                .mx_3(),
+                            )
+                    })),
+            )
+        })
         .child(super::mobile::detail_back(cx))
 }
 
@@ -277,13 +446,46 @@ pub(crate) fn detail_page_skeleton(target: &Target, width: f32, motion: bool) ->
     let artwork_side = px(if compact { 128. } else { 192. });
     let inset = px(if compact { 16. } else { 24. });
 
-    let labels = div().min_w_0().flex().flex_col().gap_3()
-        .child(shimmer_box("skel:hero:eyebrow", px(72.).into(), px(12.), 4., motion))
-        .child(shimmer_box("skel:hero:title", relative(0.8).into(), px(if artist { 68. } else { 42. }), 6., motion).max_w(px(320.)))
-        .child(shimmer_box("skel:hero:meta", relative(0.65).into(), px(14.), 4., motion).max_w(px(190.)));
+    let labels = div()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(shimmer_box(
+            "skel:hero:eyebrow",
+            px(72.).into(),
+            px(12.),
+            4.,
+            motion,
+        ))
+        .child(
+            shimmer_box(
+                "skel:hero:title",
+                relative(0.8).into(),
+                px(if artist { 68. } else { 42. }),
+                6.,
+                motion,
+            )
+            .max_w(px(320.)),
+        )
+        .child(
+            shimmer_box("skel:hero:meta", relative(0.65).into(), px(14.), 4., motion)
+                .max_w(px(190.)),
+        );
     let hero = if artist {
-        div().relative().w_full().h(px(344.)).flex_shrink_0()
-            .child(shimmer_shape("skel:hero:banner", relative(1.).into(), px(344.), 8., rgb(0x29292B), motion))
+        div()
+            .relative()
+            .w_full()
+            .h(px(344.))
+            .flex_shrink_0()
+            .child(shimmer_shape(
+                "skel:hero:banner",
+                relative(1.).into(),
+                px(344.),
+                8.,
+                rgb(0x29292B),
+                motion,
+            ))
             .child(div().absolute().left_6().right_6().bottom_6().child(labels))
     } else {
         div()
@@ -299,7 +501,13 @@ pub(crate) fn detail_page_skeleton(target: &Target, width: f32, motion: bool) ->
             .flex()
             .items_end()
             .gap(inset)
-            .child(shimmer_box("skel:hero:art", artwork_side.into(), artwork_side, encore::RADIUS_BASE, motion))
+            .child(shimmer_box(
+                "skel:hero:art",
+                artwork_side.into(),
+                artwork_side,
+                encore::RADIUS_BASE,
+                motion,
+            ))
             .child(labels.flex_1())
     };
 
@@ -322,9 +530,21 @@ pub(crate) fn detail_page_skeleton(target: &Target, width: f32, motion: bool) ->
                 .flex()
                 .items_center()
                 .gap_4()
-                .child(shimmer_box(format!("skel:row:idx:{i}"), px(18.).into(), px(12.), 3., motion))
+                .child(shimmer_box(
+                    format!("skel:row:idx:{i}"),
+                    px(18.).into(),
+                    px(12.),
+                    3.,
+                    motion,
+                ))
                 .when(!matches!(target, Target::Album(_)), |d| {
-                    d.child(shimmer_box(format!("skel:row:art:{i}"), px(40.).into(), px(40.), CONTROL_RADIUS, motion))
+                    d.child(shimmer_box(
+                        format!("skel:row:art:{i}"),
+                        px(40.).into(),
+                        px(40.),
+                        CONTROL_RADIUS,
+                        motion,
+                    ))
                 })
                 .child(
                     div()
@@ -333,18 +553,49 @@ pub(crate) fn detail_page_skeleton(target: &Target, width: f32, motion: bool) ->
                         .flex()
                         .flex_col()
                         .gap_1p5()
-                        .child(shimmer_box(format!("skel:row:t:{i}"), relative(0.68 - (i % 3) as f32 * 0.1).into(), px(13.), 4., motion).max_w(px(280.)))
-                        .child(shimmer_box(format!("skel:row:a:{i}"), relative(0.42).into(), px(11.), 4., motion).max_w(px(110.))),
+                        .child(
+                            shimmer_box(
+                                format!("skel:row:t:{i}"),
+                                relative(0.68 - (i % 3) as f32 * 0.1).into(),
+                                px(13.),
+                                4.,
+                                motion,
+                            )
+                            .max_w(px(280.)),
+                        )
+                        .child(
+                            shimmer_box(
+                                format!("skel:row:a:{i}"),
+                                relative(0.42).into(),
+                                px(11.),
+                                4.,
+                                motion,
+                            )
+                            .max_w(px(110.)),
+                        ),
                 )
-                .child(shimmer_box(format!("skel:row:d:{i}"), px(38.).into(), px(12.), 4., motion)),
+                .child(shimmer_box(
+                    format!("skel:row:d:{i}"),
+                    px(38.).into(),
+                    px(12.),
+                    4.,
+                    motion,
+                )),
         );
     }
 
-    div().flex().flex_col().overflow_hidden().child(hero).child(action_bar).when(!song, |d| d.child(rows))
+    div()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .child(hero)
+        .child(action_bar)
+        .when(!song, |d| d.child(rows))
 }
 
 pub(crate) fn search_top_skeleton(motion: bool) -> Div {
-    div().min_h(px(224.))
+    div()
+        .min_h(px(224.))
         .p_5()
         .rounded(px(PANEL_RADIUS))
         .bg(rgb(BG_ELEVATED))
@@ -352,14 +603,32 @@ pub(crate) fn search_top_skeleton(motion: bool) -> Div {
         .flex_col()
         .justify_between()
         .gap_4()
-        .child(shimmer_box("skel:sr:top-art", px(92.).into(), px(92.), CONTROL_RADIUS, motion))
+        .child(shimmer_box(
+            "skel:sr:top-art",
+            px(92.).into(),
+            px(92.),
+            CONTROL_RADIUS,
+            motion,
+        ))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(shimmer_box("skel:sr:top-title", relative(0.78).into(), px(34.), 4., motion))
-                .child(shimmer_box("skel:sr:top-sub", relative(0.4).into(), px(16.), 4., motion)),
+                .child(shimmer_box(
+                    "skel:sr:top-title",
+                    relative(0.78).into(),
+                    px(34.),
+                    4.,
+                    motion,
+                ))
+                .child(shimmer_box(
+                    "skel:sr:top-sub",
+                    relative(0.4).into(),
+                    px(16.),
+                    4.,
+                    motion,
+                )),
         )
 }
 
@@ -375,7 +644,13 @@ pub(crate) fn search_track_skeleton(count: usize, motion: bool) -> Div {
                 .flex()
                 .items_center()
                 .gap_4()
-                .child(shimmer_box(format!("skel:sr:art:{i}"), side.into(), side, CONTROL_RADIUS, motion))
+                .child(shimmer_box(
+                    format!("skel:sr:art:{i}"),
+                    side.into(),
+                    side,
+                    CONTROL_RADIUS,
+                    motion,
+                ))
                 .child(
                     div()
                         .flex_1()
@@ -383,10 +658,28 @@ pub(crate) fn search_track_skeleton(count: usize, motion: bool) -> Div {
                         .flex()
                         .flex_col()
                         .gap_1p5()
-                        .child(shimmer_box(format!("skel:sr:t:{i}"), relative(0.68 - (i % 3) as f32 * 0.1).into(), px(13.), 4., motion))
-                        .child(shimmer_box(format!("skel:sr:a:{i}"), relative(0.38).into(), px(11.), 4., motion)),
+                        .child(shimmer_box(
+                            format!("skel:sr:t:{i}"),
+                            relative(0.68 - (i % 3) as f32 * 0.1).into(),
+                            px(13.),
+                            4.,
+                            motion,
+                        ))
+                        .child(shimmer_box(
+                            format!("skel:sr:a:{i}"),
+                            relative(0.38).into(),
+                            px(11.),
+                            4.,
+                            motion,
+                        )),
                 )
-                .child(shimmer_box(format!("skel:sr:d:{i}"), px(if phone { 20. } else { 36. }).into(), px(if phone { 4. } else { 12. }), 4., motion)),
+                .child(shimmer_box(
+                    format!("skel:sr:d:{i}"),
+                    px(if phone { 20. } else { 36. }).into(),
+                    px(if phone { 4. } else { 12. }),
+                    4.,
+                    motion,
+                )),
         );
     }
 
@@ -397,14 +690,30 @@ pub(crate) fn search_track_skeleton(count: usize, motion: bool) -> Div {
 pub(crate) fn lyrics_skeleton(motion: bool) -> Div {
     if super::mobile_layout() {
         return div().w_full().flex().flex_col().gap_5().children(
-            [0.84, 0.64, 0.92, 0.57, 0.78, 0.71].into_iter().enumerate()
-                .map(|(index, width)| shimmer_box(format!("mobile-load-lyric:{index}"), relative(width).into(), px(24.), 6., motion)),
+            [0.84, 0.64, 0.92, 0.57, 0.78, 0.71]
+                .into_iter()
+                .enumerate()
+                .map(|(index, width)| {
+                    shimmer_box(
+                        format!("mobile-load-lyric:{index}"),
+                        relative(width).into(),
+                        px(24.),
+                        6.,
+                        motion,
+                    )
+                }),
         );
     }
     let widths = [280., 340., 220., 380., 260., 310., 190., 350.];
     let mut lines = div().flex().flex_col().gap_4().px_4().py_4();
     for (i, w) in widths.into_iter().enumerate() {
-        lines = lines.child(shimmer_box(format!("skel:lyr:{i}"), px(w).into(), px(22.), 6., motion));
+        lines = lines.child(shimmer_box(
+            format!("skel:lyr:{i}"),
+            px(w).into(),
+            px(22.),
+            6.,
+            motion,
+        ));
     }
     lines
 }

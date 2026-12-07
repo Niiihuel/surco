@@ -51,20 +51,34 @@ fn elapsed(since: Instant, now: Instant, span: f32) -> f32 {
 }
 
 fn viewer(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>, card: bool) -> Div {
-    let Some(target) = app.bridge.state.cover_view else { return div() };
+    let Some(target) = app.bridge.state.cover_view else {
+        return div();
+    };
     let state = &app.bridge.state;
     let (url, has_picture) = match target {
         PictureFor::Playlist(id) => (
-            state.collection.playlist(id).and_then(|list| list.cover().cloned()),
-            state.collection.playlist(id).and_then(|list| list.picture.as_ref()).is_some(),
+            state
+                .collection
+                .playlist(id)
+                .and_then(|list| list.cover().cloned()),
+            state
+                .collection
+                .playlist(id)
+                .and_then(|list| list.picture.as_ref())
+                .is_some(),
         ),
-        PictureFor::Profile => (state.profile.picture.clone(), state.profile.picture.is_some()),
+        PictureFor::Profile => (
+            state.profile.picture.clone(),
+            state.profile.picture.is_some(),
+        ),
     };
     let profile = matches!(target, PictureFor::Profile);
     let tint = url.as_ref().and_then(|url| state.tints.get(url)).copied();
     let motion = state.motion && !state.settings.reduce_motion;
     let image = match target {
-        PictureFor::Playlist(_) => app.cover(url.as_deref().map(large_cover).as_deref()).or_else(|| app.cover(url.as_deref())),
+        PictureFor::Playlist(_) => app
+            .cover(url.as_deref().map(large_cover).as_deref())
+            .or_else(|| app.cover(url.as_deref())),
         PictureFor::Profile => app.cover(url.as_deref()),
     };
 
@@ -79,7 +93,12 @@ fn viewer(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>, card: bool) 
     let (origin, z, controls, card_t) = {
         let mut zoom_state = zoom.read(cx).borrow_mut();
         if zoom_state.target != Some(target) {
-            *zoom_state = Zoom { target: Some(target), origin: ORIGIN.with(Cell::get), opened: Some(now), ..Zoom::default() };
+            *zoom_state = Zoom {
+                target: Some(target),
+                origin: ORIGIN.with(Cell::get),
+                opened: Some(now),
+                ..Zoom::default()
+            };
         }
         if card {
             zoom_state.card.get_or_insert(now);
@@ -87,7 +106,11 @@ fn viewer(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>, card: bool) 
             zoom_state.card = None;
         }
         let opened = zoom_state.opened.unwrap_or(now);
-        let grown = if motion { ease_out(elapsed(opened, now, ZOOM)) } else { 1. };
+        let grown = if motion {
+            ease_out(elapsed(opened, now, ZOOM))
+        } else {
+            1.
+        };
         let z = match zoom_state.closing {
             Some(since) => ease_out(1. - elapsed(since, now, CLOSE)),
             None => grown,
@@ -118,7 +141,11 @@ fn viewer(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>, card: bool) 
 
     // Starts where the cover sat; with nothing known, at 85% of the target and faded in.
     let (ox, oy, os) = match origin {
-        Some(bounds) => (f32::from(bounds.origin.x), f32::from(bounds.origin.y), f32::from(bounds.size.width)),
+        Some(bounds) => (
+            f32::from(bounds.origin.x),
+            f32::from(bounds.origin.y),
+            f32::from(bounds.size.width),
+        ),
         None => {
             let s = side * 0.85;
             (tx + (side - s) / 2., ty + (side - s) / 2., s)
@@ -129,18 +156,24 @@ fn viewer(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>, card: bool) 
     let face_opacity = if origin.is_some() { 1. } else { z };
 
     let shade = |channel: u8| (u32::from(channel) + 18) / 3;
-    let top_color = tint.map_or(0x1E1E1E, |c: Color| shade(c.r) << 16 | shade(c.g) << 8 | shade(c.b));
-    let backdrop = div()
-        .absolute()
-        .inset_0()
-        .opacity(z)
-        .bg(linear_gradient(180., linear_color_stop(rgb(top_color), 0.), linear_color_stop(rgb(0x121212), 1.)));
+    let top_color = tint.map_or(0x1E1E1E, |c: Color| {
+        shade(c.r) << 16 | shade(c.g) << 8 | shade(c.b)
+    });
+    let backdrop = div().absolute().inset_0().opacity(z).bg(linear_gradient(
+        180.,
+        linear_color_stop(rgb(top_color), 0.),
+        linear_color_stop(rgb(0x121212), 1.),
+    ));
 
     let placeholder = if profile { "profile" } else { "music-notes" };
     let face = match image {
         // GPUI clips children to rectangles: the picture carries the radius itself.
-        Some(image) => img(image).size_full().object_fit(ObjectFit::Cover)
-            .when(profile, |i| i.rounded_full()).when(!profile, |i| i.rounded(px(4.))).into_any_element(),
+        Some(image) => img(image)
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .when(profile, |i| i.rounded_full())
+            .when(!profile, |i| i.rounded(px(4.)))
+            .into_any_element(),
         None => div()
             .size_full()
             .bg(rgb(0x282828))
@@ -161,7 +194,12 @@ fn viewer(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>, card: bool) 
         .when(!profile, |d| d.rounded(px(4.)))
         .child(face);
 
-    let mut root = div().absolute().inset_0().occlude().child(backdrop).child(face);
+    let mut root = div()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .child(backdrop)
+        .child(face);
     if controls > 0. {
         let zoom_close = zoom.clone();
         let dismiss = div()
@@ -204,9 +242,18 @@ fn viewer(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>, card: bool) 
                     .font_weight(FontWeight::BOLD)
                     .text_color(rgb(WHITE))
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: "cover-view-change".into() }, cx);
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: "cover-view-change".into(),
+                            },
+                            cx,
+                        );
                     }))
-                    .child(text(if profile { "mobile-photo-change" } else { "mobile-cover-change" })),
+                    .child(text(if profile {
+                        "mobile-photo-change"
+                    } else {
+                        "mobile-cover-change"
+                    })),
             );
         root = root.child(dismiss).child(change);
     }
@@ -222,7 +269,12 @@ fn finish(zoom: Entity<RefCell<Zoom>>, app: WeakEntity<SurcoApp>, window: &mut W
     window.on_next_frame(move |_, cx| {
         let _ = zoom.read(cx).replace(Zoom::default());
         let _ = app.update(cx, |app, cx| {
-            app.dispatch(UiAction::Clicked { id: "cover-view-close".into() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "cover-view-close".into(),
+                },
+                cx,
+            );
         });
     });
     window.request_animation_frame();
@@ -237,11 +289,23 @@ fn change_card(has_picture: bool, t: f32, width: f32, cx: &mut Cx<'_>) -> Div {
         .bg(rgba(0x00000080))
         .opacity(t)
         .on_click(cx.listener(|app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: "cover-menu-close".into() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "cover-menu-close".into(),
+                },
+                cx,
+            );
         }));
     let rule = || div().h(px(1.)).bg(rgba(0xFFFFFF1A));
     let remove = if has_picture {
-        card_row("cover-menu-remove", "mobile-cover-remove", 0xF15E6C, false, cx).into_any_element()
+        card_row(
+            "cover-menu-remove",
+            "mobile-cover-remove",
+            0xF15E6C,
+            false,
+            cx,
+        )
+        .into_any_element()
     } else {
         div()
             .h(px(52.))
@@ -277,21 +341,49 @@ fn change_card(has_picture: bool, t: f32, width: f32, cx: &mut Cx<'_>) -> Div {
                 .child(text("mobile-change-image")),
         )
         .child(rule())
-        .child(card_row("cover-menu-library", "mobile-cover-library", WHITE, false, cx))
+        .child(card_row(
+            "cover-menu-library",
+            "mobile-cover-library",
+            WHITE,
+            false,
+            cx,
+        ))
         .child(rule())
-        .child(card_row("cover-menu-camera", "mobile-cover-camera", WHITE, false, cx))
+        .child(card_row(
+            "cover-menu-camera",
+            "mobile-cover-camera",
+            WHITE,
+            false,
+            cx,
+        ))
         .child(rule())
         .child(remove)
         .child(rule())
-        .child(card_row("cover-menu-close", "desktop-lib-cancel", WHITE, true, cx));
-    div()
-        .absolute()
-        .inset_0()
-        .child(dim)
-        .child(div().absolute().inset_0().flex().items_center().justify_center().child(card))
+        .child(card_row(
+            "cover-menu-close",
+            "desktop-lib-cancel",
+            WHITE,
+            true,
+            cx,
+        ));
+    div().absolute().inset_0().child(dim).child(
+        div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(card),
+    )
 }
 
-fn card_row(id: &'static str, label: &str, color: u32, bold: bool, cx: &mut Cx<'_>) -> Stateful<Div> {
+fn card_row(
+    id: &'static str,
+    label: &str,
+    color: u32,
+    bold: bool,
+    cx: &mut Cx<'_>,
+) -> Stateful<Div> {
     div()
         .id(id)
         .h(px(52.))

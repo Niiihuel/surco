@@ -10,21 +10,20 @@ use gpui_kit::{
     prelude::*,
     *,
 };
+use surco_core::ArtistRef;
 use surco_engine::backend::Release;
 use surco_engine::i18n;
-use surco_core::ArtistRef;
 use surco_engine::state::{large_cover, Entry, MixKind, Page, State, Updating};
 use surco_engine::update::Note;
 use surco_engine::UiAction;
 
 use crate::host::SurcoApp;
 use crate::icons::{glyph, icon_btn};
-use crate::ui::modals::{localization_args, localized};
-use crate::ui::mobile::{detail_back, TOUCH_TARGET};
 use crate::theme::{
-    BG_ELEVATED, BG_SURFACE, DISPLAY_FONT, PANEL_RADIUS,
-    TEXT_PRIMARY, TEXT_SECONDARY,
+    BG_ELEVATED, BG_SURFACE, DISPLAY_FONT, PANEL_RADIUS, TEXT_PRIMARY, TEXT_SECONDARY,
 };
+use crate::ui::mobile::{detail_back, TOUCH_TARGET};
+use crate::ui::modals::{localization_args, localized};
 use crate::ui::{button, cover, text};
 
 use chrome::{artist_hero, detail_wash, list_hero, DetailChrome};
@@ -68,14 +67,33 @@ pub(super) fn render_catalog(
                         .flex()
                         .items_center()
                         .gap_1()
-                        .child(crate::ui::follow_pill("artist-follow-pill", "keep", kept, app, cx))
+                        .child(crate::ui::follow_pill(
+                            "artist-follow-pill",
+                            "keep",
+                            kept,
+                            app,
+                            cx,
+                        ))
                         .children(menu::trigger(&app.bridge.state, cx)),
                     div()
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 28., TOUCH_TARGET, shuffle, false, cx))
-                        .child(hero_play_button(artist::play_action(playing_here), playing_here, cx)),
+                        .child(icon_btn(
+                            "page-shuffle",
+                            "shuffle",
+                            text("desktop-shuffle-on"),
+                            28.,
+                            TOUCH_TARGET,
+                            shuffle,
+                            false,
+                            cx,
+                        ))
+                        .child(hero_play_button(
+                            artist::play_action(playing_here),
+                            playing_here,
+                            cx,
+                        )),
                 )
             } else {
                 div()
@@ -84,9 +102,28 @@ pub(super) fn render_catalog(
                     .flex()
                     .items_center()
                     .gap_4()
-                    .child(hero_play_button(artist::play_action(playing_here), playing_here, cx))
-                    .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 28., 44., shuffle, false, cx))
-                    .child(crate::ui::follow_pill("artist-follow-pill", "keep", kept, app, cx))
+                    .child(hero_play_button(
+                        artist::play_action(playing_here),
+                        playing_here,
+                        cx,
+                    ))
+                    .child(icon_btn(
+                        "page-shuffle",
+                        "shuffle",
+                        text("desktop-shuffle-on"),
+                        28.,
+                        44.,
+                        shuffle,
+                        false,
+                        cx,
+                    ))
+                    .child(crate::ui::follow_pill(
+                        "artist-follow-pill",
+                        "keep",
+                        kept,
+                        app,
+                        cx,
+                    ))
                     .children(menu::trigger(&app.bridge.state, cx))
             };
 
@@ -99,18 +136,30 @@ pub(super) fn render_catalog(
                 );
                 let expanded = *expanded_state.read(cx);
                 let shown_count = artist::popular_visible_count(artist.songs.len(), expanded);
-                let rows_data: Vec<(usize, surco_core::Track)> = artist.songs.iter().take(shown_count).cloned().enumerate().collect();
-                let table = Table { row: "page-track", cover: true, index: true, header: false, sortable: false, albums: false, dates: false };
+                let rows_data: Vec<(usize, surco_core::Track)> = artist
+                    .songs
+                    .iter()
+                    .take(shown_count)
+                    .cloned()
+                    .enumerate()
+                    .collect();
+                let table = Table {
+                    row: "page-track",
+                    cover: true,
+                    index: true,
+                    header: false,
+                    sortable: false,
+                    albums: false,
+                    dates: false,
+                };
                 let rows = track_table(app, None, &rows_data, table, 0., width - 2. * inset, cx);
                 let (popular_heading, toggle_label) = match surco_engine::i18n::current() {
-                    surco_engine::i18n::Language::English => (
-                        "Popular",
-                        if expanded { "Show less" } else { "See more" },
-                    ),
-                    surco_engine::i18n::Language::Spanish => (
-                        "Populares",
-                        if expanded { "Ver menos" } else { "Ver más" },
-                    ),
+                    surco_engine::i18n::Language::English => {
+                        ("Popular", if expanded { "Show less" } else { "See more" })
+                    }
+                    surco_engine::i18n::Language::Spanish => {
+                        ("Populares", if expanded { "Ver menos" } else { "Ver más" })
+                    }
                 };
                 let mut popular_section = div()
                     .flex()
@@ -164,12 +213,27 @@ pub(super) fn render_catalog(
             let content = div()
                 .flex()
                 .flex_col()
-                .child(artist_hero(artist.name.clone(), artist.subscribers, art, tint, reduce_motion))
+                .child(artist_hero(
+                    artist.name.clone(),
+                    artist.subscribers,
+                    art,
+                    tint,
+                    reduce_motion,
+                ))
                 .child(detail_wash(action_bar, body, tint));
-            chrome.render(content, artist.name, tint, playing_here, reduce_motion, window, cx)
+            chrome.render(
+                content,
+                artist.name,
+                tint,
+                playing_here,
+                reduce_motion,
+                window,
+                cx,
+            )
         }
         Page::Album(album) => {
-            let mut chrome = DetailChrome::new(format!("detail:album:{}", album.id), app, window, cx);
+            let mut chrome =
+                DetailChrome::new(format!("detail:album:{}", album.id), app, window, cx);
             let art = app
                 .cover(album.artwork_url.as_deref().map(large_cover).as_deref())
                 .or_else(|| app.cover(album.artwork_url.as_deref()));
@@ -192,7 +256,11 @@ pub(super) fn render_catalog(
                         .child(icon_btn(
                             "keep",
                             if kept { "added-circle" } else { "add-circle" },
-                            if kept { text("desktop-in-library") } else { text("desktop-save") },
+                            if kept {
+                                text("desktop-in-library")
+                            } else {
+                                text("desktop-save")
+                            },
                             24.,
                             TOUCH_TARGET,
                             kept,
@@ -201,8 +269,16 @@ pub(super) fn render_catalog(
                         ))
                         .child(icon_btn(
                             "page-download",
-                            if downloaded { "downloaded" } else { "download-circle" },
-                            if downloaded { text("desktop-remove-download") } else { text("desktop-download-offline") },
+                            if downloaded {
+                                "downloaded"
+                            } else {
+                                "download-circle"
+                            },
+                            if downloaded {
+                                text("desktop-remove-download")
+                            } else {
+                                text("desktop-download-offline")
+                            },
                             22.,
                             TOUCH_TARGET,
                             downloaded,
@@ -214,7 +290,16 @@ pub(super) fn render_catalog(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., TOUCH_TARGET, shuffle, false, cx))
+                        .child(icon_btn(
+                            "page-shuffle",
+                            "shuffle",
+                            text("desktop-shuffle-on"),
+                            22.,
+                            TOUCH_TARGET,
+                            shuffle,
+                            false,
+                            cx,
+                        ))
                         .child(hero_play_button("page-play", playing_here, cx)),
                 )
             } else {
@@ -225,11 +310,24 @@ pub(super) fn render_catalog(
                     .items_center()
                     .gap_4()
                     .child(hero_play_button("page-play", playing_here, cx))
-                    .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., 40., shuffle, false, cx))
+                    .child(icon_btn(
+                        "page-shuffle",
+                        "shuffle",
+                        text("desktop-shuffle-on"),
+                        22.,
+                        40.,
+                        shuffle,
+                        false,
+                        cx,
+                    ))
                     .child(icon_btn(
                         "keep",
                         if kept { "added-circle" } else { "add-circle" },
-                        if kept { text("desktop-in-library") } else { text("desktop-save") },
+                        if kept {
+                            text("desktop-in-library")
+                        } else {
+                            text("desktop-save")
+                        },
                         24.,
                         40.,
                         kept,
@@ -238,8 +336,16 @@ pub(super) fn render_catalog(
                     ))
                     .child(icon_btn(
                         "page-download",
-                        if downloaded { "downloaded" } else { "download-circle" },
-                        if downloaded { text("desktop-remove-download") } else { text("desktop-download-offline") },
+                        if downloaded {
+                            "downloaded"
+                        } else {
+                            "download-circle"
+                        },
+                        if downloaded {
+                            text("desktop-remove-download")
+                        } else {
+                            text("desktop-download-offline")
+                        },
                         22.,
                         40.,
                         downloaded,
@@ -249,18 +355,44 @@ pub(super) fn render_catalog(
                     .children(menu::trigger(&app.bridge.state, cx))
             };
 
-            let rows_data: Vec<(usize, surco_core::Track)> = album.tracks.iter().cloned().enumerate().collect();
-            let table = Table { row: "page-track", cover: false, index: true, header: true, sortable: false, albums: false, dates: false };
+            let rows_data: Vec<(usize, surco_core::Track)> =
+                album.tracks.iter().cloned().enumerate().collect();
+            let table = Table {
+                row: "page-track",
+                cover: false,
+                index: true,
+                header: true,
+                sortable: false,
+                albums: false,
+                dates: false,
+            };
             // Inside the page body's 24px gutter, so the sticky head lines up with the rows.
             let tracks = track_table(app, Some(&mut chrome), &rows_data, table, inset, width, cx);
-            let hero = hero_header(width, None, text("common-album").to_uppercase(), album.title.clone(), meta, art, false, Some("music"));
+            let hero = hero_header(
+                width,
+                None,
+                text("common-album").to_uppercase(),
+                album.title.clone(),
+                meta,
+                art,
+                false,
+                Some("music"),
+            );
             let body = div().px(px(inset)).pb_6().flex().flex_col().child(tracks);
             let content = div()
                 .flex()
                 .flex_col()
                 .child(list_hero(hero, tint))
                 .child(detail_wash(chrome.track_action_bar(action_bar), body, tint));
-            chrome.render(content, album.title, tint, playing_here, reduce_motion, window, cx)
+            chrome.render(
+                content,
+                album.title,
+                tint,
+                playing_here,
+                reduce_motion,
+                window,
+                cx,
+            )
         }
         Page::Song(track) => {
             let chrome = DetailChrome::new(format!("detail:song:{}", track.id), app, window, cx);
@@ -289,7 +421,11 @@ pub(super) fn render_catalog(
                         .child(icon_btn(
                             "do:like:page-track:0",
                             if liked { "added-circle" } else { "add-circle" },
-                            if liked { text("desktop-remove-like") } else { text("common-like") },
+                            if liked {
+                                text("desktop-remove-like")
+                            } else {
+                                text("common-like")
+                            },
                             24.,
                             TOUCH_TARGET,
                             liked,
@@ -297,17 +433,42 @@ pub(super) fn render_catalog(
                             cx,
                         ))
                         .child(icon_btn(
-                            if saved { "do:unsave:page-track:0" } else { "do:save:page-track:0" },
-                            if saved { "downloaded" } else { "download-circle" },
-                            if saved { text("desktop-remove-download") } else { text("desktop-download-offline") },
+                            if saved {
+                                "do:unsave:page-track:0"
+                            } else {
+                                "do:save:page-track:0"
+                            },
+                            if saved {
+                                "downloaded"
+                            } else {
+                                "download-circle"
+                            },
+                            if saved {
+                                text("desktop-remove-download")
+                            } else {
+                                text("desktop-download-offline")
+                            },
                             22.,
                             TOUCH_TARGET,
                             saved,
                             false,
                             cx,
                         ))
-                        .child(icon_btn("more:page-track:0", "more", text("common-song-options"), 20., TOUCH_TARGET, false, false, cx)),
-                    div().flex().items_center().gap_2().child(hero_play_button("page-play", cur && playing_now, cx)),
+                        .child(icon_btn(
+                            "more:page-track:0",
+                            "more",
+                            text("common-song-options"),
+                            20.,
+                            TOUCH_TARGET,
+                            false,
+                            false,
+                            cx,
+                        )),
+                    div().flex().items_center().gap_2().child(hero_play_button(
+                        "page-play",
+                        cur && playing_now,
+                        cx,
+                    )),
                 )
             } else {
                 div()
@@ -320,7 +481,11 @@ pub(super) fn render_catalog(
                     .child(icon_btn(
                         "do:like:page-track:0",
                         if liked { "added-circle" } else { "add-circle" },
-                        if liked { text("desktop-remove-like") } else { text("common-like") },
+                        if liked {
+                            text("desktop-remove-like")
+                        } else {
+                            text("common-like")
+                        },
                         24.,
                         40.,
                         liked,
@@ -328,16 +493,37 @@ pub(super) fn render_catalog(
                         cx,
                     ))
                     .child(icon_btn(
-                        if saved { "do:unsave:page-track:0" } else { "do:save:page-track:0" },
-                        if saved { "downloaded" } else { "download-circle" },
-                        if saved { text("desktop-remove-download") } else { text("desktop-download-offline") },
+                        if saved {
+                            "do:unsave:page-track:0"
+                        } else {
+                            "do:save:page-track:0"
+                        },
+                        if saved {
+                            "downloaded"
+                        } else {
+                            "download-circle"
+                        },
+                        if saved {
+                            text("desktop-remove-download")
+                        } else {
+                            text("desktop-download-offline")
+                        },
                         22.,
                         40.,
                         saved,
                         false,
                         cx,
                     ))
-                    .child(icon_btn("more:page-track:0", "more", text("common-song-options"), 20., 36., false, false, cx))
+                    .child(icon_btn(
+                        "more:page-track:0",
+                        "more",
+                        text("common-song-options"),
+                        20.,
+                        36.,
+                        false,
+                        false,
+                        cx,
+                    ))
             };
 
             let content = div()
@@ -354,14 +540,32 @@ pub(super) fn render_catalog(
                     Some("music"),
                 ))
                 .child(chrome.track_action_bar(action_bar));
-            chrome.render(content, track.title, tint, cur && playing_now, reduce_motion, window, cx)
+            chrome.render(
+                content,
+                track.title,
+                tint,
+                cur && playing_now,
+                reduce_motion,
+                window,
+                cx,
+            )
         }
         Page::Mix(mix) => {
-            let mut chrome = DetailChrome::new(format!("detail:mix:{}", mix.key()), app, window, cx);
+            let mut chrome =
+                DetailChrome::new(format!("detail:mix:{}", mix.key()), app, window, cx);
             let (eyebrow, title) = match &mix.kind {
-                MixKind::Moment => (text("desktop-moment").to_uppercase(), text("desktop-moment").to_owned()),
-                MixKind::Artist(seed) => (text("desktop-made-for-you").to_uppercase(), format!("Mix · {}", seed.artist)),
-                MixKind::Repeat => (text("desktop-made-for-you").to_uppercase(), text("desktop-mix-repeat").to_owned()),
+                MixKind::Moment => (
+                    text("desktop-moment").to_uppercase(),
+                    text("desktop-moment").to_owned(),
+                ),
+                MixKind::Artist(seed) => (
+                    text("desktop-made-for-you").to_uppercase(),
+                    format!("Mix · {}", seed.artist),
+                ),
+                MixKind::Repeat => (
+                    text("desktop-made-for-you").to_uppercase(),
+                    text("desktop-mix-repeat").to_owned(),
+                ),
             };
             let first_url = mix.tracks.first().and_then(|t| t.artwork_url.as_deref());
             let art = app
@@ -380,7 +584,16 @@ pub(super) fn render_catalog(
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., TOUCH_TARGET, shuffle, false, cx))
+                        .child(icon_btn(
+                            "page-shuffle",
+                            "shuffle",
+                            text("desktop-shuffle-on"),
+                            22.,
+                            TOUCH_TARGET,
+                            shuffle,
+                            false,
+                            cx,
+                        ))
                         .child(hero_play_button("page-play", playing_here, cx)),
                 )
             } else {
@@ -391,21 +604,56 @@ pub(super) fn render_catalog(
                     .items_center()
                     .gap_4()
                     .child(hero_play_button("page-play", playing_here, cx))
-                    .child(icon_btn("page-shuffle", "shuffle", text("desktop-shuffle-on"), 22., 40., shuffle, false, cx))
+                    .child(icon_btn(
+                        "page-shuffle",
+                        "shuffle",
+                        text("desktop-shuffle-on"),
+                        22.,
+                        40.,
+                        shuffle,
+                        false,
+                        cx,
+                    ))
             };
 
-            let rows_data: Vec<(usize, surco_core::Track)> = mix.tracks.iter().cloned().enumerate().collect();
-            let table = Table { row: "page-track", cover: true, index: true, header: true, sortable: false, albums: true, dates: false };
+            let rows_data: Vec<(usize, surco_core::Track)> =
+                mix.tracks.iter().cloned().enumerate().collect();
+            let table = Table {
+                row: "page-track",
+                cover: true,
+                index: true,
+                header: true,
+                sortable: false,
+                albums: true,
+                dates: false,
+            };
             // Inside the page body's 24px gutter, so the sticky head lines up with the rows.
             let tracks = track_table(app, Some(&mut chrome), &rows_data, table, 24., width, cx);
-            let hero = hero_header(width, None, eyebrow, title.clone(), meta, art, false, Some("music"));
+            let hero = hero_header(
+                width,
+                None,
+                eyebrow,
+                title.clone(),
+                meta,
+                art,
+                false,
+                Some("music"),
+            );
             let body = div().px_6().pb_6().flex().flex_col().child(tracks);
             let content = div()
                 .flex()
                 .flex_col()
                 .child(list_hero(hero, tint))
                 .child(detail_wash(chrome.track_action_bar(action_bar), body, tint));
-            chrome.render(content, title, tint, playing_here, reduce_motion, window, cx)
+            chrome.render(
+                content,
+                title,
+                tint,
+                playing_here,
+                reduce_motion,
+                window,
+                cx,
+            )
         }
         _ => div(),
     }
@@ -468,7 +716,8 @@ pub(super) fn render_collection(
     let header_art = app
         .cover(art_url.map(large_cover).as_deref())
         .or_else(|| app.cover(art_url));
-    let tint = default_tint.or_else(|| art_url.and_then(|u| app.bridge.state.tints.get(u)).copied());
+    let tint =
+        default_tint.or_else(|| art_url.and_then(|u| app.bridge.state.tints.get(u)).copied());
     let compact = width < 680.;
     let inset = if compact { 16. } else { 24. };
     let actions = playlist::BarActions {
@@ -489,20 +738,57 @@ pub(super) fn render_collection(
                 .child(text("desktop-nothing-yet")),
         );
     } else {
-        let table = Table { row: "page-track", cover: true, index: true, header: true, sortable: true, albums: true, dates: false };
-        body = body.child(track_table(app, Some(&mut chrome), &rows_data, table, inset, width, cx));
+        let table = Table {
+            row: "page-track",
+            cover: true,
+            index: true,
+            header: true,
+            sortable: true,
+            albums: true,
+            dates: false,
+        };
+        body = body.child(track_table(
+            app,
+            Some(&mut chrome),
+            &rows_data,
+            table,
+            inset,
+            width,
+            cx,
+        ));
     }
 
-    let hero = hero_header(width, None, eyebrow, title.clone(), tracks_meta(&tracks_only), header_art, false, fallback_icon);
+    let hero = hero_header(
+        width,
+        None,
+        eyebrow,
+        title.clone(),
+        tracks_meta(&tracks_only),
+        header_art,
+        false,
+        fallback_icon,
+    );
     let content = div()
         .flex()
         .flex_col()
         .child(list_hero(hero, tint))
         .child(detail_wash(chrome.track_action_bar(action_bar), body, tint));
-    chrome.render(content, title, tint, playing_here, reduce_motion, window, cx)
+    chrome.render(
+        content,
+        title,
+        tint,
+        playing_here,
+        reduce_motion,
+        window,
+        cx,
+    )
 }
 
-fn render_library_overview(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+fn render_library_overview(
+    app: &mut SurcoApp,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let playlists = app.bridge.state.collection.playlists.clone();
     let kept = app.bridge.state.collection.kept.clone();
     let mut shelf = div().flex().flex_wrap().gap_3();
@@ -526,7 +812,11 @@ fn render_library_overview(app: &mut SurcoApp, window: &mut Window, cx: &mut Con
         shelf = shelf.child(media_card(
             format!("kept:{index}"),
             entry.title().to_owned(),
-            if is_artist { text("common-artist") } else { text("common-album") },
+            if is_artist {
+                text("common-artist")
+            } else {
+                text("common-album")
+            },
             entry.artwork().as_deref(),
             is_artist,
             app,
@@ -538,7 +828,12 @@ fn render_library_overview(app: &mut SurcoApp, window: &mut Window, cx: &mut Con
         .flex()
         .flex_col()
         .gap_4()
-        .child(div().text_2xl().font_weight(FontWeight::BOLD).child(text("common-library")))
+        .child(
+            div()
+                .text_2xl()
+                .font_weight(FontWeight::BOLD)
+                .child(text("common-library")),
+        )
         .child(
             div()
                 .flex()
@@ -582,7 +877,11 @@ pub(super) fn render_account_pages(
                 .artists()
                 .map(|(index, artist)| (index, artist.clone()))
                 .collect();
-            let avatar = if f32::from(window.viewport_size().width) < 1280. { 192. } else { 232. };
+            let avatar = if f32::from(window.viewport_size().width) < 1280. {
+                192.
+            } else {
+                232.
+            };
             let stats = profile_stats(playlists.len(), following.len());
 
             let inset = if phone { 16. } else { 24. };
@@ -604,13 +903,34 @@ pub(super) fn render_account_pages(
                         cx,
                     ));
                 }
-                body = body.child(profile_heading("desktop-profile-top-artists", true)).child(shelf);
+                body = body
+                    .child(profile_heading("desktop-profile-top-artists", true))
+                    .child(shelf);
             }
 
             if !top_tracks.is_empty() {
-                let rows_data: Vec<(usize, surco_core::Track)> = top_tracks.iter().take(4).cloned().enumerate().collect();
-                let table = Table { row: "top-track", cover: true, index: true, header: true, sortable: false, albums: true, dates: false };
-                body = body.child(profile_heading("desktop-profile-top-tracks", true)).child(track_table(app, None, &rows_data, table, 0., width - 48., cx));
+                let rows_data: Vec<(usize, surco_core::Track)> =
+                    top_tracks.iter().take(4).cloned().enumerate().collect();
+                let table = Table {
+                    row: "top-track",
+                    cover: true,
+                    index: true,
+                    header: true,
+                    sortable: false,
+                    albums: true,
+                    dates: false,
+                };
+                body = body
+                    .child(profile_heading("desktop-profile-top-tracks", true))
+                    .child(track_table(
+                        app,
+                        None,
+                        &rows_data,
+                        table,
+                        0.,
+                        width - 48.,
+                        cx,
+                    ));
             }
 
             if !phone && !playlists.is_empty() {
@@ -630,7 +950,9 @@ pub(super) fn render_account_pages(
                         cx,
                     ));
                 }
-                body = body.child(profile_heading("desktop-profile-public-playlists", false)).child(shelf);
+                body = body
+                    .child(profile_heading("desktop-profile-public-playlists", false))
+                    .child(shelf);
             }
 
             if !following.is_empty() {
@@ -646,7 +968,9 @@ pub(super) fn render_account_pages(
                         cx,
                     ));
                 }
-                body = body.child(profile_heading("desktop-profile-following-section", false)).child(shelf);
+                body = body
+                    .child(profile_heading("desktop-profile-following-section", false))
+                    .child(shelf);
             }
 
             if phone {
@@ -655,25 +979,28 @@ pub(super) fn render_account_pages(
             }
 
             // Spotify's 232px band behind the action bar: the picture's tint fading into the page.
-            let band = div()
-                .relative()
-                .flex()
-                .flex_col()
-                .child(div().absolute().top_0().left_0().right_0().h(px(232.)).bg(linear_gradient(
-                    180.,
-                    linear_color_stop(wash(tint, 0x00000099), 0.),
-                    linear_color_stop(rgb(BG_SURFACE), 1.),
-                )))
-                .child(
-                    div()
-                        .px_6()
-                        .py_6()
-                        .flex()
-                        .items_center()
-                        .gap_6()
-                        .children(menu::trigger(&app.bridge.state, cx)),
-                )
-                .child(body);
+            let band =
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .child(div().absolute().top_0().left_0().right_0().h(px(232.)).bg(
+                        linear_gradient(
+                            180.,
+                            linear_color_stop(wash(tint, 0x00000099), 0.),
+                            linear_color_stop(rgb(BG_SURFACE), 1.),
+                        ),
+                    ))
+                    .child(
+                        div()
+                            .px_6()
+                            .py_6()
+                            .flex()
+                            .items_center()
+                            .gap_6()
+                            .children(menu::trigger(&app.bridge.state, cx)),
+                    )
+                    .child(body);
 
             div()
                 .flex()
@@ -705,7 +1032,12 @@ pub(super) fn render_account_pages(
                     .text_color(rgb(TEXT_SECONDARY))
                     .cursor_pointer()
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: "patches".into() }, cx);
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: "patches".into(),
+                            },
+                            cx,
+                        );
                     }))
                     .child(text("common-patches"))
             } else {
@@ -717,7 +1049,12 @@ pub(super) fn render_account_pages(
                     .cursor_pointer()
                     .hover(|s| s.text_color(rgb(TEXT_PRIMARY)).underline())
                     .on_click(cx.listener(|app, _, _, cx| {
-                        app.dispatch(UiAction::Clicked { id: "patches".into() }, cx);
+                        app.dispatch(
+                            UiAction::Clicked {
+                                id: "patches".into(),
+                            },
+                            cx,
+                        );
                     }))
                     .child(text("common-patches"))
             };
@@ -754,71 +1091,97 @@ pub(super) fn render_account_pages(
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_size(px(32.)).font_weight(FontWeight::BOLD).child(text("desktop-news")))
+                    .child(
+                        div()
+                            .text_size(px(32.))
+                            .font_weight(FontWeight::BOLD)
+                            .child(text("desktop-news")),
+                    )
                     .child(patches)
             };
 
             if phone {
                 view = view
                     .child(header)
-                    .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-news-subtitle")))
-                    .when_some(update_card, |view, card| view.child(div().mt_4().child(card)));
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(TEXT_SECONDARY))
+                            .child(text("desktop-news-subtitle")),
+                    )
+                    .when_some(update_card, |view, card| {
+                        view.child(div().mt_4().child(card))
+                    });
             } else {
-                view = view
-                    .children(update_card)
-                    .child(header)
-                    .child(div().mt_1().text_base().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-news-subtitle")));
+                view = view.children(update_card).child(header).child(
+                    div()
+                        .mt_1()
+                        .text_base()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child(text("desktop-news-subtitle")),
+                );
             }
 
-            view = view
-                .child(
-                    div().mt_4().flex().child(
-                        div()
-                            .id("news-filter-music")
-                            .h(px(32.))
-                            .px_3()
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .text_sm()
-                            .font_weight(FontWeight::BOLD)
-                            .cursor_pointer()
-                            .when(music_on, |d| d.bg(rgb(0xFFFFFF)).text_color(rgb(0x000000)))
-                            .when(!music_on, |d| {
-                                d.bg(rgba(0xFFFFFF1A))
-                                    .text_color(rgb(TEXT_PRIMARY))
-                                    .hover(|s| s.bg(rgba(0xFFFFFF24)))
-                            })
-                            .on_click(cx.listener(move |_, _, _, cx| {
-                                music_state.update(cx, |on, _| *on = !*on);
-                                cx.notify();
-                            }))
-                            .child(text("desktop-news-filter-music")),
-                    ),
-                );
+            view = view.child(
+                div().mt_4().flex().child(
+                    div()
+                        .id("news-filter-music")
+                        .h(px(32.))
+                        .px_3()
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .text_sm()
+                        .font_weight(FontWeight::BOLD)
+                        .cursor_pointer()
+                        .when(music_on, |d| d.bg(rgb(0xFFFFFF)).text_color(rgb(0x000000)))
+                        .when(!music_on, |d| {
+                            d.bg(rgba(0xFFFFFF1A))
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .hover(|s| s.bg(rgba(0xFFFFFF24)))
+                        })
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            music_state.update(cx, |on, _| *on = !*on);
+                            cx.notify();
+                        }))
+                        .child(text("desktop-news-filter-music")),
+                ),
+            );
 
             if news.is_empty() {
                 view = view.child(
-                    div().mt(px(if phone { 32. } else { 64. })).w_full().flex().justify_center().child(
-                        div()
-                            .max_w(px(640.))
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .gap_4()
-                            .text_center()
-                            .child(
-                                div()
-                                    .text_size(px(if phone { 22. } else { 32. }))
-                                    .font_weight(FontWeight::BOLD)
-                                    .child(text("desktop-news-empty-title")),
-                            )
-                            .child(div().text_base().text_color(rgb(TEXT_PRIMARY)).child(text("desktop-news-empty-detail"))),
-                    ),
+                    div()
+                        .mt(px(if phone { 32. } else { 64. }))
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .max_w(px(640.))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .gap_4()
+                                .text_center()
+                                .child(
+                                    div()
+                                        .text_size(px(if phone { 22. } else { 32. }))
+                                        .font_weight(FontWeight::BOLD)
+                                        .child(text("desktop-news-empty-title")),
+                                )
+                                .child(
+                                    div()
+                                        .text_base()
+                                        .text_color(rgb(TEXT_PRIMARY))
+                                        .child(text("desktop-news-empty-detail")),
+                                ),
+                        ),
                 );
             }
 
-            for (section_fresh, heading) in [(true, "desktop-news-new"), (false, "desktop-news-earlier")] {
+            for (section_fresh, heading) in
+                [(true, "desktop-news-new"), (false, "desktop-news-earlier")]
+            {
                 let rows: Vec<usize> = news
                     .iter()
                     .enumerate()
@@ -862,7 +1225,12 @@ pub(super) fn render_account_pages(
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |app, _, _, cx| {
                             cx.stop_propagation();
-                            app.dispatch(UiAction::Clicked { id: format!("tile-play:news:{index}") }, cx);
+                            app.dispatch(
+                                UiAction::Clicked {
+                                    id: format!("tile-play:news:{index}"),
+                                },
+                                cx,
+                            );
                         }))
                         .child(glyph("play", 14., 0x000000));
                     list = list.child(
@@ -872,12 +1240,26 @@ pub(super) fn render_account_pages(
                             .flex()
                             .items_center()
                             .when(phone, |d| d.gap_3().px_0().py_3())
-                            .when(!phone, |d| d.gap_6().px_4().py_4().rounded(px(8.)).hover(|s| s.bg(rgba(0xFFFFFF1A))))
+                            .when(!phone, |d| {
+                                d.gap_6()
+                                    .px_4()
+                                    .py_4()
+                                    .rounded(px(8.))
+                                    .hover(|s| s.bg(rgba(0xFFFFFF1A)))
+                            })
                             .cursor_pointer()
                             .on_click(cx.listener(move |app, _, _, cx| {
-                                app.dispatch(UiAction::Clicked { id: format!("news:{index}") }, cx);
+                                app.dispatch(
+                                    UiAction::Clicked {
+                                        id: format!("news:{index}"),
+                                    },
+                                    cx,
+                                );
                             }))
-                            .child(cover(art, px(if phone { 64. } else { 112. })).when(!phone, |c| c.shadow_lg()))
+                            .child(
+                                cover(art, px(if phone { 64. } else { 112. }))
+                                    .when(!phone, |c| c.shadow_lg()),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -885,7 +1267,13 @@ pub(super) fn render_account_pages(
                                     .flex()
                                     .flex_col()
                                     .gap_1()
-                                    .child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).truncate().child(kind))
+                                    .child(
+                                        div()
+                                            .text_sm()
+                                            .text_color(rgb(TEXT_SECONDARY))
+                                            .truncate()
+                                            .child(kind),
+                                    )
                                     .child(
                                         div()
                                             .text_base()
@@ -922,11 +1310,12 @@ pub(super) fn render_account_pages(
         }
         Page::Patches => {
             let patches = app.bridge.state.patches.clone();
-            let mut view = div()
-                .flex()
-                .flex_col()
-                .gap_3()
-                .child(div().text_2xl().font_family(DISPLAY_FONT).child(text("common-patches")));
+            let mut view = div().flex().flex_col().gap_3().child(
+                div()
+                    .text_2xl()
+                    .font_family(DISPLAY_FONT)
+                    .child(text("common-patches")),
+            );
             match patches {
                 None => view = view.child("…"),
                 Some(Err(err)) => {
@@ -966,41 +1355,61 @@ pub(super) fn render_account_pages(
     }
 }
 
-fn render_update_card(state: &State, rel: &Release, phone: bool, cx: &mut Context<SurcoApp>) -> Div {
+fn render_update_card(
+    state: &State,
+    rel: &Release,
+    phone: bool,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let version = rel.version.as_str();
-    let (heading, subtitle, action, progress): (String, String, Option<(&'static str, &'static str)>, Option<f32>) =
-        match &state.updating {
-            Updating::Idle => (
-                text("desktop-update-available").to_owned(),
-                localized!("desktop-update-current", version = version, current = env!("CARGO_PKG_VERSION")),
-                Some(("update-get", text(if rel.program.is_some() { "desktop-update" } else { "desktop-download" }))),
-                None,
+    let (heading, subtitle, action, progress): (
+        String,
+        String,
+        Option<(&'static str, &'static str)>,
+        Option<f32>,
+    ) = match &state.updating {
+        Updating::Idle => (
+            text("desktop-update-available").to_owned(),
+            localized!(
+                "desktop-update-current",
+                version = version,
+                current = env!("CARGO_PKG_VERSION")
             ),
-            Updating::Fetching(done) if *done >= 1.0 => (
-                localized!("desktop-update-installing", version = version),
-                text("desktop-update-moment").to_owned(),
-                None,
-                Some(1.0),
-            ),
-            Updating::Fetching(done) => (
-                localized!("desktop-update-downloading", version = version),
-                text("desktop-update-keep-listening").to_owned(),
-                None,
-                Some(done.clamp(0.0, 1.0)),
-            ),
-            Updating::Ready => (
-                localized!("desktop-update-ready", version = version),
-                text("desktop-update-restart-detail").to_owned(),
-                Some(("update-restart", text("desktop-restart-now"))),
-                None,
-            ),
-            Updating::Failed(why) => (
-                text("desktop-update-failed").to_owned(),
-                why.clone(),
-                Some(("update-get", text("common-retry"))),
-                None,
-            ),
-        };
+            Some((
+                "update-get",
+                text(if rel.program.is_some() {
+                    "desktop-update"
+                } else {
+                    "desktop-download"
+                }),
+            )),
+            None,
+        ),
+        Updating::Fetching(done) if *done >= 1.0 => (
+            localized!("desktop-update-installing", version = version),
+            text("desktop-update-moment").to_owned(),
+            None,
+            Some(1.0),
+        ),
+        Updating::Fetching(done) => (
+            localized!("desktop-update-downloading", version = version),
+            text("desktop-update-keep-listening").to_owned(),
+            None,
+            Some(done.clamp(0.0, 1.0)),
+        ),
+        Updating::Ready => (
+            localized!("desktop-update-ready", version = version),
+            text("desktop-update-restart-detail").to_owned(),
+            Some(("update-restart", text("desktop-restart-now"))),
+            None,
+        ),
+        Updating::Failed(why) => (
+            text("desktop-update-failed").to_owned(),
+            why.clone(),
+            Some(("update-get", text("common-retry"))),
+            None,
+        ),
+    };
 
     let primary_pill = |(id, label): (&'static str, &'static str), full_width: bool| {
         div()
@@ -1057,7 +1466,12 @@ fn render_update_card(state: &State, rel: &Release, phone: bool, cx: &mut Contex
                 .flex()
                 .items_start()
                 .gap_3()
-                .child(div().pt(px(2.)).flex_shrink_0().child(glyph("info", 22., 0xFFFFFF)))
+                .child(
+                    div()
+                        .pt(px(2.))
+                        .flex_shrink_0()
+                        .child(glyph("info", 22., 0xFFFFFF)),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -1065,7 +1479,13 @@ fn render_update_card(state: &State, rel: &Release, phone: bool, cx: &mut Contex
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(div().text_base().font_weight(FontWeight::BOLD).text_color(rgb(0xFFFFFF)).child(heading))
+                        .child(
+                            div()
+                                .text_base()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(rgb(0xFFFFFF))
+                                .child(heading),
+                        )
                         .child(div().text_sm().text_color(rgba(0xFFFFFFE0)).child(subtitle)),
                 )
                 .when(!phone, |d| {
@@ -1075,7 +1495,12 @@ fn render_update_card(state: &State, rel: &Release, phone: bool, cx: &mut Contex
                             .items_center()
                             .gap_2()
                             .flex_shrink_0()
-                            .child(url_pill("update-page".into(), text("desktop-see-release"), rel.page.clone(), false))
+                            .child(url_pill(
+                                "update-page".into(),
+                                text("desktop-see-release"),
+                                rel.page.clone(),
+                                false,
+                            ))
                             .when_some(action, |row, act| row.child(primary_pill(act, false))),
                     )
                 }),
@@ -1094,14 +1519,23 @@ fn render_update_card(state: &State, rel: &Release, phone: bool, cx: &mut Contex
                         .rounded_full()
                         .overflow_hidden()
                         .bg(rgba(0xFFFFFF3D))
-                        .child(div().h_full().rounded_full().bg(rgb(0xFFFFFF)).w(relative(done))),
+                        .child(
+                            div()
+                                .h_full()
+                                .rounded_full()
+                                .bg(rgb(0xFFFFFF))
+                                .w(relative(done)),
+                        ),
                 )
                 .child(
                     div()
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(rgba(0xFFFFFFE0))
-                        .child(localized!("common-percent", percent = format!("{:.0}", done * 100.0))),
+                        .child(localized!(
+                            "common-percent",
+                            percent = format!("{:.0}", done * 100.0)
+                        )),
                 ),
         );
     }
@@ -1111,7 +1545,12 @@ fn render_update_card(state: &State, rel: &Release, phone: bool, cx: &mut Contex
         for (index, note) in rel.notes.iter().enumerate() {
             match note {
                 Note::Text(line) => {
-                    notes = notes.child(div().text_sm().text_color(rgba(0xFFFFFFCC)).child(line.clone()));
+                    notes = notes.child(
+                        div()
+                            .text_sm()
+                            .text_color(rgba(0xFFFFFFCC))
+                            .child(line.clone()),
+                    );
                 }
                 Note::Picture(url) => {
                     notes = notes.child(div().flex().child(url_pill(
@@ -1142,7 +1581,12 @@ fn render_update_card(state: &State, rel: &Release, phone: bool, cx: &mut Contex
                 .gap_2()
                 .pt_1()
                 .when_some(action, |col, act| col.child(primary_pill(act, true)))
-                .child(url_pill("update-page".into(), text("desktop-see-release"), rel.page.clone(), true)),
+                .child(url_pill(
+                    "update-page".into(),
+                    text("desktop-see-release"),
+                    rel.page.clone(),
+                    true,
+                )),
         );
     }
 
@@ -1160,10 +1604,16 @@ fn wash(tint: Option<surco_engine::Color>, fallback: u32) -> Rgba {
 fn profile_stats(playlists: usize, following: usize) -> Vec<String> {
     let mut stats = Vec::new();
     if playlists > 0 {
-        stats.push(localized!("desktop-profile-public-count", count = playlists));
+        stats.push(localized!(
+            "desktop-profile-public-count",
+            count = playlists
+        ));
     }
     if following > 0 {
-        stats.push(localized!("desktop-profile-following-count", count = following));
+        stats.push(localized!(
+            "desktop-profile-following-count",
+            count = following
+        ));
     }
     stats
 }
@@ -1176,7 +1626,12 @@ fn profile_heading(key: &'static str, only_you: bool) -> Div {
         .gap_1()
         .child(section_heading(text(key)))
         .when(only_you, |d| {
-            d.child(div().text_sm().text_color(rgb(TEXT_SECONDARY)).child(text("desktop-profile-only-you")))
+            d.child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .child(text("desktop-profile-only-you")),
+            )
         })
 }
 
@@ -1202,10 +1657,19 @@ fn profile_hero(
         .shadow_2xl()
         .cursor_pointer()
         .on_click(cx.listener(|app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: "profile-edit".into() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "profile-edit".into(),
+                },
+                cx,
+            );
         }))
         .child(match art {
-            Some(image) => img(image).size_full().rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+            Some(image) => img(image)
+                .size_full()
+                .rounded_full()
+                .object_fit(ObjectFit::Cover)
+                .into_any_element(),
             None => div()
                 .size_full()
                 .flex()
@@ -1228,10 +1692,20 @@ fn profile_hero(
                 .justify_center()
                 .gap_2()
                 .child(glyph("pencil", 40., 0xFFFFFF))
-                .child(div().text_sm().text_color(rgb(0xFFFFFF)).child(text("desktop-choose-photo"))),
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0xFFFFFF))
+                        .child(text("desktop-choose-photo")),
+                ),
         );
 
-    let mut meta = div().flex().flex_wrap().items_center().text_sm().text_color(rgb(TEXT_PRIMARY));
+    let mut meta = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .text_sm()
+        .text_color(rgb(TEXT_PRIMARY));
     for (index, stat) in stats.into_iter().enumerate() {
         if index > 0 {
             meta = meta.child(div().mx_1().child("•"));
@@ -1245,7 +1719,12 @@ fn profile_hero(
         .flex()
         .flex_col()
         .gap_2()
-        .child(div().text_sm().text_color(rgb(TEXT_PRIMARY)).child(text("desktop-profile")))
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(TEXT_PRIMARY))
+                .child(text("desktop-profile")),
+        )
         .child(
             div()
                 .id("profile-name-title")
@@ -1257,7 +1736,12 @@ fn profile_hero(
                 .truncate()
                 .hover(|s| s.underline())
                 .on_click(cx.listener(|app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: "profile-edit".into() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: "profile-edit".into(),
+                        },
+                        cx,
+                    );
                 }))
                 .child(profile.shown().to_owned()),
         )
@@ -1288,9 +1772,16 @@ fn profile_phone_header(
     stats: Vec<String>,
     cx: &mut Context<SurcoApp>,
 ) -> Div {
-    let top = tint.map_or(0x535353, |c| (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b));
+    let top = tint.map_or(0x535353, |c| {
+        (u32::from(c.r) << 16) | (u32::from(c.g) << 8) | u32::from(c.b)
+    });
     let face = match art {
-        Some(image) => img(image).size(px(128.)).flex_shrink_0().rounded_full().object_fit(ObjectFit::Cover).into_any_element(),
+        Some(image) => img(image)
+            .size(px(128.))
+            .flex_shrink_0()
+            .rounded_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
         None => div()
             .size(px(128.))
             .flex_shrink_0()
@@ -1309,7 +1800,12 @@ fn profile_phone_header(
         .flex_shrink_0()
         .cursor_pointer()
         .on_click(cx.listener(|app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: "profile-cover-menu".into() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "profile-cover-menu".into(),
+                },
+                cx,
+            );
         }))
         .child(face)
         .on_prepaint(|bounds, _, _| crate::ui::modals::remember_origin(bounds));
@@ -1329,7 +1825,12 @@ fn profile_phone_header(
                 .child(profile.shown().to_owned()),
         )
         .when(!stats.is_empty(), |d| {
-            d.child(div().text_size(px(13.)).text_color(rgba(0xFFFFFFB3)).child(stats.join(" • ")))
+            d.child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(rgba(0xFFFFFFB3))
+                    .child(stats.join(" • ")),
+            )
         });
     let edit = div()
         .id("profile-edit-pill")
@@ -1345,7 +1846,12 @@ fn profile_phone_header(
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(TEXT_PRIMARY))
         .on_click(cx.listener(|app, _, _, cx| {
-            app.dispatch(UiAction::Clicked { id: "profile-edit".into() }, cx);
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "profile-edit".into(),
+                },
+                cx,
+            );
         }))
         .child(text("mobile-profile-edit"));
     // No profile share action exists yet, so the row has no share icon.
@@ -1372,23 +1878,23 @@ fn profile_phone_header(
         .px_4()
         .pt(px(crate::safe_area().0 + 72.))
         .pb_4()
-        .child(
-            div()
-                .absolute()
-                .inset_0()
-                .bg(linear_gradient(
-                    180.,
-                    linear_color_stop(rgb(top), 0.),
-                    linear_color_stop(rgb(0x121212), 0.45),
-                )),
-        )
+        .child(div().absolute().inset_0().bg(linear_gradient(
+            180.,
+            linear_color_stop(rgb(top), 0.),
+            linear_color_stop(rgb(0x121212), 0.45),
+        )))
         .child(div().absolute().top(px(4.)).left_0().child(detail_back(cx)))
         .child(div().flex().items_end().gap_4().child(face).child(info))
         .child(actions)
 }
 
 /// A phone's tappable glyph, the size of its touch target.
-fn phone_icon(id: &'static str, icon: &'static str, action: &'static str, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+fn phone_icon(
+    id: &'static str,
+    icon: &'static str,
+    action: &'static str,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
     div()
         .id(id)
         .size(px(TOUCH_TARGET))
@@ -1412,12 +1918,19 @@ fn profile_phone_playlists(
 ) -> Div {
     let mut rows = div().flex().flex_col();
     for (index, list) in playlists.iter().enumerate() {
-        let art_url = list.picture.as_deref().or_else(|| list.cover().map(String::as_str));
+        let art_url = list
+            .picture
+            .as_deref()
+            .or_else(|| list.cover().map(String::as_str));
         let art = app.cover(art_url);
         let open = format!("playlist:{index}");
         let key = format!("playlist:{}", list.id);
         let id = list.id;
-        let subtitle = format!("{} • {}", localized!("common-songs", count = list.tracks.len()), profile.shown());
+        let subtitle = format!(
+            "{} • {}",
+            localized!("common-songs", count = list.tracks.len()),
+            profile.shown()
+        );
         rows = rows.child(
             div()
                 .id(SharedString::from(open.clone()))
@@ -1427,7 +1940,12 @@ fn profile_phone_playlists(
                 .py_2()
                 .cursor_pointer()
                 .on_click(cx.listener(move |app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: open.clone().into() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: open.clone().into(),
+                        },
+                        cx,
+                    );
                 }))
                 .child(cover(art, px(56.)))
                 .child(
@@ -1436,8 +1954,20 @@ fn profile_phone_playlists(
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_size(px(16.)).text_color(rgb(TEXT_PRIMARY)).truncate().child(list.name.clone()))
-                        .child(div().text_size(px(13.)).text_color(rgb(TEXT_SECONDARY)).truncate().child(subtitle)),
+                        .child(
+                            div()
+                                .text_size(px(16.))
+                                .text_color(rgb(TEXT_PRIMARY))
+                                .truncate()
+                                .child(list.name.clone()),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .truncate()
+                                .child(subtitle),
+                        ),
                 )
                 .child(
                     div()
@@ -1451,7 +1981,14 @@ fn profile_phone_playlists(
                         .on_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
                             cx.stop_propagation();
                             let items = crate::ui::sidebar::playlist_menu(&app.bridge.state, id);
-                            crate::ui::menu::open_context(app, key.clone().into(), event.position(), items, window, cx);
+                            crate::ui::menu::open_context(
+                                app,
+                                key.clone().into(),
+                                event.position(),
+                                items,
+                                window,
+                                cx,
+                            );
                         }))
                         .child(glyph("more", 20., TEXT_SECONDARY)),
                 ),
@@ -1476,7 +2013,12 @@ fn profile_phone_playlists(
                 .gap_1()
                 .cursor_pointer()
                 .on_click(cx.listener(|app, _, _, cx| {
-                    app.dispatch(UiAction::Clicked { id: "mobile-library".into() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: "mobile-library".into(),
+                        },
+                        cx,
+                    );
                 }))
                 .child(glyph("pencil", 16., TEXT_PRIMARY))
                 .child(

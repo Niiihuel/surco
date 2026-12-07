@@ -1,16 +1,35 @@
 //! The phones' layout, after Spotify's mobile app: the page fills the screen, a mini player
 //! floats over the tab bar, and the player opens over everything.
 
-use std::{cell::RefCell, sync::{Arc, LazyLock}, time::{Duration, Instant}};
+use std::{
+    cell::RefCell,
+    sync::{Arc, LazyLock},
+    time::{Duration, Instant},
+};
 
-use gpui_kit::{component::{button::{Button, ButtonVariants}, input::Input}, prelude::*, Image, ImageFormat, *};
-use surco_engine::{motion::ScalarTransition, state::{Page, State}, types::Color, UiAction};
+use gpui_kit::{
+    component::{
+        button::{Button, ButtonVariants},
+        input::Input,
+    },
+    prelude::*,
+    Image, ImageFormat, *,
+};
+use surco_engine::{
+    motion::ScalarTransition,
+    state::{Page, State},
+    types::Color,
+    UiAction,
+};
 
 use crate::host::SurcoApp;
 use crate::icons::glyph;
 use crate::theme::{encore, BG_SURFACE, TEXT_PRIMARY, TEXT_SECONDARY, UI_FONT};
 
-use super::{center, cover, format_time, lyrics, menu, modals, pages, text, toast_banner, transport::spotify_slider};
+use super::{
+    center, cover, format_time, lyrics, menu, modals, pages, text, toast_banner,
+    transport::spotify_slider,
+};
 
 mod player;
 
@@ -25,30 +44,58 @@ const SPLASH_LOGO: f32 = 240. * 820. / 1152.;
 const SPLASH_MIN: Duration = Duration::from_millis(700);
 const SPLASH_CAP: Duration = Duration::from_secs(5);
 const SPLASH_FADE: Duration = Duration::from_millis(250);
-static SPLASH_IMAGE: LazyLock<Arc<Image>> =
-    LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../../assets/icon.png").to_vec())));
+static SPLASH_IMAGE: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    Arc::new(Image::from_bytes(
+        ImageFormat::Png,
+        include_bytes!("../../assets/icon.png").to_vec(),
+    ))
+});
 
 pub(super) fn bottom_clearance(state: &State) -> f32 {
-    TAB_HEIGHT + crate::safe_area().1.max(8.) + if state.current().is_some() { MINI_HEIGHT } else { 0. }
+    TAB_HEIGHT
+        + crate::safe_area().1.max(8.)
+        + if state.current().is_some() {
+            MINI_HEIGHT
+        } else {
+            0.
+        }
 }
 
 fn edge_to_edge_page(page: &Page) -> bool {
-    matches!(page, Page::Artist(_) | Page::Album(_) | Page::Song(_) | Page::Mix(_) |
-        Page::Liked | Page::Downloads | Page::Playlist(_) | Page::Loading(_) | Page::Lyrics | Page::Profile)
+    matches!(
+        page,
+        Page::Artist(_)
+            | Page::Album(_)
+            | Page::Song(_)
+            | Page::Mix(_)
+            | Page::Liked
+            | Page::Downloads
+            | Page::Playlist(_)
+            | Page::Loading(_)
+            | Page::Lyrics
+            | Page::Profile
+    )
 }
 
 pub(super) fn detail_art_size(width: f32) -> f32 {
     (width * 0.55).min(240.)
 }
 
-pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+pub(super) fn render(
+    app: &mut SurcoApp,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
     let (top, bottom) = crate::safe_area();
     let query = &app.bridge.state.query;
     crate::host::sync_input(&app.search, &query.clone(), window, cx);
 
     let onboarding = app.bridge.state.onboarding.is_some();
     let overlay = modals::render_overlay(app, window, cx);
-    let popup = overlay.is_none().then(|| menu::render(app, window, cx)).flatten();
+    let popup = overlay
+        .is_none()
+        .then(|| menu::render(app, window, cx))
+        .flatten();
     if window.focused(cx).is_none() {
         app.root_focus.focus(window, cx);
     }
@@ -68,7 +115,13 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         .on_key_down(cx.listener(|app, event: &KeyDownEvent, window, cx| {
             let state = &app.bridge.state;
             let back = (event.keystroke.key == "escape").then(|| {
-                if state.can_go_back() { Some("back") } else if state.mobile_search { Some("home") } else { None }
+                if state.can_go_back() {
+                    Some("back")
+                } else if state.mobile_search {
+                    Some("home")
+                } else {
+                    None
+                }
             });
             if app.handle_key_down(&event.keystroke, window, cx) {
                 cx.stop_propagation();
@@ -111,10 +164,20 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<S
         root = root.child(browsing.when(progress >= 1., |d| d.opacity(0.)));
     }
     if playing || progress > 0. {
-        root = root.child(div().absolute().left_0().top(px((1. - progress) * 28.)).size_full()
-            .opacity(progress).child(player::render(app, top, bottom, window, cx)));
+        root = root.child(
+            div()
+                .absolute()
+                .left_0()
+                .top(px((1. - progress) * 28.))
+                .size_full()
+                .opacity(progress)
+                .child(player::render(app, top, bottom, window, cx)),
+        );
     }
-    root.children(toast_banner(app, cx)).children(popup).children(overlay).children(splash(app, window))
+    root.children(toast_banner(app, cx))
+        .children(popup)
+        .children(overlay)
+        .children(splash(app, window))
 }
 
 /// The splash over the phone's first screen, until its images are in (or the cap passes).
@@ -144,12 +207,23 @@ fn splash(app: &mut SurcoApp, window: &mut Window) -> Option<Div> {
         app.splash = None;
         return None;
     }
-    if app.splash_done.is_none() || opacity < 1. {
-        window.request_animation_frame();
-    }
-    Some(div().absolute().inset_0().occlude().flex().items_center().justify_center()
-        .bg(rgb(SPLASH_BACKGROUND)).opacity(opacity)
-        .child(img(SPLASH_IMAGE.clone()).w(px(SPLASH_LOGO)).h(px(SPLASH_LOGO))))
+    window.request_animation_frame();
+    Some(
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgb(SPLASH_BACKGROUND))
+            .opacity(opacity)
+            .child(
+                img(SPLASH_IMAGE.clone())
+                    .w(px(SPLASH_LOGO))
+                    .h(px(SPLASH_LOGO)),
+            ),
+    )
 }
 
 const PAGE_SHIFT: f32 = 48.;
@@ -201,8 +275,13 @@ fn paged(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) ->
     let state = &app.bridge.state;
     let animate = state.motion && !state.settings.reduce_motion;
     let page = state.page.clone();
-    let motion = window.use_keyed_state("mobile-page-motion", cx, |_, _| RefCell::new(PageMotion::default()));
-    let slide = motion.read(cx).borrow_mut().step(&page, animate, Instant::now());
+    let motion = window.use_keyed_state("mobile-page-motion", cx, |_, _| {
+        RefCell::new(PageMotion::default())
+    });
+    let slide = motion
+        .read(cx)
+        .borrow_mut()
+        .step(&page, animate, Instant::now());
     let body = content(app, window, cx);
     // Always wrapped, so the tree (and the stage's scroll position) keeps its shape.
     let wrap = div().flex().flex_col().flex_1().min_h_0();
@@ -215,20 +294,40 @@ fn paged(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) ->
     }
 }
 
-fn browse(app: &mut SurcoApp, top: f32, bottom: f32, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+fn browse(
+    app: &mut SurcoApp,
+    top: f32,
+    bottom: f32,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let state = &app.bridge.state;
     if state.page == Page::Lyrics {
         return paged(app, window, cx);
     }
     let home = state.at_home() && !on_search_tab(app);
-    let top_gap = if home || edge_to_edge_page(&state.page) { 0. } else { top };
+    let top_gap = if home || edge_to_edge_page(&state.page) {
+        0.
+    } else {
+        top
+    };
     let mini = mini_player(app, cx);
     let (selecting, has_mini) = (app.bridge.state.selecting.is_some(), mini.is_some());
-    div().relative().size_full().flex().flex_col()
+    div()
+        .relative()
+        .size_full()
+        .flex()
+        .flex_col()
         .child(div().h(px(top_gap)).flex_shrink_0())
         .child(paged(app, window, cx))
         .child(navigation_scrim(bottom, mini.is_some()))
-        .when(selecting, |d| d.child(pages::select_bar(app, bottom.max(8.) + TAB_HEIGHT + if has_mini { MINI_HEIGHT + 8. } else { 8. }, cx)))
+        .when(selecting, |d| {
+            d.child(pages::select_bar(
+                app,
+                bottom.max(8.) + TAB_HEIGHT + if has_mini { MINI_HEIGHT + 8. } else { 8. },
+                cx,
+            ))
+        })
         .child(
             div()
                 .id("mobile-bottom-bar")
@@ -249,11 +348,27 @@ fn navigation_scrim(safe_bottom: f32, has_mini_player: bool) -> Div {
     let tabs_top = rgba(0x080808D6);
     let bottom = rgb(0x080808);
     let lead_in = 24. + if has_mini_player { MINI_HEIGHT } else { 0. };
-    div().absolute().bottom_0().left_0().right_0().flex().flex_col()
-        .child(div().h(px(lead_in)).bg(linear_gradient(180.,
-            linear_color_stop(tabs_top.opacity(0.), 0.), linear_color_stop(tabs_top, 1.))))
-        .child(div().h(px(TAB_HEIGHT + safe_bottom.max(8.))).bg(linear_gradient(180.,
-            linear_color_stop(tabs_top, 0.), linear_color_stop(bottom, 0.78))))
+    div()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .right_0()
+        .flex()
+        .flex_col()
+        .child(div().h(px(lead_in)).bg(linear_gradient(
+            180.,
+            linear_color_stop(tabs_top.opacity(0.), 0.),
+            linear_color_stop(tabs_top, 1.),
+        )))
+        .child(
+            div()
+                .h(px(TAB_HEIGHT + safe_bottom.max(8.)))
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(tabs_top, 0.),
+                    linear_color_stop(bottom, 0.78),
+                )),
+        )
 }
 
 fn on_search_tab(app: &SurcoApp) -> bool {
@@ -279,7 +394,12 @@ fn content(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) 
             right_width: 0.,
             center_width: 0.,
         };
-        return div().flex().flex_col().flex_1().min_h_0().child(super::sidebar::render(app, &panel, window, cx).flex_1().rounded_none().bg(rgb(BG_SURFACE)));
+        return div().flex().flex_col().flex_1().min_h_0().child(
+            super::sidebar::render(app, &panel, window, cx)
+                .flex_1()
+                .rounded_none()
+                .bg(rgb(BG_SURFACE)),
+        );
     }
     let page = if app.bridge.state.page == Page::Lyrics {
         lyrics::render(app, window, cx)
@@ -290,8 +410,15 @@ fn content(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) 
     } else {
         pages::render_page(app, width, window, cx).unwrap_or_else(div)
     };
-    let stage = div().flex().flex_col().flex_1().min_h_0().children(searching.then(|| search_header(app, cx)));
-    if (center::owns_scroll(&app.bridge.state) || matches!(app.bridge.state.page, Page::Loading(_))) && !searching {
+    let stage = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_h_0()
+        .children(searching.then(|| search_header(app, cx)));
+    if (center::owns_scroll(&app.bridge.state) || matches!(app.bridge.state.page, Page::Loading(_)))
+        && !searching
+    {
         return stage.child(page.flex_1().min_h_0().w_full());
     }
     stage.child(
@@ -304,7 +431,11 @@ fn content(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) 
             .restrict_scroll_to_axis()
             // The profile's tinted header runs edge to edge; it keeps its own gutter inside.
             .when(app.bridge.state.page != Page::Profile, |d| d.px(px(GUTTER)))
-            .child(page.w_full().min_w_0().pb(px(bottom_clearance(&app.bridge.state) + 16.))),
+            .child(
+                page.w_full()
+                    .min_w_0()
+                    .pb(px(bottom_clearance(&app.bridge.state) + 16.)),
+            ),
     )
 }
 
@@ -317,7 +448,12 @@ fn search_header(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
         .px(px(GUTTER))
         .pt_4()
         .pb_3()
-        .child(div().text_size(px(26.)).font_weight(FontWeight::BOLD).child(text("common-search")))
+        .child(
+            div()
+                .text_size(px(26.))
+                .font_weight(FontWeight::BOLD)
+                .child(text("common-search")),
+        )
         .child(
             div()
                 .h(px(48.))
@@ -335,12 +471,25 @@ fn search_header(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Div {
                 .text_color(rgb(0x121212))
                 .child(glyph("search", 22., 0x121212))
                 // The field's text takes the theme's white unless told otherwise; this ground is white.
-                .child(div().flex_1().min_w_0().child(Input::new(&app.search).appearance(false).text_color(rgb(0x121212)))),
+                .child(
+                    div().flex_1().min_w_0().child(
+                        Input::new(&app.search)
+                            .appearance(false)
+                            .text_color(rgb(0x121212)),
+                    ),
+                ),
         )
 }
 
 /// A tappable glyph; it keeps the tap from also reaching what it sits on.
-fn tap_glyph(id: &'static str, icon: &'static str, size: f32, color: u32, action: &'static str, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+fn tap_glyph(
+    id: &'static str,
+    icon: &'static str,
+    size: f32,
+    color: u32,
+    action: &'static str,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
     div()
         .id(id)
         .size(px(TOUCH_TARGET))
@@ -360,14 +509,23 @@ fn tap_glyph(id: &'static str, icon: &'static str, size: f32, color: u32, action
 }
 
 pub(super) fn detail_back(cx: &mut Context<SurcoApp>) -> Div {
-    div().absolute().top(px(crate::safe_area().0 + 4.)).left_2().child(
-        Button::new("mobile-detail-back").text().size(px(TOUCH_TARGET)).p_0().rounded_full()
-            .bg(rgba(0x121212B3)).accessibility_label(text("common-back"))
-            .child(glyph("chevron-left", 20., TEXT_PRIMARY))
-            .on_click(cx.listener(|app, _, _, cx| {
-                app.dispatch(UiAction::Clicked { id: "back".into() }, cx);
-            })),
-    )
+    div()
+        .absolute()
+        .top(px(crate::safe_area().0 + 4.))
+        .left_2()
+        .child(
+            Button::new("mobile-detail-back")
+                .text()
+                .size(px(TOUCH_TARGET))
+                .p_0()
+                .rounded_full()
+                .bg(rgba(0x121212B3))
+                .accessibility_label(text("common-back"))
+                .child(glyph("chevron-left", 20., TEXT_PRIMARY))
+                .on_click(cx.listener(|app, _, _, cx| {
+                    app.dispatch(UiAction::Clicked { id: "back".into() }, cx);
+                })),
+        )
 }
 
 /// The artwork's hue, dark enough under white text.
@@ -382,33 +540,82 @@ fn progress(app: &SurcoApp) -> (f32, f64, f64) {
     let state = &app.bridge.state;
     let duration = state.player.duration;
     let position = state.playhead_ms(Instant::now()) as f64 / 1000.;
-    let fraction = state.seek_preview.unwrap_or(if duration > 0. { (position / duration).clamp(0., 1.) as f32 } else { 0. });
+    let fraction = state.seek_preview.unwrap_or(if duration > 0. {
+        (position / duration).clamp(0., 1.) as f32
+    } else {
+        0.
+    });
     (fraction, position, duration)
 }
 
-pub(super) fn lyrics_transport(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+pub(super) fn lyrics_transport(
+    app: &mut SurcoApp,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Div {
     let (fraction, position, duration) = progress(app);
     let playing = app.bridge.state.player.playing;
     if (app.seek.read(cx).value().start() - fraction).abs() >= 0.001 {
-        app.seek.update(cx, |slider, cx| slider.set_value(fraction, window, cx));
+        app.seek
+            .update(cx, |slider, cx| slider.set_value(fraction, window, cx));
     }
-    div().flex().flex_col().flex_shrink_0().px_4().pt_1()
+    div()
+        .flex()
+        .flex_col()
+        .flex_shrink_0()
+        .px_4()
+        .pt_1()
         .pb(px(crate::safe_area().1.max(8.) + 8.))
-        .child(div().flex().items_center().justify_end()
-            .child(tap_glyph("mobile-lyrics-share", "share-2", 20., TEXT_PRIMARY, "do:share:current", cx)))
-        .child(spotify_slider("mobile-lyrics-seek", &app.seek, fraction, duration <= 0., cx))
-        .child(div().flex().justify_between().text_xs().text_color(rgb(TEXT_SECONDARY))
-            .child(format_time(position)).child(format!("-{}", format_time((duration - position).max(0.)))))
-        .child(div().mt_2().flex().justify_center()
-            .child(tap_glyph("mobile-lyrics-play", if playing { "pause" } else { "play" }, 26.,
-                BG_SURFACE, "play-pause", cx).size(px(64.)).rounded_full().bg(rgb(TEXT_PRIMARY))))
+        .child(div().flex().items_center().justify_end().child(tap_glyph(
+            "mobile-lyrics-share",
+            "share-2",
+            20.,
+            TEXT_PRIMARY,
+            "do:share:current",
+            cx,
+        )))
+        .child(spotify_slider(
+            "mobile-lyrics-seek",
+            &app.seek,
+            fraction,
+            duration <= 0.,
+            cx,
+        ))
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .text_xs()
+                .text_color(rgb(TEXT_SECONDARY))
+                .child(format_time(position))
+                .child(format!("-{}", format_time((duration - position).max(0.)))),
+        )
+        .child(
+            div().mt_2().flex().justify_center().child(
+                tap_glyph(
+                    "mobile-lyrics-play",
+                    if playing { "pause" } else { "play" },
+                    26.,
+                    BG_SURFACE,
+                    "play-pause",
+                    cx,
+                )
+                .size(px(64.))
+                .rounded_full()
+                .bg(rgb(TEXT_PRIMARY)),
+            ),
+        )
 }
 
 fn mini_player(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
     let state = &app.bridge.state;
     let track = state.current().cloned()?;
     let playing = state.player.playing;
-    let tint = track.artwork_url.as_deref().and_then(|url| state.tints.get(url)).copied();
+    let tint = track
+        .artwork_url
+        .as_deref()
+        .and_then(|url| state.tints.get(url))
+        .copied();
     let (fraction, _, _) = progress(app);
     let art = app.cover(track.artwork_url.as_deref());
     Some(
@@ -428,7 +635,12 @@ fn mini_player(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
                 .on_click(cx.listener(|app, _, window, cx| {
                     cx.stop_propagation();
                     app.root_focus.focus(window, cx);
-                    app.dispatch(UiAction::Clicked { id: "mobile-playing".into() }, cx);
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: "mobile-playing".into(),
+                        },
+                        cx,
+                    );
                 }))
                 .child(cover(art, px(40.)))
                 .child(
@@ -437,11 +649,37 @@ fn mini_player(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .child(div().text_sm().font_weight(FontWeight::BOLD).truncate().child(track.title))
-                        .child(div().text_xs().text_color(rgb(TEXT_SECONDARY)).truncate().child(track.artist)),
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::BOLD)
+                                .truncate()
+                                .child(track.title),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(rgb(TEXT_SECONDARY))
+                                .truncate()
+                                .child(track.artist),
+                        ),
                 )
-                .child(tap_glyph("mini-device", "connect-device", 22., TEXT_PRIMARY, "device", cx))
-                .child(tap_glyph("mini-play", if playing { "pause" } else { "play" }, 24., TEXT_PRIMARY, "play-pause", cx))
+                .child(tap_glyph(
+                    "mini-device",
+                    "connect-device",
+                    22.,
+                    TEXT_PRIMARY,
+                    "device",
+                    cx,
+                ))
+                .child(tap_glyph(
+                    "mini-play",
+                    if playing { "pause" } else { "play" },
+                    24.,
+                    TEXT_PRIMARY,
+                    "play-pause",
+                    cx,
+                ))
                 .child(
                     div()
                         .absolute()
@@ -451,7 +689,13 @@ fn mini_player(app: &mut SurcoApp, cx: &mut Context<SurcoApp>) -> Option<Div> {
                         .h(px(2.))
                         .rounded_full()
                         .bg(rgba(0xFFFFFF33))
-                        .child(div().h_full().w(relative(fraction)).rounded_full().bg(rgb(TEXT_PRIMARY))),
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(fraction))
+                                .rounded_full()
+                                .bg(rgb(TEXT_PRIMARY)),
+                        ),
                 ),
         ),
     )
@@ -470,9 +714,33 @@ fn tabs(app: &SurcoApp, bottom: f32, cx: &mut Context<SurcoApp>) -> Stateful<Div
         .h(px(TAB_HEIGHT + inset_bottom))
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(tab("tab-home", if home { "home-fill" } else { "home" }, text("mobile-tab-home"), home, "home", inset_bottom, cx))
-        .child(tab("tab-search", "search", text("common-search"), search, "mobile-search", inset_bottom, cx))
-        .child(tab("tab-library", "library", text("common-library"), library, "mobile-library", inset_bottom, cx))
+        .child(tab(
+            "tab-home",
+            if home { "home-fill" } else { "home" },
+            text("mobile-tab-home"),
+            home,
+            "home",
+            inset_bottom,
+            cx,
+        ))
+        .child(tab(
+            "tab-search",
+            "search",
+            text("common-search"),
+            search,
+            "mobile-search",
+            inset_bottom,
+            cx,
+        ))
+        .child(tab(
+            "tab-library",
+            "library",
+            text("common-library"),
+            library,
+            "mobile-library",
+            inset_bottom,
+            cx,
+        ))
 }
 
 fn tab(

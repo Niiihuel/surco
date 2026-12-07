@@ -19,7 +19,11 @@ pub enum Order {
     /// A reaction to what plays.
     React(String),
     /// A guest's: add, play, pause, resume, seek, next or previous.
-    Ask { action: String, pos: u64, track: Option<Track> },
+    Ask {
+        action: String,
+        pos: u64,
+        track: Option<Track>,
+    },
     /// The host's: whether guests may play, pause, seek and skip.
     Open(bool),
     Leave,
@@ -91,13 +95,29 @@ fn now_ms() -> i64 {
 
 /// Runs a room until it is left or ended: `command` is handed to the player as the window's
 /// own are, and `show` is told how the room stands on every change.
-pub async fn run(room: Room, hosting: bool, name: String, mut orders: mpsc::UnboundedReceiver<Order>, mut playing: watch::Receiver<PlayerView>,
-    command: impl Fn(Command), show: impl Fn(Option<RoomView>)) {
+pub async fn run(
+    room: Room,
+    hosting: bool,
+    name: String,
+    mut orders: mpsc::UnboundedReceiver<Order>,
+    mut playing: watch::Receiver<PlayerView>,
+    command: impl Fn(Command),
+    show: impl Fn(Option<RoomView>),
+) {
     let code = room.pretty();
     let (heard, mut inbox) = mpsc::unbounded_channel();
     let relays = Relays::connect(Arc::new(room), heard);
     let me = relays.me();
-    let mut view = RoomView { code, hosting, phase: if hosting { Phase::Live } else { Phase::Connecting }, ..RoomView::default() };
+    let mut view = RoomView {
+        code,
+        hosting,
+        phase: if hosting {
+            Phase::Live
+        } else {
+            Phase::Connecting
+        },
+        ..RoomView::default()
+    };
     let mut guests: HashMap<String, (String, Instant)> = HashMap::new();
     let mut seq = 0u64;
     let mut said_state = Instant::now() - STATE_EVERY;
@@ -113,18 +133,43 @@ pub async fn run(room: Room, hosting: bool, name: String, mut orders: mpsc::Unbo
     let mut host_playing: Option<bool> = None;
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let line = |view: &mut RoomView, name: String, text: String, mine: bool, said: Said| {
-        view.chat.push(Line { name, text, mine, said });
-        if view.chat.len() > CHAT_KEPT { view.chat.remove(0); }
+        view.chat.push(Line {
+            name,
+            text,
+            mine,
+            said,
+        });
+        if view.chat.len() > CHAT_KEPT {
+            view.chat.remove(0);
+        }
     };
     let members = |guests: &HashMap<String, (String, Instant)>, me: &str, name: &str| {
-        let mut members = vec![Member { id: me.to_owned(), name: name.to_owned(), host: true }];
-        let mut others: Vec<Member> = guests.iter().map(|(id, (name, _))| Member { id: id.clone(), name: name.clone(), host: false }).collect();
+        let mut members = vec![Member {
+            id: me.to_owned(),
+            name: name.to_owned(),
+            host: true,
+        }];
+        let mut others: Vec<Member> = guests
+            .iter()
+            .map(|(id, (name, _))| Member {
+                id: id.clone(),
+                name: name.clone(),
+                host: false,
+            })
+            .collect();
         others.sort_by(|a, b| a.name.cmp(&b.name));
         members.extend(others);
         members
     };
-    let name_of = |view: &RoomView, id: &str| view.members.iter().find(|member| member.id == id).map_or_else(|| "?".to_owned(), |member| member.name.clone());
-    if hosting { view.members = members(&guests, &me, &name); }
+    let name_of = |view: &RoomView, id: &str| {
+        view.members
+            .iter()
+            .find(|member| member.id == id)
+            .map_or_else(|| "?".to_owned(), |member| member.name.clone())
+    };
+    if hosting {
+        view.members = members(&guests, &me, &name);
+    }
     show(Some(view.clone()));
     loop {
         let before = view.clone();
@@ -249,32 +294,51 @@ pub async fn run(room: Room, hosting: bool, name: String, mut orders: mpsc::Unbo
             let now = playing.borrow().clone();
             view.next = now.upcoming.iter().take(10).cloned().collect();
             // Only what is still to come keeps who added it.
-            view.added.retain(|(id, _)| now.upcoming.iter().any(|track| track.id == *id));
+            view.added
+                .retain(|(id, _)| now.upcoming.iter().any(|track| track.id == *id));
             relays.say(&Msg::State {
-                seq, track: now.current.clone(), playing: now.playing, pos: (now.position * 1000.0) as u64, at: now_ms(),
-                next: view.next.clone(), members: view.members.clone(), open: view.open, added: view.added.clone(),
+                seq,
+                track: now.current.clone(),
+                playing: now.playing,
+                pos: (now.position * 1000.0) as u64,
+                at: now_ms(),
+                next: view.next.clone(),
+                members: view.members.clone(),
+                open: view.open,
+                added: view.added.clone(),
             });
         }
         // A guest follows: the host's song, its playing or not when that changes, and where it is.
         if let (false, Some((Some(track), on, pos, at, _))) = (hosting, &state) {
             let own = playing.borrow().clone();
             let target = target_position(*on, *pos, *at, now_ms(), offset);
-            if own.current.as_ref().is_none_or(|current| current.id != track.id) {
+            if own
+                .current
+                .as_ref()
+                .is_none_or(|current| current.id != track.id)
+            {
                 if loading.as_deref() != Some(track.id.as_str()) {
                     loading = Some(track.id.clone());
                     host_playing = None;
-                    command(Command::PlayList { tracks: vec![track.clone()], index: 0 });
+                    command(Command::PlayList {
+                        tracks: vec![track.clone()],
+                        index: 0,
+                    });
                 }
             } else {
                 if host_playing != Some(*on) && own.playing != *on {
                     command(Command::PlayPause);
-                } else if own.playing && ((own.position * 1000.0) as u64).abs_diff(target) > DRIFT_MOST {
+                } else if own.playing
+                    && ((own.position * 1000.0) as u64).abs_diff(target) > DRIFT_MOST
+                {
                     command(Command::Seek(target as f64 / 1000.0));
                 }
                 host_playing = Some(*on);
             }
         }
-        if view != before { show(Some(view.clone())); }
+        if view != before {
+            show(Some(view.clone()));
+        }
     }
 }
 
@@ -283,7 +347,17 @@ mod tests {
     use super::*;
 
     fn track(id: &str) -> Track {
-        Track { id: id.into(), title: id.into(), artist: "Artist".into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: 200_000, explicit: false }
+        Track {
+            id: id.into(),
+            title: id.into(),
+            artist: "Artist".into(),
+            artist_id: None,
+            album: None,
+            album_id: None,
+            artwork_url: None,
+            duration_ms: 200_000,
+            explicit: false,
+        }
     }
 
     /// Through the real relays: `cargo test -p surco --lib room -- --ignored`.
@@ -292,24 +366,77 @@ mod tests {
     async fn a_guest_plays_what_the_host_does_and_goes_to_where_it_is() {
         let host_room = Room::new();
         let guest_room = Room::from_code(&host_room.pretty()).unwrap();
-        let playing = PlayerView { current: Some(track("song")), playing: true, position: 30.0, duration: 200.0, ..PlayerView::default() };
+        let playing = PlayerView {
+            current: Some(track("song")),
+            playing: true,
+            position: 30.0,
+            duration: 200.0,
+            ..PlayerView::default()
+        };
         let (host_view, host_watch) = watch::channel(playing);
         let (guest_view, guest_watch) = watch::channel(PlayerView::default());
         let (_host_orders, host_inbox) = mpsc::unbounded_channel();
         let (_guest_orders, guest_inbox) = mpsc::unbounded_channel();
         let (given, mut commands) = mpsc::unbounded_channel();
         let (shown, mut views) = mpsc::unbounded_channel();
-        tokio::spawn(run(host_room, true, "Host".into(), host_inbox, host_watch, |_| {}, |_| {}));
-        tokio::spawn(run(guest_room, false, "Ana".into(), guest_inbox, guest_watch, move |command| drop(given.send(command)), move |view| drop(shown.send(view))));
-        let first = tokio::time::timeout(Duration::from_secs(30), commands.recv()).await.expect("an order in time").unwrap();
-        assert_eq!(first, Command::PlayList { tracks: vec![track("song")], index: 0 }, "the host's song");
+        tokio::spawn(run(
+            host_room,
+            true,
+            "Host".into(),
+            host_inbox,
+            host_watch,
+            |_| {},
+            |_| {},
+        ));
+        tokio::spawn(run(
+            guest_room,
+            false,
+            "Ana".into(),
+            guest_inbox,
+            guest_watch,
+            move |command| drop(given.send(command)),
+            move |view| drop(shown.send(view)),
+        ));
+        let first = tokio::time::timeout(Duration::from_secs(30), commands.recv())
+            .await
+            .expect("an order in time")
+            .unwrap();
+        assert_eq!(
+            first,
+            Command::PlayList {
+                tracks: vec![track("song")],
+                index: 0
+            },
+            "the host's song"
+        );
         // Playing it from its start, the guest is put where the host is.
-        guest_view.send_replace(PlayerView { current: Some(track("song")), playing: true, position: 0.0, duration: 200.0, ..PlayerView::default() });
-        let seek = tokio::time::timeout(Duration::from_secs(10), commands.recv()).await.expect("a seek in time").unwrap();
-        assert!(matches!(seek, Command::Seek(at) if (29.0..45.0).contains(&at)), "{seek:?}");
+        guest_view.send_replace(PlayerView {
+            current: Some(track("song")),
+            playing: true,
+            position: 0.0,
+            duration: 200.0,
+            ..PlayerView::default()
+        });
+        let seek = tokio::time::timeout(Duration::from_secs(10), commands.recv())
+            .await
+            .expect("a seek in time")
+            .unwrap();
+        assert!(
+            matches!(seek, Command::Seek(at) if (29.0..45.0).contains(&at)),
+            "{seek:?}"
+        );
         let mut members = Vec::new();
-        while let Ok(Some(Some(view))) = tokio::time::timeout(Duration::from_millis(200), views.recv()).await { members = view.members; }
-        assert!(members.iter().any(|member| member.host && member.name == "Host"), "{members:?}");
+        while let Ok(Some(Some(view))) =
+            tokio::time::timeout(Duration::from_millis(200), views.recv()).await
+        {
+            members = view.members;
+        }
+        assert!(
+            members
+                .iter()
+                .any(|member| member.host && member.name == "Host"),
+            "{members:?}"
+        );
         drop(host_view);
     }
 }

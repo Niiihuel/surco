@@ -59,7 +59,19 @@ pub fn set_share(share: fn(&str) -> Result<(), String>) {
 
 /// Hands `text` to the system's share sheet; false where there is none, as on the desktop.
 pub(crate) fn share(text: &str) -> bool {
-    SHARE.get().is_some_and(|share| share(text).map_err(|error| eprintln!("share: {error}")).is_ok())
+    SHARE.get().is_some_and(|share| {
+        share(text)
+            .map_err(|error| eprintln!("share: {error}"))
+            .is_ok()
+    })
+}
+
+type ShareImage = fn(&[u8]) -> Result<(), String>;
+static SHARE_IMAGE: OnceLock<ShareImage> = OnceLock::new();
+
+/// Registers the platform share sheet for a PNG image.
+pub fn set_share_image(share: ShareImage) {
+    let _ = SHARE_IMAGE.set(share);
 }
 
 static HAPTIC: OnceLock<fn()> = OnceLock::new();
@@ -79,15 +91,21 @@ fn launch(cx: &mut gpui_kit::App, dir: PathBuf) -> gpui_kit::Result<()> {
     gpui_kit::init(cx);
     theme::install(cx)?;
     gpui_kit::open_window(window_options(cx), cx, |window, cx| {
-        let mut bridge = host::HostBridge::restore(FileStorage::open(surco_engine::paths::storage_path(&dir)));
+        let mut bridge =
+            host::HostBridge::restore(FileStorage::open(surco_engine::paths::storage_path(&dir)));
         bridge.state.mobile = ui::mobile_layout();
+        if bridge.state.mobile {
+            bridge.state.replay_period = surco_engine::replay::Period::Year;
+        }
         let app = cx.new(|cx| host::SurcoApp::new(bridge, dir.join("offline"), window, cx));
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             // The window close button minimizes instead of quitting when the setting is on.
             let weak = app.downgrade();
             window.on_window_should_close(cx, move |window, cx| {
-                let minimize = weak.read_with(cx, |app, _| app.bridge.state.settings.close_minimizes).unwrap_or(false);
+                let minimize = weak
+                    .read_with(cx, |app, _| app.bridge.state.settings.close_minimizes)
+                    .unwrap_or(false);
                 if minimize {
                     window.minimize_window();
                 }
@@ -140,10 +158,17 @@ pub fn run_with(application: Application, dir: PathBuf) -> Result<(), Box<dyn st
 fn window_options(cx: &mut gpui_kit::App) -> WindowOptions {
     use gpui_kit::{px, size, Bounds, TitlebarOptions, WindowBounds};
     // SURCO_MOBILE=1 opens a phone-sized window, to work on the phones' layout here.
-    let (window, least) = if ui::mobile_layout() { ((412., 892.), (320., 480.)) } else { ((1180., 780.), (720., 480.)) };
+    let (window, least) = if ui::mobile_layout() {
+        ((412., 892.), (320., 480.))
+    } else {
+        ((1180., 780.), (720., 480.))
+    };
     let bounds = Bounds::centered(None, size(px(window.0), px(window.1)), cx);
     WindowOptions {
-        titlebar: Some(TitlebarOptions { title: Some("Surco".into()), ..Default::default() }),
+        titlebar: Some(TitlebarOptions {
+            title: Some("Surco".into()),
+            ..Default::default()
+        }),
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(size(px(least.0), px(least.1))),
         ..Default::default()

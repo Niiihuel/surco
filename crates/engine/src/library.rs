@@ -5,9 +5,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use surco_core::Track;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use surco_core::Track;
 
 const INDEX: &str = "index.json";
 
@@ -27,7 +27,10 @@ pub struct Library {
 
 /// A name for a file that holds what `key` names, safe on every file system.
 fn file_name(key: &str) -> String {
-    Sha256::digest(key).iter().map(|byte| format!("{byte:02x}")).collect()
+    Sha256::digest(key)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 /// Whole or not at all: a crash mid-write must not leave half a file under the final name.
@@ -41,24 +44,37 @@ impl Library {
     /// An index that is missing or unreadable is an empty library, not an error: the audio
     /// can always be downloaded again.
     pub fn open(dir: PathBuf) -> Self {
-        let saved = fs::read(dir.join(INDEX)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        let saved = fs::read(dir.join(INDEX))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
         Self { dir, saved }
     }
 
     /// Newest first.
     pub fn tracks(&self) -> Vec<Track> {
-        self.saved.iter().rev().map(|saved| saved.track.clone()).collect()
+        self.saved
+            .iter()
+            .rev()
+            .map(|saved| saved.track.clone())
+            .collect()
     }
 
     /// Where a saved track's audio is, its type and its loudness.
     pub fn audio(&self, track_id: &str) -> Option<(PathBuf, String, Option<f64>)> {
         let saved = self.saved.iter().find(|saved| saved.track.id == track_id)?;
-        Some((self.dir.join(file_name(track_id)), saved.mime.clone(), saved.loudness_db))
+        Some((
+            self.dir.join(file_name(track_id)),
+            saved.mime.clone(),
+            saved.loudness_db,
+        ))
     }
 
     /// The room the saved audio takes on disk.
     pub fn bytes(&self) -> u64 {
-        let size = |saved: &Saved| fs::metadata(self.dir.join(file_name(&saved.track.id))).map_or(0, |file| file.len());
+        let size = |saved: &Saved| {
+            fs::metadata(self.dir.join(file_name(&saved.track.id))).map_or(0, |file| file.len())
+        };
         self.saved.iter().map(size).sum()
     }
 
@@ -73,14 +89,25 @@ impl Library {
         write(&self.dir.join(file_name(name)), bytes)
     }
 
-    pub fn add(&mut self, track: Track, mime: String, loudness_db: Option<f64>, audio: &[u8], cover: Option<&[u8]>) -> io::Result<()> {
+    pub fn add(
+        &mut self,
+        track: Track,
+        mime: String,
+        loudness_db: Option<f64>,
+        audio: &[u8],
+        cover: Option<&[u8]>,
+    ) -> io::Result<()> {
         fs::create_dir_all(&self.dir)?;
         write(&self.dir.join(file_name(&track.id)), audio)?;
         if let (Some(url), Some(cover)) = (&track.artwork_url, cover) {
             write(&self.dir.join(file_name(url)), cover)?;
         }
         self.saved.retain(|saved| saved.track.id != track.id);
-        self.saved.push(Saved { track, mime, loudness_db });
+        self.saved.push(Saved {
+            track,
+            mime,
+            loudness_db,
+        });
         self.store()
     }
 
@@ -128,17 +155,46 @@ mod tests {
         let dir = scratch("keeps");
         let mut library = Library::open(dir.clone());
         assert!(library.tracks().is_empty() && library.audio("a").is_none());
-        library.add(track("a"), "audio/webm".into(), Some(3.0), b"aaa", Some(b"cover")).unwrap();
-        library.add(track("b/..\\x"), "audio/mp4".into(), None, b"bbb", None).unwrap();
-        library.add(track("a"), "audio/webm".into(), Some(5.5), b"again", None).unwrap();
+        library
+            .add(
+                track("a"),
+                "audio/webm".into(),
+                Some(3.0),
+                b"aaa",
+                Some(b"cover"),
+            )
+            .unwrap();
+        library
+            .add(track("b/..\\x"), "audio/mp4".into(), None, b"bbb", None)
+            .unwrap();
+        library
+            .add(track("a"), "audio/webm".into(), Some(5.5), b"again", None)
+            .unwrap();
 
         let library = Library::open(dir.clone());
-        assert_eq!(library.tracks(), vec![track("a"), track("b/..\\x")], "newest first, each once");
-        assert_eq!(library.bytes(), 8, "five bytes of one and three of the other");
+        assert_eq!(
+            library.tracks(),
+            vec![track("a"), track("b/..\\x")],
+            "newest first, each once"
+        );
+        assert_eq!(
+            library.bytes(),
+            8,
+            "five bytes of one and three of the other"
+        );
         let (path, mime, loudness) = library.audio("a").unwrap();
-        assert_eq!((fs::read(path).unwrap(), mime.as_str(), loudness), (b"again".to_vec(), "audio/webm", Some(5.5)));
-        assert!(library.audio("b/..\\x").unwrap().0.starts_with(&dir), "an id never names a path outside the library");
-        assert_eq!(library.cover("https://img/a?size=1"), Some(b"cover".to_vec()));
+        assert_eq!(
+            (fs::read(path).unwrap(), mime.as_str(), loudness),
+            (b"again".to_vec(), "audio/webm", Some(5.5))
+        );
+        assert!(
+            library.audio("b/..\\x").unwrap().0.starts_with(&dir),
+            "an id never names a path outside the library"
+        );
+        assert_eq!(
+            library.cover("https://img/a?size=1"),
+            Some(b"cover".to_vec())
+        );
         assert_eq!(library.cover("https://img/none"), None);
 
         let mut library = library;
