@@ -184,6 +184,7 @@ pub fn install(cx: &mut App) -> Result<()> {
     ];
     cx.text_system()
         .add_fonts(fonts.into_iter().map(Cow::Borrowed).collect())?;
+    crate::ui::modals::wrapped::tokens::install_fonts(cx)?;
     UI_FAMILY.get_or_init(|| {
         if load_encore_fonts(cx, &["SpotifyMixUI-Regular.ttf", "SpotifyMixUI-Bold.ttf"]) {
             "Spotify Mix UI"

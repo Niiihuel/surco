@@ -1,6 +1,5 @@
-//! What was listened to, summed up for Replay, as Opentune's Wrapped does: how long, who and
-//! what most, when in the day, the busiest day, the longest run of days and the song played
-//! most in a single day. Everything comes from the plays kept on the device.
+//! Listening statistics for Replay, calculated from the plays kept on the device.
+#![forbid(unsafe_code)]
 
 use std::collections::{BTreeSet, HashMap};
 

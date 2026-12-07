@@ -13,14 +13,17 @@ mod playlist_picker;
 mod profile;
 mod recognize;
 mod replay;
+mod replay_mobile;
 mod replay_story;
 mod rooms;
 mod settings;
 mod sheet;
 mod track_menu;
-pub(crate) use track_menu::Flyout as TrackMenuSection;
-pub(crate) use sheet::{render as sheet, SheetSize};
+pub(crate) mod wrapped;
 pub(crate) use cover_view::remember_origin;
+pub(super) use replay_mobile::entry as mobile_replay_entry;
+pub(crate) use sheet::{render as sheet, SheetSize};
+pub(crate) use track_menu::Flyout as TrackMenuSection;
 #[cfg(test)]
 mod tests;
 
@@ -52,6 +55,7 @@ pub(crate) fn render_page(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'
         Page::Settings | Page::SettingsPart(_) => settings::render(app, window, cx),
         Page::Equalizer => equalizer::render(&app.bridge.state, cx),
         Page::Recognize => recognize::render(app, cx),
+        Page::Replay if super::mobile_layout() => replay_mobile::render(app, window, cx),
         Page::Replay => replay::render(app, cx),
         Page::Together => rooms::render(app, window, cx),
         Page::Patches => settings::notes(&app.bridge.state, cx),
@@ -303,7 +307,11 @@ pub(crate) fn render_overlay(
 
     // Your Replay story is a full-screen Instagram Stories–style experience (9:16 card on desktop).
     if overlay == Overlay::Story {
-        return Some(replay_story::render(app, window, cx));
+        return Some(if super::mobile_layout() {
+            replay_mobile::story(app, window, cx)
+        } else {
+            replay_story::render(app, window, cx)
+        });
     }
 
     if overlay == Overlay::Import && crate::ui::mobile_layout() {

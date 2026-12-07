@@ -98,6 +98,8 @@ fn launch(cx: &mut gpui_kit::App, dir: PathBuf) -> gpui_kit::Result<()> {
             bridge.state.replay_period = surco_engine::replay::Period::Year;
         }
         let app = cx.new(|cx| host::SurcoApp::new(bridge, dir.join("offline"), window, cx));
+        #[cfg(debug_assertions)]
+        app.update(cx, |app, cx| ui::modals::wrapped::open_demo(app, &dir, window, cx));
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
             // The window close button minimizes instead of quitting when the setting is on.

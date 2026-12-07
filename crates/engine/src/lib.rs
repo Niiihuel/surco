@@ -31,6 +31,7 @@ pub mod storage;
 pub mod together;
 pub mod types;
 pub mod update;
+pub mod wrapped;
 
 pub use types::{
     noop_wake, Color, Point, RasterImage, RasterImageFormat, SurfaceFrame, TableSort, UiAction,

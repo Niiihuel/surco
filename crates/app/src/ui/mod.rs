@@ -38,7 +38,20 @@ pub(crate) fn mobile_layout() -> bool {
     })
 }
 
-pub(crate) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
+pub(crate) fn render(
+    app: &mut SurcoApp,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) -> Stateful<Div> {
+    if let Some(story) = app.wrapped_story.clone() {
+        let drawer = modals::wrapped::drawer::render(app, &story, window, cx);
+        return div()
+            .id("surco-wrapped-root")
+            .relative()
+            .size_full()
+            .child(story)
+            .children(drawer);
+    }
     if mobile_layout() {
         return mobile::render(app, window, cx);
     }

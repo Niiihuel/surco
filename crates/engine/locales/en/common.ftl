@@ -205,6 +205,8 @@ common-replay-top-artist = { $rank ->
 common-replay-deal = Next artist
 common-replay-streak-title = Days in a row
 common-replay-story = Watch your Replay
+common-wrapped-demo = Open your Wrapped
+common-wrapped-empty = Your Wrapped appears once you listen to music this year
 common-replay-intro =
     You listened.
     We counted.

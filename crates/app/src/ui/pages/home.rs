@@ -1731,35 +1731,67 @@ fn category_pills(
     cx: &mut Context<SurcoApp>,
 ) -> Div {
     let phone = crate::ui::mobile_layout();
-    div().flex().gap_2().when(!phone, |d| d.flex_wrap()).children(available.categories().map(|category| {
-        let active = selected == category;
-        let chip = div()
-            .h(px(32.))
-            .px_3()
-            .flex()
-            .items_center()
-            .rounded_full()
-            .text_sm()
-            .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
-            .bg(if active { rgb(TEXT_PRIMARY) } else { rgba(encore::BACKGROUND_TINTED_BASE) })
-            .text_color(if active { rgb(BG_CANVAS) } else { rgb(TEXT_PRIMARY) })
-            .when(!phone, |d| d.hover(|s| s.bg(if active { rgb(0xEAEAEA) } else { rgba(encore::BACKGROUND_TINTED_HIGHLIGHT) })))
-            .child(category.label(i18n::current()));
-        let target = if phone {
-            div().min_w(px(crate::ui::mobile::TOUCH_TARGET)).h(px(crate::ui::mobile::TOUCH_TARGET))
-                .flex().items_center().justify_center().child(chip)
-        } else { chip };
-        target.id(SharedString::from(format!("{id_prefix}:{}", category.id())))
-            .flex_shrink_0().cursor_pointer()
-            .on_click(cx.listener(move |app, _, _, cx| {
-                if cx.try_global::<Category>().copied().unwrap_or_default() != category {
-                    cx.set_global(category);
-                    app.point_at(None, cx);
-                    cx.notify();
-                }
-            }))
-    }))
+    div()
+        .flex()
+        .gap_2()
+        .when(!phone, |d| d.flex_wrap())
+        .when(phone && id_prefix == "mobile-home-pill", |d| {
+            d.child(crate::ui::modals::mobile_replay_entry(cx))
+        })
+        .children(available.categories().map(|category| {
+            let active = selected == category;
+            let chip = div()
+                .h(px(32.))
+                .px_3()
+                .flex()
+                .items_center()
+                .rounded_full()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .cursor_pointer()
+                .bg(if active {
+                    rgb(TEXT_PRIMARY)
+                } else {
+                    rgba(encore::BACKGROUND_TINTED_BASE)
+                })
+                .text_color(if active {
+                    rgb(BG_CANVAS)
+                } else {
+                    rgb(TEXT_PRIMARY)
+                })
+                .when(!phone, |d| {
+                    d.hover(|s| {
+                        s.bg(if active {
+                            rgb(0xEAEAEA)
+                        } else {
+                            rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)
+                        })
+                    })
+                })
+                .child(category.label(i18n::current()));
+            let target = if phone {
+                div()
+                    .min_w(px(crate::ui::mobile::TOUCH_TARGET))
+                    .h(px(crate::ui::mobile::TOUCH_TARGET))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(chip)
+            } else {
+                chip
+            };
+            target
+                .id(SharedString::from(format!("{id_prefix}:{}", category.id())))
+                .flex_shrink_0()
+                .cursor_pointer()
+                .on_click(cx.listener(move |app, _, _, cx| {
+                    if cx.try_global::<Category>().copied().unwrap_or_default() != category {
+                        cx.set_global(category);
+                        app.point_at(None, cx);
+                        cx.notify();
+                    }
+                }))
+        }))
 }
 
 struct ShelfHeader {

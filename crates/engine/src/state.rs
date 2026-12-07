@@ -430,6 +430,13 @@ pub struct Collection {
     /// The id the next playlist takes.
     #[serde(default)]
     next_playlist: u64,
+    /// The genres each artist is known for on MusicBrainz, keyed by `crate::wrapped::artist_key`.
+    /// An artist MusicBrainz knows no genres of is kept empty, so it is not asked for again.
+    #[serde(default)]
+    pub genres: HashMap<String, Vec<String>>,
+    /// The catalog picture of each artist those genres were asked for, by the same key.
+    #[serde(default)]
+    pub artist_photos: HashMap<String, String>,
     /// What the library lists first, in the order it was pinned, by what each row is.
     #[serde(default)]
     pub pinned: Vec<String>,
@@ -2001,6 +2008,10 @@ pub struct State {
     covers: HashSet<String>,
     /// The covers asked for that could not be had.
     missing_covers: HashSet<String>,
+    /// The artists whose genres are on their way from MusicBrainz, by `crate::wrapped::artist_key`.
+    genres_pending: HashSet<String>,
+    /// The songs the open Wrapped can sound, from its own report; None while it is closed.
+    wrapped_songs: Option<Vec<Track>>,
     /// The tracks kept on disk, newest first, and the ids on their way there.
     pub saved: Vec<Track>,
     downloads_revision: u64,
@@ -2604,6 +2615,8 @@ impl Default for State {
             paste: None,
             covers: HashSet::new(),
             missing_covers: HashSet::new(),
+            genres_pending: HashSet::new(),
+            wrapped_songs: None,
             saved: Vec::new(),
             downloads_revision: 0,
             saving: HashSet::new(),
@@ -3249,6 +3262,52 @@ impl State {
     /// How many turns the artists' faces have been dealt at `now`, part of one while one is on its way.
     pub fn replay_deck(&self, now: Instant) -> f32 {
         self.replay_deck.value(now)
+    }
+
+    /// The Wrapped report of the year, from every song heard, with the pictures and genres known.
+    pub fn wrapped_report(&self) -> Option<crate::wrapped::WrappedReport> {
+        crate::wrapped::from_history(
+            &self.collection.plays,
+            chrono::Local::now(),
+            &|track: &Track| self.artist_photo(track),
+            &self.collection.genres,
+        )
+    }
+
+    /// An artist's face: the one kept with the artists followed, else the catalog's.
+    fn artist_photo(&self, track: &Track) -> Option<String> {
+        self.replay_artist_artwork(track)
+            .map(str::to_owned)
+            .or_else(|| {
+                self.collection
+                    .artist_photos
+                    .get(&crate::wrapped::artist_key(&track.artist))
+                    .cloned()
+            })
+    }
+
+    /// The genres of the artists heard most this year that are not known yet, asked for once:
+    /// the ones on their way are not asked for again.
+    fn genre_requests(&mut self) -> Vec<Command> {
+        let summary = crate::replay::summarize_top(
+            &self.collection.plays,
+            crate::replay::Period::Year,
+            chrono::Local::now(),
+            30,
+        );
+        let mut names = Vec::new();
+        for ranked in &summary.top_artists {
+            let key = crate::wrapped::artist_key(&ranked.track.artist);
+            if self.collection.genres.contains_key(&key) || !self.genres_pending.insert(key) {
+                continue;
+            }
+            names.push(ranked.track.artist.clone());
+        }
+        if names.is_empty() {
+            Vec::new()
+        } else {
+            vec![Command::FetchGenres(names)]
+        }
     }
 
     /// The covers Replay shows over the stretch chosen: the songs, the artists and the one on repeat.
@@ -6205,8 +6264,167 @@ impl State {
                 Vec::new()
             }
             "replay" => {
-                if self.page != Page::Replay { self.go(Page::Replay); }
-                self.replay_covers()
+                if self.page != Page::Replay {
+                    self.go(Page::Replay);
+                }
+                let mut commands = self.replay_covers();
+                commands.extend(self.genre_requests());
+                commands
+            }
+            "wrapped-open" => {
+                let summary = crate::replay::summarize_top(
+                    &self.collection.plays,
+                    crate::replay::Period::Year,
+                    chrono::Local::now(),
+                    30,
+                );
+                let urls: Vec<Option<String>> = summary
+                    .first_play
+                    .iter()
+                    .map(|(_, track)| track.artwork_url.clone())
+                    .chain(
+                        summary
+                            .top_songs
+                            .iter()
+                            .map(|ranked| ranked.track.artwork_url.clone()),
+                    )
+                    .chain(
+                        summary
+                            .top_albums
+                            .iter()
+                            .map(|ranked| ranked.track.artwork_url.clone()),
+                    )
+                    .chain(
+                        summary
+                            .top_artists
+                            .iter()
+                            .map(|ranked| ranked.track.artwork_url.clone()),
+                    )
+                    .chain(
+                        summary
+                            .top_artists
+                            .iter()
+                            .map(|ranked| self.artist_photo(&ranked.track)),
+                    )
+                    .collect();
+                let mut commands = cover_requests(&mut self.covers, &mut self.artwork_order, &urls);
+                commands.extend(self.genre_requests());
+                if self.wrapped_songs.is_none() {
+                    // Every song the story can name, so what it plays is always the listener's own.
+                    self.wrapped_songs =
+                        Some(self.wrapped_report().map_or_else(Vec::new, |report| {
+                            report
+                                .first_play
+                                .iter()
+                                .map(|first| first.track.clone())
+                                .chain(report.top_tracks.iter().map(|ranked| ranked.item.clone()))
+                                .chain(
+                                    report
+                                        .top_artists
+                                        .iter()
+                                        .filter_map(|ranked| ranked.preview.clone()),
+                                )
+                                .chain(
+                                    report
+                                        .top_albums
+                                        .iter()
+                                        .filter_map(|ranked| ranked.preview.clone()),
+                                )
+                                .chain(report.genres.iter().flat_map(|genres| {
+                                    genres.top.iter().filter_map(|genre| genre.preview.clone())
+                                }))
+                                .chain(
+                                    report
+                                        .highlights
+                                        .most_repeated
+                                        .iter()
+                                        .map(|(track, _)| track.clone()),
+                                )
+                                .collect()
+                        }));
+                    if let Some(listening) = &mut self.listening {
+                        listening.since = None;
+                    }
+                    // What plays is put back as it was when the story ends.
+                    self.story_return = self.current().cloned().map(|current| {
+                        (
+                            std::iter::once(current)
+                                .chain(self.player.upcoming.iter().cloned())
+                                .collect(),
+                            self.player.position,
+                            self.player.playing,
+                        )
+                    });
+                }
+                commands
+            }
+            // A song of the open Wrapped, by its id: the slide's own or the one picked in a list.
+            _ if id.starts_with("wrapped-song:") => {
+                let wanted = &id["wrapped-song:".len()..];
+                let Some(track) = self
+                    .wrapped_songs
+                    .as_ref()
+                    .and_then(|songs| songs.iter().find(|song| song.id == wanted))
+                    .cloned()
+                else {
+                    return Vec::new();
+                };
+                if self.current().is_some_and(|current| current.id == track.id) {
+                    return if self.player.playing {
+                        Vec::new()
+                    } else {
+                        vec![Command::PlayPause]
+                    };
+                }
+                self.story_play(track)
+            }
+            // Toggle play/pause for a specific Wrapped track (starts it if another is loaded).
+            _ if id.starts_with("wrapped-toggle:") => {
+                let wanted = &id["wrapped-toggle:".len()..];
+                let Some(track) = self
+                    .wrapped_songs
+                    .as_ref()
+                    .and_then(|songs| songs.iter().find(|song| song.id == wanted))
+                    .cloned()
+                else {
+                    return Vec::new();
+                };
+                if self.current().is_some_and(|current| current.id == track.id) {
+                    return vec![Command::PlayPause];
+                }
+                self.story_play(track)
+            }
+            "wrapped-pause" if self.wrapped_songs.is_some() && self.player.playing => {
+                vec![Command::PlayPause]
+            }
+            "wrapped-resume"
+                if self.wrapped_songs.is_some()
+                    && !self.player.playing
+                    && self.current().is_some() =>
+            {
+                vec![Command::PlayPause]
+            }
+            "wrapped-mute" if self.wrapped_songs.is_some() => vec![Command::PlayPause],
+            "wrapped-close" => {
+                if self.wrapped_songs.take().is_none() {
+                    return Vec::new();
+                }
+                let moment = self.story_moment.take();
+                match self.story_return.take() {
+                    Some((tracks, position, playing)) => vec![Command::Return {
+                        tracks,
+                        position,
+                        playing,
+                    }],
+                    None if moment.is_some() && self.player.playing => vec![Command::PlayPause],
+                    None => Vec::new(),
+                }
+            }
+            "replay-open-story" => {
+                if self.page != Page::Replay {
+                    self.go(Page::Replay);
+                }
+                self.click("replay-story")
             }
             "replay-story" => {
                 if self.replay_story.is_some() {
@@ -7459,7 +7677,26 @@ impl State {
                 self.save_error = Some(format!("{title}: {message}"));
                 Vec::new()
             }
-            Event::Artwork { url, image, tint, size } => {
+            Event::Genres {
+                artist,
+                tags,
+                photo,
+            } => {
+                let key = crate::wrapped::artist_key(&artist);
+                self.genres_pending.remove(&key);
+                self.collection.genres.insert(key.clone(), tags);
+                let Some(photo) = photo else {
+                    return Vec::new();
+                };
+                self.collection.artist_photos.insert(key, photo.clone());
+                cover_requests(&mut self.covers, &mut self.artwork_order, &[Some(photo)])
+            }
+            Event::Artwork {
+                url,
+                image,
+                tint,
+                size,
+            } => {
                 if let Some([red, green, blue]) = tint {
                     self.tints.insert(url.clone(), Color::rgb(red, green, blue));
                 }
@@ -7540,7 +7777,18 @@ impl State {
             self.player.duration,
         );
         // A story's moments are Replay's own, not plays to count.
-        let scrobbles = if self.replay_story.is_some() { Vec::new() } else { self.listen(song, playing, position, duration, Instant::now(), chrono::Utc::now().timestamp()) };
+        let scrobbles = if self.replay_story.is_some() || self.wrapped_songs.is_some() {
+            Vec::new()
+        } else {
+            self.listen(
+                song,
+                playing,
+                position,
+                duration,
+                Instant::now(),
+                chrono::Utc::now().timestamp(),
+            )
+        };
         // The playing track's cover is also shown large, in the right panel.
         let large = self
             .player
@@ -11464,6 +11712,94 @@ mod tests {
         click(&mut state, "replay");
         assert!(!state.account_open);
         assert_eq!(state.page, Page::Replay);
+    }
+
+    #[test]
+    fn genres_are_asked_for_once_and_kept_under_the_artist_key() {
+        let mut state = State::default();
+        let now = chrono::Utc::now().timestamp();
+        state.collection.plays = vec![crate::replay::Play {
+            track: track("a"),
+            at: now - 60,
+            seconds: 200,
+        }];
+        let key = crate::wrapped::artist_key("artist");
+        assert_eq!(
+            click(&mut state, "wrapped-open")
+                .iter()
+                .filter(|command| matches!(command, Command::FetchGenres(_)))
+                .collect::<Vec<_>>(),
+            [&Command::FetchGenres(vec!["artist".into()])]
+        );
+        assert!(state.genres_pending.contains(&key));
+        assert!(
+            !click(&mut state, "replay")
+                .iter()
+                .any(|command| matches!(command, Command::FetchGenres(_))),
+            "on its way"
+        );
+        state.apply(Event::Genres {
+            artist: "artist".into(),
+            tags: vec!["rock".into()],
+            photo: None,
+        });
+        assert_eq!(
+            state.collection.genres.get(&key),
+            Some(&vec!["rock".to_string()])
+        );
+        assert!(!state.genres_pending.contains(&key));
+        assert!(
+            !click(&mut state, "wrapped-open")
+                .iter()
+                .any(|command| matches!(command, Command::FetchGenres(_))),
+            "known now"
+        );
+    }
+
+    #[test]
+    fn wrapped_plays_only_the_listeners_own_songs_and_gives_back_what_played() {
+        let mut state = State::default();
+        let now = chrono::Utc::now().timestamp();
+        state.collection.plays = vec![crate::replay::Play {
+            track: track("a"),
+            at: now - 60,
+            seconds: 200,
+        }];
+        assert!(
+            click(&mut state, "wrapped-song:a").is_empty(),
+            "closed: nothing sounds"
+        );
+        click(&mut state, "wrapped-open");
+        assert!(
+            matches!(click(&mut state, "wrapped-song:a").as_slice(), [Command::Preview { track, .. }] if track.id == "a")
+        );
+        assert!(
+            click(&mut state, "wrapped-song:unknown").is_empty(),
+            "only songs of the report"
+        );
+        assert_eq!(click(&mut state, "wrapped-mute"), vec![Command::PlayPause]);
+        // Pause is idempotent when nothing is playing; toggle plays, then pauses, then resumes.
+        assert!(click(&mut state, "wrapped-pause").is_empty());
+        assert!(
+            matches!(click(&mut state, "wrapped-toggle:a").as_slice(), [Command::Preview { track, .. }] if track.id == "a")
+        );
+        state.player.current = Some(track("a"));
+        state.player.playing = true;
+        assert_eq!(
+            click(&mut state, "wrapped-toggle:a"),
+            vec![Command::PlayPause]
+        );
+        assert_eq!(click(&mut state, "wrapped-pause"), vec![Command::PlayPause]);
+        state.player.playing = false;
+        assert!(click(&mut state, "wrapped-pause").is_empty());
+        assert_eq!(
+            click(&mut state, "wrapped-resume"),
+            vec![Command::PlayPause]
+        );
+        click(&mut state, "wrapped-close");
+        assert!(state.wrapped_songs.is_none() && state.story_moment.is_none());
+        assert!(click(&mut state, "wrapped-mute").is_empty());
+        assert!(click(&mut state, "wrapped-pause").is_empty());
     }
 
     #[test]

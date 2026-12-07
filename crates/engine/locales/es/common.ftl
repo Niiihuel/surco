@@ -203,6 +203,8 @@ common-replay-top-artist = Tu artista #{ $rank }
 common-replay-deal = Siguiente artista
 common-replay-streak-title = Días seguidos
 common-replay-story = Ver tu Replay
+common-wrapped-demo = Ver tu Wrapped
+common-wrapped-empty = Tu Wrapped aparece cuando escuches música este año
 common-replay-intro =
     Escuchaste.
     Nosotros contamos.

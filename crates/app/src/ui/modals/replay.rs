@@ -146,7 +146,8 @@ pub(super) fn render(app: &mut SurcoApp, cx: &mut Cx<'_>) -> Div {
         .gap_5()
         .when(phone, |d| d.gap_3())
         .child(header)
-        .child(periods);
+        .child(periods)
+        .child(super::wrapped::demo_entry(app, cx));
 
     if summary.plays == 0 {
         return page.child(

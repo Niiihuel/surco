@@ -316,6 +316,7 @@ pub(crate) struct SurcoApp {
     pub(crate) lyrics_expanded: bool,
     pub(crate) lyrics_cover: bool,
     pub(crate) mobile_player_scroll: gpui_kit::ScrollHandle,
+    pub(crate) wrapped_story: Option<Entity<crate::ui::modals::wrapped::WrappedStory>>,
     /// When the splash began, until the first screen's images are in and it fades out.
     pub(crate) splash: Option<Instant>,
     /// When the splash's wait ended, so its fade can run from there.
@@ -450,6 +451,7 @@ impl SurcoApp {
             lyrics_expanded: false,
             lyrics_cover: false,
             mobile_player_scroll: gpui_kit::ScrollHandle::new(),
+            wrapped_story: None,
             splash: Some(Instant::now()),
             splash_done: None,
             root_focus: cx.focus_handle(),
@@ -639,6 +641,17 @@ impl SurcoApp {
             cx.notify();
             return;
         }
+        // The Wrapped drawer's sheet dismisses itself once it has slid away.
+        if matches!(&action, UiAction::Clicked { id } if id == "wrapped-drawer-close") {
+            if let Some(story) = self.wrapped_story.clone() {
+                story.update(cx, |story, cx| {
+                    story.close_drawer();
+                    cx.notify();
+                });
+            }
+            cx.notify();
+            return;
+        }
         if let UiAction::Clicked { id } = &action {
             if id == "mobile-playing"
                 && self.bridge.state.page != surco_engine::state::Page::Playing
@@ -700,6 +713,9 @@ impl SurcoApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.wrapped_story.is_some() {
+            return crate::ui::is_search_shortcut(ks);
+        }
         let mods = &ks.modifiers;
 
         // Ctrl+K / Ctrl+L focuses the global search bar from anywhere.
