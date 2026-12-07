@@ -133,14 +133,14 @@ pub struct Load {
  * playback is an audible stall rather than a dropped track. Move decoding onto its own thread
  * behind a bounded channel if that ever shows up in practice.
  */
-struct BufferReader {
+pub(crate) struct BufferReader {
     buffer: MediaBuffer,
     position: usize,
     output: Option<(OutputEpoch, u64)>,
 }
 
 impl BufferReader {
-    fn new(buffer: MediaBuffer) -> Self {
+    pub(crate) fn new(buffer: MediaBuffer) -> Self {
         Self { buffer, position: 0, output: None }
     }
 }

@@ -72,6 +72,8 @@ pub mod microphone;
 pub mod meter;
 mod opus_source;
 pub mod silence;
+#[cfg(test)]
+mod phase0_tests;
 
 pub use audio::{list_output_devices, AudioOutputDevice, Event, Load, NativeAudio, TICK};
 pub use media_buffer::MediaBuffer;
