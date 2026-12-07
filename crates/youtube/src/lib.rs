@@ -401,6 +401,7 @@ impl YouTube {
         found.tracks.clear();
         found.albums.clear();
         ranking::rank_found(query, &mut found, &top_hints);
+        found.artists.retain(|artist| !named_for_genre(&artist.name, query));
         Ok(found.artists)
     }
 
@@ -825,6 +826,26 @@ fn is_real_artist(artist: &ArtistRef) -> bool {
     !name.ends_with(" mix") && !name.contains("playlist")
 }
 
+/// Words a channel that gathers songs goes by, never an act's own name.
+const GATHERING_WORDS: [&str; 14] = [
+    "hits", "mix", "playlist", "oficial", "official", "exitos", "kids", "ninos", "radio",
+    "compilation", "compilado", "enganchados", "lyrics", "letra",
+];
+
+/// A channel named after the genre searched for ("Rock Nacional" for "Rock argentino"), a
+/// year's list ("Fusión Latina 2025") or a compilation ("Reggaeton Niños"): the artists
+/// filter returns them too, and a genre's picker wants acts.
+fn named_for_genre(name: &str, genre: &str) -> bool {
+    let genre = ranking::tokens(genre);
+    ranking::tokens(name).iter().any(|word| {
+        // "Cumbias Sonideras" for "Cumbia": the plural is the genre's name too.
+        let single = word.strip_suffix('s').unwrap_or(word);
+        (word.len() >= 3 && (genre.contains(word) || genre.iter().any(|g| g == single)))
+            || (word.len() == 4 && word.chars().all(|c| c.is_ascii_digit()))
+            || GATHERING_WORDS.contains(&word.as_str())
+    })
+}
+
 /// First credited artist in a collaboration string like `"Zelly, Bad Bunny & Friends"`.
 fn primary_artist_name(raw: &str) -> &str {
     raw.split([',', '&', '•']).next().unwrap_or(raw).trim()
@@ -969,6 +990,30 @@ fn artist_videos(videos: Option<ytmapi_rs::parse::GetArtistVideos>, id: &str) ->
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_genres_pool_keeps_acts_and_drops_channels_named_for_it() {
+        for (name, genre) in [
+            ("Rock Nacional", "Rock argentino"),
+            ("Fusión Latina 2025", "Pop latino"),
+            ("Trap Argentino Oficial", "Trap argentino"),
+            ("reggaeton latino", "Reggaetón"),
+            ("Reggaeton Niños", "Cumbia"),
+            ("Éxitos del Rock", "Indie latino"),
+            ("Cumbias Sonideras", "Cumbia"),
+        ] {
+            assert!(super::named_for_genre(name, genre), "{name} for {genre}");
+        }
+        for (name, genre) in [
+            ("Soda Stereo", "Rock argentino"),
+            ("Shakira", "Pop latino"),
+            ("Bizarrap", "Trap argentino"),
+            ("Siddhartha", "Indie latino"),
+            ("Blink-182", "Rock"),
+        ] {
+            assert!(!super::named_for_genre(name, genre), "{name} for {genre}");
+        }
+    }
+
     #[tokio::test]
     async fn video_ranges_reject_a_full_file_response() {
         use std::io::{BufRead, BufReader, Write};
