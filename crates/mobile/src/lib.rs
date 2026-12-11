@@ -25,6 +25,7 @@ fn android_main(app: android_activity::AndroidApp) {
         let _ = gpui_mobile::packages::vibration::haptic_feedback(gpui_mobile::packages::vibration::HapticFeedback::Light);
     });
     surco_app::surco_engine::backend::set_pick_picture(pick_picture);
+    surco_app::surco_engine::backend::set_pick_import_file(pick_import_file);
     surco_app::surco_engine::backend::set_scan_code(scan_code);
     gpui_mobile::packages::deeplink::set_deep_link_handler(|link| surco_app::surco_engine::backend::open_link(link.to_owned()));
     if let Ok(Some(link)) = gpui_mobile::packages::deeplink::get_initial_link() {
@@ -82,6 +83,29 @@ fn pick_picture(camera: bool) -> Option<Vec<u8>> {
     let source = if camera { ImageSource::Camera } else { ImageSource::Gallery };
     let picked = pick_image(&ImagePickerOptions { source, ..Default::default() }).map_err(|error| log::error!("photo: {error}")).ok()??;
     read_uri(&picked.path).map_err(|error| log::error!("photo {}: {error}", picked.path)).ok()
+}
+
+/// A CSV file from Android's Storage Access Framework, as its display name and bytes.
+#[cfg(target_os = "android")]
+fn pick_import_file() -> Option<(String, Vec<u8>)> {
+    use gpui_mobile::packages::file_selector::{open_file, OpenFileOptions, TypeGroup};
+    let options = OpenFileOptions {
+        accept_type_groups: vec![TypeGroup {
+            label: "CSV".into(),
+            extensions: vec!["csv".into()],
+            mime_types: vec![
+                "text/csv".into(),
+                "text/comma-separated-values".into(),
+                "application/csv".into(),
+                "text/plain".into(),
+            ],
+            utis: Vec::new(),
+        }],
+        initial_directory: None,
+    };
+    let picked = open_file(&options).map_err(|error| log::error!("csv: {error}")).ok()??;
+    let bytes = read_uri(&picked.path).map_err(|error| log::error!("csv {}: {error}", picked.path)).ok()?;
+    Some((picked.name, bytes))
 }
 
 /// Opens the phone's code scanner; the code read comes back as a link.

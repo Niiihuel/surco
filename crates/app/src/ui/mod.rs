@@ -4,7 +4,6 @@ pub(crate) mod center;
 pub(crate) mod cinema;
 mod genres;
 mod layout;
-mod liquid;
 pub(crate) mod lyrics;
 pub(crate) mod menu;
 mod mobile;

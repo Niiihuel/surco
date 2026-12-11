@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 use surco_core::Track;
 
 const LISTENBRAINZ: &str = "https://api.listenbrainz.org";
-const LASTFM: &str = "https://ws.audioscrobbler.com/2.0/";
+pub(crate) const LASTFM: &str = "https://ws.audioscrobbler.com/2.0/";
 /// The most listens kept waiting for a service, and sent at once.
 pub const QUEUED_MOST: usize = 500;
 const LASTFM_BATCH: usize = 50;

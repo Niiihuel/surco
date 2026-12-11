@@ -2,7 +2,7 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     sync::{Arc, OnceLock},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use gpui_kit::{
@@ -11,7 +11,6 @@ use gpui_kit::{
     prelude::*,
     *,
 };
-use smallvec::smallvec;
 use surco_engine::{
     i18n,
     state::{Entry, Filter, LibraryView, Page, Sort, State},
@@ -25,7 +24,6 @@ use crate::theme::{
     TEXT_SECONDARY,
 };
 
-use super::liquid::{Liquid, H, W};
 use super::modals::{localization_args, localized};
 use super::{menu, pane, text};
 
@@ -226,9 +224,8 @@ pub(super) fn render(
     );
     let sort_trigger = sort_view(sort, view, menu_open, !(searching || wide), cx);
     let phone = super::mobile_layout();
-    let still = app.bridge.state.settings.reduce_motion;
     let import = shown_import.then(|| {
-        let card = import_card(window, cx, still);
+        let card = import_card(cx);
         if phone {
             div().w_full().min_w_0().px_4().child(card)
         } else {
@@ -558,8 +555,8 @@ fn pill_chip(
 }
 
 /// Spotify's "Create your first playlist" style card, with Surco's icon beside its button.
-/// Its background is a liquid field that moves with the pointer, or on its own when `still` is false.
-fn import_card(window: &mut Window, cx: &mut Context<SurcoApp>, still: bool) -> Div {
+/// Its background is a still frame of Wrapped's lilac arcs: painted once, free afterwards.
+fn import_card(cx: &mut Context<SurcoApp>) -> Div {
     static APP_ICON: OnceLock<Arc<Image>> = OnceLock::new();
     let icon = APP_ICON
         .get_or_init(|| {
@@ -571,13 +568,6 @@ fn import_card(window: &mut Window, cx: &mut Context<SurcoApp>, still: bool) -> 
         .clone();
     let phone = super::mobile_layout();
     let touch = super::mobile::TOUCH_TARGET;
-    let liquid = window
-        .use_keyed_state("import-liquid", cx, |_, _| {
-            Rc::new(RefCell::new(LiquidView::default()))
-        })
-        .read(cx)
-        .clone();
-    let moved = liquid.clone();
     div()
         .relative()
         .overflow_hidden()
@@ -593,24 +583,15 @@ fn import_card(window: &mut Window, cx: &mut Context<SurcoApp>, still: bool) -> 
             linear_color_stop(rgb(0x24123A), 0.),
             linear_color_stop(rgb(0x0E1430), 1.),
         ))
-        .on_mouse_move(move |event, _, _| {
-            let mut view = moved.borrow_mut();
-            let bounds = view.bounds;
-            let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
-            if width > 0. && height > 0. {
-                let x = f32::from(event.position.x - bounds.origin.x) / width;
-                let y = f32::from(event.position.y - bounds.origin.y) / height;
-                view.liquid.pointer_at((x.clamp(0., 1.), y.clamp(0., 1.)));
-            }
-        })
-        .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, _, window, _| paint_liquid(&liquid, bounds, still, window),
-            )
-            .absolute()
-            .inset_0(),
-        )
+        .child(super::modals::wrapped::still_art(
+            super::modals::wrapped::ThermalSpec::new(
+                super::modals::wrapped::FieldKind::Card,
+                super::modals::wrapped::RampTheme::Lilac,
+                100,
+                false,
+            ),
+            px(16.),
+        ))
         .child(
             div()
                 .id("import-dismiss")
@@ -684,87 +665,6 @@ fn import_card(window: &mut Window, cx: &mut Context<SurcoApp>, still: bool) -> 
                         .rounded(px(12.)),
                 )
         })
-}
-
-/// The import card's fluid: the simulation, the frame built from it, and where the card was painted.
-#[derive(Default)]
-struct LiquidView {
-    liquid: Liquid,
-    /// When the simulation last stepped, so the frame rate stays at or under 30 fps.
-    last: Option<Instant>,
-    /// The card's bounds at its last paint, to map the pointer into card fractions.
-    bounds: Bounds<Pixels>,
-    /// Whether the still frame for reduced motion is already built.
-    settled: bool,
-    frame: Option<Arc<RenderImage>>,
-    /// The frame drawn last time, released from the atlas once a newer one replaces it.
-    painted: Option<Arc<RenderImage>>,
-}
-
-/// The shortest gap between two simulation steps: 30 fps keeps the card cheap next to the rest of the window.
-const LIQUID_FRAME: Duration = Duration::from_millis(33);
-
-impl LiquidView {
-    /// Colors the field into a new frame. The byte buffer moves into the image, so each frame allocates it anew.
-    fn rebuild(&mut self) {
-        let mut bytes = Vec::new();
-        self.liquid.colorize(&mut bytes);
-        if let Some(buffer) = image::RgbaImage::from_raw(W as u32, H as u32, bytes) {
-            self.frame = Some(Arc::new(RenderImage::new(smallvec![image::Frame::new(
-                buffer
-            )])));
-        }
-    }
-}
-
-/// Steps and paints the liquid behind the card. Reduced motion gets one settled frame and no more
-/// requests. Otherwise the field moves while the window has focus, and stops when it does not.
-fn paint_liquid(
-    state: &RefCell<LiquidView>,
-    bounds: Bounds<Pixels>,
-    still: bool,
-    window: &mut Window,
-) {
-    let mut view = state.borrow_mut();
-    view.bounds = bounds;
-    // GPUI has no mouse-leave event on a div, so the pointer is dropped once a paint finds it outside.
-    if !bounds.contains(&window.mouse_position()) {
-        view.liquid.pointer_left();
-    }
-    if still {
-        if !view.settled {
-            view.liquid.settle(2.5);
-            view.rebuild();
-            view.settled = true;
-        }
-    } else {
-        view.settled = false;
-        if window.is_window_active() {
-            let now = Instant::now();
-            if view.last.is_none_or(|last| now - last >= LIQUID_FRAME) {
-                let dt = view.last.map_or(LIQUID_FRAME.as_secs_f32(), |last| {
-                    (now - last).as_secs_f32()
-                });
-                view.liquid.step(dt);
-                view.rebuild();
-                view.last = Some(now);
-            }
-            window.request_animation_frame();
-        }
-    }
-    let Some(frame) = view.frame.clone() else {
-        return;
-    };
-    if !view
-        .painted
-        .as_ref()
-        .is_some_and(|painted| Arc::ptr_eq(painted, &frame))
-    {
-        if let Some(previous) = view.painted.replace(frame.clone()) {
-            let _ = window.drop_image(previous);
-        }
-    }
-    let _ = window.paint_image(bounds, bounds, Corners::all(px(16.)), frame, 0, false);
 }
 
 /// The create menu's trigger. It remembers its bounds on a press, so the panel opens under the

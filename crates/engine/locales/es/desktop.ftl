@@ -57,12 +57,52 @@ desktop-paste-link = Pegar enlace
 desktop-paste-playlist-link = Pegar enlace de playlist
 desktop-import-music = Importar música
 desktop-import-unknown = No reconocimos ese enlace.
-desktop-import-unknown-detail = Ese enlace no es de una playlist de Spotify, Apple Music ni YouTube Music.
-desktop-import-hint = De Spotify, Apple Music o YouTube Music: una playlist o un álbum públicos, completos.
+desktop-import-unknown-detail = Ese enlace no es de una playlist de Spotify, Apple Music, YouTube Music ni Deezer.
+desktop-import-hint = Desde Spotify, Apple Music, YouTube Music, Deezer, Last.fm o un archivo CSV.
 desktop-import-export-hint = Para llevar una playlist tuya a otra app, abrila y elegí «Copiar canciones».
 desktop-import-list-link = Enlace de la lista
 desktop-import-title = Importar de otras apps
 desktop-import-detail = Queda como una playlist tuya, con las canciones que el catálogo tenga.
+desktop-import-choose-title = Importar tu música
+desktop-import-choose-subtitle = Elegí desde dónde traerla.
+desktop-import-search-placeholder = Buscar una plataforma
+desktop-import-no-platforms = No encontramos esa plataforma.
+desktop-import-from-file = Desde un archivo
+desktop-import-continue = Continuar
+desktop-import-reading-source = Leyendo…
+desktop-import-placeholder-spotify = https://open.spotify.com/playlist/...
+desktop-import-placeholder-apple = https://music.apple.com/.../playlist/...
+desktop-import-placeholder-youtube = https://music.youtube.com/playlist?list=...
+desktop-import-placeholder-deezer = https://www.deezer.com/playlist/...
+desktop-import-help-spotify = En Spotify, abrí una playlist o álbum público y elegí ⋯ › Compartir › Copiar enlace.
+desktop-import-help-apple = En Apple Music, abrí una playlist o álbum público y elegí ⋯ › Compartir › Copiar enlace.
+desktop-import-help-youtube = En YouTube Music, abrí una playlist o álbum público y elegí Compartir › Copiar vínculo.
+desktop-import-help-deezer = En Deezer, abrí una playlist o álbum público y elegí Compartir › Copiar enlace.
+desktop-import-lastfm-placeholder = Nombre de usuario de Last.fm
+desktop-import-lastfm-help = Trae las canciones que marcaste con Me gusta de cualquier perfil público de Last.fm.
+desktop-import-lastfm-key-placeholder = Clave de API de Last.fm
+desktop-import-lastfm-key-help = Usá una clave gratuita de last.fm/api (o conectá Last.fm en Ajustes para no volver a escribirla).
+desktop-import-file-button = Elegir archivo CSV
+desktop-import-file-help-exportify = Desde Spotify: exportá tus playlists en CSV con Exportify (exportify.app).
+desktop-import-file-help-tmm = Desde otras apps: usá «Exportar a archivo» de TuneMyMusic o cualquier CSV con columnas de título y artista.
+desktop-import-review-title = Qué querés traer
+desktop-import-review-subtitle = Revisá lo que leímos antes de buscar las canciones en el catálogo.
+desktop-import-review-multi-subtitle = Elegí qué playlists querés importar a tu biblioteca.
+desktop-import-start = { $count ->
+    [one] Importar 1 canción
+   *[other] Importar { $count } canciones
+}
+desktop-import-done-title = Importación completa
+desktop-import-done-summary = { $playlists ->
+    [one] Se importaron { $songs } en 1 playlist.
+   *[other] Se importaron { $songs } en { $playlists } playlists.
+}
+desktop-import-open-playlist = Ver playlist
+desktop-import-copied = Copiada
+desktop-import-missed-count = { $count ->
+    [one] 1 canción no se encontró
+   *[other] { $count } canciones no se encontraron
+}
 desktop-copy-list = Copiar la lista
 desktop-missed-title-short = No se encontraron
 desktop-missed-title = Canciones que no se encontraron
@@ -272,7 +312,7 @@ desktop-sort = Orden
 desktop-sort-recent = Recientes
 desktop-view = Vista
 desktop-import-settings = Importar música de otras apps
-desktop-import-settings-detail = Playlists de Spotify, Apple Music y YouTube Music con su enlace.
+desktop-import-settings-detail = Playlists de Spotify, Apple Music, YouTube Music y Deezer, tus Me gusta de Last.fm o un archivo CSV.
 desktop-about = Acerca de
 desktop-version = Versión
 desktop-licenses = Licencias de terceros
@@ -370,7 +410,7 @@ desktop-profile-following-count = { $count ->
    *[other] { $count } seguidos
 }
 desktop-profile-edit-menu = Editar perfil
-desktop-replay = Replay
+desktop-replay = Wrapped
 desktop-profile-name-placeholder = Agregá un nombre visible
 desktop-profile-name-required = El nombre visible es obligatorio.
 
@@ -506,6 +546,10 @@ desktop-playlist-private = Playlist privada
 desktop-playlist-songs = { $count ->
     [one] 1 canción
    *[other] { $count } canciones
+}
+desktop-select-count = { $count ->
+    [one] 1 canción seleccionada
+   *[other] { $count } canciones seleccionadas
 }
 desktop-playlist-time = { $hours } h { $minutes } min
 desktop-playlist-minutes = { $minutes } min

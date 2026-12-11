@@ -115,6 +115,7 @@ pub(super) fn render(
     let has_plays = !app.bridge.state.collection.plays.is_empty();
     let editorial_available = because.iter().take(3).any(|(_, tracks)| !tracks.is_empty());
     let available = Available {
+        wrapped: has_plays,
         music: !heard.is_empty()
             || !recent_picks.is_empty()
             || !picked_albums.is_empty()
@@ -225,42 +226,9 @@ pub(super) fn render(
         .when(!phone, |d| {
             d.child(
                 div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(30.))
-                            .font_weight(FontWeight::EXTRA_BOLD)
-                            .child(greet),
-                    )
-                    .when(has_plays, |d| {
-                        d.child(
-                            div()
-                                .id("home-replay")
-                                .px_3p5()
-                                .py_1p5()
-                                .rounded_full()
-                                .bg(rgba(0xFFFFFF1A))
-                                .hover(|s| s.bg(rgba(0xFFFFFF2A)))
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .gap_1p5()
-                                .text_xs()
-                                .font_weight(FontWeight::BOLD)
-                                .on_click(cx.listener(|app, _, _, cx| {
-                                    app.dispatch(
-                                        UiAction::Clicked {
-                                            id: "replay".into(),
-                                        },
-                                        cx,
-                                    );
-                                }))
-                                .child(glyph("replay", 13., TEXT_PRIMARY))
-                                .child("Replay"),
-                        )
-                    }),
+                    .text_size(px(30.))
+                    .font_weight(FontWeight::EXTRA_BOLD)
+                    .child(greet),
             )
         })
         .when(!phone, |d| {
@@ -282,13 +250,13 @@ pub(super) fn render(
             })
         });
 
+    // Spotify drops Quick Access to two columns when the centre pane is narrow.
+    let columns = if !phone && width - 48. >= 4. * 200. + 3. * 8. {
+        4
+    } else {
+        2
+    };
     if !tiles.is_empty() {
-        // Spotify drops Quick Access to two columns when the centre pane is narrow.
-        let columns = if !phone && width - 48. >= 4. * 200. + 3. * 8. {
-            4
-        } else {
-            2
-        };
         // Whole rows only, so no hole is left; fewer than one row shows as it is.
         let shown = if tiles.len() >= columns {
             tiles.len() - tiles.len() % columns
@@ -398,6 +366,18 @@ pub(super) fn render(
             grid = grid.child(row);
         }
         top_section = top_section.child(grid);
+    }
+
+    if selected == Category::Wrapped {
+        top_section = top_section.child(crate::ui::modals::wrapped::hub::home_shortcuts(
+            app, columns, cx,
+        ));
+    }
+    if has_plays && matches!(selected, Category::All | Category::Wrapped) {
+        top_section = top_section.child(crate::ui::modals::wrapped::hub::home_banner(
+            !reduce_motion,
+            cx,
+        ));
     }
 
     let mut body = div()
@@ -1735,13 +1715,21 @@ fn category_pills(
         .flex()
         .gap_2()
         .when(!phone, |d| d.flex_wrap())
-        .when(phone && id_prefix == "mobile-home-pill", |d| {
-            d.child(crate::ui::modals::mobile_replay_entry(cx))
-        })
         .children(available.categories().map(|category| {
             let active = selected == category;
+            // Wrapped gets Spotify's iridescent look: a gradient fill when active,
+            // and a gradient ring around an opaque chip when inactive.
+            let wrapped = category == Category::Wrapped;
+            let ringed = wrapped && !active;
+            let iridescent = || {
+                linear_gradient(
+                    90.,
+                    linear_color_stop(rgb(0xa9a0ff), 0.),
+                    linear_color_stop(rgb(0xc9f56c), 1.),
+                )
+            };
             let chip = div()
-                .h(px(32.))
+                .h(px(if ringed { 30. } else { 32. }))
                 .px_3()
                 .flex()
                 .items_center()
@@ -1749,19 +1737,26 @@ fn category_pills(
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
-                .bg(if active {
-                    rgb(TEXT_PRIMARY)
-                } else {
-                    rgba(encore::BACKGROUND_TINTED_BASE)
+                .when(active && wrapped, |d| d.bg(iridescent()))
+                .when(!(active && wrapped), |d| {
+                    d.bg(if active {
+                        rgb(TEXT_PRIMARY)
+                    } else if wrapped {
+                        rgb(0x1f1f1f)
+                    } else {
+                        rgba(encore::BACKGROUND_TINTED_BASE)
+                    })
                 })
                 .text_color(if active {
                     rgb(BG_CANVAS)
                 } else {
                     rgb(TEXT_PRIMARY)
                 })
-                .when(!phone, |d| {
+                .when(!phone && !(active && wrapped), |d| {
                     d.hover(|s| {
-                        s.bg(if active {
+                        s.bg(if wrapped {
+                            rgb(0x2a2a2a)
+                        } else if active {
                             rgb(0xEAEAEA)
                         } else {
                             rgba(encore::BACKGROUND_TINTED_HIGHLIGHT)
@@ -1769,6 +1764,11 @@ fn category_pills(
                     })
                 })
                 .child(category.label(i18n::current()));
+            let chip = if ringed {
+                div().p(px(1.)).rounded_full().bg(iridescent()).child(chip)
+            } else {
+                chip
+            };
             let target = if phone {
                 div()
                     .min_w(px(crate::ui::mobile::TOUCH_TARGET))

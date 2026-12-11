@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.1.0
+
+### Added
+
+- Wrapped: the year's story with its chapters, top songs, artists and albums, a top-20 drawer,
+  an artist pack to tear open, and a Wrapped card and filter on the home. Replay's story also
+  plays on phones.
+- Import from Spotify, Apple Music, YouTube Music and Deezer links, Last.fm loves or a CSV file
+  (Exportify, TuneMyMusic) in a four-step screen: pick the platform, paste or pick, review the
+  playlists read, and follow the songs found, with the missing ones listed to copy.
+- Select several songs: Ctrl or Cmd click, Shift click for a range, Ctrl or Cmd+A, Escape and
+  Delete on the desktop, with one menu for all of them; on phones, select all, like, download,
+  and move to the top or bottom of your own playlist.
+- Updates, the welcome and room invites appear as gradient cards.
+
+### Changed
+
+- The library's import card draws a still picture instead of a fluid simulation, which keeps
+  the app lighter.
+
 ## 1.0.3
 
 ### Fixed

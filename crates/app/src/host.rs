@@ -766,10 +766,10 @@ impl SurcoApp {
                 Some("handoff-close")
             } else if s.importing.is_some() {
                 Some("import-cancel")
-            } else if s.replay_story.is_some() {
-                Some("story-close")
             } else if s.profile_draft.is_some() {
                 Some("profile-cancel")
+            } else if s.selecting.is_some() && !s.mobile {
+                Some("select-cancel")
             } else if s.cinema {
                 Some("cinema")
             } else {
@@ -862,47 +862,47 @@ impl SurcoApp {
                 .inputs
                 .values()
                 .any(|i| i.focus_handle(cx).is_focused(window));
-        if self.bridge.state.replay_story.is_some()
-            && !any_input_focused
-            && !mods.control
-            && !mods.alt
-            && !mods.platform
-        {
-            match ks.key.as_str() {
-                "right" | "down" | "pagedown" => {
-                    self.dispatch(
-                        UiAction::Clicked {
-                            id: "story-next".into(),
-                        },
-                        cx,
-                    );
-                    return true;
-                }
-                "left" | "up" | "pageup" => {
-                    self.dispatch(
-                        UiAction::Clicked {
-                            id: "story-back".into(),
-                        },
-                        cx,
-                    );
-                    return true;
-                }
-                "space" => {
-                    self.dispatch(
-                        UiAction::Clicked {
-                            id: "story-pause".into(),
-                        },
-                        cx,
-                    );
-                    return true;
-                }
-                _ => {}
-            }
-        }
         if !any_input_focused && ks.key == "space" && !mods.control && !mods.alt && !mods.platform {
             self.dispatch(
                 UiAction::Clicked {
                     id: "play-pause".into(),
+                },
+                cx,
+            );
+            return true;
+        }
+        // A track table's picks: Ctrl or Cmd+A picks every row, and Delete takes the picked rows
+        // out of the own list. Only while no field or menu has the keyboard, and on the desktop.
+        let table_keys = !any_input_focused
+            && !self.bridge.state.mobile
+            && self.popup_menu.is_none()
+            && self.bridge.state.menu.is_none();
+        if table_keys
+            && (mods.control || mods.platform)
+            && !mods.alt
+            && !mods.shift
+            && ks.key == "a"
+            && !self.bridge.state.page_rows().is_empty()
+        {
+            self.dispatch(
+                UiAction::Clicked {
+                    id: "select-all".into(),
+                },
+                cx,
+            );
+            return true;
+        }
+        if table_keys
+            && matches!(ks.key.as_str(), "delete" | "backspace")
+            && !mods.control
+            && !mods.alt
+            && !mods.platform
+            && self.bridge.state.selection_count() > 0
+            && self.bridge.state.can_reorder_selection()
+        {
+            self.dispatch(
+                UiAction::Clicked {
+                    id: "select-remove".into(),
                 },
                 cx,
             );
@@ -1030,14 +1030,6 @@ impl SurcoApp {
             self.send(commands);
             changed = true;
         }
-        let story_before = self.bridge.state.replay_story;
-        let story_cmds = self.bridge.state.story_tick(now);
-        changed |= story_before != self.bridge.state.replay_story;
-        if !story_cmds.is_empty() {
-            self.send(story_cmds);
-            changed = true;
-        }
-
         self.handle_side_effects(cx);
 
         if changed {

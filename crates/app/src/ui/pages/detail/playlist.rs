@@ -893,12 +893,32 @@ fn bar_icon(
 /// row that scrolls sideways, the order and the selection.
 fn chips(app: &SurcoApp, id: u64, cx: &mut Context<SurcoApp>) -> Div {
     if mobile_layout() && app.bridge.state.selecting.is_some() {
-        return div().pb_4().flex().child(chip(
-            "select-cancel".to_owned(),
-            "close",
-            text("mobile-select-cancel"),
-            cx,
-        ));
+        let state = &app.bridge.state;
+        let count = state.selection_count();
+        let all = count > 0 && count == state.page_rows().len();
+        let label = if all {
+            text("mobile-select-none")
+        } else {
+            text("mobile-select-all")
+        };
+        return div()
+            .pb_4()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(chip(
+                "select-cancel".to_owned(),
+                "close",
+                text("mobile-select-cancel"),
+                cx,
+            ))
+            .child(chip("select-all".to_owned(), "check", label, cx))
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(TEXT_SECONDARY))
+                    .child(localized!("mobile-select-count", count = count)),
+            );
     }
     if mobile_layout() && app.bridge.state.editing_playlist {
         return div().pb_4().flex().child(chip(
@@ -967,28 +987,64 @@ pub(crate) fn select_bar(app: &SurcoApp, bottom: f32, cx: &mut Context<SurcoApp>
         .flex_shrink_0()
         .accessibility_label(text("mobile-select-cancel"))
         .child(glyph("close", 20., TEXT_PRIMARY));
-    let add = select_action(
-        "select-add",
-        select_button("select-add", "menu-plus", text("mobile-select-add")),
-        enabled,
-        cx,
-    );
-    let queue = select_action(
-        "select-queue",
-        select_button(
+    let mut actions = div()
+        .id("select-actions")
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .overflow_x_scroll()
+        .restrict_scroll_to_axis()
+        .child(select_action(
+            "select-add",
+            select_button("select-add", "menu-plus", text("mobile-select-add")),
+            enabled,
+            cx,
+        ))
+        .child(select_action(
             "select-queue",
-            "menu-add-queue",
-            text("mobile-select-queue"),
-        ),
-        enabled,
-        cx,
-    );
-    let remove = select_action(
-        "select-remove",
-        select_button("select-remove", "menu-delete", text("mobile-select-remove")),
-        enabled,
-        cx,
-    );
+            select_button(
+                "select-queue",
+                "menu-add-queue",
+                text("mobile-select-queue"),
+            ),
+            enabled,
+            cx,
+        ))
+        .child(select_action(
+            "select-like",
+            select_button("select-like", "heart", text("mobile-select-like")),
+            enabled,
+            cx,
+        ))
+        .child(select_action(
+            "select-download",
+            select_button("select-download", "download", text("mobile-select-download")),
+            enabled,
+            cx,
+        ));
+    // Moving and removing only make sense in the own list, in its order.
+    if state.can_reorder_selection() {
+        actions = actions
+            .child(select_action(
+                "select-top",
+                select_button("select-top", "arrow-up", text("mobile-select-top")),
+                enabled,
+                cx,
+            ))
+            .child(select_action(
+                "select-bottom",
+                select_button("select-bottom", "arrow-down", text("mobile-select-bottom")),
+                enabled,
+                cx,
+            ))
+            .child(select_action(
+                "select-remove",
+                select_button("select-remove", "menu-delete", text("mobile-select-remove")),
+                enabled,
+                cx,
+            ));
+    }
     div()
         .absolute()
         .bottom(px(bottom))
@@ -1001,9 +1057,7 @@ pub(crate) fn select_bar(app: &SurcoApp, bottom: f32, cx: &mut Context<SurcoApp>
         .flex()
         .items_center()
         .child(select_action("select-cancel", cancel, true, cx))
-        .child(add)
-        .child(queue)
-        .child(remove)
+        .child(actions)
 }
 
 fn select_button(id: &'static str, icon: &'static str, label: &'static str) -> Button {
@@ -1020,6 +1074,8 @@ fn select_button(id: &'static str, icon: &'static str, label: &'static str) -> B
         .text()
         .h(px(TOUCH_TARGET))
         .flex_1()
+        // The bar scrolls sideways, so a button keeps its width rather than shrinking to fit.
+        .min_w(px(72.))
         .p_0()
         .child(face)
 }
@@ -1332,7 +1388,20 @@ pub(in crate::ui::pages) fn track_table(
     }
     let (cols, hidden) = table_columns(&mut app.bridge.state, table, width - 2. * inset);
     let mut rows = div().flex().flex_col();
-    for (orig_index, track) in rows_data {
+    // Picked rows that touch share one block: only its outer corners are rounded.
+    let picked = |at: Option<&(usize, Track)>| {
+        at.zip(app.bridge.state.selecting.as_ref())
+            .is_some_and(|((index, _), rows)| rows.contains(&format!("{}:{index}", table.row)))
+    };
+    let joins: Vec<(bool, bool)> = (0..rows_data.len())
+        .map(|at| {
+            (
+                at > 0 && picked(rows_data.get(at - 1)),
+                picked(rows_data.get(at + 1)),
+            )
+        })
+        .collect();
+    for ((orig_index, track), joined) in rows_data.iter().zip(joins) {
         let row_id = format!("{}:{orig_index}", table.row);
         let art = table.cover.then(|| {
             let url = track.artwork_url.as_deref();
@@ -1345,6 +1414,7 @@ pub(in crate::ui::pages) fn track_table(
             art,
             None,
             cols,
+            joined,
             &app.bridge.state,
             cx,
         ));
@@ -1478,8 +1548,23 @@ fn playlist_rows(view: Rc<PlaylistView>, layout: RowLayout, cx: &Context<SurcoAp
                     let Some(list) = state.collection.playlist(id) else {
                         return Vec::new();
                     };
-                    view.indices(positions.clone())
-                        .map(|index| {
+                    // Picked rows that touch share one block, so each row needs its neighbours' picks.
+                    let picked = |position: usize| {
+                        position < view.count
+                            && view.indices(position..position + 1).next().is_some_and(|index| {
+                                state.selecting.as_ref().is_some_and(|rows| {
+                                    rows.contains(&format!("page-track:{index}"))
+                                })
+                            })
+                    };
+                    positions
+                        .clone()
+                        .zip(view.indices(positions.clone()))
+                        .map(|(position, index)| {
+                            let joined = (
+                                position > 0 && picked(position - 1),
+                                picked(position + 1),
+                            );
                             let track = &list.tracks[index];
                             let url = track.artwork_url.as_deref();
                             let image = app.artwork.cover(state, url);
@@ -1491,7 +1576,7 @@ fn playlist_rows(view: Rc<PlaylistView>, layout: RowLayout, cx: &Context<SurcoAp
                                         .and_then(|_| list.added_at(index))
                                         .and_then(|at| added_label(at, now));
                                     let art = row_art(&row, url, image, COVER_SIZE, state);
-                                    track_row(row, index, track, Some(art), date, *cols, state, cx)
+                                    track_row(row, index, track, Some(art), date, *cols, joined, state, cx)
                                         .into_any_element()
                                 }
                                 RowLayout::Phone => {
@@ -2225,6 +2310,7 @@ fn track_row(
     art: Option<Div>,
     added: Option<String>,
     cols: Columns,
+    joined: (bool, bool),
     state: &State,
     cx: &mut Context<SurcoApp>,
 ) -> impl IntoElement {
@@ -2233,7 +2319,12 @@ fn track_row(
     let is_playing = state.player.playing;
     let is_liked = state.is_liked(&track.id);
     let menu_open = state.menu.as_deref() == Some(row_id.as_str());
-    let selected = menu_open || state.selected_row.as_deref() == Some(row_id.as_str());
+    // A multi-selection highlights its picked rows alone; otherwise the one clicked row.
+    let picked = match state.selecting.as_ref() {
+        Some(rows) => rows.iter().any(|picked| *picked == row_id),
+        None => state.selected_row.as_deref() == Some(row_id.as_str()),
+    };
+    let selected = menu_open || picked;
     let detail_color = if menu_open {
         TEXT_PRIMARY
     } else {
@@ -2498,9 +2589,13 @@ fn track_row(
         .collect();
     let click_id = row_id.clone();
     let select_id = format!("select:{row_id}");
+    let range_id = format!("select-range:{row_id}");
+    let more_id = format!("select-more:{row_id}");
     let context_id = format!("more:{row_id}");
     div()
         .id(SharedString::from(format!("track-row:{row_id}")))
+        // The page's own press lets the selection go; a press on a row keeps it for Shift and Ctrl.
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |app, event: &MouseDownEvent, _, cx| {
@@ -2509,9 +2604,15 @@ fn track_row(
             }),
         )
         .on_click(cx.listener(move |app, event: &ClickEvent, _, cx| {
-            // A double click plays the row; the click before it has already selected it.
+            // A double click plays the row; the click before it has already selected it. Shift
+            // picks the rows up to this one, and Ctrl or Cmd toggles it.
+            let modifiers = event.modifiers();
             let id = if event.click_count() >= 2 {
                 click_id.clone()
+            } else if modifiers.shift {
+                range_id.clone()
+            } else if modifiers.control || modifiers.platform {
+                more_id.clone()
             } else {
                 select_id.clone()
             };
@@ -2526,7 +2627,14 @@ fn track_row(
         .border_1()
         .border_color(transparent_black())
         .rounded(px(CONTROL_RADIUS))
-        .when(selected, |d| d.bg(rgba(encore::ROW_SELECTED_BG)))
+        .when(picked && joined.0, |d| d.rounded_t(px(0.)))
+        .when(picked && joined.1, |d| d.rounded_b(px(0.)))
+        .when(selected, |d| {
+            d.bg(rgba(encore::ROW_SELECTED_BG))
+                .border_0()
+                .py(px(1.))
+                .px(px(ROW_PAD + 1.))
+        })
         .when(!selected, |d| {
             d.hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
         })

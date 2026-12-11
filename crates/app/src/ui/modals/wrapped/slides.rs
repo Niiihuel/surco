@@ -3,7 +3,7 @@ use surco_core::Track;
 use surco_engine::wrapped::WrappedReport;
 
 use super::{
-    fx::{Effect, ThermalPreset},
+    fx::{Effect, FieldKind, RampTheme, ThermalSpec},
     motion,
     tokens::SlidePalette,
 };
@@ -26,8 +26,6 @@ pub(super) enum Slide {
     TopTracks,
     Albums,
     TopAlbums,
-    MusicPlaceTease,
-    MusicPlace,
     ArtistsTease,
     ArtistPack,
     TopArtists,
@@ -44,28 +42,43 @@ pub(super) struct SlideCopy {
 
 impl Slide {
     pub(super) fn effect(self) -> Option<Effect> {
+        use FieldKind as F;
+        use RampTheme as R;
         Some(match self {
-            Self::MinutesTease
-            | Self::Minutes
-            | Self::TopGenres
-            | Self::FirstSong
-            | Self::SongsTease
-            | Self::TopSong3
-            | Self::TopSong2
-            | Self::TopSong
-            | Self::TopTracks
-            | Self::Albums
-            | Self::TopAlbums => Effect::Thermal(ThermalPreset::EdgeBlobs),
-            Self::AgeTease
-            | Self::ListeningAge
-            | Self::ArtistsTease
-            | Self::TopArtists
-            | Self::FinaleTease
-            | Self::Summary => Effect::Thermal(ThermalPreset::ConcentricRipples),
-            Self::GenreCount => Effect::Thermal(ThermalPreset::CornerArcs),
-            Self::MusicPlaceTease | Self::MusicPlace => Effect::Thermal(ThermalPreset::Portal),
-            Self::Bonus => Effect::Thermal(ThermalPreset::RadialWarp),
+            // Lime chapter: red/green/violet thermal blobs (`MinutesTease`, `Minutes`).
+            Self::MinutesTease | Self::Minutes => {
+                Effect::Thermal(ThermalSpec::new(F::Blobs, R::Lime, 90, true))
+            }
+            // Coral chapter: warm coral/orange/green/blue blobs & rings.
+            Self::FirstSong | Self::SongsTease | Self::TopSong3 | Self::TopTracks => {
+                Effect::Thermal(ThermalSpec::new(F::Blobs, R::Coral, 88, true))
+            }
+            Self::GenreCount | Self::TopGenres => {
+                Effect::Thermal(ThermalSpec::new(F::Rings, R::Coral, 88, true))
+            }
+            // Full-bleed songs use subtle maroon corner glow behind CoverGrid before full-bleed art.
+            Self::TopSong2 | Self::TopSong => {
+                Effect::Thermal(ThermalSpec::new(F::SubtleGlows, R::Coral, 90, false))
+            }
+            // Listening age chapter: AgeTease has bottom-only leaning petals (`fan`); Age has arcs.
+            Self::AgeTease => Effect::Thermal(ThermalSpec::new(F::Fan, R::Lilac, 90, true)),
+            Self::ListeningAge => Effect::Thermal(ThermalSpec::new(F::Arcs, R::Lilac, 84, true)),
+            // Albums chapter: lilac contour "eyes" behind the crate (reference, 3:12-3:30).
+            Self::Albums | Self::TopAlbums => {
+                Effect::Thermal(ThermalSpec::new(F::Blobs, R::Lilac, 88, true))
+            }
+            // Artists chapter: quiet atmospheric corner glow on Tease, vivid Foil on Pack, soft lilac glow on TopArtists.
+            Self::ArtistsTease => {
+                Effect::Thermal(ThermalSpec::new(F::SubtleGlows, R::Lilac, 78, true))
+            }
             Self::ArtistPack => Effect::Foil,
+            Self::TopArtists => {
+                Effect::Thermal(ThermalSpec::new(F::SubtleGlows, R::Lilac, 85, true))
+            }
+            // Bonus & Finale.
+            Self::Bonus => Effect::Thermal(ThermalSpec::new(F::RadialWarp, R::Lilac, 92, false)),
+            Self::FinaleTease => Effect::Thermal(ThermalSpec::new(F::Arcs, R::Lilac, 82, true)),
+            Self::Summary => Effect::Thermal(ThermalSpec::new(F::SubtleGlows, R::Lilac, 82, true)),
             _ => return None,
         })
     }
@@ -74,7 +87,6 @@ impl Slide {
         let has_tracks = !report.top_tracks.is_empty();
         let has_albums = report.totals.distinct_albums > 0 && !report.top_albums.is_empty();
         let has_artists = !report.top_artists.is_empty();
-        let has_place = report.music_place.is_some();
         [
             (Self::Loading, true),
             (Self::Intro, true),
@@ -98,8 +110,6 @@ impl Slide {
             (Self::TopTracks, has_tracks),
             (Self::Albums, has_albums),
             (Self::TopAlbums, has_albums),
-            (Self::MusicPlaceTease, has_place),
-            (Self::MusicPlace, has_place),
             (Self::ArtistsTease, has_artists),
             (Self::ArtistPack, has_artists),
             (Self::TopArtists, has_artists),
@@ -132,12 +142,9 @@ impl Slide {
             | Self::Bonus
             | Self::FinaleTease => SlidePalette::Lavender,
             Self::ArtistPack => SlidePalette::Foil,
-            Self::Loading
-            | Self::MinutesTease
-            | Self::Minutes
-            | Self::MusicPlaceTease
-            | Self::MusicPlace
-            | Self::Summary => SlidePalette::Lime,
+            Self::Loading | Self::MinutesTease | Self::Minutes | Self::Summary => {
+                SlidePalette::Lime
+            }
         }
     }
 
@@ -151,7 +158,6 @@ impl Slide {
                 | Self::AgeTease
                 | Self::GenreCount
                 | Self::SongsTease
-                | Self::MusicPlaceTease
                 | Self::ArtistsTease
                 | Self::FinaleTease
         )
@@ -246,7 +252,6 @@ impl Slide {
             | Self::MinutesTease
             | Self::AgeTease
             | Self::SongsTease
-            | Self::MusicPlaceTease
             | Self::ArtistsTease
             | Self::FinaleTease => None,
             Self::Intro | Self::FirstSong => report.first_play.as_ref().map(|first| &first.track),
@@ -348,19 +353,6 @@ impl Slide {
                 Some("Explorá tu biblioteca para encontrar tu número uno.".into()),
             ),
             Self::TopAlbums => ("Tus top álbumes".into(), None, None),
-            Self::MusicPlaceTease => (
-                "Te reservamos\nun pasaje de ida\na tu lugar musical".into(),
-                None,
-                Some("Te tocó el asiento del medio, perdón.".into()),
-            ),
-            Self::MusicPlace => (
-                "Tu lugar musical".into(),
-                None,
-                report
-                    .music_place
-                    .as_ref()
-                    .map(|place| format!("{}, {}", place.city, place.country)),
-            ),
             Self::ArtistsTease => (
                 format!(
                     "Escuchaste a\n{} artistas",
@@ -521,15 +513,12 @@ mod tests {
         let complete = Slide::sequence(&report);
         report.listening_age = None;
         report.genres = None;
-        report.music_place = None;
         let without_enrichment = Slide::sequence(&report);
         let enrichment = [
             Slide::AgeTease,
             Slide::ListeningAge,
             Slide::GenreCount,
             Slide::TopGenres,
-            Slide::MusicPlaceTease,
-            Slide::MusicPlace,
         ];
         assert_eq!(
             without_enrichment,
@@ -546,6 +535,9 @@ mod tests {
     fn top_artists_follow_the_artist_pack_with_their_own_list() {
         let report = WrappedReport::demo_2026();
         let sequence = Slide::sequence(&report);
+        assert!(sequence.windows(3).any(|slides| {
+            slides == [Slide::TopAlbums, Slide::ArtistsTease, Slide::ArtistPack]
+        }));
         let pack = sequence
             .iter()
             .position(|slide| *slide == Slide::ArtistPack)

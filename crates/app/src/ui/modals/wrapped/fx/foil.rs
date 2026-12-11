@@ -1,6 +1,14 @@
-//! Iridescent foil with shallow folds, moving reflection bands and sealed edges.
+//! Vivid holographic iridescent foil with saturated mint/teal/orchid/lavender streaks,
+//! specular sweep, and top/bottom crimped seams matching the Wrapped '26 CardPack.
 
-use std::f32::consts::TAU;
+use std::{
+    f32::consts::TAU,
+    sync::{Arc, OnceLock},
+};
+
+use gpui_kit::RenderImage;
+use image::{Frame, Rgba, RgbaImage};
+use smallvec::smallvec;
 
 use super::raster::{byte, smooth, Raster, RasterSize};
 
@@ -25,7 +33,39 @@ impl Tilt {
     }
 }
 
-/// Paints an opaque BGRA texture suitable for `RenderImage`.
+/// A parked reflection for the teaser and the first frame of the sealed pack.
+pub(in crate::ui::modals::wrapped) fn still_foil() -> Arc<RenderImage> {
+    static IMAGE: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    IMAGE
+        .get_or_init(|| {
+            let size = RasterSize::fit(353., 524.);
+            let mut raster = Raster::default();
+            paint(size, Tilt::default(), 0., &mut raster);
+            let pixels = RgbaImage::from_fn(size.width, size.height, |x, y| {
+                Rgba(raster.bgra[(y * size.width + x) as usize])
+            });
+            Arc::new(RenderImage::new(smallvec![Frame::new(pixels)]))
+        })
+        .clone()
+}
+
+/// Diffused light from inside the opened sleeve. Reuse the same small texture throughout the rip.
+pub(in crate::ui::modals::wrapped) fn pack_light() -> Arc<RenderImage> {
+    static IMAGE: OnceLock<Arc<RenderImage>> = OnceLock::new();
+    IMAGE
+        .get_or_init(|| {
+            let pixels = RgbaImage::from_fn(96, 64, |x, y| {
+                let x = (x as f32 + 0.5) / 48. - 1.;
+                let y = (y as f32 + 0.5) / 32. - 1.;
+                let alpha = smooth(1. - x * x - y * y).powi(2);
+                Rgba([255, 153, 176, byte(alpha * 158.)])
+            });
+            Arc::new(RenderImage::new(smallvec![Frame::new(pixels)]))
+        })
+        .clone()
+}
+
+/// Paints an opaque BGRA holographic foil texture suitable for `RenderImage`.
 pub(super) fn paint(size: RasterSize, tilt: Tilt, seconds: f32, raster: &mut Raster) {
     raster.resize(size);
     let (tilt_x, tilt_y) = tilt.axes();
@@ -39,39 +79,42 @@ pub(super) fn paint(size: RasterSize, tilt: Tilt, seconds: f32, raster: &mut Ras
     {
         let y = (row as f32 + 0.5) * dy;
         let edge = y.min(1. - y);
-        let seam = smooth((0.066 - edge) / 0.016);
-        let seam_phase = y * 318.;
-        let bend = (y * TAU + drift * 0.31).sin();
-        let cross = (y * TAU * 1.35 + tilt_y * 1.4).cos();
-        let fold = (0.61 - y).abs();
+        let seam = smooth((0.060 - edge) / 0.014);
+        let seam_phase = y * 340.;
+        let bend = (y * TAU + drift * 0.35).sin();
+        let cross = (y * TAU * 1.45 + tilt_y * 1.5).cos();
+        let fold = (0.58 - y).abs();
         let gleam_y = y - 0.48 - 0.19 * tilt_y;
         for (col, pixel) in strip.iter_mut().enumerate() {
             let x = (col as f32 + 0.5) * dx;
-            let pleat = x + 0.12 * bend + 0.064 * cross + tilt_x * 0.12;
-            let cyan = ridge(pleat - 0.48 - y * 0.16, 0.30)
-                .max(ridge(pleat - 0.07 + y * 0.08, 0.17) * 0.90);
-            let pink = ridge(pleat - 0.79 + (y - 0.31).abs() * 0.48, 0.31);
-            let violet = ridge(pleat - 0.21 - fold * 0.27, 0.23) * (0.35 + 0.65 * y);
-            let gold = ridge(pleat - 0.37 + y * 0.31 + tilt_y * 0.09, 0.22);
+            let pleat = x + 0.11 * bend + 0.058 * cross + tilt_x * 0.14;
+
+            // High-saturation holographic prism bands (mint/teal center, orchid/magenta diagonals,
+            // bright lavender/cyan folds matching `bundle.css:290-293` & video 235.5 s).
+            let mint = ridge(pleat - 0.48 - (y - 0.5) * 0.25, 0.24)
+                .max(ridge(pleat - 0.12 + y * 0.14, 0.16) * 0.92);
+            let teal = ridge(pleat - 0.50 - (y - 0.5) * 0.25, 0.12);
+            let orchid = ridge(pleat - 0.78 + (y - 0.32).abs() * 0.44, 0.28)
+                .max(ridge(pleat - 0.22 + (y - 0.68).abs() * 0.36, 0.22) * 0.78);
+            let violet = ridge(pleat - 0.24 - fold * 0.26, 0.24) * (0.40 + 0.60 * y);
+            let gold = ridge(pleat - 0.36 + y * 0.30 + tilt_y * 0.09, 0.18);
 
             let beam =
-                x - (0.47 + tilt_x * 0.31 + gleam_y * (0.48 + tilt_y * 0.27) + shine * 0.047);
+                x - (0.48 + tilt_x * 0.31 + gleam_y * (0.46 + tilt_y * 0.27) + shine * 0.052);
             let reflection =
-                22. * ridge(beam, 0.36) * ridge(gleam_y, 0.69) + 9. * ridge(beam + 0.05, 0.095);
-            let crimp = seam * (8. + 13. * (seam_phase + 0.36 * x).cos());
-            let lip = 9. * ridge(edge - 0.066, 0.013);
-            let rim = 15. * ridge(x.min(1. - x), 0.038);
+                34. * ridge(beam, 0.30) * ridge(gleam_y, 0.72) + 18. * ridge(beam + 0.04, 0.085);
+            let crimp = seam * (10. + 18. * (seam_phase + 0.36 * x).cos());
+            let lip = 12. * ridge(edge - 0.060, 0.011);
+            let rim = 22. * ridge(x.min(1. - x), 0.032);
             let sheen = reflection + crimp + lip - rim;
             let grain = ((col.wrapping_mul(37) ^ row.wrapping_mul(79)) % 7) as f32 - 3.;
-            // Mid-body silver and crimp highlights sampled from the unprinted regions at
-            // 235.5 s. The reflective blue/cyan bands cool the base without dropping alpha.
-            let silver = 218. + sheen + grain;
-            *pixel = [
-                byte(silver + 9. + 15. * violet - 26. * gold),
-                byte(silver + 5. - 53. * pink - 28. * violet + 6. * cyan),
-                byte(silver - 61. * cyan + 6. * pink - 21. * violet + 7. * gold),
-                255,
-            ];
+
+            // Saturated silver-foil base with stronger chromatic separation.
+            let base = 216. + sheen + grain;
+            let r = base - 94. * mint - 58. * teal + 34. * orchid - 24. * violet + 24. * gold;
+            let g = base + 26. * mint - 14. * teal - 82. * orchid - 42. * violet + 14. * gold;
+            let b = base + 22. * mint + 24. * teal + 28. * orchid + 36. * violet - 46. * gold;
+            *pixel = [byte(b), byte(g), byte(r), 255];
         }
     }
 }
@@ -85,7 +128,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn foil_is_opaque_repeatable_and_its_reflection_tracks_both_tilt_axes() {
+    fn foil_is_opaque_saturated_and_tracks_both_tilt_axes() {
         let size = RasterSize {
             width: 72,
             height: 113,
@@ -96,7 +139,7 @@ mod tests {
         assert!(original.iter().all(|pixel| pixel[3] == 255));
         assert!(original
             .iter()
-            .any(|pixel| pixel[1].abs_diff(pixel[2]) > 25));
+            .any(|pixel| pixel[1].abs_diff(pixel[2]) > 55));
         for tilt in [Tilt::new(0.7, 0.), Tilt::new(0., -0.7)] {
             paint(size, tilt, 2., &mut raster);
             assert_ne!(raster.bgra, original);

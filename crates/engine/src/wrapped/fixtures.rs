@@ -4,28 +4,70 @@ use surco_core::{AlbumRef, ArtistRef, Track};
 use super::report::*;
 
 impl WrappedReport {
-    /// A deterministic Spanish-language demo with complete synthetic coverage through Dec 6.
-    /// Catalog labels are illustrative. The IDs are local fixture references and resolve to no
-    /// media provider. Opening the demo requires neither a listening history nor artwork URLs.
+    /// A deterministic example with synthetic listening statistics and real YouTube Music media.
     pub fn demo_2026() -> Self {
-        let brillas = track("brillas", "Brillas", "León Larregui", "Solstis", 226_000);
-        let puente = track("puente", "Puente", "Gustavo Cerati", "Bocanada", 274_000);
-        let tuyo = track("tuyo", "Tuyo", "Rodrigo Amarante", "Tuyo", 180_000);
-        let tesoro = track(
-            "el-tesoro",
-            "El tesoro",
+        let larregui = artist(
+            "León Larregui",
+            "UC2oR7fJ0HDiHy76vOzNduqQ",
+            "https://lh3.googleusercontent.com/lc-DbPSZu95Zrtccm2d37yX38YPP0aY3dQwOejhpb6TzVLEVl0aTcuMqUsD2P023I7TKyrUIvzHmEA=w120-h120-p-l90-rj",
+        );
+        let cerati = artist(
+            "Gustavo Cerati",
+            "UCUdjkQsRH3EgFvbVWNznYPQ",
+            "https://lh3.googleusercontent.com/9ezj35tcKQflXRaNwymPeg4SMqXr918O20J_Cr-lEblgz4TO-bYg4Dz6pbKaYqEzmRTT7i2H3BZycMo=w120-h120-p-l90-rj",
+        );
+        let amarante = artist(
+            "Rodrigo Amarante",
+            "UCRnxR4IhpLckC3PD2-XrIRw",
+            "https://lh3.googleusercontent.com/zlBFy80m5Oyakihgy_khaADJcTTGiKW6HakYn1XpboQLS-yj55S1NPich9g1eOgwQbI0xeZGsTU_tw=w120-h120-p-l90-rj",
+        );
+        let el_mato = artist(
             "Él Mató a un Policía Motorizado",
-            "La síntesis O'Konor",
-            252_000,
+            "UCCxKQDMyzO9iUrQREgHV4Nw",
+            "https://lh3.googleusercontent.com/ggBMj1ERnakZiS-xYCmb5W-XBTQfKPXqUwF9FAYTtsL-e0V25ONJftNN5o9y-9kXJBBjLzRB23inFR0=w120-h120-p-l90-rj",
         );
-        let me_voy = track(
-            "si-me-voy",
-            "Si me voy antes que vos",
+        let roos = artist(
             "Jaime Roos",
-            "Brindis por Pierrot",
-            223_000,
+            "UCys_scMZ8sweY_gw4KyTclw",
+            "https://yt3.googleusercontent.com/wUCMHW26wMSqi0c4_qUKT76tp0-TmKrLch2eDheMizrdmG46nTJdOMwu3c9zsRT5LwQZICPu7ui624JK0w=w120-h120-l90-rj",
         );
-        let caballo = track("cavalo", "Cavalo", "Rodrigo Amarante", "Cavalo", 219_000);
+        let solstis = album(
+            "Solstis", "MPREb_sCqMRpnibI8", &larregui, "2012",
+            "https://yt3.googleusercontent.com/ujvGovR-ZK5SHKpz_tfySXHaF-hGh2zMj7DdJrc6WWENx1L8AdAb4YZ0hSFoCplCmNQQ4PKiC6hLjNs=w120-h120-l90-rj",
+        );
+        let bocanada = album(
+            "Bocanada", "MPREb_nIIZjhCkjeK", &cerati, "1999",
+            "https://yt3.googleusercontent.com/w_XbOpZ41vU-cA6pwTQTh52H75q-_l6Nn-Rq1dqp7QrBVLmlpxJ4IuwVtOdKYfeYg30MvzJvVjzxcpc3=w120-h120-s-l90-rj",
+        );
+        let narcos = album(
+            "Tuyo (Narcos Theme)", "MPREb_XQjaSQz86Fo", &amarante, "2015",
+            "https://yt3.googleusercontent.com/erJu0ILxJeK7ENdLUbXGhlGSH9YzYdR89Rl_ZEeUdf7uStcCbj8WRD-FGDcCCkzoeP3aRngKOR8QUaEY=w120-h120-l90-rj",
+        );
+        let sintesis = album(
+            "La síntesis O'Konor", "MPREb_wPrL1lf9vFB", &el_mato, "2017",
+            "https://yt3.googleusercontent.com/m7hDbe8JmlTPSFXROZiJX53WWEo-3aUgvcAATnqsrO7ynF31b4L9UqCRWQ3ZhqrX2GVA0f9KTG2Vakkk=w120-h120-l90-rj",
+        );
+        let antes = album(
+            "Si me voy antes que vos", "MPREb_qp3zLxTOrS6", &roos, "",
+            "https://yt3.googleusercontent.com/2RpcBlpw6Wwmx249NlqcuZ_cgus20jEVXu1jCjH_ZikSEeoynGt_XZPbLeekMDD42crRw8Wbd0pBI7I=w120-h120-l90-rj",
+        );
+        let cavalo = album(
+            "Cavalo", "MPREb_kvNugkv8YOb", &amarante, "2013",
+            "https://yt3.googleusercontent.com/bYcffC2EO0EDZlSd7qynuC1M_GKCqY3Gxvr6onwVqlqb0GLmjOVS5GNZUUiWWFdMkDHwJIURYGTJ3PI_Aw=w120-h120-l90-rj",
+        );
+
+        let brillas = track("ZRVIVpgAraA", "Brillas", &larregui, &solstis, 226_000);
+        let puente = track("4F-5KEN3Ljg", "Puente", &cerati, &bocanada, 274_000);
+        let tuyo = track("qdQP6RLZBDM", "Tuyo", &amarante, &narcos, 90_000);
+        let tesoro = track("AwTY2Tj4gz8", "El tesoro", &el_mato, &sintesis, 272_000);
+        let me_voy = track(
+            "vZs17UmuT8k",
+            "Si me voy antes que vos",
+            &roos,
+            &antes,
+            284_000,
+        );
+        let caballo = track("yJhspa1794c", "Cavalo", &amarante, &cavalo, 157_000);
 
         Self {
             // Jan 1, 2026 to Jan 1, 2027 in Córdoba (UTC−03), observed through Dec 6, 23:59:59.
@@ -43,30 +85,13 @@ impl WrappedReport {
                 .into_iter()
                 .map(|(track, plays, seconds)| ranked(track.clone(), track, plays, seconds))
                 .collect(),
-            top_artists: [(&puente, 394, 88_440), (&tesoro, 342, 76_860), (&brillas, 308, 63_840), (&tuyo, 246, 49_500), (&me_voy, 191, 39_120)]
+            top_artists: [(cerati, &puente, 394, 88_440), (el_mato, &tesoro, 342, 76_860), (larregui, &brillas, 308, 63_840), (amarante, &tuyo, 246, 49_500), (roos, &me_voy, 191, 39_120)]
                 .into_iter()
-                .map(|(track, plays, seconds)| {
-                    let artist = ArtistRef {
-                        id: format!("demo:artist:{}", track.artist),
-                        name: track.artist.clone(),
-                        subscribers: None,
-                        artwork_url: None,
-                    };
-                    ranked(artist, track, plays, seconds)
-                })
+                .map(|(artist, track, plays, seconds)| ranked(artist, track, plays, seconds))
                 .collect(),
-            top_albums: [(&puente, "1999", 169, 41_460), (&tesoro, "2017", 155, 34_800), (&brillas, "2012", 144, 29_160), (&caballo, "2013", 115, 23_520), (&me_voy, "1985", 104, 20_940)]
+            top_albums: [(bocanada, &puente, 169, 41_460), (sintesis, &tesoro, 155, 34_800), (solstis, &brillas, 144, 29_160), (cavalo, &caballo, 115, 23_520), (antes, &me_voy, 104, 20_940)]
                 .into_iter()
-                .filter_map(|(track, year, plays, seconds)| {
-                    let album = AlbumRef {
-                        id: track.album_id.clone()?,
-                        title: track.album.clone()?,
-                        artist: Some(track.artist.clone()),
-                        year: year.into(),
-                        artwork_url: None,
-                    };
-                    Some(ranked(album, track, plays, seconds))
-                })
+                .map(|(album, track, plays, seconds)| ranked(album, track, plays, seconds))
                 .collect(),
             listening_age: Some(ListeningAge { years: 31, era: 2012, source: MetricSource::Synthetic }),
             genres: Some(GenreStats {
@@ -78,12 +103,7 @@ impl WrappedReport {
                     .collect(),
                 source: MetricSource::Synthetic,
             }),
-            music_place: Some(MusicPlace {
-                city: "Montevideo".into(),
-                country: "Uruguay".into(),
-                reason: "Entre el candombe y el indie rioplatense, tu año sonó cerca del Río de la Plata.".into(),
-                source: MetricSource::Synthetic,
-            }),
+            music_place: None,
             highlights: Highlights {
                 busiest_day: NaiveDate::from_ymd_opt(2026, 8, 15).map(|day| (day, 28_080)),
                 streak_days: 34,
@@ -93,15 +113,34 @@ impl WrappedReport {
     }
 }
 
-fn track(id: &str, title: &str, artist: &str, album: &str, duration_ms: u64) -> Track {
-    Track {
-        id: format!("demo:track:{id}"),
+fn artist(name: &str, id: &str, photo: &str) -> ArtistRef {
+    ArtistRef {
+        id: id.into(),
+        name: name.into(),
+        subscribers: None,
+        artwork_url: Some(photo.into()),
+    }
+}
+
+fn album(title: &str, id: &str, artist: &ArtistRef, year: &str, cover: &str) -> AlbumRef {
+    AlbumRef {
+        id: id.into(),
         title: title.into(),
-        artist: artist.into(),
-        artist_id: Some(format!("demo:artist:{artist}")),
-        album: Some(album.into()),
-        album_id: Some(format!("demo:album:{artist}:{album}")),
-        artwork_url: None,
+        artist: Some(artist.name.clone()),
+        year: year.into(),
+        artwork_url: Some(cover.into()),
+    }
+}
+
+fn track(id: &str, title: &str, artist: &ArtistRef, album: &AlbumRef, duration_ms: u64) -> Track {
+    Track {
+        id: id.into(),
+        title: title.into(),
+        artist: artist.name.clone(),
+        artist_id: Some(artist.id.clone()),
+        album: Some(album.title.clone()),
+        album_id: Some(album.id.clone()),
+        artwork_url: album.artwork_url.clone(),
         duration_ms,
         explicit: false,
     }
@@ -143,10 +182,7 @@ mod tests {
             report.listening_age.map(|age| (age.years, age.era)),
             Some((31, 2012))
         );
-        assert_eq!(
-            report.music_place.as_ref().map(|place| place.city.as_str()),
-            Some("Montevideo")
-        );
+        assert!(report.music_place.is_none());
         assert_eq!(
             report.genres.as_ref().map(|genres| genres.top.len()),
             Some(5)
@@ -163,12 +199,9 @@ mod tests {
             .top_tracks
             .windows(2)
             .all(|pair| pair[0].plays >= pair[1].plays));
-        assert!(
-            report
-                .top_tracks
-                .iter()
-                .all(|rank| rank.item.id.starts_with("demo:track:")
-                    && rank.item.artwork_url.is_none())
-        );
+        assert!(report
+            .top_tracks
+            .iter()
+            .all(|rank| rank.item.id.len() == 11 && rank.item.artwork_url.is_some()));
     }
 }

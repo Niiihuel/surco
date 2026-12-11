@@ -12,7 +12,7 @@ use smallvec::smallvec;
 use super::{
     foil::{self, Tilt},
     raster::{Raster, RasterSize},
-    ThermalPreset,
+    ThermalSpec,
 };
 use crate::ui::modals::wrapped::story::WrappedStory;
 
@@ -23,7 +23,7 @@ static WORKSPACE: LazyLock<Mutex<Raster>> = LazyLock::new(|| Mutex::new(Raster::
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui::modals::wrapped) enum Effect {
-    Thermal(ThermalPreset),
+    Thermal(ThermalSpec),
     Foil,
 }
 
@@ -148,7 +148,7 @@ impl Effects {
         }
         let surface = selection?;
         let frame = self.current.0.clone();
-        if !window.is_visible() || !window.is_window_active() {
+        if !window.is_visible() || (!window.is_window_active() && frame.is_some()) {
             self.window_changed(window);
             return self.current.0.clone();
         }
@@ -205,8 +205,8 @@ impl Effects {
                     }
                     effects.in_flight = false;
                     if effects.revision.accepts(revision)
-                        && window.is_window_active()
                         && window.is_visible()
+                        && (window.is_window_active() || effects.current.0.is_none())
                     {
                         if let Some(image) = image {
                             effects.current.swap(Some(image), |previous| {

@@ -4,6 +4,7 @@
 mod components;
 pub(crate) mod drawer;
 mod fx;
+pub(in crate::ui) mod hub;
 mod input;
 mod motion;
 mod slides;
@@ -11,59 +12,41 @@ mod story;
 mod text_fit;
 pub(crate) mod tokens;
 
+pub(crate) use fx::card_art::still_art;
+pub(crate) use fx::{FieldKind, RampTheme, ThermalSpec};
 pub(crate) use story::WrappedStory;
 
 use crate::host::SurcoApp;
-use gpui_kit::{
-    component::{
-        button::{Button, ButtonVariants},
-        Disableable,
-    },
-    prelude::*,
-    *,
-};
+use gpui_kit::*;
+use slides::Slide;
 
-/// Opens the year of the listener's own history; with nothing heard this year it waits for music.
-pub(super) fn demo_entry(app: &SurcoApp, cx: &mut Context<SurcoApp>) -> Button {
-    let heard = heard_this_year(&app.bridge.state.collection.plays);
-    Button::new("wrapped-demo-entry")
-        .secondary()
-        .disabled(!heard)
-        .label(crate::ui::text(if heard {
-            "common-wrapped-demo"
-        } else {
-            "common-wrapped-empty"
-        }))
-        .rounded(tokens::PILL_RADIUS)
-        .h(tokens::CONTROL)
-        .on_click(cx.listener(|app, event: &ClickEvent, window, cx| {
-            if !event.standard_click() || app.wrapped_story.is_some() {
-                return;
-            }
-            app.dispatch(
-                surco_engine::UiAction::Clicked {
-                    id: "wrapped-open".into(),
-                },
-                cx,
-            );
-            let Some(report) = app.bridge.state.wrapped_report() else {
-                return;
-            };
-            open(app, report, window, cx);
-        }))
+fn open_year(
+    app: &mut SurcoApp,
+    chapter: Option<Slide>,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+) {
+    if app.wrapped_story.is_some() {
+        return;
+    }
+    if let Some((report, commands)) = app.bridge.state.prepare_wrapped() {
+        app.send(commands);
+        open(app, report, chapter, window, cx);
+    }
 }
 
 /// Mounts the story over the app; it comes back to what was playing when it closes.
 fn open(
     app: &mut SurcoApp,
     report: surco_engine::wrapped::WrappedReport,
+    chapter: Option<Slide>,
     window: &mut Window,
     cx: &mut Context<SurcoApp>,
 ) -> Entity<WrappedStory> {
     let return_focus = window.focused(cx).unwrap_or_else(|| app.root_focus.clone());
     let motion = app.bridge.state.motion && !app.bridge.state.settings.reduce_motion;
     let host = cx.weak_entity();
-    let story = cx.new(|cx| WrappedStory::new(report, motion, host, return_focus, window, cx));
+    let story = cx.new(|cx| WrappedStory::new(report, chapter, motion, host, return_focus, window, cx));
     cx.subscribe(&story, |app, _, _: &story::StoryClosed, cx| {
         app.wrapped_story = None;
         // What played before the story comes back as it was.
@@ -98,23 +81,24 @@ pub(crate) fn open_demo(
             Err(_) => return,
         },
     };
-    let story = open(
-        app,
-        surco_engine::wrapped::WrappedReport::demo_2026(),
-        window,
-        cx,
-    );
+    let report = surco_engine::wrapped::WrappedReport::demo_2026();
+    let commands = app.bridge.state.begin_wrapped(&report);
+    app.send(commands);
+    let story = open(app, report, None, window, cx);
     if !slide.is_empty() {
-        story.update(cx, |story, cx| story.jump_to(&slide, window, cx));
+        // `TopTracks+top20` also opens that slide's top-20 drawer; `+top20-open` unfolds its first row.
+        let (slide, top20, unfold) = match slide.split_once('+') {
+            Some((slide, extra)) => (slide.to_owned(), true, extra == "top20-open"),
+            None => (slide, false, false),
+        };
+        story.update(cx, |story, cx| {
+            story.jump_to(&slide, window, cx);
+            if top20 {
+                story.perform(story::StoryAction::Top20, window, cx);
+            }
+            if let Some(drawer) = story.drawer_mut().filter(|_| unfold) {
+                drawer.expanded = Some((0, std::time::Instant::now()));
+            }
+        });
     }
-}
-
-/// Whether the newest listen kept started this calendar year, in local time.
-fn heard_this_year(plays: &[surco_engine::replay::Play]) -> bool {
-    use chrono::{Datelike, Local, TimeZone};
-    let year = Local::now().year();
-    plays
-        .last()
-        .and_then(|play| Local.timestamp_opt(play.at, 0).single())
-        .is_some_and(|at| at.year() == year)
 }

@@ -13,12 +13,20 @@ pub enum Source {
     Apple(String),
     /// YouTube's or YouTube Music's.
     YouTube(String),
+    /// Deezer's: a `playlist` or an `album`, with its numeric id.
+    Deezer(&'static str, String),
+    /// A shortened Deezer link (`deezer.page.link` or `link.deezer.com`) that redirects to the list.
+    DeezerShort(String),
 }
 
 /// The list a link of another app names. Anything else is not such a link.
 pub fn source(link: &str) -> Option<Source> {
     let id = |text: &str| {
         let id: String = text.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').collect();
+        (!id.is_empty()).then_some(id)
+    };
+    let digits = |text: &str| {
+        let id: String = text.chars().take_while(char::is_ascii_digit).collect();
         (!id.is_empty()).then_some(id)
     };
     let link = link.trim();
@@ -36,17 +44,36 @@ pub fn source(link: &str) -> Option<Source> {
     if link.contains("youtube.com/") || link.contains("youtu.be/") {
         return Some(Source::YouTube(id(link.split(['?', '&']).find_map(|pair| pair.strip_prefix("list="))?)?));
     }
+    for host in ["deezer.page.link/", "link.deezer.com/"] {
+        if let Some((_, path)) = link.split_once(host) {
+            let path = path.split_whitespace().next()?;
+            return (!path.is_empty()).then(|| Source::DeezerShort(format!("https://{host}{path}")));
+        }
+    }
+    if let Some((_, path)) = link.split_once("deezer.com/") {
+        let mut parts = path.split(['?', '#']).next()?.split('/').filter(|part| !part.is_empty());
+        while let Some(part) = parts.next() {
+            if let Some(kind) = ["playlist", "album"].into_iter().find(|kind| *kind == part) {
+                return Some(Source::Deezer(kind, digits(parts.next()?)?));
+            }
+        }
+        return None;
+    }
     None
 }
 
 /// A song as another app names it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Wanted {
     pub title: String,
     /// All of them, as one text.
     pub artist: String,
     /// Zero when it was not said.
     pub duration_ms: u64,
+    /// Album title when the source carries it, used only as a small tie-breaker.
+    pub album: Option<String>,
+    /// Recording ISRC when the source carries it.
+    pub isrc: Option<String>,
 }
 
 /// Renditions that are another recording of a song. One that is such where the other is
@@ -73,6 +100,22 @@ pub const SURE: f32 = 0.9;
 const VIDEO_PENALTY: f32 = 0.2;
 
 impl Wanted {
+    /// The normalized 12-character ISRC when the source carried a valid one.
+    pub fn clean_isrc(&self) -> Option<String> {
+        let raw = self.isrc.as_deref()?;
+        let code: String = raw
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-')
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        let bytes = code.as_bytes();
+        let valid = bytes.len() == 12
+            && bytes[..2].iter().all(u8::is_ascii_alphabetic)
+            && bytes[2..5].iter().all(u8::is_ascii_alphanumeric)
+            && bytes[5..12].iter().all(u8::is_ascii_digit);
+        valid.then_some(code)
+    }
+
     /// What to ask the catalog for, one way after another: whose it is and its name as it
     /// is written, its bare name before whose it is, and its bare name alone. When the
     /// first credit has been shortened, also ask with the whole credit.
@@ -126,6 +169,19 @@ fn length_likeness(wanted: u64, found: u64) -> f32 {
     }
 }
 
+/// Small tie-breaker when both the wanted song and the catalog track name the same album.
+fn album_tiebreak(wanted: &Wanted, track: &Track) -> f32 {
+    let (Some(ours), Some(theirs)) = (wanted.album.as_deref(), track.album.as_deref()) else {
+        return 0.0;
+    };
+    let (ours, theirs) = (bare(name(ours)), bare(name(theirs)));
+    if !ours.is_empty() && !theirs.is_empty() && alike(&ours, &theirs) >= 0.8 {
+        0.005
+    } else {
+        0.0
+    }
+}
+
 /// Which of the catalog's answers is the song wanted: the one most like it by name, by
 /// length and by whose it is, when one is like it enough.
 pub fn pick<'a>(wanted: &Wanted, found: &'a [Track]) -> Option<&'a Track> {
@@ -134,8 +190,19 @@ pub fn pick<'a>(wanted: &Wanted, found: &'a [Track]) -> Option<&'a Track> {
 
 /// `pick`, with how like the song wanted it is, so answers to several ways of asking compare.
 pub fn best<'a>(wanted: &Wanted, found: &'a [Track]) -> Option<(f32, &'a Track)> {
-    let best = found.iter().map(|track| (wanted.likeness(track), track)).max_by(|a, b| a.0.total_cmp(&b.0))?;
-    (best.0 >= CLOSE_ENOUGH).then_some(best)
+    found
+        .iter()
+        .filter_map(|track| {
+            let base = wanted.likeness(track);
+            if base < CLOSE_ENOUGH {
+                return None;
+            }
+            let bonus = album_tiebreak(wanted, track);
+            // Keep sub-SURE candidates below SURE so the album only breaks ties.
+            let score = if base < SURE { (base + bonus).min(SURE - 1e-5) } else { base + bonus };
+            Some((score, track))
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 /// The best video when the songs search yielded no match. A video needs an exact title
@@ -280,48 +347,61 @@ mod tests {
         Track { id: id.into(), title: title.into(), artist: artist.into(), artist_id: None, album: None, album_id: None, artwork_url: None, duration_ms: seconds * 1000, explicit: false }
     }
 
+    fn track_on(id: &str, title: &str, artist: &str, album: &str, seconds: u64) -> Track {
+        Track { album: Some(album.into()), ..track(id, title, artist, seconds) }
+    }
+
+    fn wanted(title: &str, artist: &str, duration_ms: u64) -> Wanted {
+        Wanted { title: title.into(), artist: artist.into(), duration_ms, ..Wanted::default() }
+    }
+
     #[test]
     fn a_link_of_another_app_names_its_list() {
         let spotify = |kind, id: &str| Some(Source::Spotify(kind, id.into()));
+        let deezer = |kind, id: &str| Some(Source::Deezer(kind, id.into()));
         assert_eq!(source(" https://open.spotify.com/intl-es/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc "), spotify("playlist", "37i9dQZF1DXcBWIGoYBM5M"));
         assert_eq!(source("https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy"), spotify("album", "4aawyAB9vmqN3uQ7FjRGTy"));
         assert_eq!(source("https://music.apple.com/us/playlist/todays-hits/pl.f4d1?uo=4"), Some(Source::Apple("https://music.apple.com/us/playlist/todays-hits/pl.f4d1".into())));
         assert_eq!(source("https://music.youtube.com/playlist?list=PL_a-b1&si=x"), Some(Source::YouTube("PL_a-b1".into())));
         assert_eq!(source("https://www.youtube.com/watch?v=abc&list=OLAK5uy_x"), Some(Source::YouTube("OLAK5uy_x".into())));
-        for not_one in ["https://music.apple.com/us/artist/zoe/123", "https://open.spotify.com/track/abc", "https://open.spotify.com/playlist/", "https://music.youtube.com/watch?v=abc", "labios rotos", "surco://lista/a?nombre=x"] {
+        assert_eq!(source("https://www.deezer.com/es/playlist/908622995?utm_source=deezer"), deezer("playlist", "908622995"));
+        assert_eq!(source("https://deezer.com/album/302127"), deezer("album", "302127"));
+        assert_eq!(source("https://deezer.page.link/abcDEF123"), Some(Source::DeezerShort("https://deezer.page.link/abcDEF123".into())));
+        assert_eq!(source("https://link.deezer.com/s/32aBcD"), Some(Source::DeezerShort("https://link.deezer.com/s/32aBcD".into())));
+        for not_one in ["https://music.apple.com/us/artist/zoe/123", "https://open.spotify.com/track/abc", "https://open.spotify.com/playlist/", "https://music.youtube.com/watch?v=abc", "https://www.deezer.com/artist/27", "https://www.deezer.com/playlist/", "https://deezer.page.link/", "labios rotos", "surco://lista/a?nombre=x"] {
             assert_eq!(source(not_one), None, "{not_one}");
         }
     }
 
     #[test]
     fn the_song_wanted_is_the_answer_most_like_it_and_none_when_none_is() {
-        let wanted = Wanted { title: "Labios Rotos - Remastered 2011".into(), artist: "Zoé, Otro".into(), duration_ms: 243_000 };
-        assert_eq!(wanted.queries(), ["Zoé Labios Rotos - Remastered 2011", "Labios Rotos Zoé", "Labios Rotos", "Labios Rotos Zoé, Otro"]);
-        assert_eq!(Wanted { title: "Soñé".into(), artist: String::new(), duration_ms: 0 }.queries(), ["Soñé"]);
+        let wanted_song = wanted("Labios Rotos - Remastered 2011", "Zoé, Otro", 243_000);
+        assert_eq!(wanted_song.queries(), ["Zoé Labios Rotos - Remastered 2011", "Labios Rotos Zoé", "Labios Rotos", "Labios Rotos Zoé, Otro"]);
+        assert_eq!(wanted("Soñé", "", 0).queries(), ["Soñé"]);
         let found = [
             track("live", "Labios Rotos (En Vivo)", "Zoé", 262),
             track("cover", "Labios Rotos", "Banda Tributo", 243),
             track("own", "Labios Rotos", "Zoé", 244),
             track("other", "Soñé", "Zoé", 243),
         ];
-        assert_eq!(pick(&wanted, &found).map(|track| track.id.as_str()), Some("own"));
-        assert_eq!(pick(&wanted, &found[..1]), None, "another rendition is not the song");
-        assert_eq!(pick(&wanted, &found[1..2]), None, "nor is somebody else's, of the same name and length");
-        let unsaid = Wanted { title: "Labios Rotos".into(), artist: "Zoé".into(), duration_ms: 262_000 };
+        assert_eq!(pick(&wanted_song, &found).map(|track| track.id.as_str()), Some("own"));
+        assert_eq!(pick(&wanted_song, &found[..1]), None, "another rendition is not the song");
+        assert_eq!(pick(&wanted_song, &found[1..2]), None, "nor is somebody else's, of the same name and length");
+        let unsaid = wanted("Labios Rotos", "Zoé", 262_000);
         assert_eq!(pick(&unsaid, &found).map(|track| track.id.as_str()), Some("live"), "a live cut of the very length is the one, though its name does not say so");
-        let spelt = Wanted { title: "Labios Rotos".into(), artist: "Otro & Zoe".into(), duration_ms: 0 };
+        let spelt = wanted("Labios Rotos", "Otro & Zoe", 0);
         assert_eq!(pick(&spelt, &found).map(|track| track.id.as_str()), Some("own"), "an accent or the order of its artists apart");
-        assert_eq!(pick(&wanted, &found[3..]), None);
-        let live = Wanted { title: "Labios Rotos - En Vivo".into(), artist: "Zoé".into(), duration_ms: 0 };
+        assert_eq!(pick(&wanted_song, &found[3..]), None);
+        let live = wanted("Labios Rotos - En Vivo", "Zoé", 0);
         assert_eq!(pick(&live, &found).map(|track| track.id.as_str()), Some("live"));
-        assert_eq!(pick(&wanted, &[]), None);
+        assert_eq!(pick(&wanted_song, &[]), None);
     }
 
     #[test]
     fn a_rendition_is_a_whole_word_and_youtube_edits_are_renditions() {
-        let alive = Wanted { title: "Alive".into(), artist: "Sia".into(), duration_ms: 0 };
+        let alive = wanted("Alive", "Sia", 0);
         assert!(pick(&alive, &[track("own", "Alive", "Sia", 263)]).is_some(), "\"live\" is not in \"Alive\"");
-        let demons = Wanted { title: "Demons".into(), artist: "Imagine Dragons".into(), duration_ms: 177_000 };
+        let demons = wanted("Demons", "Imagine Dragons", 177_000);
         let found = [track("slow", "Demons (Slowed + Reverb)", "Imagine Dragons", 210), track("own", "Demons", "Imagine Dragons", 177)];
         assert_eq!(pick(&demons, &found).map(|track| track.id.as_str()), Some("own"));
         assert_eq!(pick(&demons, &found[..1]), None, "a slowed edit is not the song");
@@ -330,42 +410,42 @@ mod tests {
     #[test]
     fn artists_split_at_the_words_that_join_them_and_compare_whole() {
         assert_eq!(artists("Bad Bunny feat. Drake, Rosalía y J Balvin x Tyler"), ["bad bunny", "drake", "rosalia", "j balvin", "tyler"].map(|one| bare(one)));
-        let wanted = Wanted { title: "Yes".into(), artist: "Yes".into(), duration_ms: 0 };
-        assert_eq!(pick(&wanted, &[track("other", "Yes", "Yesung", 200)]), None, "a name inside a longer one is not it");
-        let feat = Wanted { title: "MIA".into(), artist: "Drake ft. Bad Bunny".into(), duration_ms: 210_000 };
+        let yes = wanted("Yes", "Yes", 0);
+        assert_eq!(pick(&yes, &[track("other", "Yes", "Yesung", 200)]), None, "a name inside a longer one is not it");
+        let feat = wanted("MIA", "Drake ft. Bad Bunny", 210_000);
         assert!(pick(&feat, &[track("own", "MIA", "Bad Bunny", 210)]).is_some());
         assert_eq!(bare("Mø Łódź"), "molodz");
     }
 
     #[test]
     fn a_whole_credit_can_include_punctuation_used_to_split_artists() {
-        let wanted = Wanted { title: "Thunderstruck".into(), artist: "AC/DC".into(), duration_ms: 293_000 };
-        assert!(pick(&wanted, &[track("own", "Thunderstruck", "ACDC", 293)]).is_some());
+        let thunder = wanted("Thunderstruck", "AC/DC", 293_000);
+        assert!(pick(&thunder, &[track("own", "Thunderstruck", "ACDC", 293)]).is_some());
     }
 
     #[test]
     fn literal_queries_try_each_of_the_first_two_credits_with_the_full_title() {
-        let wanted = Wanted { title: "So Long Sailor (Demo)".into(), artist: "Zycix, forever dreaming, another".into(), duration_ms: 0 };
-        assert_eq!(wanted.exact_queries().collect::<Vec<_>>(), ["Zycix So Long Sailor (Demo)", "forever dreaming So Long Sailor (Demo)"]);
+        let demo = wanted("So Long Sailor (Demo)", "Zycix, forever dreaming, another", 0);
+        assert_eq!(demo.exact_queries().collect::<Vec<_>>(), ["Zycix So Long Sailor (Demo)", "forever dreaming So Long Sailor (Demo)"]);
     }
 
     #[test]
     fn a_video_can_name_the_artist_in_its_channel_or_title() {
-        let wanted = Wanted { title: "Dreamers".into(), artist: "Revoir".into(), duration_ms: 109_000 };
+        let song = wanted("Dreamers", "Revoir", 109_000);
         let title = track("title", "Revoir – Dreamers [Official Audio]", "Label", 109);
         let channel = track("channel", "Dreamers", "Revoir - Topic", 109);
         let found = [title, channel];
-        let (score, matched) = best_video(&wanted, &found).unwrap();
+        let (score, matched) = best_video(&song, &found).unwrap();
         assert_eq!(matched.id, "channel");
         assert!((score - (1.0 - VIDEO_PENALTY)).abs() < f32::EPSILON);
-        let (title_score, matched) = best_video(&wanted, &found[..1]).unwrap();
+        let (title_score, matched) = best_video(&song, &found[..1]).unwrap();
         assert_eq!(matched.id, "title");
         assert!(title_score < score);
     }
 
     #[test]
     fn a_video_needs_a_whole_artist_the_full_title_and_close_known_runtime() {
-        let wanted = Wanted { title: "Halo".into(), artist: "Artist".into(), duration_ms: 120_000 };
+        let song = wanted("Halo", "Artist", 120_000);
         for other in [
             track("substring", "Halo", "The Artist Project - Topic", 120),
             track("title", "Halo from a distance", "Artist", 120),
@@ -375,10 +455,32 @@ mod tests {
             track("wrong-duration", "Artist - Halo (Official Video)", "Label", 126),
             track("unknown", "Halo", "Artist", 0),
         ] {
-            assert_eq!(best_video(&wanted, std::slice::from_ref(&other)), None, "{}", other.id);
+            assert_eq!(best_video(&song, std::slice::from_ref(&other)), None, "{}", other.id);
         }
-        let unknown = Wanted { duration_ms: 0, ..wanted };
+        let unknown = Wanted { duration_ms: 0, ..song };
         assert_eq!(best_video(&unknown, &[track("own", "Halo", "Artist", 120)]), None);
+    }
+
+    #[test]
+    fn album_breaks_ties_without_lowering_match_thresholds() {
+        let song = Wanted { album: Some("Discovery".into()), ..wanted("One More Time", "Daft Punk", 320_000) };
+        let compilation = track_on("comp", "One More Time", "Daft Punk", "Greatest Hits", 320);
+        let original = track_on("orig", "One More Time", "Daft Punk", "Discovery (2001)", 320);
+        assert_eq!(pick(&song, &[compilation, original]).map(|track| track.id.as_str()), Some("orig"));
+        // Even with a matching album, a wrong artist never crosses CLOSE_ENOUGH.
+        let wrong_artist = track_on("wrong", "One More Time", "Tribute Band", "Discovery", 320);
+        assert_eq!(pick(&song, &[wrong_artist]), None);
+    }
+
+    #[test]
+    fn clean_isrc_normalizes_valid_codes_and_rejects_junk() {
+        let with = |raw: &str| Wanted { isrc: Some(raw.into()), ..Wanted::default() }.clean_isrc();
+        assert_eq!(with("GBUM71505902"), Some("GBUM71505902".into()));
+        assert_eq!(with(" us-rc1-76-07839 "), Some("USRC17607839".into()));
+        assert_eq!(with(""), None);
+        assert_eq!(with("123456789012"), None);
+        assert_eq!(with("GBUM7150"), None);
+        assert_eq!(with("GBUM7150590X"), None);
     }
 
     #[test]

@@ -1,10 +1,6 @@
-//! Music showcase components: CoverGrid mosaic zoom (02:28–02:45), descending TopTracks
-//! (02:46–02:51), interactive Record Crate (03:14–03:24), and TopAlbums Collage (03:26–03:27).
+//! Wrapped's song reveals, ranked lists, and interactive album sleeves.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use gpui_kit::{prelude::*, *};
 use surco_core::{AlbumRef, Track};
@@ -15,28 +11,57 @@ use crate::icons::bundled_glyph;
 use super::{
     chrome::equalizer,
     super::{
-        motion::{self, phase},
+        fx::demo_art::CoverArt,
+        motion::{self, phase, CoverGridFrame},
         slides::grouped,
-        story::{art, WrappedStory},
+        story::{art, StoryAction, WrappedStory},
         tokens::{SlidePalette, TypeRole, WHITE},
     },
 };
 
-/// State for the interactive Record Crate (03:14–03:24):
+/// Fixed per-slot `(jx_pt, jr_deg)` jitter for `Crate` (`bundle.css:213`, `Crate/README.md`).
+/// Belongs to the slot, never to the sleeve, so the stack does not shimmer when sleeves cycle.
+const CRATE_SLOTS: [(f32, f32); 6] = [
+    (0.0, 0.0),
+    (6.0, -1.0),
+    (-5.0, 0.8),
+    (8.0, 0.6),
+    (-7.0, -0.9),
+    (5.0, 0.7),
+];
+
+/// State for the interactive Record Crate:
 /// `step == 0` is the "2026" front sleeve; `1..=count` reveal `#count` down to `#1`.
 #[derive(Clone, Debug)]
 pub(in crate::ui::modals::wrapped) struct CrateState {
     pub step: usize,
-    pub from: Option<(usize, f32)>,
+    pub previous_step: usize,
+    from: Option<SleeveThrow>,
     pub changed_at: Instant,
+    pub interacted: bool,
+    drag_start_x: Option<f32>,
+    pub drag_dx: f32,
+    return_dx: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct SleeveThrow {
+    step: usize,
+    start_dx: f32,
+    direction: f32,
 }
 
 impl CrateState {
     pub(in crate::ui::modals::wrapped) fn new(now: Instant) -> Self {
         Self {
             step: 0,
+            previous_step: 0,
             from: None,
-            changed_at: now,
+            changed_at: now - Duration::from_secs(10),
+            interacted: false,
+            drag_start_x: None,
+            drag_dx: 0.0,
+            return_dx: 0.0,
         }
     }
 
@@ -46,102 +71,229 @@ impl CrateState {
         forward: bool,
         now: Instant,
     ) -> bool {
-        let max_step = count;
-        if max_step == 0 {
+        if count == 0 {
             return false;
         }
-        let next = if forward {
-            if self.step >= max_step {
-                return false;
-            }
-            self.step + 1
-        } else {
-            if self.step == 0 {
-                return false;
-            }
-            self.step - 1
-        };
-        self.from = Some((self.step, if forward { 1. } else { -1. }));
-        self.step = next;
-        self.changed_at = now;
+        let next = (self.step + if forward { 1 } else { count }) % (count + 1);
+        self.throw_to(next, 0.0, if forward { -1.0 } else { 1.0 }, now);
         true
     }
 
-    /// Which album index in `report.top_albums` is currently facing the listener (None on "2026").
+    fn throw_to(&mut self, next: usize, start_dx: f32, direction: f32, now: Instant) {
+        self.previous_step = self.step;
+        self.from = Some(SleeveThrow { step: self.step, start_dx, direction });
+        self.step = next;
+        self.changed_at = now;
+        self.interacted = true;
+        self.drag_start_x = None;
+        self.drag_dx = 0.0;
+        self.return_dx = 0.0;
+    }
+
+    pub(in crate::ui::modals::wrapped) fn begin_drag(&mut self, x: f32) {
+        self.drag_start_x = Some(x);
+        self.drag_dx = 0.0;
+        self.return_dx = 0.0;
+        self.interacted = true;
+    }
+
+    pub(in crate::ui::modals::wrapped) fn dragging(&self) -> bool {
+        self.drag_start_x.is_some()
+    }
+
+    pub(in crate::ui::modals::wrapped) fn transitioning(&self, now: Instant) -> bool {
+        let duration = if self.from.is_some() {
+            motion::CRATE_TEXT_OUT + motion::CRATE_TEXT_BLANK + motion::CRATE_TEXT_IN
+        } else {
+            motion::CRATE_SETTLE
+        };
+        now.duration_since(self.changed_at).as_secs_f32() < duration
+    }
+
+    pub(in crate::ui::modals::wrapped) fn move_drag(&mut self, x: f32) -> bool {
+        let Some(start) = self.drag_start_x else {
+            return false;
+        };
+        self.drag_dx = x - start;
+        true
+    }
+
+    pub(in crate::ui::modals::wrapped) fn end_drag(
+        &mut self,
+        count: usize,
+        x: f32,
+        scale: f32,
+        now: Instant,
+    ) -> bool {
+        let Some(start) = self.drag_start_x else {
+            return false;
+        };
+        let dx = x - start;
+        let threshold = 50.0 * scale.max(0.5);
+        if count == 0 || dx.abs() <= threshold {
+            self.cancel_drag(now);
+            false
+        } else {
+            self.throw_to((self.step + 1) % (count + 1), dx, dx.signum(), now);
+            true
+        }
+    }
+
+    pub(in crate::ui::modals::wrapped) fn cancel_drag(&mut self, now: Instant) -> bool {
+        if self.drag_start_x.take().is_none() {
+            return false;
+        }
+        if self.drag_dx != 0.0 {
+            self.return_dx = std::mem::take(&mut self.drag_dx);
+            self.from = None;
+            self.changed_at = now;
+        }
+        true
+    }
+
+    /// Which album index in `report.top_albums` is facing the listener (`None` on "2026").
     pub(in crate::ui::modals::wrapped) fn album_index(&self, count: usize) -> Option<usize> {
-        if self.step == 0 || count == 0 {
+        Self::album_for_step(self.step, count)
+    }
+
+    fn album_for_step(step: usize, count: usize) -> Option<usize> {
+        if step == 0 || count == 0 {
             return None;
         }
-        Some(count.saturating_sub(self.step).min(count - 1))
+        Some(count.saturating_sub(step).min(count - 1))
     }
 }
 
-/// CoverGrid mosaic zoom into a featured Top Song (#3, #2, or #1 — video 02:28–02:45).
-#[allow(clippy::too_many_arguments)]
-pub(in crate::ui::modals::wrapped) fn cover_grid_reveal(
-    rank_label: &'static str,
-    song: &Ranked<Track>,
-    target_cover: Option<Arc<Image>>,
-    mosaic_covers: &[Option<Arc<Image>>],
-    t: f32,
-    width: Pixels,
+/// Full-bleed hero artwork + `w26-scrim` dark gradient for `TopSong2` and `TopSong`.
+pub(in crate::ui::modals::wrapped) fn full_bleed_song_backdrop(
+    cover: Option<CoverArt>,
+    frame_width: Pixels,
     frame_height: Pixels,
-    full_bleed_top: bool,
+    radius: Pixels,
 ) -> Div {
-    let ink = SlidePalette::Coral.ink();
-    let (mosaic_alpha, focus_scale) = motion::cover_grid_zoom(t);
-    let side = (width * if full_bleed_top { 0.88 } else { 0.74 }).min(frame_height * 0.42);
-    let cur_side = side * focus_scale;
-    let text_in = phase(t, (motion::MOSAIC_ZOOM * 0.78, 0.45));
-    let detail_in = phase(t, (motion::MOSAIC_ZOOM + 0.20, 0.35));
-    let w = f32::from(width);
-    let cell = (w * 0.175).clamp(44., 68.);
-    let gap = 7.;
-    let stride = cell + gap;
-    // Mosaic pans outward slightly as the center cell zooms to full size.
-    let spread = 1. + (focus_scale - 0.34) * 1.45;
-    let mut tiles = Vec::with_capacity(25);
-    if mosaic_alpha > 0.01 {
-        let total = mosaic_covers.len().max(1);
-        for row in 0..5 {
-            for col in 0..5 {
-                if row == 2 && col == 2 {
-                    continue;
-                }
-                let dx = (col as f32 - 2.) * stride * spread;
-                let dy = (row as f32 - 2.) * stride * spread;
-                let dist = ((col as f32 - 2.).hypot(row as f32 - 2.) / 3.0).clamp(0., 1.);
-                let idx = (row * 5 + col) % total;
-                let tile_cover = mosaic_covers.get(idx).cloned().flatten();
-                tiles.push(
-                    div()
-                        .absolute()
-                        .left(relative(0.5))
-                        .top(relative(0.5))
-                        .ml(px(dx - cell * 0.5))
-                        .mt(px(dy - cell * 0.5))
-                        .opacity(mosaic_alpha * (0.72 - 0.48 * dist).max(0.08))
-                        .child(art(tile_cover, px(cell), px(cell), px(4.))),
-                );
-            }
-        }
-    }
-
-    let stage = div()
-        .relative()
-        .w_full()
-        .h(side + px(16.))
-        .flex()
-        .items_center()
-        .justify_center()
+    div()
+        .absolute()
+        .inset_0()
+        .size_full()
+        .rounded(radius)
         .overflow_hidden()
-        .children(tiles)
+        .child(art(cover, frame_width, frame_height, px(0.)))
+        // Multi-band `w26-scrim`: clear above 10%, 0.69 by 43%, 0.87 from 64% down.
         .child(
             div()
-                .relative()
-                .shadow_lg()
-                .child(art(target_cover, cur_side, cur_side, px(6.))),
-        );
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(relative(0.10))
+                .h(relative(0.54))
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(rgba(0x12121200), 0.),
+                    linear_color_stop(rgba(0x121212de), 1.),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(relative(0.64))
+                .bottom_0()
+                .bg(rgba(0x121212de)),
+        )
+}
+
+/// A staggered wall of real sleeves that gives way to the ranked song.
+pub(in crate::ui::modals::wrapped) fn cover_grid_overlay(
+    target_cover: CoverArt,
+    mosaic_covers: &[CoverArt],
+    frame: CoverGridFrame,
+    frame_width: Pixels,
+    frame_height: Pixels,
+) -> Div {
+    let width = f32::from(frame_width);
+    let height = f32::from(frame_height);
+    let radius = if width / height > 0.66 { 2 } else { 1 };
+    let columns = radius * 2 + 1;
+    let spacing = (width / (columns as f32 + 0.4)).min(height / 5.6);
+
+    struct Sleeve {
+        cover: CoverArt,
+        x: f32,
+        y: f32,
+        side: f32,
+        opacity: f32,
+    }
+
+    let through = 1.0 - frame.plane_opacity;
+    let scale = frame.camera_scale * spacing + (width - 4.4 * spacing).max(0.0) * through;
+    let mut sleeves = Vec::with_capacity(columns as usize * 7);
+    for row in -3_i32..=3 {
+        let stagger = if row % 2 == 0 { 0.0 } else { 0.17 * row.signum() as f32 };
+        let row_index = (row + 3) as usize;
+        for column in -radius..=radius {
+            let is_target = row == 0 && column == 0;
+            let cover_index = row_index * 3 + row_index / 2 + (column + radius) as usize;
+            let cover = if is_target {
+                target_cover.clone()
+            } else if let Some(cover) = mosaic_covers.get(cover_index % mosaic_covers.len().max(1)) {
+                cover.clone()
+            } else {
+                continue;
+            };
+            let x = column as f32 + stagger;
+            let y = row as f32 * 0.93;
+            let (side, opacity) = motion::cover_grid_tile((x - frame.focus.0).hypot(y - frame.focus.1));
+            let side = side * scale;
+            let left = width * 0.5 + x * scale - side * 0.5;
+            let top = height * 0.5 + y * scale - side * 0.5;
+            if left + side <= 0.0 || left >= width || top + side <= 0.0 || top >= height {
+                continue;
+            }
+            sleeves.push(Sleeve {
+                cover,
+                x: left,
+                y: top,
+                side,
+                opacity,
+            });
+        }
+    }
+    sleeves.sort_by(|a, b| a.side.total_cmp(&b.side));
+
+    div()
+        .absolute()
+        .inset_0()
+        .size_full()
+        .overflow_hidden()
+        .bg(rgb(0x11121a))
+        .opacity(frame.plane_opacity)
+        .children(sleeves.into_iter().map(|sleeve| {
+            div()
+                .absolute()
+                .left(px(sleeve.x))
+                .top(px(sleeve.y))
+                .opacity(sleeve.opacity)
+                .child(art(Some(sleeve.cover), px(sleeve.side), px(sleeve.side), px(8.)))
+        }))
+}
+
+/// Content body for `TopSong3` (~88% square cover over blobs) and `TopSong2`/`TopSong`
+/// (metadata over full-bleed cover backdrop + scrim).
+#[allow(clippy::too_many_arguments)]
+pub(in crate::ui::modals::wrapped) fn song_reveal_body(
+    rank_label: &'static str,
+    song: &Ranked<Track>,
+    target_cover: Option<CoverArt>,
+    t: f32,
+    width: Pixels,
+    avail_height: Pixels,
+    full_bleed: bool,
+) -> Div {
+    let ink = SlidePalette::Coral.ink();
+    let reveal_start = motion::MOSAIC_ZOOM;
+    let text_in = phase(t, (reveal_start, 0.45));
+    let detail_in = phase(t, (reveal_start + 0.30, 0.35));
 
     let insight = if rank_label == "Tu top canción" {
         format!(
@@ -155,67 +307,85 @@ pub(in crate::ui::modals::wrapped) fn cover_grid_reveal(
         )
     };
 
+    let meta = div()
+        .relative()
+        .top(px(14. * (1. - text_in)))
+        .opacity(text_in)
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(4.))
+        .pt(px(6.))
+        .child(
+            TypeRole::Body
+                .apply(div(), width)
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(14.))
+                .text_color(ink)
+                .child(rank_label),
+        )
+        .child(
+            TypeRole::Headline
+                .apply(div(), width)
+                .text_size(px(26.))
+                .line_height(px(30.))
+                .text_color(ink)
+                .child(song.item.title.clone()),
+        )
+        .child(
+            TypeRole::Body
+                .apply(div(), width)
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(15.))
+                .text_color(ink)
+                .child(song.item.artist.clone()),
+        );
+
+    let insight_el = TypeRole::Body
+        .apply(div(), width)
+        .w(relative(0.88))
+        .pt(px(4.))
+        .text_size(px(14.))
+        .line_height(px(20.))
+        .text_color(rgba(0xfaf9f6d4))
+        .opacity(detail_in)
+        .child(insight);
+
+    if full_bleed {
+        return div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.))
+            .child(meta)
+            .child(insight_el);
+    }
+
+    // The featured sleeve retains the same corner radius as its tile in the mosaic.
+    let side = (width * 0.88).min(avail_height * 0.56);
     div()
         .w_full()
         .flex()
         .flex_col()
         .items_center()
         .gap(px(8.))
-        .child(stage)
         .child(
             div()
-                .relative()
-                .top(px(14. * (1. - text_in)))
-                .opacity(text_in)
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(4.))
-                .pt(px(6.))
-                .child(
-                    TypeRole::Body
-                        .apply(div(), width)
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(px(14.))
-                        .text_color(ink)
-                        .child(rank_label),
-                )
-                .child(
-                    TypeRole::Headline
-                        .apply(div(), width)
-                        .text_size(px(26.))
-                        .line_height(px(30.))
-                        .text_color(ink)
-                        .child(song.item.title.clone()),
-                )
-                .child(
-                    TypeRole::Body
-                        .apply(div(), width)
-                        .font_weight(FontWeight::BOLD)
-                        .text_size(px(15.))
-                        .text_color(ink)
-                        .child(song.item.artist.clone()),
-                ),
+                .opacity(motion::revealed_song_cover(t))
+                .shadow_lg()
+                .child(art(target_cover, side, side, px(8.))),
         )
-        .child(
-            TypeRole::Body
-                .apply(div(), width)
-                .w(relative(0.88))
-                .pt(px(6.))
-                .text_size(px(14.))
-                .line_height(px(20.))
-                .text_color(rgba(0xfaf9f6d4))
-                .opacity(detail_in)
-                .child(insight),
-        )
+        .child(meta)
+        .child(insight_el)
 }
 
-/// Exact `Tus top canciones` slide (video 02:46–02:51): descending cover sizes (100/84/70/60/52%),
-/// no horizontal divider lines, coral Display titles, white artists, click any song to play/pause.
+/// Exact `Tus top canciones` slide: stepped cover sizes (100/90/80/70/60%),
+/// square corners (`radius = 0`), coral Display titles, click any song to play/pause.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::ui::modals::wrapped) fn top_tracks_slide(
     tracks: &[Ranked<Track>],
-    covers: &[Option<Arc<Image>>],
+    covers: &[Option<CoverArt>],
     active_index: usize,
     playing_song_id: Option<&str>,
     is_playing: bool,
@@ -225,8 +395,8 @@ pub(in crate::ui::modals::wrapped) fn top_tracks_slide(
 ) -> Div {
     let ink = SlidePalette::Coral.ink();
     let title_in = phase(t, motion::TITLE);
-    let base_cover = (f32::from(width) * 0.255).clamp(72., 98.);
-    let scales = [1.00f32, 0.84, 0.72, 0.62, 0.54];
+    let base_cover = (f32::from(width) * 0.275).clamp(74., 104.);
+    let scales = [1.00f32, 0.90, 0.80, 0.70, 0.60];
     let eq = equalizer(Duration::from_secs_f32(t), is_playing);
 
     div()
@@ -234,9 +404,10 @@ pub(in crate::ui::modals::wrapped) fn top_tracks_slide(
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(10.))
+        .gap(px(8.))
         .child(
             div()
+                .flex_shrink_0()
                 .relative()
                 .top(px(14. * (1. - title_in)))
                 .opacity(title_in)
@@ -244,8 +415,8 @@ pub(in crate::ui::modals::wrapped) fn top_tracks_slide(
                 .child(
                     TypeRole::Headline
                         .apply(div(), width)
-                        .text_size(px(24.))
-                        .line_height(px(28.))
+                        .text_size(px(22.))
+                        .line_height(px(26.))
                         .text_color(ink)
                         .child("Tus top canciones"),
                 ),
@@ -263,7 +434,7 @@ pub(in crate::ui::modals::wrapped) fn top_tracks_slide(
                         || (playing_song_id.is_none() && index == active_index);
                     let row_playing = is_current && is_playing;
                     let song_id = ranked.item.id.clone();
-                    let title_size = (20. - index as f32 * 1.1).max(15.);
+                    let title_size = (19. - index as f32 * 0.8).max(15.);
 
                     div()
                         .id(("wrapped-top-track", index))
@@ -274,7 +445,7 @@ pub(in crate::ui::modals::wrapped) fn top_tracks_slide(
                         .flex()
                         .items_center()
                         .gap(px(12.))
-                        .py(px(2.))
+                        .py(px(1.))
                         .cursor_pointer()
                         .on_click(cx.listener(move |story, event: &ClickEvent, _, cx| {
                             if event.standard_click() {
@@ -284,9 +455,9 @@ pub(in crate::ui::modals::wrapped) fn top_tracks_slide(
                         }))
                         .child(
                             div()
-                                .w(px(16.))
+                                .w(px(18.))
                                 .flex_shrink_0()
-                                .text_size(px(14.))
+                                .text_size(px(15.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(if is_current { rgb(WHITE) } else { ink })
                                 .child((index + 1).to_string()),
@@ -300,7 +471,7 @@ pub(in crate::ui::modals::wrapped) fn top_tracks_slide(
                                 .child(
                                     div()
                                         .relative()
-                                        .child(art(cover, px(side), px(side), px(4.)))
+                                        .child(art(cover, px(side), px(side), px(0.)))
                                         .when(is_current, |d| {
                                             d.child(
                                                 div()
@@ -328,7 +499,8 @@ pub(in crate::ui::modals::wrapped) fn top_tracks_slide(
                                                             }))
                                                             .into_any_element()
                                                     } else {
-                                                        bundled_glyph("play", 10., WHITE).into_any_element()
+                                                        bundled_glyph("play", 10., WHITE)
+                                                            .into_any_element()
                                                     }),
                                             )
                                         }),
@@ -364,35 +536,85 @@ pub(in crate::ui::modals::wrapped) fn top_tracks_slide(
         )
 }
 
-/// Interactive Record Crate (video 03:14–03:24): "2026" front sleeve -> #5 -> #4 -> #3 -> #2 -> #1.
+/// Draws a soft contact shadow polygon rotated by `deg` degrees for a record sleeve.
+fn rotated_sleeve_shadow(cx: f32, cy: f32, side: f32, deg: f32, alpha: f32) -> Canvas<()> {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            if alpha <= 0.01 {
+                return;
+            }
+            let ox = f32::from(bounds.left()) + cx;
+            let oy = f32::from(bounds.top()) + cy + 3.0;
+            let half = side * 0.5;
+            let (s, c) = deg.to_radians().sin_cos();
+            let corners = [(-half, -half), (half, -half), (half, half), (-half, half)];
+            let mut path = PathBuilder::fill();
+            for (i, (lx, ly)) in corners.into_iter().enumerate() {
+                let p = point(px(ox + lx * c - ly * s), px(oy + lx * s + ly * c));
+                if i == 0 {
+                    path.move_to(p);
+                } else {
+                    path.line_to(p);
+                }
+            }
+            path.close();
+            if let Ok(built) = path.build() {
+                let ab = (alpha.clamp(0., 1.) * 0.42 * 255.).round() as u32;
+                window.paint_path(built, rgba(ab));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+/// The album stack follows the listener's drag and cycles its sleeves on release.
 #[allow(clippy::too_many_arguments)]
 pub(in crate::ui::modals::wrapped) fn album_crate(
     year: u16,
     distinct_albums: u32,
     albums: &[Ranked<AlbumRef>],
-    covers: &[Option<Arc<Image>>],
+    covers: &[Option<CoverArt>],
     crate_state: &CrateState,
+    slide_t: f32,
+    timer: f32,
     now: Instant,
     motion_on: bool,
     width: Pixels,
-    frame_height: Pixels,
+    avail_height: Pixels,
     cx: &mut Context<WrappedStory>,
 ) -> Div {
     let ink = SlidePalette::Lavender.ink();
     let count = albums.len().min(5);
-    let side = (f32::from(width) * 0.68).min(f32::from(frame_height) * 0.34).clamp(170., 258.);
+    // Leave space for the gesture hint and album caption in short windows.
+    let max_stage_h = (f32::from(avail_height) - 155.0).max(145.0);
+    let scale = (f32::from(width) * 0.76 / 257.0)
+        .min(max_stage_h / 320.0)
+        .min(1.6);
+    let side = 257.0 * scale;
+    let stack_step = 7.3 * scale;
+    let max_back = count;
+    let top_pad = (max_back as f32) * stack_step + 12.0 * scale;
+    let stage_h = side + top_pad + 10.0 * scale;
+    let stage_w = f32::from(width);
+
     let elapsed = if motion_on {
         now.duration_since(crate_state.changed_at).as_secs_f32()
     } else {
-        1.
+        10.0
     };
-    let settle = motion::ease_out((elapsed / motion::CRATE_SETTLE).clamp(0., 1.));
-    let eject = (elapsed / motion::CRATE_EJECT).clamp(0., 1.).powi(2);
-    let active_album = crate_state.album_index(count);
-    let next_album = if crate_state.step < count {
-        Some(count - 1 - crate_state.step)
+    let settle_p = motion::ease_out((elapsed / motion::CRATE_SETTLE).clamp(0., 1.));
+    let eject_p = motion::ease_in((elapsed / motion::CRATE_EJECT).clamp(0., 1.));
+    let eject_alpha = 1.0 - (elapsed / motion::CRATE_EJECT).clamp(0., 1.);
+
+    // 1.15 s nudge gesture hint once the slide timer finishes (while untouched).
+    let (nudge_dx, nudge_deg) = if motion_on && !crate_state.interacted && slide_t > timer {
+        let (dx, deg) = motion::crate_nudge(slide_t - timer);
+        (dx * scale, deg)
     } else {
-        None
+        (0.0, 0.0)
     };
 
     let sleeve_art = |step: usize| -> Div {
@@ -400,145 +622,192 @@ pub(in crate::ui::modals::wrapped) fn album_crate(
             year_front_sleeve(year, side)
         } else {
             let idx = count.saturating_sub(step).min(count - 1);
-            art(covers.get(idx).cloned().flatten(), px(side), px(side), px(6.))
+            art(covers.get(idx).cloned().flatten(), px(side), px(side), px(0.))
         }
     };
 
-    let back_peek_2 = (crate_state.step + 2 <= count).then(|| {
-        let idx = count.saturating_sub(crate_state.step + 2).min(count - 1);
-        div()
-            .absolute()
-            .left(relative(0.5))
-            .ml(px(-side * 0.5 + 14.))
-            .top(px(0.))
-            .opacity(0.45)
-            .child(art(
-                covers.get(idx).cloned().flatten(),
-                px(side * 0.92),
-                px(side * 0.92),
-                px(6.),
-            ))
-    });
-    let back_peek_1 = next_album.map(|idx| {
-        div()
-            .absolute()
-            .left(relative(0.5))
-            .ml(px(-side * 0.5 + 8. * (1. - settle * 0.3)))
-            .top(px(8.))
-            .opacity(0.75)
-            .child(art(
-                covers.get(idx).cloned().flatten(),
-                px(side * 0.96),
-                px(side * 0.96),
-                px(6.),
-            ))
-    });
-    let outgoing = crate_state.from.filter(|_| eject < 1.).map(|(from_step, dir)| {
-        div()
-            .absolute()
-            .left(relative(0.5))
-            .ml(px(-side * 0.5 + dir * eject * (side + 70.)))
-            .top(px(16. - 14. * eject))
-            .opacity(1. - eject)
-            .child(sleeve_art(from_step))
-    });
+    let base_left = (stage_w - side) * 0.5;
+    let base_top = top_pad;
+
+    // Up to 5 sleeves behind the front one, drawn back-to-front with fixed slot jitter & 7.3 pt rise.
+    let back_sleeves: Vec<Div> = (1..=max_back)
+        .rev()
+        .filter_map(|slot| {
+            let future_step = (crate_state.step + slot) % (count + 1);
+            if eject_alpha > 0.01 && crate_state.from.is_some_and(|old| old.step == future_step) {
+                return None;
+            }
+            let (jx, jr) = CRATE_SLOTS[slot.min(CRATE_SLOTS.len() - 1)];
+            let (prev_jx, _) = CRATE_SLOTS[(slot + 1).min(CRATE_SLOTS.len() - 1)];
+            // Step smoothly from slot+1 into slot over 250 ms (`ease-out`).
+            let cur_jx = prev_jx + (jx - prev_jx) * settle_p;
+            let cur_slot = (slot as f32 + (1.0 - settle_p)).min(max_back as f32);
+            let x = base_left + cur_jx * scale;
+            let y = base_top - cur_slot * stack_step;
+            Some(div()
+                .absolute()
+                .inset_0()
+                .child(rotated_sleeve_shadow(
+                    x + side * 0.5,
+                    y + side * 0.5,
+                    side,
+                    jr,
+                    0.95,
+                ))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .shadow_md()
+                        .child(sleeve_art(future_step)),
+                ))
+        })
+        .collect();
+
+    // Front sleeve: settles from (+8 pt, -8 pt, -1°) in 250 ms, follows drag 1:1 with 0.05°/pt tilt.
+    let settle = if crate_state.from.is_some() { 1.0 - settle_p } else { 0.0 };
+    let recover = crate_state.return_dx * (1.0 - settle_p);
+    let front_dx = crate_state.drag_dx + recover + nudge_dx + 8.0 * scale * settle;
+    let front_deg = (crate_state.drag_dx + recover) * 0.05 + nudge_deg - settle;
+    let front_x = base_left + front_dx;
+    let front_y = base_top - 8.0 * scale * settle + (front_deg.abs() * 0.35 * scale);
+
+    let drag_scale = scale;
     let front_card = div()
         .id("wrapped-crate-front")
         .absolute()
-        .left(relative(0.5))
-        .ml(px(-side * 0.5 + 10. * (1. - settle)))
-        .top(px(16. - 6. * (1. - settle)))
-        .cursor_pointer()
+        .left(px(front_x))
+        .top(px(front_y))
+        .cursor_grab()
         .shadow_lg()
-        .on_click(cx.listener(|story, event: &ClickEvent, _, cx| {
-            if event.standard_click() {
-                story.turn_crate(true, cx);
-            }
-            cx.stop_propagation();
-        }))
-        .child(sleeve_art(crate_state.step));
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(|story, event: &MouseDownEvent, _, cx| {
+                if story.crate_drag_start(f32::from(event.position.x), cx) {
+                    cx.stop_propagation();
+                }
+            }),
+        )
+        .child(sleeve_art(crate_state.step))
+        .child(crate_touch_drag(cx.weak_entity(), drag_scale));
+
+    // Thrown outgoing sleeve: flies off (-460 pt, -20 pt, -22°) and fades in 170 ms.
+    let outgoing = crate_state
+        .from
+        .filter(|_| eject_alpha > 0.01)
+        .map(|throw| {
+            let x = base_left + throw.start_dx + throw.direction * 460.0 * scale * eject_p;
+            let y = base_top - 20.0 * scale * eject_p;
+            let deg = throw.start_dx * 0.05 + throw.direction * 22.0 * eject_p;
+            div()
+                .absolute()
+                .inset_0()
+                .child(rotated_sleeve_shadow(
+                    x + side * 0.5,
+                    y + side * 0.5,
+                    side,
+                    deg,
+                    eject_alpha,
+                ))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .opacity(eject_alpha)
+                        .child(sleeve_art(throw.step)),
+                )
+        });
 
     let stage = div()
         .relative()
+        .flex_shrink_0()
         .w_full()
-        .h(px(side + 28.))
+        .h(px(stage_h))
         .overflow_hidden()
-        .children(back_peek_2)
-        .children(back_peek_1)
+        .on_mouse_move(cx.listener(|story, event: &MouseMoveEvent, _, cx| {
+            story.crate_drag_move(f32::from(event.position.x), cx);
+        }))
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(move |story, event: &MouseUpEvent, _, cx| {
+                if story.crate_drag_end(f32::from(event.position.x), drag_scale, cx) {
+                    cx.stop_propagation();
+                }
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(move |story, event: &MouseUpEvent, _, cx| {
+                story.crate_drag_end(f32::from(event.position.x), drag_scale, cx);
+            }),
+        )
+        .children(back_sleeves)
+        .child(rotated_sleeve_shadow(
+            front_x + side * 0.5,
+            front_y + side * 0.5,
+            side,
+            front_deg,
+            1.0,
+        ))
         .child(front_card)
         .children(outgoing);
 
-    let nav_hint = div()
+    let arrow = |turn: f32| {
+        bundled_glyph("arrow-up", 11., 0xfaf9f6)
+            .opacity(0.85)
+            .with_transformation(Transformation::rotate(radians(turn)))
+    };
+    let swipe_hint = div()
+        .pt(px(4.))
         .flex()
         .items_center()
-        .justify_center()
-        .gap(px(14.))
-        .pt(px(6.))
-        .child(
-            div()
-                .id("wrapped-crate-prev")
-                .cursor_pointer()
-                .px_2()
-                .py_1()
-                .rounded_full()
-                .bg(rgba(0xffffff18))
-                .opacity(if crate_state.step > 0 { 1. } else { 0.3 })
-                .on_click(cx.listener(|story, event: &ClickEvent, _, cx| {
-                    if event.standard_click() {
-                        story.turn_crate(false, cx);
-                    }
-                    cx.stop_propagation();
-                }))
-                .child(bundled_glyph("chevron-left", 14., WHITE)),
-        )
-        .child(
-            div()
-                .text_size(px(12.))
-                .text_color(rgba(0xfaf9f6b8))
-                .child(if crate_state.step == 0 {
-                    "← Deslizá para explorar →".to_owned()
-                } else {
-                    format!("{}/{count}", crate_state.step)
-                }),
-        )
-        .child(
-            div()
-                .id("wrapped-crate-next")
-                .cursor_pointer()
-                .px_2()
-                .py_1()
-                .rounded_full()
-                .bg(rgba(0xffffff18))
-                .opacity(if crate_state.step < count { 1. } else { 0.3 })
-                .on_click(cx.listener(|story, event: &ClickEvent, _, cx| {
-                    if event.standard_click() {
-                        story.turn_crate(true, cx);
-                    }
-                    cx.stop_propagation();
-                }))
-                .child(bundled_glyph("chevron-right", 14., WHITE)),
-        );
+        .gap(px(6.))
+        .text_size(px(13.))
+        .text_color(rgba(0xfaf9f6d9))
+        .child(arrow(-std::f32::consts::FRAC_PI_2))
+        .child("Deslizá para explorar")
+        .child(arrow(std::f32::consts::FRAC_PI_2));
 
-    let caption = match active_album.and_then(|idx| albums.get(idx).map(|a| (idx, a))) {
+    // Opacity-only caption swap: 83 ms out -> 130 ms blank -> 367 ms in (zero vertical motion!).
+    let (show_new, text_alpha) = if motion_on && crate_state.from.is_some() {
+        motion::crate_text_transition(elapsed)
+    } else {
+        (true, 1.0)
+    };
+    let shown_step = if show_new {
+        crate_state.step
+    } else {
+        crate_state.previous_step
+    };
+    let shown_album = CrateState::album_for_step(shown_step, count);
+
+    let caption = match shown_album.and_then(|idx| albums.get(idx).map(|a| (idx, a))) {
         None => div()
+            .flex_shrink_0()
             .flex()
             .flex_col()
             .items_center()
             .gap(px(8.))
+            .opacity(text_alpha)
             .child(
                 TypeRole::Headline
                     .apply(div(), width)
-                    .text_size(px(28.))
-                    .line_height(px(32.))
+                    .text_size(px(24.))
+                    .line_height(px(28.7))
                     .text_color(ink)
-                    .child(format!("Reprodujiste\n{} álbumes", grouped(distinct_albums.into()))),
+                    .child(format!(
+                        "Reprodujiste\n{} álbumes",
+                        grouped(distinct_albums.into())
+                    )),
             )
             .child(
                 TypeRole::Body
                     .apply(div(), width)
                     .w(relative(0.86))
-                    .text_size(px(14.))
-                    .text_color(rgba(0x8e95f7e6))
+                    .text_size(px(14.5))
+                    .text_color(ink)
                     .child("Explorá tu biblioteca para encontrar tu número uno."),
             ),
         Some((idx, album)) => {
@@ -555,11 +824,12 @@ pub(in crate::ui::modals::wrapped) fn album_crate(
                 grouped(album.plays)
             );
             div()
+                .flex_shrink_0()
                 .flex()
                 .flex_col()
                 .items_center()
                 .gap(px(5.))
-                .opacity(0.35 + 0.65 * settle)
+                .opacity(text_alpha)
                 .child(
                     TypeRole::Body
                         .apply(div(), width)
@@ -571,8 +841,8 @@ pub(in crate::ui::modals::wrapped) fn album_crate(
                 .child(
                     TypeRole::Headline
                         .apply(div(), width)
-                        .text_size(px(25.))
-                        .line_height(px(29.))
+                        .text_size(px(24.))
+                        .line_height(px(28.7))
                         .text_color(ink)
                         .child(album.item.title.clone()),
                 )
@@ -589,8 +859,8 @@ pub(in crate::ui::modals::wrapped) fn album_crate(
                         .apply(div(), width)
                         .w(relative(0.88))
                         .pt(px(6.))
-                        .text_size(px(13.))
-                        .text_color(rgba(0xfaf9f6cc))
+                        .text_size(px(13.5))
+                        .text_color(ink)
                         .child(detail),
                 )
         }
@@ -603,16 +873,61 @@ pub(in crate::ui::modals::wrapped) fn album_crate(
         .items_center()
         .gap(px(10.))
         .child(stage)
-        .child(nav_hint)
-        .child(caption)
+        .child(swipe_hint)
+        .child(div().w_full().min_h(px(108.)).flex().justify_center().child(caption))
 }
 
-/// The "2026" concentric-ring front cover sleeve of the Record Crate (03:14).
+fn crate_touch_drag(story: WeakEntity<WrappedStory>, scale: f32) -> Canvas<()> {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let story = story.clone();
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                let delta = event.position - event.start_position;
+                let dx = delta.x.abs();
+                let dy = delta.y.abs();
+                let handled = story.update(cx, |story, cx| match event.phase {
+                    TouchPhase::Started if bounds.contains(&event.start_position) => {
+                        story.crate_drag_start(f32::from(event.start_position.x), cx)
+                    }
+                    TouchPhase::Moved => {
+                        let x = if dx > dy { event.position.x } else { event.start_position.x };
+                        story.crate_drag_move(f32::from(x), cx)
+                    }
+                    TouchPhase::Ended if dy > px(48.) && dy > dx * 1.25 => {
+                        if !story.crate_drag_cancel(cx) {
+                            return false;
+                        }
+                        let action = if delta.y < px(0.) { StoryAction::Next } else { StoryAction::Previous };
+                        story.perform(action, window, cx);
+                        true
+                    }
+                    TouchPhase::Ended if dx > dy * 1.25 => {
+                        story.crate_drag_end(f32::from(event.position.x), scale, cx)
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => story.crate_drag_cancel(cx),
+                    _ => false,
+                }).unwrap_or(false);
+                if handled {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+/// The "2026" concentric-ring front cover sleeve of the Record Crate (square corners).
 fn year_front_sleeve(year: u16, side: f32) -> Div {
     div()
         .relative()
         .size(px(side))
-        .rounded(px(6.))
         .overflow_hidden()
         .bg(rgb(0x161426))
         .border_1()
@@ -649,33 +964,37 @@ fn year_front_sleeve(year: u16, side: f32) -> Div {
         )
 }
 
-/// Overlapping 5-cover collage + lavender numbered list (video 03:26–03:27).
+/// The covers and their slots use the same scale so the collage stays clear of the ranking.
 pub(in crate::ui::modals::wrapped) fn top_albums_collage(
     albums: &[Ranked<AlbumRef>],
-    covers: &[Option<Arc<Image>>],
+    covers: &[Option<CoverArt>],
     playing_song_id: Option<&str>,
     is_playing: bool,
     t: f32,
     width: Pixels,
+    avail_height: Pixels,
     cx: &mut Context<WrappedStory>,
 ) -> Div {
     let ink = SlidePalette::Lavender.ink();
     let title_in = phase(t, motion::TITLE);
-    let w = f32::from(width);
-    let collage_h = (w * 0.64).clamp(176., 230.);
+    let rows = albums.len().min(5);
+    let collage_budget = (f32::from(avail_height) - rows as f32 * 48.0 - 56.0).max(64.0);
+    let w = f32::from(width).min(435.0).min(collage_budget / 0.72);
+    let collage_h = w * 0.72;
     let eq = equalizer(Duration::from_secs_f32(t), is_playing);
-    // Five overlapping cover slots matching 03:26 composition.
     let slots: [(f32, f32, f32); 5] = [
-        (0.06, 0.02, 0.36), // #1 top-left
-        (0.38, 0.12, 0.38), // #2 center-right large
-        (0.18, 0.42, 0.28), // #3 bottom-left
-        (0.47, 0.50, 0.24), // #4 bottom-center
-        (0.68, 0.42, 0.24), // #5 right
+        (0.06, 0.05, 0.41),
+        (0.45, 0.02, 0.40),
+        (0.64, 0.30, 0.30),
+        (0.15, 0.35, 0.27),
+        (0.40, 0.39, 0.28),
     ];
     let collage = div()
         .relative()
-        .w_full()
+        .flex_shrink_0()
+        .w(px(w))
         .h(px(collage_h))
+        .overflow_hidden()
         .children(slots.into_iter().enumerate().filter_map(|(i, (fx, fy, fs))| {
             let cover = covers.get(i)?.clone();
             let appear = phase(t, (0.12 + i as f32 * 0.08, 0.38));
@@ -684,10 +1003,11 @@ pub(in crate::ui::modals::wrapped) fn top_albums_collage(
                 div()
                     .absolute()
                     .left(px(w * fx))
-                    .top(px(collage_h * fy + 16. * (1. - appear)))
+                    .top(px(w * fy + 8. * (1. - appear)))
                     .opacity(appear)
                     .shadow_lg()
-                    .child(art(cover, px(size), px(size), px(4.))),
+                    .rounded(px(6.))
+                    .child(art(cover, px(size), px(size), px(6.))),
             )
         }));
 
@@ -699,14 +1019,15 @@ pub(in crate::ui::modals::wrapped) fn top_albums_collage(
         .gap(px(10.))
         .child(
             div()
+                .flex_shrink_0()
                 .relative()
                 .top(px(12. * (1. - title_in)))
                 .opacity(title_in)
                 .child(
                     TypeRole::Headline
                         .apply(div(), width)
-                        .text_size(px(23.))
-                        .line_height(px(27.))
+                        .text_size(px(22.))
+                        .line_height(px(26.))
                         .text_color(ink)
                         .child("Tus top álbumes"),
                 ),
@@ -715,6 +1036,7 @@ pub(in crate::ui::modals::wrapped) fn top_albums_collage(
         .child(
             div()
                 .w_full()
+                .max_w(px(480.))
                 .flex()
                 .flex_col()
                 .gap(px(8.))
@@ -771,7 +1093,7 @@ pub(in crate::ui::modals::wrapped) fn top_albums_collage(
                                 )
                                 .children(album.item.artist.clone().map(|artist| {
                                     div()
-                                        .text_size(px(12.))
+                                        .text_size(px(12.5))
                                         .text_color(rgba(0xfaf9f6c8))
                                         .truncate()
                                         .child(artist)
@@ -803,21 +1125,49 @@ pub(in crate::ui::modals::wrapped) fn top_albums_collage(
 mod tests {
     use std::time::Instant;
 
-    use super::CrateState;
+    use super::{CrateState, CRATE_SLOTS};
 
     #[test]
-    fn crate_starts_on_year_cover_and_counts_down_from_fifth_to_first_album() {
+    fn crate_cycles_from_year_sleeve_through_fifth_to_first_and_back() {
         let now = Instant::now();
         let mut state = CrateState::new(now);
         assert_eq!(state.album_index(5), None);
-        assert!(state.advance(5, true, now));
-        assert_eq!(state.album_index(5), Some(4)); // #5
-        for expected in [3, 2, 1, 0] {
+        for (step, expected) in [(1, 4), (2, 3), (3, 2), (4, 1), (5, 0)] {
             assert!(state.advance(5, true, now));
+            assert_eq!(state.step, step);
             assert_eq!(state.album_index(5), Some(expected));
         }
-        assert!(!state.advance(5, true, now));
+        assert!(state.advance(5, true, now));
+        assert_eq!(state.album_index(5), None);
         assert!(state.advance(5, false, now));
-        assert_eq!(state.album_index(5), Some(1));
+        assert_eq!(state.album_index(5), Some(0));
+    }
+
+    #[test]
+    fn crate_drag_past_50pt_threshold_throws_and_short_drag_snaps_back() {
+        let now = Instant::now();
+        let mut state = CrateState::new(now);
+        state.begin_drag(200.0);
+        state.move_drag(170.0); // -30 pt: below 50 pt threshold
+        assert!(!state.end_drag(5, 170.0, 1.0, now));
+        assert_eq!(state.step, 0);
+        assert_eq!(state.return_dx, -30.0);
+
+        state.begin_drag(200.0);
+        assert!(!state.end_drag(5, 200.0, 1.0, now));
+        assert_eq!(state.step, 0);
+
+        state.begin_drag(200.0);
+        state.move_drag(130.0); // -70 pt: throws forward
+        assert!(state.end_drag(5, 130.0, 1.0, now));
+        assert_eq!(state.step, 1);
+        assert_eq!(CRATE_SLOTS[1], (6.0, -1.0));
+
+        state.begin_drag(130.0);
+        assert!(state.end_drag(5, 205.0, 1.0, now));
+        assert_eq!(state.step, 2);
+        let last_throw = state.from.expect("rightward swipe throws its sleeve");
+        assert_eq!(last_throw.start_dx, 75.0);
+        assert_eq!(last_throw.direction, 1.0);
     }
 }

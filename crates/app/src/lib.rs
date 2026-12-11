@@ -94,9 +94,6 @@ fn launch(cx: &mut gpui_kit::App, dir: PathBuf) -> gpui_kit::Result<()> {
         let mut bridge =
             host::HostBridge::restore(FileStorage::open(surco_engine::paths::storage_path(&dir)));
         bridge.state.mobile = ui::mobile_layout();
-        if bridge.state.mobile {
-            bridge.state.replay_period = surco_engine::replay::Period::Year;
-        }
         let app = cx.new(|cx| host::SurcoApp::new(bridge, dir.join("offline"), window, cx));
         #[cfg(debug_assertions)]
         app.update(cx, |app, cx| ui::modals::wrapped::open_demo(app, &dir, window, cx));

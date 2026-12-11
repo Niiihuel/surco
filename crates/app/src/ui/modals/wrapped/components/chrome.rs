@@ -11,7 +11,7 @@ use crate::icons::bundled_glyph;
 use super::super::{
     motion::OVERLAY_RISE,
     story::{StoryAction, WrappedStory},
-    tokens::{hairline, TypeRole, CONTROL, PILL_RADIUS, SURFACE, WHITE},
+    tokens::{TypeRole, CONTROL, PILL_RADIUS, SURFACE, WHITE},
 };
 
 #[derive(IntoElement)]
@@ -38,9 +38,8 @@ pub(in crate::ui::modals::wrapped) struct StoryChrome {
 
 impl RenderOnce for StoryChrome {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let rule = hairline(window.scale_factor());
         let back = if self.first {
-            "Volver a Replay"
+            "Volver a Wrapped"
         } else {
             "Historia anterior"
         };
@@ -71,7 +70,6 @@ impl RenderOnce for StoryChrome {
                     self.playing,
                     self.equalizer,
                     self.elapsed,
-                    rule,
                 )
                 .into_any_element()
             },
@@ -114,8 +112,6 @@ impl RenderOnce for StoryChrome {
                     .p_0()
                     .size(px(48.))
                     .rounded_full()
-                    .border(rule)
-                    .border_color(rgba(0xfaf9f624))
                     .bg(rgba(0x262626d9))
                     .child(bundled_glyph(
                         if self.last { "close" } else { "arrow-down" },
@@ -169,8 +165,6 @@ impl RenderOnce for StoryChrome {
                         .p_0()
                         .size(px(48.))
                         .rounded_full()
-                        .border(rule)
-                        .border_color(rgba(0xfaf9f624))
                         .bg(rgba(0x262626d9))
                         .child(
                             div()
@@ -213,10 +207,14 @@ impl RenderOnce for StoryChrome {
                     .absolute()
                     .left_0()
                     .bottom(px(6.))
-                    .w(relative(progress.clamp(0., 1.)))
+                    .right_0()
                     .h(px(4.))
                     .rounded_full()
-                    .bg(rgb(WHITE))
+                    .bg(rgba(0xfaf9f63d))
+                    .child(
+                        div().h_full().w(relative(progress.clamp(0., 1.)))
+                            .rounded_full().bg(rgb(WHITE)),
+                    )
             }));
 
         div()
@@ -265,7 +263,6 @@ fn now_playing_pill(
     playing: bool,
     bars: [f32; 3],
     elapsed: Duration,
-    rule: Pixels,
 ) -> Stateful<Div> {
     let story = story.clone();
     let label = format!("{title} · {artist}");
@@ -308,9 +305,7 @@ fn now_playing_pill(
         .gap_2()
         .px_3()
         .rounded(PILL_RADIUS)
-        .border(rule)
-        .border_color(rgba(0xfaf9f624))
-        .bg(rgba(0x323232c2))
+        .bg(rgba(0x181818d9))
         .on_click(move |event, window, cx| {
             if event.standard_click() {
                 let _ = story.update(cx, |story, cx| {

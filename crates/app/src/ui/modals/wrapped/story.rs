@@ -1,25 +1,26 @@
 use std::{
+    collections::HashSet,
     sync::Arc,
     time::{Duration, Instant},
 };
 
 use gpui_kit::{prelude::*, *};
-use surco_core::Track;
-use surco_engine::wrapped::WrappedReport;
+use surco_core::{ArtistRef, Track};
+use surco_engine::wrapped::{artist_key, Ranked, WrappedReport};
 
 use crate::{host::SurcoApp, icons::bundled_glyph};
 
 use super::{
     components::{
-        cards::{self, PackState},
+        cards::{self, DragSurface, PackAction, PackState},
         chrome::{equalizer, footer_height, StoryChrome},
         foil_preview,
         media::{self, CrateState},
-        summary,
+        summary, swipe_hint,
     },
     fx::{
-        glow::{self, GlowBox, GlowStyle},
-        grain, loader, Effect, Effects, Tilt,
+        demo_art::{self, CoverArt},
+        grain, loader, text_art, Effect, Effects, Tilt,
     },
     input::{self, PageScroll},
     motion::{self, phase, PAGE},
@@ -31,41 +32,20 @@ use super::{
 pub(super) const PORTRAIT: f32 = 384. / 848.;
 /// Seconds into a slide that render it fully revealed: the leaving page, reduced motion.
 const SETTLED: f32 = 1.0e6;
-/// The soft box behind tease headlines. 72 % is the least that keeps every tease ink at 3:1 or
-/// more over the field's brightest stop (pale cyan); on the bare ground it stays near invisible.
-const HEADLINE_GLOW: GlowStyle = GlowStyle {
-    fill: 0x141414,
-    alpha: 0.72,
-    radius: 18.,
-    inner_fade: 10.,
-    outer_fade: 22.,
-};
-const HEADLINE_PAD: (f32, f32) = (14., 20.); // (vertical, horizontal), logical px
-const HEADLINE_SIZES: (f32, f32, f32) = (20., 34., 1.); // min, max, step
-const HEADLINE_LINES: u8 = 3;
-const HEADLINE_LEADING: f32 = 32. / 27.;
+/// Seconds into the first song before the swipe demo starts.
+const HINT_AT: f32 = 2.6;
+const HEADLINE_PAD: (f32, f32) = (10., 18.); // (vertical, horizontal), logical px
+const HEADLINE_SIZES: (f32, f32, f32) = (16., 22., 0.5); // min, max, step (~20-22 pt like video)
+const HEADLINE_LINES: u8 = 2;
+const HEADLINE_LEADING: f32 = 28.7 / 24.;
 
 /// The slide being pushed off screen, frozen on its last field frame.
 struct Leaving {
     slide: Slide,
     since: Instant,
     image: Option<Arc<RenderImage>>,
-    /// The headline glow of the leaving page, handed over from the story's own box.
-    glow: Option<Arc<RenderImage>>,
     forward: bool,
     active: usize,
-}
-
-/// The slides whose body is the plain tease layout: a headline, a number and a detail.
-fn tease_headline(slide: Slide) -> bool {
-    matches!(
-        slide,
-        Slide::MinutesTease
-            | Slide::AgeTease
-            | Slide::GenreCount
-            | Slide::SongsTease
-            | Slide::MusicPlaceTease
-    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,12 +120,17 @@ pub(crate) struct WrappedStory {
     tilt: Tilt,
     leaving: Option<Leaving>,
     fit: FitCache,
-    glow: GlowBox,
     /// A row the listener tapped on a list slide, which stops the automatic cycle.
     picked: Option<(usize, Instant)>,
     crate_state: CrateState,
     pack_state: PackState,
+    drag_start: Option<(DragSurface, Point<Pixels>)>,
+    drag_delta: Point<Pixels>,
+    drag_released_at: Option<Instant>,
     artists_page: usize,
+    carousel_snap: Option<(isize, Pixels, Instant)>,
+    artists_flipped: bool,
+    artists_flip_at: Instant,
     summary_page: usize,
     drawer: Option<Drawer>,
     _window_observers: [Subscription; 2],
@@ -156,6 +141,7 @@ impl EventEmitter<StoryClosed> for WrappedStory {}
 impl WrappedStory {
     pub(super) fn new(
         report: WrappedReport,
+        chapter: Option<Slide>,
         motion: bool,
         app: WeakEntity<SurcoApp>,
         return_focus: FocusHandle,
@@ -167,7 +153,6 @@ impl WrappedStory {
         focus.focus(window, cx);
         cx.on_release_in(window, |story, window, _| {
             story.effects.unmount(window);
-            story.glow.clear(window);
             story.retire_leaving(window);
         })
         .detach();
@@ -193,16 +178,19 @@ impl WrappedStory {
             });
         })
         .detach();
+        let sequence = Slide::sequence(&report);
+        let index = chapter.and_then(|chapter| sequence.iter().position(|slide| *slide == chapter))
+            .unwrap_or(0);
         Self {
-            sequence: Slide::sequence(&report),
+            sequence,
             app,
             report,
-            index: 0,
+            index,
             since: now,
             motion,
             muted: false,
             paused_by_user: false,
-            navigated: false,
+            navigated: index > 2,
             copied: false,
             focus,
             return_focus,
@@ -213,12 +201,17 @@ impl WrappedStory {
             tilt: Tilt::default(),
             leaving: None,
             fit: FitCache::default(),
-            glow: GlowBox::default(),
             picked: None,
             sounding: None,
             crate_state: CrateState::new(now),
             pack_state: PackState::default(),
+            drag_start: None,
+            drag_delta: point(px(0.), px(0.)),
+            drag_released_at: None,
             artists_page: 0,
+            carousel_snap: None,
+            artists_flipped: false,
+            artists_flip_at: now - Duration::from_secs(10),
             summary_page: 0,
             drawer: None,
             _window_observers: window_observers,
@@ -305,9 +298,26 @@ impl WrappedStory {
             .unwrap_or((None, false))
     }
 
-    /// A decoded cover once the engine has downloaded it, otherwise None.
-    fn cover(&self, url: Option<&str>, cx: &mut Context<Self>) -> Option<Arc<Image>> {
-        self.app.update(cx, |app, _| app.cover(url)).ok().flatten()
+    /// A decoded cover once the engine has downloaded it, or procedural art for `demo:` items.
+    fn cover_art(
+        &self,
+        url: Option<&str>,
+        demo_key: &str,
+        avatar: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<CoverArt> {
+        let loaded = self.app.update(cx, |app, _| app.cover(url)).ok().flatten();
+        if let Some(image) = loaded {
+            return Some(CoverArt::Loaded(image));
+        }
+        if demo_key.starts_with("demo:") {
+            return Some(CoverArt::Procedural(if avatar {
+                demo_art::demo_avatar(demo_key)
+            } else {
+                demo_art::demo_cover(demo_key)
+            }));
+        }
+        None
     }
 
     fn reveal(&mut self, index: usize, now: Instant, window: &mut Window) {
@@ -321,15 +331,11 @@ impl WrappedStory {
                 slide: from,
                 since: now,
                 image,
-                glow: self.glow.take(),
                 forward: index > self.index,
                 active,
             });
-        } else {
-            self.glow.clear(window);
-            if let Some(image) = image {
-                let _ = window.drop_image(image);
-            }
+        } else if let Some(image) = image {
+            let _ = window.drop_image(image);
         }
         if index > 2 {
             self.navigated = true;
@@ -340,27 +346,30 @@ impl WrappedStory {
         self.picked = None;
         self.paused_by_user = false;
         self.tilt = Tilt::default();
+        self.drag_start = None;
+        self.drag_delta = point(px(0.), px(0.));
+        self.drag_released_at = None;
+        self.carousel_snap = None;
         if self.sequence[index] == Slide::Albums {
             self.crate_state = CrateState::new(now);
         } else if self.sequence[index] == Slide::TopArtists {
             self.artists_page = 0;
+            self.artists_flipped = false;
         } else if self.sequence[index] == Slide::Summary {
             self.summary_page = 0;
         }
     }
 
     fn retire_leaving(&mut self, window: &mut Window) {
-        if let Some(leaving) = self.leaving.take() {
-            for image in [leaving.image, leaving.glow].into_iter().flatten() {
-                let _ = window.drop_image(image);
-            }
+        if let Some(image) = self.leaving.take().and_then(|leaving| leaving.image) {
+            let _ = window.drop_image(image);
         }
     }
 
-    /// The fitted headline and the glow box size for a tease slide's title at this frame width.
+    /// The fitted headline and box size for a tease slide's title at this frame width.
     fn headline_fit(&self, title: &str, width: Pixels, cx: &App) -> (Fit, Size<Pixels>) {
-        let box_width = width * 0.92;
-        let text_width = box_width - px(HEADLINE_PAD.1 * 2.);
+        let box_width = width * 0.90;
+        let text_width = (box_width - px(HEADLINE_PAD.1 * 2.)).max(px(60.));
         let fit = self.fit.fit(
             title,
             font(TypeRole::Headline.family()),
@@ -435,19 +444,209 @@ impl WrappedStory {
         }
     }
 
-    pub(super) fn rip_pack(&mut self, cx: &mut Context<Self>) {
-        if self.pack_state.rip(Instant::now()) {
-            self.paused_by_user = false;
+    pub(super) fn crate_drag_start(&mut self, x: f32, cx: &mut Context<Self>) -> bool {
+        if self.current() != Slide::Albums || self.drawer.is_some() {
+            return false;
+        }
+        self.crate_state.begin_drag(x);
+        cx.notify();
+        true
+    }
+
+    pub(super) fn crate_drag_move(&mut self, x: f32, cx: &mut Context<Self>) -> bool {
+        if self.crate_state.move_drag(x) {
             cx.notify();
+            true
+        } else {
+            false
         }
     }
 
+    pub(super) fn crate_drag_end(&mut self, x: f32, scale: f32, cx: &mut Context<Self>) -> bool {
+        if !self.crate_state.dragging() {
+            return false;
+        }
+        let count = self.report.top_albums.len().min(5);
+        if self.crate_state.end_drag(count, x, scale, Instant::now()) {
+            self.paused_by_user = false;
+        }
+        cx.notify();
+        true
+    }
+
+    pub(super) fn crate_drag_cancel(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.crate_state.cancel_drag(Instant::now()) {
+            cx.notify();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn flip_artists_card(&mut self, cx: &mut Context<Self>) {
+        self.artists_flipped = !self.artists_flipped;
+        self.artists_flip_at = Instant::now();
+        cx.notify();
+    }
+
+    pub(super) fn start_drag(
+        &mut self,
+        surface: DragSurface,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let valid = match surface {
+            DragSurface::Sleeve => self.current() == Slide::ArtistPack && !self.pack_state.opened,
+            DragSurface::Stack => self.current() == Slide::ArtistPack
+                && self.pack_state.opened
+                && !self.pack_ripping(cx),
+            DragSurface::Ranking | DragSurface::ArtistCard => {
+                self.current() == Slide::TopArtists
+            }
+            DragSurface::Summary => self.current() == Slide::Summary,
+        };
+        if !valid || self.drawer.is_some() || self.drag_start.is_some() {
+            return false;
+        }
+        self.drag_start = Some((surface, at));
+        self.drag_delta = point(px(0.), px(0.));
+        self.drag_released_at = None;
+        cx.notify();
+        true
+    }
+
+    pub(super) fn move_drag(
+        &mut self,
+        surface: DragSurface,
+        at: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((held, start)) = self.drag_start else {
+            return false;
+        };
+        if surface != held {
+            return false;
+        }
+        let delta = at - start;
+        self.drag_delta = if surface == DragSurface::Sleeve {
+            delta
+        } else {
+            point(delta.x.clamp(px(-235.), px(235.)), delta.y.clamp(px(-90.), px(90.)))
+        };
+        cx.notify();
+        true
+    }
+
+    pub(super) fn end_drag(
+        &mut self,
+        surface: DragSurface,
+        at: Option<Point<Pixels>>,
+        surface_width: Pixels,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((held, start)) = self.drag_start else {
+            return false;
+        };
+        if surface != held {
+            return false;
+        }
+        self.drag_start = None;
+        let now = Instant::now();
+        self.drag_released_at = Some(now);
+        cx.notify();
+        let Some(at) = at else {
+            return true;
+        };
+        let delta = at - start;
+        let (dx, dy) = (delta.x.abs(), delta.y.abs());
+        let tap = dx < px(8.) && dy < px(8.);
+        let horizontal = dx >= px(40.) && dx > dy * 1.25;
+        let vertical = dy >= px(50.) && dy > dx * 1.25;
+        match surface {
+            DragSurface::Sleeve => {
+                self.drag_delta = delta;
+                let tear = cards::sleeve_tear(delta, surface_width);
+                if tap || tear.abs() >= 0.58 {
+                    self.rip_pack(now, if tap { 0. } else { tear });
+                } else if vertical && delta.y > px(0.) {
+                    self.perform(StoryAction::Previous, window, cx);
+                }
+            }
+            DragSurface::Stack if tap => self.flip_pack_card(cx),
+            DragSurface::Stack if horizontal && delta.x > px(0.) => {
+                let count = self.report.top_artists.len().min(5);
+                if self
+                    .pack_state
+                    .deal(count, true, f32::from(self.drag_delta.x), now)
+                {
+                    self.drag_delta = point(px(0.), px(0.));
+                    self.paused_by_user = false;
+                }
+            }
+            DragSurface::ArtistCard if tap => self.flip_artists_card(cx),
+            DragSurface::Ranking | DragSurface::ArtistCard if horizontal => {
+                let next = self.artists_page.saturating_add_signed(if delta.x < px(0.) {
+                    1
+                } else {
+                    -1
+                });
+                self.set_artists_page(next, self.drag_delta.x, cx);
+            }
+            DragSurface::Summary if horizontal => {
+                let direction = if delta.x < px(0.) { 1 } else { -1 };
+                let next = self.summary_page.saturating_add_signed(direction);
+                self.set_summary_page(next, self.drag_delta.x, cx);
+            }
+            _ if vertical => {
+                let action = if delta.y < px(0.) {
+                    StoryAction::Next
+                } else {
+                    StoryAction::Previous
+                };
+                self.perform(action, window, cx);
+            }
+            DragSurface::Ranking | DragSurface::Summary if tap => return false,
+            _ => {}
+        }
+        true
+    }
+
+    fn drag_offset(&self, now: Instant, motion: bool) -> Point<Pixels> {
+        let visible = self.drag_released_at.map_or(1.0, |released| {
+            if motion {
+                1.0 - motion::ease_out(now.duration_since(released).as_secs_f32() / 0.21)
+            } else {
+                0.0
+            }
+        });
+        point(self.drag_delta.x * visible, self.drag_delta.y * visible)
+    }
+
+    fn rip_pack(&mut self, now: Instant, tear: f32) {
+        if self.pack_state.rip(now, tear) {
+            self.paused_by_user = false;
+        }
+    }
+
+    fn pack_ripping(&self, cx: &App) -> bool {
+        self.motion && !cx.reduce_motion() && self.pack_state.last_action.is_some_and(|(action, at)| {
+            matches!(action, PackAction::Rip { .. }) && at.elapsed().as_secs_f32() < motion::PACK_RIP
+        })
+    }
+
     pub(super) fn flip_pack_card(&mut self, cx: &mut Context<Self>) {
+        if self.pack_ripping(cx) {
+            return;
+        }
         self.pack_state.flip(Instant::now());
         cx.notify();
     }
 
     pub(super) fn turn_pack(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if self.pack_ripping(cx) {
+            return;
+        }
         let count = self.report.top_artists.len().min(5);
         if self.pack_state.turn(count, forward, Instant::now()) {
             self.paused_by_user = false;
@@ -456,34 +655,49 @@ impl WrappedStory {
     }
 
     pub(super) fn turn_artists_page(&mut self, forward: bool, cx: &mut Context<Self>) {
-        let pages = self.report.top_artists.len().min(5) + 1;
-        if forward && self.artists_page + 1 < pages {
-            self.artists_page += 1;
-            cx.notify();
-        } else if !forward && self.artists_page > 0 {
-            self.artists_page -= 1;
-            cx.notify();
-        }
+        let next = self.artists_page.saturating_add_signed(if forward { 1 } else { -1 });
+        self.set_artists_page(next, px(0.), cx);
     }
 
-    pub(super) fn set_artists_page(&mut self, page: usize, cx: &mut Context<Self>) {
-        let pages = self.report.top_artists.len().min(5) + 1;
-        self.artists_page = page.min(pages.saturating_sub(1));
+    pub(super) fn set_artists_page(&mut self, page: usize, released: Pixels, cx: &mut Context<Self>) {
+        let page = page.min(self.report.top_artists.len().min(5));
+        if page == self.artists_page {
+            return;
+        }
+        let delta = page as isize - self.artists_page as isize;
+        self.carousel_snap = Some((delta, released, Instant::now()));
+        self.drag_delta = point(px(0.), px(0.));
+        self.artists_page = page;
+        self.artists_flipped = false;
+        self.artists_flip_at = Instant::now() - Duration::from_secs(1);
         cx.notify();
     }
 
-    pub(super) fn turn_summary_page(&mut self, forward: bool, cx: &mut Context<Self>) {
-        if forward && self.summary_page < 2 {
-            self.summary_page += 1;
-            cx.notify();
-        } else if !forward && self.summary_page > 0 {
-            self.summary_page -= 1;
-            cx.notify();
+    fn carousel_offset(&self, now: Instant, motion: bool) -> (f32, Pixels) {
+        let drag = self.drag_offset(now, motion).x;
+        if let Some((pages, released, at)) = self.carousel_snap.filter(|_| motion) {
+            let progress = motion::ease_out(
+                now.duration_since(at).as_secs_f32() / motion::CAROUSEL_SETTLE,
+            );
+            return (pages as f32 * (1. - progress), released * (1. - progress) + drag);
         }
+        (0., drag)
     }
 
-    pub(super) fn set_summary_page(&mut self, page: usize, cx: &mut Context<Self>) {
-        self.summary_page = page.min(2);
+    pub(super) fn turn_summary_page(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let next = self.summary_page.saturating_add_signed(if forward { 1 } else { -1 });
+        self.set_summary_page(next, px(0.), cx);
+    }
+
+    pub(super) fn set_summary_page(&mut self, page: usize, released: Pixels, cx: &mut Context<Self>) {
+        let page = page.min(2);
+        if page == self.summary_page {
+            return;
+        }
+        let delta = page as isize - self.summary_page as isize;
+        self.carousel_snap = Some((delta, released, Instant::now()));
+        self.drag_delta = point(px(0.), px(0.));
+        self.summary_page = page;
         cx.notify();
     }
 
@@ -493,7 +707,7 @@ impl WrappedStory {
     }
 
     /// Resolves the preview track that should currently play for this slide & interactive sub-state.
-    fn active_preview(&self, active_row: usize) -> Option<Track> {
+    fn active_preview(&self, active_row: usize, cx: &App) -> Option<Track> {
         let slide = self.current();
         match slide {
             Slide::Albums => {
@@ -506,7 +720,7 @@ impl WrappedStory {
             }
             Slide::ArtistPack => {
                 let count = self.report.top_artists.len().min(5);
-                if self.pack_state.opened {
+                if self.pack_state.opened && !self.pack_ripping(cx) {
                     let idx = self.pack_state.artist_index(count);
                     self.report
                         .top_artists
@@ -536,7 +750,6 @@ impl WrappedStory {
 
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.effects.unmount(window);
-        self.glow.clear(window);
         self.retire_leaving(window);
         self.return_focus.focus(window, cx);
         cx.emit(StoryClosed);
@@ -605,7 +818,7 @@ impl WrappedStory {
                 } else {
                     self.paused_by_user = false;
                     let active = self.active(Instant::now()).0;
-                    if let Some(track) = self.active_preview(active) {
+                    if let Some(track) = self.active_preview(active, cx) {
                         self.sounding = Some(track.id.clone());
                         self.tell_app(format!("wrapped-song:{}", track.id), cx);
                     } else {
@@ -622,7 +835,7 @@ impl WrappedStory {
                 } else {
                     self.muted = false;
                     self.paused_by_user = false;
-                    if let Some(track) = self.active_preview(active) {
+                    if let Some(track) = self.active_preview(active, cx) {
                         self.sounding = Some(track.id.clone());
                         self.tell_app(format!("wrapped-song:{}", track.id), cx);
                     } else {
@@ -660,17 +873,37 @@ impl WrappedStory {
 }
 
 impl WrappedStory {
-    /// Collects decoded album/track covers for mosaic grids and carousels.
-    fn track_covers(&self, limit: usize, cx: &mut Context<Self>) -> Vec<Option<Arc<Image>>> {
+    /// Collects decoded or procedural demo album/track covers for mosaic grids and carousels.
+    fn track_covers(&self, limit: usize, cx: &mut Context<Self>) -> Vec<Option<CoverArt>> {
         self.report
             .top_tracks
             .iter()
             .take(limit)
-            .map(|r| self.cover(r.item.artwork_url.as_deref(), cx))
+            .map(|r| self.cover_art(r.item.artwork_url.as_deref(), &r.item.id, false, cx))
             .collect()
     }
 
-    fn album_covers(&self, limit: usize, cx: &mut Context<Self>) -> Vec<Option<Arc<Image>>> {
+    /// Alternate sleeves from this report, skipping releases that share the same image.
+    fn mosaic_covers(&self, target: &Track, cx: &mut Context<Self>) -> Vec<CoverArt> {
+        let mut seen = HashSet::new();
+        seen.extend(target.artwork_url.as_deref());
+        self.report
+            .top_albums
+            .iter()
+            .filter_map(|rank| rank.item.artwork_url.as_deref())
+            .chain(
+                self.report.top_tracks.iter().filter_map(|rank| rank.item.artwork_url.as_deref()),
+            )
+            .filter(|url| seen.insert(*url))
+            .take(12)
+            .filter_map(|url| {
+                self.app.update(cx, |app, _| app.cover(Some(url))).ok().flatten()
+            })
+            .map(CoverArt::Loaded)
+            .collect()
+    }
+
+    fn album_covers(&self, limit: usize, cx: &mut Context<Self>) -> Vec<Option<CoverArt>> {
         self.report
             .top_albums
             .iter()
@@ -681,35 +914,47 @@ impl WrappedStory {
                     .artwork_url
                     .as_deref()
                     .or_else(|| r.preview.as_ref().and_then(|t| t.artwork_url.as_deref()));
-                self.cover(url, cx)
+                self.cover_art(url, &r.item.id, false, cx)
             })
             .collect()
     }
 
-    fn artist_covers(&self, limit: usize, cx: &mut Context<Self>) -> Vec<Option<Arc<Image>>> {
+    fn artist_cover(&self, artist: &Ranked<ArtistRef>, cx: &mut Context<Self>) -> Option<CoverArt> {
+        let image = self.app.update(cx, |app, _| {
+            let state = &app.bridge.state;
+            let url = artist.item.artwork_url.as_deref().or_else(|| {
+                state.collection.artist_photos.get(&artist_key(&artist.item.name)).map(String::as_str)
+            });
+            app.artwork.cover(state, url)
+        }).ok().flatten();
+        CoverArt::from_loaded(image).or_else(|| {
+            let track_art = artist.preview.as_ref().and_then(|track| track.artwork_url.as_deref());
+            self.cover_art(track_art, &artist.item.id, true, cx)
+        })
+    }
+
+    fn artist_covers(&self, limit: usize, cx: &mut Context<Self>) -> Vec<Option<CoverArt>> {
         self.report
             .top_artists
             .iter()
             .take(limit)
-            .map(|r| {
-                let url = r
-                    .item
-                    .artwork_url
-                    .as_deref()
-                    .or_else(|| r.preview.as_ref().and_then(|t| t.artwork_url.as_deref()));
-                self.cover(url, cx)
-            })
+            .map(|artist| self.artist_cover(artist, cx))
             .collect()
     }
 
-    fn artist_song_covers(&self, limit: usize, cx: &mut Context<Self>) -> Vec<Option<Arc<Image>>> {
+    fn artist_song_covers(&self, limit: usize, cx: &mut Context<Self>) -> Vec<Option<CoverArt>> {
         self.report
             .top_artists
             .iter()
             .take(limit)
             .map(|r| {
                 let url = r.preview.as_ref().and_then(|t| t.artwork_url.as_deref());
-                self.cover(url, cx)
+                let key = r
+                    .preview
+                    .as_ref()
+                    .map(|t| t.id.as_str())
+                    .unwrap_or(r.item.id.as_str());
+                self.cover_art(url, key, false, cx)
             })
             .collect()
     }
@@ -729,7 +974,7 @@ impl WrappedStory {
         width: Pixels,
         frame_width: Pixels,
         frame_height: Pixels,
-        headline_glow: Option<Arc<RenderImage>>,
+        avail_height: Pixels,
         cx: &mut Context<Self>,
     ) -> Div {
         let ink = slide.palette().ink();
@@ -757,7 +1002,12 @@ impl WrappedStory {
                     (tm, td, th, tmin, 0.)
                 };
                 let (day_text, clock_text) = slides::format_day_clock(m, d, h, min);
-                let cover = self.cover(play.track.artwork_url.as_deref(), cx);
+                let cover = self.cover_art(
+                    play.track.artwork_url.as_deref(),
+                    &play.track.id,
+                    false,
+                    cx,
+                );
                 let hero_h = frame_height * 0.48;
                 let line = |text: String| {
                     TypeRole::Headline
@@ -811,23 +1061,21 @@ impl WrappedStory {
                 let (day, clock) = slides::local_moment(play.played_at)
                     .unwrap_or_else(|| ("1 de enero".into(), "12:00 a. m.".into()));
                 let settle = phase(t, (0., 0.50));
-                let target_side = (width * 0.78).min(frame_height * 0.39);
+                let target_side = (width * 0.88).min(avail_height * 0.54);
                 let side = target_side * (0.90 + 0.10 * settle);
-                let cover = self.cover(play.track.artwork_url.as_deref(), cx);
-                let show_hint = !self.navigated && t > 2.6;
-                let hint_in = phase(t, (2.6, 0.45));
-                let hint_bob = if motion_on {
-                    ((t - 2.6).max(0.) * 2.8).sin() * 6.
-                } else {
-                    0.
-                };
+                let cover = self.cover_art(
+                    play.track.artwork_url.as_deref(),
+                    &play.track.id,
+                    false,
+                    cx,
+                );
                 column()
                     .relative()
                     .child(
                         div()
                             .opacity(settle)
                             .shadow_lg()
-                            .child(art(cover, side, side, px(4.))),
+                            .child(art(cover, side, side, px(0.))),
                     )
                     .child(rise(
                         TypeRole::Body
@@ -860,65 +1108,74 @@ impl WrappedStory {
                             .child(format!("{} de {}", play.track.title, play.track.artist)),
                         phase(t, (0.82, 0.38)),
                     ))
-                    .when(show_hint, |d| {
-                        d.child(
-                            div()
-                                .mt(px(8.))
-                                .relative()
-                                .top(px(hint_bob))
-                                .opacity(hint_in * 0.92)
-                                .px(px(14.))
-                                .py(px(7.))
-                                .rounded_full()
-                                .bg(rgba(0x121212b8))
-                                .border_1()
-                                .border_color(rgba(0xfaf9f62e))
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .child(bundled_glyph("arrow-up", 13., WHITE))
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(rgb(WHITE))
-                                        .child("Deslizá hacia arriba para descubrir más"),
-                                ),
-                        )
-                    })
             }
 
-            // 01:25–01:36: Staged count-up with milestone pop, color ramp, and hours/songs detail.
+            // 01:25–01:36: Staged count-up with ~1.25x wide display numeral and soft bloom halo.
             Slide::Minutes => {
                 let total_mins = self.report.totals.minutes();
                 let count = motion::minutes(t, total_mins);
                 let end = motion::minutes_duration(total_mins);
                 let summary_in = phase(t, (end + 0.15, 0.40));
-                let base_size = (f32::from(width) * 0.185).clamp(44., 82.);
-                let num_size = base_size * count.pop;
+                let bloom = if motion_on {
+                    motion::minutes_bloom(t, total_mins)
+                } else {
+                    0.75
+                };
+                let num_text = grouped(count.value);
+                let cap_h = (f32::from(width) * 0.165).clamp(44., 66.) * count.pop;
+                let max_w = f32::from(width) * 0.94;
+                let numeral: AnyElement = if count.value == total_mins && bloom > 0.05 {
+                    let sprite = text_art::wide_minutes_sprite(&num_text, count.ink, bloom);
+                    let draw_h = cap_h * 1.48;
+                    let draw_w = (draw_h * sprite.aspect * 1.24).min(max_w);
+                    let draw_h = draw_w / (sprite.aspect * 1.24);
+                    div()
+                        .w(px(draw_w))
+                        .h(px(draw_h))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(
+                            img(sprite.image.clone())
+                                .size_full()
+                                .object_fit(ObjectFit::Fill),
+                        )
+                        .into_any_element()
+                } else {
+                    // Use quantized tier hex so counting frames reuse 11 cached glyphs (zero atlas churn).
+                    let tier_hex = if count.value < 2_000 {
+                        0x7fe0c6
+                    } else if count.value < 10_000 {
+                        0x8e95f7
+                    } else {
+                        0xc5f06d
+                    };
+                    div()
+                        .py(px(cap_h * 0.24))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(text_art::paint_wide_counter(
+                            &num_text, tier_hex, cap_h, max_w,
+                        ))
+                        .into_any_element()
+                };
                 column()
                     .child(
                         TypeRole::Body
                             .apply(div(), width)
                             .font_weight(FontWeight::BOLD)
-                            .text_size(px(15.))
+                            .text_size(px(17.))
                             .text_color(count.ink)
                             .opacity(count.praise_in * title_in)
                             .child(count.praise),
                     )
-                    .child(
-                        div()
-                            .font_family(TypeRole::Display.family())
-                            .text_size(px(num_size))
-                            .line_height(px(num_size * 1.04))
-                            .text_color(count.ink)
-                            .child(grouped(count.value)),
-                    )
+                    .child(numeral)
                     .child(
                         TypeRole::Headline
                             .apply(div(), width)
-                            .text_size(px(23.))
-                            .line_height(px(27.))
+                            .text_size(px(22.))
+                            .line_height(px(26.))
                             .text_color(count.ink)
                             .opacity(title_in)
                             .child(copy.title),
@@ -982,18 +1239,11 @@ impl WrappedStory {
             }
 
             // 01:57–02:10: Top Genres — active row turns CRISP WHITE with white equalizer,
-            // inactive rows shift color (coral / lime / lavender) with SVG play icon!
+            // inactive rows stay in the Coral chapter ink with play icon (matching video).
             Slide::TopGenres => {
                 let rows = slide.rows(&self.report);
                 let rule = hairline(1.);
-                let cycle_palettes = [
-                    SlidePalette::Coral,
-                    SlidePalette::Lime,
-                    SlidePalette::Lavender,
-                    SlidePalette::Coral,
-                    SlidePalette::Lime,
-                ];
-                let accent = cycle_palettes[active.0 % cycle_palettes.len()];
+                let accent = SlidePalette::Coral;
                 let accent_ink = accent.ink();
                 let accent_hex = accent.hex();
                 let eq = equalizer(Duration::from_secs_f32(t), is_playing);
@@ -1111,7 +1361,7 @@ impl WrappedStory {
                     }))
             }
 
-            // 02:28–02:45: Top 3 Countdown with CoverGrid mosaic zoom!
+            // 02:28–02:45: Top 3 Countdown (TopSong3 ~88% cover; TopSong2/TopSong full-bleed + scrim).
             Slide::TopSong3 | Slide::TopSong2 | Slide::TopSong => {
                 let (rank_idx, rank_label, full_bleed) = match slide {
                     Slide::TopSong3 => (2, "N.º 3", false),
@@ -1119,16 +1369,19 @@ impl WrappedStory {
                     _ => (0, "Tu top canción", true),
                 };
                 if let Some(song) = self.report.top_tracks.get(rank_idx) {
-                    let target_cover = self.cover(song.item.artwork_url.as_deref(), cx);
-                    let mosaic = self.track_covers(15, cx);
-                    media::cover_grid_reveal(
+                    let target_cover = self.cover_art(
+                        song.item.artwork_url.as_deref(),
+                        &song.item.id,
+                        false,
+                        cx,
+                    );
+                    media::song_reveal_body(
                         rank_label,
                         song,
                         target_cover,
-                        &mosaic,
                         t,
                         width,
-                        frame_height,
+                        avail_height,
                         full_bleed,
                     )
                 } else {
@@ -1160,10 +1413,12 @@ impl WrappedStory {
                     &self.report.top_albums,
                     &covers,
                     &self.crate_state,
+                    t,
+                    slide.timer(&self.report),
                     now,
                     motion_on,
                     width,
-                    frame_height,
+                    avail_height,
                     cx,
                 )
             }
@@ -1178,49 +1433,28 @@ impl WrappedStory {
                     is_playing,
                     t,
                     width,
+                    avail_height,
                     cx,
                 )
             }
 
-            // 03:31–03:37: Atmospheric Music Place reveal with floating song chips.
-            Slide::MusicPlace => {
-                let covers = self.track_covers(2, cx);
-                summary::music_place_slide(&self.report, &covers, t, width)
-            }
-
-            // 03:48–03:53: Artists Tease with peeking holographic foil pack rising at bottom.
-            Slide::ArtistsTease => div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_between()
-                .child(div().h(px(12.)))
-                .child(
-                    column()
-                        .child(rise(
-                            TypeRole::Headline
-                                .apply(div(), width)
-                                .text_size(px(27.))
-                                .line_height(px(31.))
-                                .text_color(ink)
-                                .child(copy.title),
-                            title_in,
-                        ))
-                        .children(copy.detail.map(|detail| {
-                            TypeRole::Body
-                                .apply(div(), width)
-                                .text_color(ink)
-                                .opacity(detail_in)
-                                .child(detail)
-                        })),
-                )
-                .child(cards::peeking_foil_pack(
-                    self.report.period.year(),
-                    None,
-                    t,
-                    width,
-                )),
+            Slide::ArtistsTease => column()
+                .child(rise(
+                    TypeRole::Headline
+                        .apply(div(), width)
+                        .text_size(px(22.))
+                        .line_height(px(26.))
+                        .text_color(ink)
+                        .child(copy.title),
+                    title_in,
+                ))
+                .children(copy.detail.map(|detail| {
+                    TypeRole::Body
+                        .apply(div(), width)
+                        .text_color(ink)
+                        .opacity(detail_in)
+                        .child(detail)
+                })),
 
             // 03:54–04:12: Full Interactive Holographic Foil Pack + 5-Card 3D-Flip Collectible Deck!
             Slide::ArtistPack => {
@@ -1233,10 +1467,12 @@ impl WrappedStory {
                     &song_covers,
                     effect_image,
                     &self.pack_state,
+                    self.drag_offset(now, motion_on),
+                    t,
                     now,
                     motion_on,
                     width,
-                    frame_height,
+                    avail_height,
                     cx,
                 )
             }
@@ -1250,13 +1486,17 @@ impl WrappedStory {
                     &self.report.top_artists,
                     &artist_covers,
                     &song_covers,
-                    None,
                     self.artists_page,
+                    self.carousel_offset(now, motion_on),
+                    self.artists_flipped,
+                    self.artists_flip_at,
+                    now,
+                    motion_on,
                     playing_song,
                     is_playing,
                     t,
                     width,
-                    frame_height,
+                    avail_height,
                     cx,
                 )
             }
@@ -1268,12 +1508,13 @@ impl WrappedStory {
                     .highlights
                     .most_repeated
                     .as_ref()
-                    .and_then(|(track, _)| self.cover(track.artwork_url.as_deref(), cx))
+                    .and_then(|(track, _)| {
+                        self.cover_art(track.artwork_url.as_deref(), &track.id, false, cx)
+                    })
                     .or_else(|| {
-                        self.report
-                            .top_tracks
-                            .first()
-                            .and_then(|t| self.cover(t.item.artwork_url.as_deref(), cx))
+                        self.report.top_tracks.first().and_then(|t| {
+                            self.cover_art(t.item.artwork_url.as_deref(), &t.item.id, false, cx)
+                        })
                     });
                 summary::bonus_slide(&self.report, cover, t, width)
             }
@@ -1283,34 +1524,26 @@ impl WrappedStory {
 
             // 05:02–05:07: 3-Card Share Poster Carousel!
             Slide::Summary => {
-                let hero =
-                    self.report
-                        .top_artists
-                        .first()
-                        .and_then(|a| {
-                            let url = a.item.artwork_url.as_deref().or_else(|| {
-                                a.preview.as_ref().and_then(|t| t.artwork_url.as_deref())
-                            });
-                            self.cover(url, cx)
+                let hero = self
+                    .report
+                    .top_artists
+                    .first()
+                    .and_then(|artist| self.artist_cover(artist, cx))
+                    .or_else(|| {
+                        self.report.top_tracks.first().and_then(|t| {
+                            self.cover_art(t.item.artwork_url.as_deref(), &t.item.id, false, cx)
                         })
-                        .or_else(|| {
-                            self.report
-                                .top_tracks
-                                .first()
-                                .and_then(|t| self.cover(t.item.artwork_url.as_deref(), cx))
-                        });
+                    });
                 let highlight_covers = vec![
                     hero.clone(),
-                    self.report
-                        .top_tracks
-                        .first()
-                        .and_then(|t| self.cover(t.item.artwork_url.as_deref(), cx)),
+                    self.report.top_tracks.first().and_then(|t| {
+                        self.cover_art(t.item.artwork_url.as_deref(), &t.item.id, false, cx)
+                    }),
                     self.report.top_albums.first().and_then(|a| {
-                        let url =
-                            a.item.artwork_url.as_deref().or_else(|| {
-                                a.preview.as_ref().and_then(|t| t.artwork_url.as_deref())
-                            });
-                        self.cover(url, cx)
+                        let url = a.item.artwork_url.as_deref().or_else(|| {
+                            a.preview.as_ref().and_then(|t| t.artwork_url.as_deref())
+                        });
+                        self.cover_art(url, &a.item.id, false, cx)
                     }),
                 ];
                 summary::summary_carousel(
@@ -1319,27 +1552,22 @@ impl WrappedStory {
                     &highlight_covers,
                     effect_image,
                     self.summary_page,
+                    self.carousel_offset(now, motion_on),
                     t,
                     width,
-                    frame_height,
+                    avail_height,
                     cx,
                 )
             }
 
-            // Tease slides (MinutesTease, AgeTease, GenreCount, SongsTease, MusicPlaceTease)
+            // Tease slides (MinutesTease, AgeTease, GenreCount, SongsTease)
             _ => {
                 let (fit, box_size) = self.headline_fit(&copy.title, width, cx);
-                let mut headline = div()
-                    .relative()
+                let headline = div()
                     .w(box_size.width)
+                    .min_h(box_size.height)
                     .py(px(HEADLINE_PAD.0))
                     .px(px(HEADLINE_PAD.1));
-                if let Some(image) = headline_glow {
-                    headline = headline.child(glow::backdrop(image, HEADLINE_GLOW));
-                    if let Some(texture) = self.texture.clone() {
-                        headline = headline.child(glow::grain_clip(texture, HEADLINE_GLOW.radius));
-                    }
-                }
                 column()
                     .child(rise(
                         headline.child(
@@ -1366,7 +1594,9 @@ impl WrappedStory {
                     .children(copy.detail.map(|detail| {
                         TypeRole::Body
                             .apply(div(), width)
-                            .w(relative(0.86))
+                            .w(width * 0.84)
+                            .text_size(px(14.5))
+                            .line_height(px(20.))
                             .text_color(ink)
                             .opacity(detail_in)
                             .child(detail)
@@ -1376,24 +1606,9 @@ impl WrappedStory {
     }
 }
 
-/// A cover box of the given size; without an image it is the dark placeholder.
-pub(super) fn art(image: Option<Arc<Image>>, width: Pixels, height: Pixels, radius: Pixels) -> Div {
-    let frame = div()
-        .w(width)
-        .h(height)
-        .flex_shrink_0()
-        .rounded(radius)
-        .overflow_hidden()
-        .bg(rgb(0x2a2a2a));
-    match image {
-        Some(image) => frame.child(
-            img(image)
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .rounded(radius),
-        ),
-        None => frame,
-    }
+/// A cover box of the given size; uses loaded artwork, procedural demo art, or dark ground.
+pub(super) fn art(image: Option<CoverArt>, width: Pixels, height: Pixels, radius: Pixels) -> Div {
+    demo_art::paint_cover(image, width, height, radius)
 }
 
 /// Fades an element in while it rises into place.
@@ -1460,8 +1675,11 @@ impl Render for WrappedStory {
             px(18.)
         };
         let clean_width = (frame_width - (margin * 2.) - safe.left - safe.right).max(px(1.));
+        let avail_height =
+            (frame_height - top - bottom - (margin * 2.) - CONTROL - footer_height(window))
+                .max(px(120.));
         let rows = slide.rows(&self.report);
-        let preview = self.active_preview(active.0);
+        let preview = self.active_preview(active.0, cx);
         if !self.muted && !self.paused_by_user && self.drawer.is_none() && slide != Slide::Loading {
             if let Some(track) = preview
                 .as_ref()
@@ -1473,39 +1691,49 @@ impl Render for WrappedStory {
         }
         let (playing_song_id, player_playing) = self.playback_status(cx);
         let is_playing = player_playing && !self.muted && !self.paused_by_user;
-        let animated_eq = motion && preview.is_some() && is_playing;
+        let preview_playing = is_playing && preview.as_ref().is_some_and(|track| {
+            playing_song_id.as_deref() == Some(track.id.as_str())
+        });
+        let animated_eq = motion && preview_playing;
 
         let interactive_anim = (slide == Slide::Albums
-            && now
-                .duration_since(self.crate_state.changed_at)
-                .as_secs_f32()
-                < motion::CRATE_SETTLE + 0.05)
-            || (slide == Slide::ArtistPack && self.pack_state.is_animating(now));
+            && (self.crate_state.transitioning(now)
+                || (!self.crate_state.interacted && t >= timer && t < timer + motion::CRATE_NUDGE)))
+            || (slide == Slide::ArtistPack && self.pack_state.is_animating(now))
+            || (slide == Slide::TopArtists
+                && now.duration_since(self.artists_flip_at).as_secs_f32() < motion::FLIP + 0.06)
+            || self.carousel_snap.is_some_and(|(_, _, at)| {
+                now.duration_since(at).as_secs_f32() < motion::CAROUSEL_SETTLE
+            })
+            || self.drag_released_at.is_some_and(|at| now.duration_since(at).as_secs_f32() < 0.21);
         // The entrance finishes even in an unfocused window; only continuous loops pause there.
         let entering = self.leaving.is_some()
             || interactive_anim
             || t < timer + motion::FOOTER + 0.25
+            || (slide == Slide::Minutes && t < motion::minutes_duration(self.report.totals.minutes()) + 2.4)
             || (slide == Slide::FirstSong && !self.navigated && t < 3.5);
         let looping = slide == Slide::Loading
-            || slide == Slide::MusicPlace
             || !rows.is_empty()
             || animated_eq
-            || (slide == Slide::FirstSong && !self.navigated);
+            || (slide == Slide::FirstSong && !self.navigated)
+            || (slide == Slide::ArtistPack && !self.pack_state.opened);
         if motion && window.is_visible() && (entering || looping && window.is_window_active()) {
             window.request_animation_frame();
         }
         let foil = slide == Slide::ArtistPack;
+        let foil_visible = foil && (!self.pack_state.opened || self.pack_ripping(cx));
         let sleeve = foil_preview::dimensions(frame_width, frame_height);
-        let selection = slide.effect().map(|effect| {
-            (
-                effect,
-                if effect == Effect::Foil {
+        let selection = slide
+            .effect()
+            .filter(|effect| *effect != Effect::Foil || foil_visible)
+            .map(|effect| {
+                let effect_size = if effect == Effect::Foil {
                     sleeve
                 } else {
                     size(frame_width, frame_height)
-                },
-            )
-        });
+                };
+                (effect, effect_size)
+            });
         let image = self.effects.draw(selection, motion, self.tilt, window, cx);
         let bloom = phase(t, motion::FIELD);
         let radius = if phone { px(0.) } else { FRAME_RADIUS };
@@ -1550,13 +1778,6 @@ impl Render for WrappedStory {
                 })
                 .into_any_element()
         } else {
-            let headline_glow = if tease_headline(slide) {
-                let title = slide.copy(&self.report).title;
-                let (_, box_size) = self.headline_fit(&title, clean_width, cx);
-                Some(self.glow.image(box_size, HEADLINE_GLOW, window))
-            } else {
-                None
-            };
             let (enter_alpha, enter_dy) = motion::layer_enter(t);
             let content = div()
                 .id("wrapped-slide-content")
@@ -1579,6 +1800,9 @@ impl Render for WrappedStory {
                     ))
                 })
                 .when(slide == Slide::Intro, |el| el.justify_start())
+                .when(matches!(slide, Slide::TopSong2 | Slide::TopSong), |el| {
+                    el.justify_end().pb(px(18.))
+                })
                 .child(
                     self.body(
                         slide,
@@ -1592,7 +1816,7 @@ impl Render for WrappedStory {
                         clean_width,
                         frame_width,
                         frame_height,
-                        headline_glow,
+                        avail_height,
                         cx,
                     )
                     .relative()
@@ -1613,10 +1837,13 @@ impl Render for WrappedStory {
                 .child(StoryChrome {
                     story: cx.weak_entity(),
                     top20: slide.has_top20(),
-                    shareable: slide.shareable(),
+                    shareable: slide.shareable()
+                        && (slide != Slide::ArtistPack
+                            || (self.pack_state.opened
+                                && self.pack_state.artist_index(self.report.top_artists.len().min(5)) == 0)),
                     share_label,
                     track: preview.map(|track| (track.title.into(), track.artist.into())),
-                    playing: is_playing,
+                    playing: preview_playing,
                     equalizer: equalizer(elapsed, animated_eq),
                     elapsed,
                     muted: self.muted,
@@ -1647,7 +1874,7 @@ impl Render for WrappedStory {
                 clean_width,
                 frame_width,
                 frame_height,
-                leaving.glow.clone(),
+                avail_height,
                 cx,
             );
             div()
@@ -1691,6 +1918,59 @@ impl Render for WrappedStory {
                 )
         });
 
+        // Full-bleed artwork + scrim for TopSong2 and TopSong (matching video 157.5 s & 163.5 s).
+        let full_bleed_song = match slide {
+            Slide::TopSong2 => self.report.top_tracks.get(1).map(|s| (1usize, s)),
+            Slide::TopSong => self.report.top_tracks.first().map(|s| (0usize, s)),
+            _ => None,
+        }
+        .map(|(_, song)| {
+            let cover = self.cover_art(
+                song.item.artwork_url.as_deref(),
+                &song.item.id,
+                false,
+                cx,
+            );
+            media::full_bleed_song_backdrop(cover, frame_width, frame_height, radius)
+                .opacity(motion::revealed_song_cover(t))
+        });
+
+        // Sweep across the year's sleeves, then push through the ranked song's cover.
+        let cover_grid_overlay = match slide {
+            Slide::TopSong3 => self.report.top_tracks.get(2).map(|s| (2usize, s)),
+            Slide::TopSong2 => self.report.top_tracks.get(1).map(|s| (1usize, s)),
+            Slide::TopSong => self.report.top_tracks.first().map(|s| (0usize, s)),
+            _ => None,
+        }
+        .and_then(|(rank_idx, song)| {
+            if !motion {
+                return None;
+            }
+            let frame = motion::cover_grid_frame(t, rank_idx)?;
+            let target_cover = self.cover_art(
+                song.item.artwork_url.as_deref(),
+                &song.item.id,
+                false,
+                cx,
+            )?;
+            let mosaic = self.mosaic_covers(&song.item, cx);
+            Some(media::cover_grid_overlay(
+                target_cover,
+                &mosaic,
+                frame,
+                frame_width,
+                frame_height,
+            ))
+        });
+
+        // Until the listener first moves on, the first song teaches the swipe (from 74 s).
+        let (hint, hint_lift) = match (slide == Slide::FirstSong && !self.navigated && t > HINT_AT)
+            .then(|| swipe_hint::swipe_hint(t - HINT_AT, motion, frame_width, frame_height))
+        {
+            Some((overlay, lift)) => (Some(overlay), lift),
+            None => (None, px(0.)),
+        };
+
         div()
             .id("wrapped-story")
             .relative()
@@ -1703,6 +1983,25 @@ impl Render for WrappedStory {
             .tab_group()
             .bg(rgb(0x090909))
             .on_key_down(cx.listener(|story, event: &KeyDownEvent, window, cx| {
+                if story.focus.is_focused(window)
+                    && !event.is_held
+                    && event.keystroke.key == "enter"
+                    && story.drawer.is_none()
+                {
+                    match story.current() {
+                        Slide::ArtistPack => {
+                            story.flip_pack_card(cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        Slide::TopArtists if story.artists_page > 0 => {
+                            story.flip_artists_card(cx);
+                            cx.stop_propagation();
+                            return;
+                        }
+                        _ => {}
+                    }
+                }
                 if let Some(action) = input::shortcut(event, story.focus.is_focused(window)) {
                     story.perform(action, window, cx);
                     cx.stop_propagation();
@@ -1715,6 +2014,11 @@ impl Render for WrappedStory {
                     return;
                 }
                 if let Some(action) = story.scroll.turn(event, Instant::now()) {
+                    let action = match (story.current(), action) {
+                        (Slide::ArtistPack, StoryAction::PrevItem) => StoryAction::NextItem,
+                        (Slide::ArtistPack, StoryAction::NextItem) => StoryAction::PrevItem,
+                        (_, action) => action,
+                    };
                     story.perform(action, window, cx);
                 } else if story.current() == Slide::ArtistPack
                     && event.source == ScrollSource::Touch
@@ -1731,7 +2035,7 @@ impl Render for WrappedStory {
                 }
                 cx.stop_propagation();
             }))
-            .when(foil, |root| {
+            .when(foil_visible, |root| {
                 root.on_mouse_move(
                     cx.listener(move |story, event: &MouseMoveEvent, window, cx| {
                         let viewport = window.viewport_size();
@@ -1750,18 +2054,18 @@ impl Render for WrappedStory {
                     .h(frame_height)
                     .overflow_hidden()
                     .bg(SURFACE)
-                    .when(!phone, |f| {
-                        f.rounded(FRAME_RADIUS)
-                            .border(hairline(window.scale_factor()))
-                            .border_color(rgba(0xffffff22))
-                    })
+                    .when(!phone, |f| f.rounded(FRAME_RADIUS))
                     .children(image.filter(|_| !foil).map(|image| field(image, bloom)))
                     .children(
                         self.texture
                             .as_ref()
+                            .filter(|_| full_bleed_song.is_none())
                             .map(|texture| grain::overlay(texture.clone())),
                     )
-                    .child(body)
+                    .children(full_bleed_song)
+                    .children(cover_grid_overlay)
+                    .child(div().relative().size_full().top(-hint_lift).child(body))
+                    .children(hint)
                     .children(leaving)
                     .when(slide == Slide::Loading, |frame| {
                         frame.on_click(cx.listener(|story, event: &ClickEvent, window, cx| {

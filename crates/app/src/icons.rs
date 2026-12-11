@@ -27,6 +27,8 @@ const QUEUE_ADD_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="
 const ARROW_DOWN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v10.5M3.5 8.75 8 13.25l4.5-4.5"/></svg>"#;
 const ARROW_UP_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13.5V3M3.5 7.25 8 2.75l4.5 4.5"/></svg>"#;
 const SPARKLE_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M12 1.5c.8 6.2 4.3 9.7 10.5 10.5-6.2.8-9.7 4.3-10.5 10.5-.8-6.2-4.3-9.7-10.5-10.5C7.7 11.2 11.2 7.7 12 1.5Z"/></svg>"#;
+/// A pointing hand, tilted toward its fingertip, for the Wrapped swipe hint.
+const HAND_POINT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path transform="rotate(-25 12 12)" d="M7 3.2a1.7 1.7 0 0 1 3.4 0v7a1.6 1.6 0 0 1 3.2.2v.6a1.5 1.5 0 0 1 3 .3v.7a1.4 1.4 0 0 1 2.8.4v4.1c0 3.3-2.5 5.6-5.7 5.6h-1.5c-2 0-3.4-.9-4.5-2.5l-3.6-5.2a1.6 1.6 0 0 1 2.4-2.1l.5.6Z"/></svg>"#;
 /// Surco's own mark: the app icon's seven symmetric sound bars.
 const BRAND_MARK_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M2 10.8a1 1 0 0 1 2 0V13.2a1 1 0 0 1-2 0ZM5 8.8a1 1 0 0 1 2 0V15.2a1 1 0 0 1-2 0ZM8 6.8a1 1 0 0 1 2 0V17.2a1 1 0 0 1-2 0ZM11 4a1 1 0 0 1 2 0V20a1 1 0 0 1-2 0ZM14 6.8a1 1 0 0 1 2 0V17.2a1 1 0 0 1-2 0ZM17 8.8a1 1 0 0 1 2 0V15.2a1 1 0 0 1-2 0ZM20 10.8a1 1 0 0 1 2 0V13.2a1 1 0 0 1-2 0Z"/></svg>"#;
 
@@ -45,6 +47,7 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
         "bell-fill.svg" => include_bytes!("../assets/icons/glyph/bell-fill.svg"),
         "bell.svg" => include_bytes!("../assets/icons/glyph/bell.svg"),
         "brand-mark.svg" => BRAND_MARK_SVG,
+        "hand-point.svg" => HAND_POINT_SVG,
         "browse-fill.svg" => include_bytes!("../assets/icons/glyph/browse-fill.svg"),
         "browse.svg" => include_bytes!("../assets/icons/glyph/browse.svg"),
         "caret-right.svg" => CARET_RIGHT_SVG,
@@ -597,6 +600,7 @@ mod tests {
             "arrow-up",
             "sparkle",
             "brand-mark",
+            "hand-point",
         ];
         for name in used {
             let bytes = SurcoAssets

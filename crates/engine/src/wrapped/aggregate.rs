@@ -83,11 +83,25 @@ pub fn from_history(
     artist_artwork: &dyn Fn(&Track) -> Option<String>,
     genres: &HashMap<String, Vec<String>>, // key: artist_key(..), value: tags, most relevant first
 ) -> Option<WrappedReport> {
-    let summary = summarize_top(plays, Period::Year, now, TOP);
+    from_history_for_year(plays, now.year(), now, artist_artwork, genres)
+}
+
+/// An annual report from retained history, bounded by the selected year and today's cutoff.
+pub fn from_history_for_year(
+    plays: &[Play],
+    year: i32,
+    now: DateTime<Local>,
+    artist_artwork: &dyn Fn(&Track) -> Option<String>,
+    genres: &HashMap<String, Vec<String>>,
+) -> Option<WrappedReport> {
+    let year_number = u16::try_from(year).ok().filter(|year| (1..=9999).contains(year))?;
+    if year > now.year() {
+        return None;
+    }
+    let summary = summarize_top(plays, Period::PastYear(year), now, TOP);
     if summary.plays == 0 {
         return None;
     }
-    let year = now.year();
     let start = Local
         .with_ymd_and_hms(year, 1, 1, 0, 0, 0)
         .earliest()?
@@ -96,7 +110,8 @@ pub fn from_history(
         .with_ymd_and_hms(year + 1, 1, 1, 0, 0, 0)
         .earliest()?
         .timestamp();
-    let period = AnnualWindow::new(u16::try_from(year).ok()?, start, end, now.timestamp()).ok()?;
+    let cutoff = now.timestamp().min(end - 1);
+    let period = AnnualWindow::new(year_number, start, end, cutoff).ok()?;
     let oldest = plays.iter().map(|play| play.at).min()?;
     let coverage = if plays.len() >= RETAINED_PLAYS && oldest > start {
         HistoryCoverage::Partial {
@@ -342,6 +357,22 @@ mod tests {
 
     fn report(plays: &[Play]) -> Option<WrappedReport> {
         from_history(plays, now(), &|_: &Track| None::<String>, &genres())
+    }
+
+    #[test]
+    fn a_past_year_includes_its_last_second_and_ignores_other_years() {
+        let last = Local.with_ymd_and_hms(2025, 12, 31, 23, 59, 59)
+            .single().unwrap().timestamp();
+        let plays = [
+            play("older", "Soda Stereo", None, last, 130),
+            play("newer", "Cerati", None, at(1, 10), 500),
+        ];
+        let report = from_history_for_year(&plays, 2025, now(), &|_| None, &genres()).unwrap();
+
+        assert_eq!(report.period.year(), 2025);
+        assert_eq!(report.period.bounds().2, last);
+        assert_eq!(report.totals.plays, 1);
+        assert_eq!(report.top_tracks[0].item.id, "older");
     }
 
     #[test]

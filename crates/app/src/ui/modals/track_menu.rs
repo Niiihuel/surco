@@ -83,6 +83,15 @@ pub(super) fn can_remove_from_playlist(state: &State, row: &str) -> bool {
         && state.track_at(row).is_some()
 }
 
+/// Whether the row is one of several picked rows, so its menu acts for all of them.
+fn picked_with(state: &State, row: &str) -> bool {
+    state.selection_count() > 1
+        && state
+            .selecting
+            .as_ref()
+            .is_some_and(|rows| rows.iter().any(|picked| picked == row))
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum FlyoutAction {
     Sleep(&'static str),
@@ -108,8 +117,11 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     let state = &app.bridge.state;
     let row = state.menu.as_deref().expect("track overlay requires a row");
     let track = state.track_at(row);
-    let liked = track.is_some_and(|t| state.is_liked(&t.id));
-    let saved = track.is_some_and(|t| state.is_saved(&t.id));
+    // Several picked rows: only the items that take them all are offered, and like never unlikes.
+    let multi = picked_with(state, row);
+    let single = !multi;
+    let liked = single && track.is_some_and(|t| state.is_liked(&t.id));
+    let unsave = single && track.is_some_and(|t| state.is_saved(&t.id));
     let has_album = track.is_some_and(|t| t.album_id.is_some());
     let in_playlist = can_remove_from_playlist(state, row);
     let anchor = app.menu_anchor.map(|p| (f32::from(p.x), f32::from(p.y)));
@@ -117,9 +129,15 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     let (vp_w, vp_h) = (f32::from(vp.width), f32::from(vp.height));
     let width = WIDTH.min((vp_w - 2. * MARGIN).max(0.));
     let available_height = (vp_h - 2. * MARGIN).max(0.);
+    // A multi menu has its count line and five items; a single one has eight, and their dividers.
+    let (items, dividers) = if multi {
+        (6, 1)
+    } else {
+        (8 + usize::from(has_album), 2)
+    };
     let height = (2. * PADDING
-        + ROW * (8 + usize::from(has_album) + usize::from(in_playlist)) as f32
-        + DIVIDER * (2 + usize::from(in_playlist)) as f32)
+        + ROW * (items + usize::from(in_playlist)) as f32
+        + DIVIDER * (dividers + usize::from(in_playlist)) as f32)
         .min(available_height);
     let (left, top) = track_menu_position(vp_w, vp_h, anchor, width, height);
     let adjacent_left = if phone {
@@ -265,8 +283,18 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
             } else {
                 text("common-like")
             }));
+        let count = state.selection_count();
         let rows = column()
             .gap_0()
+            .when(multi && !phone, |el| {
+                el.child(
+                    div()
+                        .px_3()
+                        .py_2()
+                        .font_weight(FontWeight::BOLD)
+                        .child(localized!("desktop-select-count", count = count)),
+                )
+            })
             .child(trigger(
                 Flyout::Playlist,
                 "track-add-to-playlist",
@@ -290,46 +318,49 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
             ))
             .child(separator())
             .child(action(
-                if saved { "unsave" } else { "save" },
-                if saved {
+                if unsave { "unsave" } else { "save" },
+                if unsave {
                     "downloaded"
                 } else {
                     "download-circle"
                 },
-                if saved { ACCENT } else { TEXT_SECONDARY },
-                if saved {
+                if unsave { ACCENT } else { TEXT_SECONDARY },
+                if unsave {
                     text("desktop-remove-download")
                 } else {
                     text("desktop-download-offline")
                 },
                 cx,
             ))
-            .child(action(
-                "artist",
-                "profile",
-                TEXT_SECONDARY,
-                text("desktop-go-to-artist"),
-                cx,
-            ))
-            .when(has_album, |el| {
+            .when(single, |el| {
                 el.child(action(
-                    "album",
-                    "disc",
+                    "artist",
+                    "profile",
                     TEXT_SECONDARY,
-                    text("desktop-go-to-album"),
+                    text("desktop-go-to-artist"),
                     cx,
                 ))
+                .when(has_album, |el| {
+                    el.child(action(
+                        "album",
+                        "disc",
+                        TEXT_SECONDARY,
+                        text("desktop-go-to-album"),
+                        cx,
+                    ))
+                })
+                .child(separator())
+                .child(trigger(
+                    Flyout::Sleep,
+                    "track-sleep-timer",
+                    "sleep-timer",
+                    cx,
+                ))
+                .child(trigger(Flyout::Share, "track-share", "share-2", cx))
             })
-            .child(separator())
-            .child(trigger(
-                Flyout::Sleep,
-                "track-sleep-timer",
-                "sleep-timer",
-                cx,
-            ))
-            .child(trigger(Flyout::Share, "track-share", "share-2", cx))
             .when(
-                phone
+                single
+                    && phone
                     && row == "current"
                     && state.page == Page::Playing
                     && !state.settings.reduce_motion,
@@ -358,6 +389,15 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
                 ))
             });
         if phone {
+            if multi {
+                let header = div()
+                    .flex_1()
+                    .min_w_0()
+                    .font_weight(FontWeight::BOLD)
+                    .truncate()
+                    .child(localized!("desktop-select-count", count = count));
+                return sheet(app, header, rows, "track-sheet-actions", window, cx);
+            }
             let track = track.cloned();
             let art = track
                 .as_ref()
@@ -616,13 +656,15 @@ fn playlist_rows(
                         ),
                 ),
         )
-        .child(action_row(
-            format!("do:add-new:{row}"),
-            "plus",
-            TEXT_SECONDARY,
-            text("desktop-new-playlist"),
-            cx,
-        ));
+        .when(!picked_with(state, row), |el| {
+            el.child(action_row(
+                format!("do:add-new:{row}"),
+                "plus",
+                TEXT_SECONDARY,
+                text("desktop-new-playlist"),
+                cx,
+            ))
+        });
     if list_height > 0. {
         let results = div()
             .id("track-playlist-results")

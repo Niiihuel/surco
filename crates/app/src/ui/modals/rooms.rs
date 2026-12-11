@@ -134,18 +134,3 @@ pub(super) fn render(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'_>) -
     )
 }
 
-pub(super) fn invite(state: &State, cx: &mut Cx<'_>) -> Div {
-    column()
-        .child(title(text("common-together-invite-title")))
-        .child(detail(text("common-together-invite-detail")))
-        .children(state.room.as_ref().map(|room| title(room.code.clone())))
-        .child(
-            actions()
-                .child(button("room-invite-close", text("common-close"), cx))
-                .child(primary_button(
-                    "room-copy",
-                    text("common-together-copy"),
-                    cx,
-                )),
-        )
-}

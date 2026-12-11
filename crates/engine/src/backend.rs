@@ -84,6 +84,18 @@ pub enum Command {
     PickPicture(PictureFor),
     /// The same as `PickPicture`, from the phone's camera rather than its photos.
     TakePicture(PictureFor),
+    /// Read an external playlist source (link or Last.fm username) for preview before matching.
+    ImportRead {
+        seq: u64,
+        request: crate::import::ReadRequest,
+    },
+    /// Ask the user for a CSV file to import playlists from.
+    PickImportFile { seq: u64 },
+    /// Match the confirmed playlists against the catalog and import them.
+    ImportBatch {
+        seq: u64,
+        lists: Vec<crate::import::PendingList>,
+    },
     /// Keep the square `side` across at `x`, `y` of a picture picked to crop, as the picture of
     /// `of`.
     KeepPicture {
@@ -515,6 +527,18 @@ pub enum Event {
     Importing {
         done: usize,
         of: usize,
+    },
+    /// Preview of playlists read from an external source or CSV file.
+    ImportRead {
+        seq: u64,
+        result: Result<Vec<crate::import::PendingList>, String>,
+    },
+    /// The user dismissed the CSV file picker without choosing a file.
+    ImportPickCancelled { seq: u64 },
+    /// Result of matching and importing one or more confirmed playlists.
+    ImportFinished {
+        seq: u64,
+        result: Result<Vec<crate::import::ImportedList>, String>,
     },
     /// The later version is in place: the next start is it. Or why it is not.
     UpdateInstalled,
@@ -1077,6 +1101,40 @@ fn handle(
         }),
         (Command::PickPicture(of), Ok(shared)) => spawn_pick(of, false, shared),
         (Command::TakePicture(of), Ok(shared)) => spawn_pick(of, true, shared),
+        (Command::ImportRead { seq, request }, Ok(shared)) => {
+            let shared = shared.clone();
+            tokio::spawn(async move {
+                let result = crate::import::read(&shared.youtube, &request).await;
+                (shared.reply)(Event::ImportRead { seq, result });
+            });
+        }
+        (Command::ImportRead { seq, .. }, Err(message)) => {
+            reply(Event::ImportRead {
+                seq,
+                result: Err(message.clone()),
+            });
+        }
+        (Command::PickImportFile { seq }, Ok(shared)) => spawn_pick_import_file(seq, shared),
+        (Command::PickImportFile { seq }, Err(message)) => {
+            reply(Event::ImportRead {
+                seq,
+                result: Err(message.clone()),
+            });
+        }
+        (Command::ImportBatch { seq, lists }, Ok(shared)) => {
+            let shared = shared.clone();
+            tokio::spawn(async move {
+                let told = |done, of| (shared.reply)(Event::Importing { done, of });
+                let result = crate::import::match_lists(&shared.youtube, &lists, &told).await;
+                (shared.reply)(Event::ImportFinished { seq, result });
+            });
+        }
+        (Command::ImportBatch { seq, .. }, Err(message)) => {
+            reply(Event::ImportFinished {
+                seq,
+                result: Err(message.clone()),
+            });
+        }
         (
             Command::KeepPicture {
                 of,
@@ -3374,6 +3432,41 @@ async fn pick_picture(_camera: bool) -> Option<Vec<u8>> {
         .pick_file()
         .await?;
     Some(file.read().await)
+}
+
+/// A CSV file from the user's files, through the system's own dialog.
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+async fn pick_import_file() -> Option<(String, Vec<u8>)> {
+    let file = rfd::AsyncFileDialog::new().add_filter("CSV", &["csv"]).pick_file().await?;
+    let name = file.file_name();
+    Some((name, file.read().await))
+}
+
+/// The phone's own CSV file picker, handed in by its platform layer: blocks until a file is
+/// chosen and gives `(file_name, bytes)`, or nothing when the user backs out.
+type ImportFilePicker = fn() -> Option<(String, Vec<u8>)>;
+static PICK_IMPORT_FILE: std::sync::OnceLock<ImportFilePicker> = std::sync::OnceLock::new();
+
+pub fn set_pick_import_file(pick: ImportFilePicker) {
+    let _ = PICK_IMPORT_FILE.set(pick);
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+async fn pick_import_file() -> Option<(String, Vec<u8>)> {
+    let pick = *PICK_IMPORT_FILE.get()?;
+    tokio::task::spawn_blocking(pick).await.ok().flatten()
+}
+
+fn spawn_pick_import_file(seq: u64, shared: &Arc<Shared>) {
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        let Some((name, bytes)) = pick_import_file().await else {
+            (shared.reply)(Event::ImportPickCancelled { seq });
+            return;
+        };
+        let result = tokio::task::block_in_place(|| crate::import::read_csv(&bytes, Some(&name)));
+        (shared.reply)(Event::ImportRead { seq, result });
+    });
 }
 
 /// The phone's own photo picker, handed in by its platform layer: it blocks until a photo is

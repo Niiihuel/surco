@@ -212,6 +212,16 @@ mobile-select-add = Add to playlist
 mobile-select-queue = Add to queue
 mobile-select-remove = Remove
 mobile-select-cancel = Cancel
+mobile-select-all = Select all
+mobile-select-none = Deselect all
+mobile-select-count = { $count ->
+    [one] 1 selected
+   *[other] { $count } selected
+}
+mobile-select-like = Like
+mobile-select-download = Download
+mobile-select-top = Move to top
+mobile-select-bottom = Move to bottom
 mobile-add-songs-title = Add to this playlist
 mobile-add-tab-suggested = Suggested
 mobile-add-tab-liked = Liked Songs

@@ -30,13 +30,13 @@ the `img()` itself, and on any gradient or overlay that touches its edge
   scroll away. It never pops in.
 - The lyrics scroll area darkens its top 120 px over 0.8 s once it leaves the top.
 
-## Replay on phones
+## Wrapped
 
-Replay opens the story from Home and leaves the period picker available when
-the story closes. Each chapter uses one spectral field, its own reading time,
-and a single focal point. The introduction centers the type, the time chapter
-gives the count the largest type, and media chapters give artwork and artwork
-gestures the space. The understated footer carries the timer and navigation.
+Home opens an annual landing page with a story button, a year picker and direct
+links to the chapters available in the listening history. Phones lay out the
+chapter cards in a two-row horizontal rail. Desktop wraps them into a grid.
+Closing the story returns to the selected year. Each chapter has one focal
+point. The understated footer carries the timer and navigation.
 
 The spectral fields map procedural intensity to a colour ramp in small, cached
 frames. Keep the center dark enough for copy and reserve the brightest bands
@@ -45,10 +45,16 @@ reduced motion. Album sleeves and artist cards respond to drag independently
 of the vertical chapter gesture. [Wrapped ’26 Study](https://wrapped.dhaiwat.com/)
 
 Home and period filters use the same 32 px pills and 48 px touch targets.
-Replay uses the app's dark surfaces, round icon controls, green primary
-actions, and subdued secondary actions. Artwork uses the shared corner
-radii and artist portraits are circular.
+Wrapped uses the app's dark surfaces, round icon controls and light primary
+actions. Artwork uses the shared corner radii and artist portraits are circular.
 
 The artist pack is printed on reflective foil with a sealed seam at each
 end and a separate tear strip. The cards use a lighter editorial surface
 with a circular portrait, ranking and listening statistics.
+
+The first song teaches the swipe once: the page dims, a hand presses (a disc, then a ring),
+drags the whole page up and lets it spring back, in a 3.2 s loop until the listener moves on. The artist pack reuses the same finger: it
+presses the tear strip and pulls it open a little, until the listener grabs the pack.
+
+Sheets draw their handle over the body, so a drawer's glow can start at the sheet's edge. A
+glow carries the sheet's top radius itself, because GPUI does not clip children to it.

@@ -8,7 +8,7 @@ use surco_engine::motion::{ScalarSpring, SpringMotion};
 
 use super::*;
 
-const HANDLE_HEIGHT: f32 = 34.;
+pub(crate) const HANDLE_HEIGHT: f32 = 34.;
 /// How long a height change or a released drag takes, critically damped like UIKit's sheets.
 const SETTLE: Duration = Duration::from_millis(350);
 /// UIKit's normal deceleration loses 0.998 of its speed per millisecond: 2.002 per second.
@@ -232,10 +232,13 @@ pub(crate) fn render_with_drag_zone(
         }
     }
 
+    // Drawn over the content, so a body may paint its own backdrop up to the sheet's edge.
     let grip = div()
         .h(px(HANDLE_HEIGHT))
-        .flex_shrink_0()
-        .relative()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
         .flex()
         .items_center()
         .justify_center()
@@ -284,7 +287,9 @@ pub(crate) fn render_with_drag_zone(
             d.bg(rgb(0x232323))
         })
         .pb(px(padding))
-        .when(dismiss.is_some(), |d| d.child(grip))
+        .when(dismiss.is_some(), |d| {
+            d.child(div().h(px(HANDLE_HEIGHT)).flex_shrink_0())
+        })
         .child(match size {
             // The wrapper keeps its measured height when the sheet is clipped mid-glide, and
             // caps it so a scrolling body inside can still shrink and scroll.
@@ -312,6 +317,7 @@ pub(crate) fn render_with_drag_zone(
                 .into_any_element(),
             _ => content.into_any_element(),
         })
+        .when(dismiss.is_some(), |d| d.child(grip))
         .children(drag_overlay);
 
     let backdrop = div()

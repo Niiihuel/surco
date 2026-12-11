@@ -57,12 +57,52 @@ desktop-paste-link = Paste link
 desktop-paste-playlist-link = Paste playlist link
 desktop-import-music = Import music
 desktop-import-unknown = We didn't recognize that link.
-desktop-import-unknown-detail = That link isn't a Spotify, Apple Music or YouTube Music playlist.
-desktop-import-hint = From Spotify, Apple Music or YouTube Music: a public playlist or album, whole.
+desktop-import-unknown-detail = That link isn't a Spotify, Apple Music, YouTube Music or Deezer playlist.
+desktop-import-hint = From Spotify, Apple Music, YouTube Music, Deezer, Last.fm or a CSV file.
 desktop-import-export-hint = To take one of your playlists to another app, open it and choose “Copy songs”.
 desktop-import-list-link = Playlist link
 desktop-import-title = Import from other apps
 desktop-import-detail = It becomes one of your playlists, with the songs the catalog has.
+desktop-import-choose-title = Import your music
+desktop-import-choose-subtitle = Choose where to bring it from.
+desktop-import-search-placeholder = Search a platform
+desktop-import-no-platforms = No matching platforms.
+desktop-import-from-file = From a file
+desktop-import-continue = Continue
+desktop-import-reading-source = Reading…
+desktop-import-placeholder-spotify = https://open.spotify.com/playlist/...
+desktop-import-placeholder-apple = https://music.apple.com/.../playlist/...
+desktop-import-placeholder-youtube = https://music.youtube.com/playlist?list=...
+desktop-import-placeholder-deezer = https://www.deezer.com/playlist/...
+desktop-import-help-spotify = In Spotify, open a public playlist or album and choose ⋯ › Share › Copy link.
+desktop-import-help-apple = In Apple Music, open a public playlist or album and choose ⋯ › Share › Copy link.
+desktop-import-help-youtube = In YouTube Music, open a public playlist or album and choose Share › Copy link.
+desktop-import-help-deezer = In Deezer, open a public playlist or album and choose Share › Copy link.
+desktop-import-lastfm-placeholder = Last.fm username
+desktop-import-lastfm-help = Brings the loved tracks from any public Last.fm profile.
+desktop-import-lastfm-key-placeholder = Last.fm API key
+desktop-import-lastfm-key-help = Use a free key from last.fm/api (or connect Last.fm in Settings so you don't have to enter it again).
+desktop-import-file-button = Choose CSV file
+desktop-import-file-help-exportify = From Spotify: export your playlists as CSV with Exportify (exportify.app).
+desktop-import-file-help-tmm = From other apps: use TuneMyMusic's “Export to file” or any CSV with title and artist columns.
+desktop-import-review-title = What to import
+desktop-import-review-subtitle = Review what we read before matching songs in the catalog.
+desktop-import-review-multi-subtitle = Choose which playlists to import into your library.
+desktop-import-start = { $count ->
+    [one] Import 1 song
+   *[other] Import { $count } songs
+}
+desktop-import-done-title = Import complete
+desktop-import-done-summary = { $playlists ->
+    [one] Imported { $songs } into 1 playlist.
+   *[other] Imported { $songs } across { $playlists } playlists.
+}
+desktop-import-open-playlist = Open playlist
+desktop-import-copied = Copied
+desktop-import-missed-count = { $count ->
+    [one] 1 song wasn't found
+   *[other] { $count } songs weren't found
+}
 desktop-copy-list = Copy the list
 desktop-missed-title-short = Not found
 desktop-missed-title = Songs that weren't found
@@ -272,7 +312,7 @@ desktop-sort = Sort
 desktop-sort-recent = Recent
 desktop-view = View
 desktop-import-settings = Import music from other apps
-desktop-import-settings-detail = Spotify, Apple Music and YouTube Music playlists, from their link.
+desktop-import-settings-detail = Playlists from Spotify, Apple Music, YouTube Music and Deezer, Last.fm loves or a CSV file.
 desktop-about = About
 desktop-version = Version
 desktop-licenses = Third-party licenses
@@ -367,7 +407,7 @@ desktop-profile-public-count = { $count ->
 }
 desktop-profile-following-count = { $count } Following
 desktop-profile-edit-menu = Edit profile
-desktop-replay = Replay
+desktop-replay = Wrapped
 desktop-profile-name-placeholder = Add a display name
 desktop-profile-name-required = Display name is required.
 
@@ -503,6 +543,10 @@ desktop-playlist-private = Private Playlist
 desktop-playlist-songs = { $count ->
     [one] 1 song
    *[other] { $count } songs
+}
+desktop-select-count = { $count ->
+    [one] 1 song selected
+   *[other] { $count } songs selected
 }
 desktop-playlist-time = { $hours } hr { $minutes } min
 desktop-playlist-minutes = { $minutes } min

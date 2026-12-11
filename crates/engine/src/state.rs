@@ -1226,14 +1226,29 @@ pub enum ImportSource {
     Spotify,
     Apple,
     YouTube,
+    Deezer,
+    LastFm,
+    File,
 }
 
 impl ImportSource {
-    pub const ALL: [ImportSource; 3] = [
+    pub const ALL: [ImportSource; 6] = [
         ImportSource::Spotify,
         ImportSource::Apple,
         ImportSource::YouTube,
+        ImportSource::Deezer,
+        ImportSource::LastFm,
+        ImportSource::File,
     ];
+
+    /// Platforms available on this device. iOS omits the file option while `file_selector`
+    /// is not enabled in the mobile fork for iOS.
+    pub fn available() -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|source| *source != Self::File || !cfg!(target_os = "ios"))
+            .collect()
+    }
 
     /// The id after `import-source:`.
     pub fn slug(self) -> &'static str {
@@ -1241,6 +1256,9 @@ impl ImportSource {
             Self::Spotify => "spotify",
             Self::Apple => "apple",
             Self::YouTube => "youtube",
+            Self::Deezer => "deezer",
+            Self::LastFm => "lastfm",
+            Self::File => "file",
         }
     }
 
@@ -1249,7 +1267,35 @@ impl ImportSource {
             Self::Spotify => "Spotify",
             Self::Apple => "Apple Music",
             Self::YouTube => "YouTube Music",
+            Self::Deezer => "Deezer",
+            Self::LastFm => "Last.fm",
+            Self::File => crate::i18n::fixed(t!("desktop-import-from-file")),
         }
+    }
+
+    /// Whether this source reads from a public playlist or album URL.
+    pub fn is_link(self) -> bool {
+        matches!(self, Self::Spotify | Self::Apple | Self::YouTube | Self::Deezer)
+    }
+
+    /// Whether this platform matches the step-1 search filter.
+    pub fn matches_query(self, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        if query.is_empty() {
+            return true;
+        }
+        if self.name().to_lowercase().contains(&query) || self.slug().contains(&query) {
+            return true;
+        }
+        let aliases: &[&str] = match self {
+            Self::Spotify => &["spotify"],
+            Self::Apple => &["apple", "itunes"],
+            Self::YouTube => &["youtube", "yt", "ytmusic"],
+            Self::Deezer => &["deezer"],
+            Self::LastFm => &["lastfm", "last.fm", "scrobble"],
+            Self::File => &["csv", "archivo", "file", "exportify", "tunemymusic"],
+        };
+        aliases.iter().any(|alias| alias.contains(&query))
     }
 
     /// The app a link is of.
@@ -1258,8 +1304,32 @@ impl ImportSource {
             transfer::Source::Spotify(..) => Self::Spotify,
             transfer::Source::Apple(_) => Self::Apple,
             transfer::Source::YouTube(_) => Self::YouTube,
+            transfer::Source::Deezer(..) | transfer::Source::DeezerShort(_) => Self::Deezer,
         })
     }
+}
+
+/// Which step of the import flow is currently shown while `State::importing` is `Some`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum ImportStep {
+    /// Step 1: pick the platform from the searchable tile grid.
+    #[default]
+    Choose,
+    /// Step 2: provide the link, Last.fm username, or CSV file.
+    Input {
+        reading: bool,
+        error: Option<String>,
+    },
+    /// Step 3: review the playlists read before matching against YouTube Music.
+    Review {
+        lists: Vec<crate::import::PendingList>,
+    },
+    /// Step 4 (finished): summary of created playlists and any missed songs.
+    Done {
+        created: Vec<(u64, String, usize)>,
+        missed: Vec<String>,
+        copied: bool,
+    },
 }
 
 /// Who uses this Surco: an account that lives on the device, named as its user likes.
@@ -1908,12 +1978,21 @@ pub struct State {
     /// Set while a mixed list plays with crossfades that the setting does not have, so the next
     /// playback from elsewhere brings the setting back.
     mixed_fade: bool,
-    /// The link of another app's list being typed, while its dialog is open, and whether
-    /// what was typed is no such link.
+    /// Input text for the import wizard while its dialog is open (`Some` on steps 1–3 and done).
     pub importing: Option<String>,
+    /// Current step of the TuneMyMusic-style import wizard.
+    pub import_step: ImportStep,
+    /// Step-1 platform search query.
+    pub import_filter: String,
     pub import_unknown: bool,
-    /// The app the list being brought in comes from, whose way of copying its link is shown.
+    /// The platform currently chosen in the import wizard.
     pub import_source: ImportSource,
+    /// Optional Last.fm API key typed in step 2 when Last.fm scrobbling is not connected.
+    pub import_lastfm_key: String,
+    /// Monotonic counter used to discard stale async import reads or batch results.
+    import_seq: u64,
+    /// Selected playlists of an active batch import, kept so retry can run them again.
+    import_batch: Option<(u64, Vec<crate::import::PendingList>)>,
     /// The playlist just brought in and the songs of it that were not found, while its page
     /// says so, and whether the list of them is open.
     pub imported: Option<(u64, Vec<String>)>,
@@ -2579,8 +2658,13 @@ impl Default for State {
             folder_rename: None,
             mixed_fade: false,
             importing: None,
+            import_step: ImportStep::default(),
+            import_filter: String::new(),
             import_unknown: false,
             import_source: ImportSource::default(),
+            import_lastfm_key: String::new(),
+            import_seq: 0,
+            import_batch: None,
             imported: None,
             play_when: None,
             missed_open: false,
@@ -3266,12 +3350,65 @@ impl State {
 
     /// The Wrapped report of the year, from every song heard, with the pictures and genres known.
     pub fn wrapped_report(&self) -> Option<crate::wrapped::WrappedReport> {
-        crate::wrapped::from_history(
+        use chrono::Datelike;
+        let now = chrono::Local::now();
+        let year = match self.replay_period {
+            crate::replay::Period::PastYear(year) => year,
+            _ => now.year(),
+        };
+        crate::wrapped::from_history_for_year(
             &self.collection.plays,
-            chrono::Local::now(),
+            year,
+            now,
             &|track: &Track| self.artist_photo(track),
             &self.collection.genres,
         )
+    }
+
+    /// Open a single snapshot and prepare its artwork and previews for the viewer.
+    pub fn prepare_wrapped(&mut self) -> Option<(crate::wrapped::WrappedReport, Vec<Command>)> {
+        let report = self.wrapped_report()?;
+        let mut commands = self.begin_wrapped(&report);
+        commands.extend(self.genre_requests());
+        Some((report, commands))
+    }
+
+    /// Prefetch the story's art and register the only tracks its player may preview.
+    pub fn begin_wrapped(&mut self, report: &crate::wrapped::WrappedReport) -> Vec<Command> {
+        let tracks = report
+            .first_play
+            .iter()
+            .map(|first| &first.track)
+            .chain(report.top_tracks.iter().map(|ranked| &ranked.item))
+            .chain(report.top_artists.iter().filter_map(|ranked| ranked.preview.as_ref()))
+            .chain(report.top_albums.iter().filter_map(|ranked| ranked.preview.as_ref()))
+            .chain(report.genres.iter().flat_map(|genres| {
+                genres.top.iter().filter_map(|genre| genre.preview.as_ref())
+            }))
+            .chain(report.highlights.most_repeated.iter().map(|(track, _)| track))
+            .collect::<Vec<_>>();
+        let urls = tracks
+            .iter()
+            .map(|track| &track.artwork_url)
+            .chain(report.top_artists.iter().map(|ranked| &ranked.item.artwork_url))
+            .chain(report.top_albums.iter().map(|ranked| &ranked.item.artwork_url));
+        let commands = cover_requests(&mut self.covers, &mut self.artwork_order, urls);
+        if self.wrapped_songs.is_none() {
+            self.wrapped_songs = Some(tracks.into_iter().cloned().collect());
+            if let Some(listening) = &mut self.listening {
+                listening.since = None;
+            }
+            self.story_return = self.current().cloned().map(|current| {
+                (
+                    std::iter::once(current)
+                        .chain(self.player.upcoming.iter().cloned())
+                        .collect(),
+                    self.player.position,
+                    self.player.playing,
+                )
+            });
+        }
+        commands
     }
 
     /// An artist's face: the one kept with the artists followed, else the catalog's.
@@ -3289,9 +3426,14 @@ impl State {
     /// The genres of the artists heard most this year that are not known yet, asked for once:
     /// the ones on their way are not asked for again.
     fn genre_requests(&mut self) -> Vec<Command> {
+        use crate::replay::Period;
+        let period = match self.replay_period {
+            period @ Period::PastYear(_) => period,
+            _ => Period::Year,
+        };
         let summary = crate::replay::summarize_top(
             &self.collection.plays,
-            crate::replay::Period::Year,
+            period,
             chrono::Local::now(),
             30,
         );
@@ -3742,9 +3884,51 @@ impl State {
     /// its songs are looked for one by one, which takes a while.
     fn bring_in(&mut self, link: String) -> Vec<Command> {
         self.import_progress = None;
+        self.import_batch = None;
         self.import_run = Some((link.clone(), None));
         self.import_hidden = false;
         vec![Command::Open(Target::Import(link))]
+    }
+
+    /// Starts matching one or more confirmed playlists from step 3 of the import wizard.
+    fn start_import_batch(&mut self, lists: Vec<crate::import::PendingList>) -> Vec<Command> {
+        self.import_seq = self.import_seq.wrapping_add(1);
+        let seq = self.import_seq;
+        let total_wanted: usize = lists
+            .iter()
+            .filter(|list| list.ready.is_none())
+            .map(|list| list.wanted.len())
+            .sum();
+        let label = lists
+            .first()
+            .map(|list| list.name.clone())
+            .unwrap_or_else(|| self.import_source.name().to_owned());
+        self.importing = None;
+        self.import_step = ImportStep::Choose;
+        self.import_unknown = false;
+        self.import_progress = (total_wanted > 0).then_some((0, total_wanted));
+        self.import_run = Some((label, None));
+        self.import_batch = Some((seq, lists.clone()));
+        self.import_hidden = false;
+        vec![Command::ImportBatch { seq, lists }]
+    }
+
+    /// Whether a Last.fm API key is already available without asking the user to type one.
+    pub fn has_saved_lastfm_key(&self) -> bool {
+        self.scrobbling.lastfm.as_ref().is_some_and(|account| !account.key.trim().is_empty())
+            || option_env!("SURCO_LASTFM_API_KEY").is_some_and(|key| !key.trim().is_empty())
+    }
+
+    /// The Last.fm API key to use for `user.getLovedTracks`: the connected scrobbling account's
+    /// key first, then a build-time key if present, then the key typed in step 2.
+    pub fn lastfm_import_key(&self) -> Option<&str> {
+        self.scrobbling
+            .lastfm
+            .as_ref()
+            .map(|account| account.key.trim())
+            .filter(|key| !key.is_empty())
+            .or_else(|| option_env!("SURCO_LASTFM_API_KEY").map(str::trim).filter(|key| !key.is_empty()))
+            .or_else(|| (!self.import_lastfm_key.trim().is_empty()).then_some(self.import_lastfm_key.trim()))
     }
 
     /// The page a click leads to, if it leads to one.
@@ -3961,6 +4145,90 @@ impl State {
             .map(|index| format!("page-track:{index}"))
             .filter(|row| picked.contains(row))
             .collect()
+    }
+
+    /// Whether a row is one of the picked rows.
+    fn picks(&self, row: &str) -> bool {
+        self.selecting
+            .as_ref()
+            .is_some_and(|picked| picked.iter().any(|picked| picked == row))
+    }
+
+    /// The picked rows in the page's order, when the row is one of more than one picked.
+    fn picked_rows_with(&self, row: &str) -> Option<Vec<String>> {
+        (self.selection_count() > 1 && self.picks(row)).then(|| self.selected_in_page_order())
+    }
+
+    /// Runs a bulk action for each row. Removals and play-next go last first, so each row's index
+    /// stays its own and the queue keeps the order picked. Likes and downloads skip the rows that
+    /// already have them.
+    fn bulk_act(&mut self, action: &str, mut rows: Vec<String>) -> Vec<Command> {
+        if matches!(action, "remove" | "next") {
+            rows.reverse();
+        }
+        // Taken out, the rows shift up: the anchor would point at whichever song took its place.
+        if action == "remove" {
+            self.selected_row = None;
+        }
+        let mut commands = Vec::new();
+        for row in &rows {
+            let Some(track) = self.track_at(row) else {
+                continue;
+            };
+            let done = match action {
+                "like" => self.is_liked(&track.id),
+                "save" => self.is_saved(&track.id),
+                _ => false,
+            };
+            if !done {
+                commands.extend(self.act(action, row));
+            }
+        }
+        commands
+    }
+
+    /// How many rows are picked.
+    pub fn selection_count(&self) -> usize {
+        self.selecting.as_ref().map_or(0, Vec::len)
+    }
+
+    /// Whether the picked rows can be moved: the own playlist, in its own order, unsearched.
+    pub fn can_reorder_selection(&self) -> bool {
+        matches!(self.page, Page::Playlist(id) if self.collection.playlist(id).is_some())
+            && self.page_sort.is_none()
+            && self.page_search.trim().is_empty()
+    }
+
+    /// Moves the picked rows of the own playlist to its top or its bottom, keeping their order.
+    fn move_picked(&mut self, top: bool) {
+        let Page::Playlist(playlist) = self.page else {
+            return;
+        };
+        if !self.can_reorder_selection() {
+            return;
+        }
+        let picked: Vec<usize> = (0..self.page_tracks().len())
+            .filter(|index| self.picks(&format!("page-track:{index}")))
+            .collect();
+        let end = self
+            .collection
+            .playlist(playlist)
+            .map_or(0, |list| list.tracks.len());
+        let mut moved = false;
+        // Moving a row to its place keeps the rows picked before it in theirs, so each step
+        // works on the list as the last one left it.
+        if top {
+            for (to, from) in picked.iter().enumerate() {
+                moved |= self.collection.move_track(playlist, *from, to);
+            }
+        } else {
+            for (k, from) in picked.iter().rev().enumerate() {
+                moved |= self.collection.move_track(playlist, *from, end - 1 - k);
+            }
+        }
+        if moved {
+            self.playlist_revision += 1;
+        }
     }
 
     /// One of the actions of a row's menu.
@@ -4416,16 +4684,34 @@ impl State {
             UiAction::Submitted { id, .. } if id == "folder-name" => {
                 self.click("folder-rename-save")
             }
+            UiAction::InputChanged { id, value } if id == "import-filter" => {
+                self.import_filter.clone_from(value);
+                Vec::new()
+            }
             UiAction::InputChanged { id, value } if id == "import-link" => {
                 self.importing = Some(value.clone());
                 self.import_unknown = false;
+                if let ImportStep::Input { error, .. } = &mut self.import_step {
+                    *error = None;
+                }
                 // A link pasted says which app it is of.
-                if let Some(source) = ImportSource::of(value) {
-                    self.import_source = source;
+                if self.import_source.is_link() {
+                    if let Some(source) = ImportSource::of(value) {
+                        self.import_source = source;
+                    }
                 }
                 Vec::new()
             }
-            UiAction::Submitted { id, .. } if id == "import-link" => self.click("import-go"),
+            UiAction::InputChanged { id, value } if id == "import-lastfm-key" => {
+                self.import_lastfm_key.clone_from(value);
+                if let ImportStep::Input { error, .. } = &mut self.import_step {
+                    *error = None;
+                }
+                Vec::new()
+            }
+            UiAction::Submitted { id, .. } if id == "import-link" || id == "import-lastfm-key" => {
+                self.click("import-go")
+            }
             UiAction::Submitted { id, .. } if id == "search" => self.search(),
             // The square follows the press across the picture, and its size the slider.
             UiAction::AreaSliderChanged { id, x, y, .. } if id == "crop-area" => {
@@ -5094,10 +5380,22 @@ impl State {
         }
         if let Some(row) = id.strip_prefix("more:") {
             self.menu = (self.menu.as_deref() != Some(row)).then(|| row.to_owned());
+            // A menu opened beside a row outside the selection leaves the selection for it.
+            if !self.mobile && !self.picks(row) {
+                self.selecting = None;
+            }
             return Vec::new();
         }
         if let Some((action, row)) = id.strip_prefix("do:").and_then(|rest| rest.split_once(':')) {
             self.menu = None;
+            let bulk = matches!(action, "queue" | "next" | "save" | "like" | "remove")
+                || (action.starts_with("add-") && action != "add-new");
+            // A row of a multi-selection acts for every picked row; the others act for the row alone.
+            let picked = if bulk { self.picked_rows_with(row) } else { None };
+            if let Some(rows) = picked {
+                self.selecting = None;
+                return self.bulk_act(action, rows);
+            }
             return self.act(action, row);
         }
         if id.starts_with("suggested") {
@@ -5264,10 +5562,72 @@ impl State {
             // A row is selected by a click, and a click elsewhere on the page lets it go.
             _ if id.starts_with("select:") => {
                 self.selected_row = Some(id["select:".len()..].to_owned());
+                self.selecting = None;
                 Vec::new()
             }
+            // A phone's select mode survives a click elsewhere; the desktop's selection does not.
             "deselect" => {
                 self.selected_row = None;
+                if !self.mobile {
+                    self.selecting = None;
+                }
+                Vec::new()
+            }
+            // Ctrl or Cmd click: the picked rows, with this one toggled; it becomes the anchor.
+            _ if id.starts_with("select-more:") => {
+                let row = id["select-more:".len()..].to_owned();
+                let mut picked = self
+                    .selecting
+                    .clone()
+                    .unwrap_or_else(|| self.selected_row.iter().cloned().collect());
+                match picked.iter().position(|picked| *picked == row) {
+                    Some(at) => {
+                        picked.remove(at);
+                    }
+                    None => picked.push(row.clone()),
+                }
+                self.selecting = (!picked.is_empty()).then_some(picked);
+                self.selected_row = Some(row);
+                Vec::new()
+            }
+            // Shift click: every row between the anchor and this one, in the order shown.
+            _ if id.starts_with("select-range:") => {
+                let row = id["select-range:".len()..].to_owned();
+                let shown: Vec<String> = self
+                    .page_rows()
+                    .iter()
+                    .map(|(place, _)| format!("page-track:{place}"))
+                    .collect();
+                let at = |wanted: &str| shown.iter().position(|shown| shown == wanted);
+                let anchor = self
+                    .selected_row
+                    .clone()
+                    .filter(|anchor| at(anchor).is_some())
+                    .unwrap_or_else(|| row.clone());
+                self.selecting = Some(match (at(&anchor), at(&row)) {
+                    (Some(from), Some(to)) => shown[from.min(to)..=from.max(to)].to_vec(),
+                    _ => vec![row],
+                });
+                self.selected_row = Some(anchor);
+                Vec::new()
+            }
+            // On a phone, picking all again clears the picks; on the desktop it always picks all.
+            "select-all" => {
+                let shown: Vec<String> = self
+                    .page_rows()
+                    .iter()
+                    .map(|(place, _)| format!("page-track:{place}"))
+                    .collect();
+                let all_picked = self
+                    .selecting
+                    .as_ref()
+                    .is_some_and(|picked| shown.iter().all(|row| picked.contains(row)));
+                let picked = if self.mobile && all_picked {
+                    Vec::new()
+                } else {
+                    shown
+                };
+                self.selecting = Some(picked).filter(|picked| self.mobile || !picked.is_empty());
                 Vec::new()
             }
             // A playlist's edit mode reorders and removes its own songs, so it takes the order back.
@@ -5335,14 +5695,20 @@ impl State {
                 self.selecting = None;
                 rows.iter().flat_map(|row| self.act("queue", row)).collect()
             }
-            // Last first, so each row's index is still its own when it is taken out.
             "select-remove" => {
-                let mut rows = self.selected_in_page_order();
+                let rows = self.selected_in_page_order();
                 self.selecting = None;
-                rows.reverse();
-                for row in &rows {
-                    self.act("remove", row);
-                }
+                self.bulk_act("remove", rows)
+            }
+            "select-like" | "select-download" => {
+                let action = if id == "select-like" { "like" } else { "save" };
+                let rows = self.selected_in_page_order();
+                self.selecting = None;
+                self.bulk_act(action, rows)
+            }
+            "select-top" | "select-bottom" => {
+                self.move_picked(id == "select-top");
+                self.selecting = None;
                 Vec::new()
             }
             // "Add to playlist" opens its picker over the picked rows, if there are any.
@@ -6267,96 +6633,15 @@ impl State {
                 if self.page != Page::Replay {
                     self.go(Page::Replay);
                 }
+                if !matches!(self.replay_period, crate::replay::Period::PastYear(_)) {
+                    self.replay_period = crate::replay::Period::Year;
+                }
                 let mut commands = self.replay_covers();
                 commands.extend(self.genre_requests());
                 commands
             }
             "wrapped-open" => {
-                let summary = crate::replay::summarize_top(
-                    &self.collection.plays,
-                    crate::replay::Period::Year,
-                    chrono::Local::now(),
-                    30,
-                );
-                let urls: Vec<Option<String>> = summary
-                    .first_play
-                    .iter()
-                    .map(|(_, track)| track.artwork_url.clone())
-                    .chain(
-                        summary
-                            .top_songs
-                            .iter()
-                            .map(|ranked| ranked.track.artwork_url.clone()),
-                    )
-                    .chain(
-                        summary
-                            .top_albums
-                            .iter()
-                            .map(|ranked| ranked.track.artwork_url.clone()),
-                    )
-                    .chain(
-                        summary
-                            .top_artists
-                            .iter()
-                            .map(|ranked| ranked.track.artwork_url.clone()),
-                    )
-                    .chain(
-                        summary
-                            .top_artists
-                            .iter()
-                            .map(|ranked| self.artist_photo(&ranked.track)),
-                    )
-                    .collect();
-                let mut commands = cover_requests(&mut self.covers, &mut self.artwork_order, &urls);
-                commands.extend(self.genre_requests());
-                if self.wrapped_songs.is_none() {
-                    // Every song the story can name, so what it plays is always the listener's own.
-                    self.wrapped_songs =
-                        Some(self.wrapped_report().map_or_else(Vec::new, |report| {
-                            report
-                                .first_play
-                                .iter()
-                                .map(|first| first.track.clone())
-                                .chain(report.top_tracks.iter().map(|ranked| ranked.item.clone()))
-                                .chain(
-                                    report
-                                        .top_artists
-                                        .iter()
-                                        .filter_map(|ranked| ranked.preview.clone()),
-                                )
-                                .chain(
-                                    report
-                                        .top_albums
-                                        .iter()
-                                        .filter_map(|ranked| ranked.preview.clone()),
-                                )
-                                .chain(report.genres.iter().flat_map(|genres| {
-                                    genres.top.iter().filter_map(|genre| genre.preview.clone())
-                                }))
-                                .chain(
-                                    report
-                                        .highlights
-                                        .most_repeated
-                                        .iter()
-                                        .map(|(track, _)| track.clone()),
-                                )
-                                .collect()
-                        }));
-                    if let Some(listening) = &mut self.listening {
-                        listening.since = None;
-                    }
-                    // What plays is put back as it was when the story ends.
-                    self.story_return = self.current().cloned().map(|current| {
-                        (
-                            std::iter::once(current)
-                                .chain(self.player.upcoming.iter().cloned())
-                                .collect(),
-                            self.player.position,
-                            self.player.playing,
-                        )
-                    });
-                }
-                commands
+                self.prepare_wrapped().map_or_else(Vec::new, |(_, commands)| commands)
             }
             // A song of the open Wrapped, by its id: the slide's own or the one picked in a list.
             _ if id.starts_with("wrapped-song:") => {
@@ -6617,7 +6902,9 @@ impl State {
                 {
                     self.replay_period = period;
                 }
-                self.replay_covers()
+                let mut commands = self.replay_covers();
+                commands.extend(self.genre_requests());
+                commands
             }
             // The songs heard most play as a list, from the one chosen.
             _ if id.starts_with("replay-song:") => {
@@ -6850,6 +7137,13 @@ impl State {
                 Vec::new()
             }
             "import-missed-copy" => {
+                if let ImportStep::Done { missed, copied, .. } = &mut self.import_step {
+                    if self.importing.is_some() && !missed.is_empty() {
+                        self.copy = Some(missed.join("\n"));
+                        *copied = true;
+                        return Vec::new();
+                    }
+                }
                 self.copy = self.imported.as_ref().map(|(_, missed)| missed.join("\n"));
                 Vec::new()
             }
@@ -6863,11 +7157,37 @@ impl State {
             }
             "import-open" => {
                 self.importing = Some(String::new());
+                self.import_step = ImportStep::Choose;
+                self.import_filter.clear();
                 self.import_unknown = false;
+                self.import_source = ImportSource::Spotify;
+                self.focus = Some("import-filter".to_owned());
                 Vec::new()
             }
             "import-cancel" => {
                 self.importing = None;
+                self.import_step = ImportStep::Choose;
+                self.import_filter.clear();
+                self.import_unknown = false;
+                self.import_seq = self.import_seq.wrapping_add(1);
+                Vec::new()
+            }
+            "import-back" => {
+                self.import_seq = self.import_seq.wrapping_add(1);
+                self.import_unknown = false;
+                match self.import_step {
+                    ImportStep::Review { .. } => {
+                        self.import_step = ImportStep::Input {
+                            reading: false,
+                            error: None,
+                        };
+                    }
+                    _ => {
+                        self.import_step = ImportStep::Choose;
+                        self.importing = Some(String::new());
+                        self.focus = Some("import-filter".to_owned());
+                    }
+                }
                 Vec::new()
             }
             _ if id.starts_with("import-source:") => {
@@ -6876,6 +7196,82 @@ impl State {
                     .find(|source| id == format!("import-source:{}", source.slug()))
                 {
                     self.import_source = source;
+                    self.import_unknown = false;
+                    self.import_step = ImportStep::Input {
+                        reading: false,
+                        error: None,
+                    };
+                    let initial = if source == ImportSource::LastFm {
+                        self.scrobbling
+                            .lastfm
+                            .as_ref()
+                            .map(|account| account.user.clone())
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    self.importing = Some(initial);
+                    if source != ImportSource::File {
+                        self.focus = Some("import-link".to_owned());
+                    }
+                }
+                Vec::new()
+            }
+            "import-pick-file" => {
+                if matches!(self.import_step, ImportStep::Input { reading: true, .. }) {
+                    return Vec::new();
+                }
+                self.import_seq = self.import_seq.wrapping_add(1);
+                self.import_step = ImportStep::Input {
+                    reading: true,
+                    error: None,
+                };
+                vec![Command::PickImportFile {
+                    seq: self.import_seq,
+                }]
+            }
+            _ if id.starts_with("import-toggle:") => {
+                if let (Some(index), ImportStep::Review { lists }) = (
+                    id["import-toggle:".len()..].parse::<usize>().ok(),
+                    &mut self.import_step,
+                ) {
+                    if let Some(list) = lists.get_mut(index) {
+                        list.selected = !list.selected;
+                    }
+                }
+                Vec::new()
+            }
+            "import-start" => {
+                let selected = match &self.import_step {
+                    ImportStep::Review { lists } => lists
+                        .iter()
+                        .filter(|list| list.selected && list.song_count() > 0)
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                    _ => Vec::new(),
+                };
+                if selected.is_empty() {
+                    return Vec::new();
+                }
+                self.start_import_batch(selected)
+            }
+            "import-open-result" => {
+                let first = match std::mem::take(&mut self.import_step) {
+                    ImportStep::Done {
+                        created, missed, ..
+                    } => created.first().map(|(id, _, _)| (*id, missed)),
+                    other => {
+                        self.import_step = other;
+                        None
+                    }
+                };
+                self.importing = None;
+                self.import_filter.clear();
+                if let Some((playlist_id, missed)) = first {
+                    self.query.clear();
+                    self.go(Page::Playlist(playlist_id));
+                    self.imported = Some((playlist_id, missed));
+                    return self.page_covers();
                 }
                 Vec::new()
             }
@@ -6884,20 +7280,59 @@ impl State {
                 Vec::new()
             }
             "import-go" => {
-                let link = self.importing.clone().unwrap_or_default().trim().to_owned();
-                self.import_unknown = transfer::source(&link).is_none();
-                if self.import_unknown {
+                if matches!(self.import_step, ImportStep::Input { reading: true, .. }) {
                     return Vec::new();
                 }
-                self.importing = None;
-                self.bring_in(link)
+                let value = self.importing.clone().unwrap_or_default().trim().to_owned();
+                if self.import_source == ImportSource::LastFm {
+                    if value.is_empty() {
+                        self.import_step = ImportStep::Input {
+                            reading: false,
+                            error: Some(t!("state-import-lastfm-unknown-user").into_owned()),
+                        };
+                        return Vec::new();
+                    }
+                    let Some(api_key) = self.lastfm_import_key().map(str::to_owned) else {
+                        self.import_step = ImportStep::Input {
+                            reading: false,
+                            error: Some(t!("state-import-lastfm-need-key").into_owned()),
+                        };
+                        return Vec::new();
+                    };
+                    self.import_seq = self.import_seq.wrapping_add(1);
+                    self.import_step = ImportStep::Input { reading: true, error: None };
+                    return vec![Command::ImportRead {
+                        seq: self.import_seq,
+                        request: crate::import::ReadRequest::LastFm { user: value, api_key },
+                    }];
+                }
+                if !self.import_source.is_link() {
+                    return Vec::new();
+                }
+                self.import_unknown = transfer::source(&value).is_none();
+                if self.import_unknown {
+                    self.import_step = ImportStep::Input {
+                        reading: false,
+                        error: Some(t!("state-import-unknown-link").into_owned()),
+                    };
+                    return Vec::new();
+                }
+                self.import_seq = self.import_seq.wrapping_add(1);
+                self.import_step = ImportStep::Input { reading: true, error: None };
+                vec![Command::ImportRead {
+                    seq: self.import_seq,
+                    request: crate::import::ReadRequest::Link(value),
+                }]
             }
             // Hidden, the list is still brought in: it lands in the library. One that could
             // not be brought in is put away.
             "import-hide" => {
                 match self.import_run.as_ref() {
                     Some((_, None)) => self.import_hidden = true,
-                    _ => self.import_run = None,
+                    _ => {
+                        self.import_run = None;
+                        self.import_batch = None;
+                    }
                 }
                 Vec::new()
             }
@@ -6905,10 +7340,15 @@ impl State {
                 self.import_hidden = false;
                 Vec::new()
             }
-            "import-retry" => match self.import_run.take() {
-                Some((link, _)) => self.bring_in(link),
-                None => Vec::new(),
-            },
+            "import-retry" => {
+                if let Some((_, lists)) = self.import_batch.take() {
+                    self.start_import_batch(lists)
+                } else if let Some((link, _)) = self.import_run.take() {
+                    self.bring_in(link)
+                } else {
+                    Vec::new()
+                }
+            }
             "downloads-clear" => {
                 self.confirm = (!self.saved.is_empty()).then_some(Confirm::ClearDownloads);
                 Vec::new()
@@ -7073,6 +7513,95 @@ impl State {
             Event::Importing { done, of } => {
                 self.import_progress = Some((done, of));
                 Vec::new()
+            }
+            Event::ImportPickCancelled { seq } => {
+                if seq == self.import_seq {
+                    if let ImportStep::Input { reading, .. } = &mut self.import_step {
+                        *reading = false;
+                    }
+                }
+                Vec::new()
+            }
+            Event::ImportRead { seq, result } => {
+                if seq != self.import_seq || self.importing.is_none() {
+                    return Vec::new();
+                }
+                match result {
+                    Ok(lists) => {
+                        self.import_step = ImportStep::Review { lists };
+                    }
+                    Err(message) => {
+                        self.import_step = ImportStep::Input {
+                            reading: false,
+                            error: Some(message),
+                        };
+                    }
+                }
+                Vec::new()
+            }
+            Event::ImportFinished { seq, result } => {
+                if !self
+                    .import_batch
+                    .as_ref()
+                    .is_some_and(|(active, _)| *active == seq)
+                {
+                    return Vec::new();
+                }
+                self.import_progress = None;
+                match result {
+                    Ok(lists) => {
+                        let hidden = std::mem::take(&mut self.import_hidden);
+                        self.import_run = None;
+                        self.import_batch = None;
+                        let multi = lists.len() > 1;
+                        let mut created = Vec::new();
+                        let mut missed = Vec::new();
+                        for list in lists {
+                            if !list.tracks.is_empty() {
+                                let count = list.tracks.len();
+                                let id = self.collection.create(Draft {
+                                    name: list.name.clone(),
+                                    collaborative: false,
+                                    first: None,
+                                });
+                                for track in list.tracks {
+                                    self.collection.add(id, track);
+                                }
+                                created.push((id, list.name.clone(), count));
+                            }
+                            for song in list.missed {
+                                if multi {
+                                    missed.push(format!("{}: {song}", list.name));
+                                } else {
+                                    missed.push(song);
+                                }
+                            }
+                        }
+                        if hidden {
+                            return Vec::new();
+                        }
+                        if let Some((first_id, _, _)) = created.first() {
+                            self.imported = Some((*first_id, missed.clone()));
+                        }
+                        self.importing = Some(String::new());
+                        self.import_step = ImportStep::Done {
+                            created,
+                            missed,
+                            copied: false,
+                        };
+                        Vec::new()
+                    }
+                    Err(message) => {
+                        self.import_hidden = false;
+                        let label = self
+                            .import_run
+                            .as_ref()
+                            .map(|(label, _)| label.clone())
+                            .unwrap_or_default();
+                        self.import_run = Some((label, Some(message)));
+                        Vec::new()
+                    }
+                }
             }
             Event::Opened {
                 target,
@@ -9598,6 +10127,139 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_and_shift_clicks_pick_rows_and_select_all_toggles_on_a_phone() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let id = state.collection.playlists[0].id;
+        for song in ["a", "b", "c", "d"] {
+            state.collection.add(id, track(song));
+        }
+        state.page = Page::Playlist(id);
+
+        click(&mut state, "select:page-track:0");
+        click(&mut state, "select-more:page-track:2");
+        assert_eq!(state.selecting, Some(vec!["page-track:0".into(), "page-track:2".into()]));
+        assert_eq!(state.selected_row.as_deref(), Some("page-track:2"));
+        click(&mut state, "select-more:page-track:2");
+        click(&mut state, "select-more:page-track:0");
+        assert_eq!(state.selecting, None, "an emptied selection ends");
+
+        click(&mut state, "select:page-track:1");
+        click(&mut state, "select-range:page-track:3");
+        assert_eq!(state.selection_count(), 3);
+        assert_eq!(state.selected_row.as_deref(), Some("page-track:1"), "the anchor stays");
+        click(&mut state, "select-range:page-track:0");
+        assert_eq!(state.selecting, Some(vec!["page-track:0".into(), "page-track:1".into()]));
+
+        state.mobile = true;
+        click(&mut state, "select-all");
+        assert_eq!(state.selection_count(), 4);
+        click(&mut state, "deselect");
+        assert_eq!(state.selection_count(), 4, "a phone's select mode survives a click elsewhere");
+        click(&mut state, "select-all");
+        assert_eq!(state.selection_count(), 0, "all picked again, none picked");
+
+        state.mobile = false;
+        click(&mut state, "select-all");
+        assert_eq!(state.selection_count(), 4, "the desktop always picks all");
+        click(&mut state, "deselect");
+        assert_eq!(state.selecting, None);
+
+        click(&mut state, "select-more:page-track:0");
+        click(&mut state, "select-more:page-track:1");
+        click(&mut state, "more:page-track:3");
+        assert_eq!(state.selecting, None, "a menu beside an unpicked row ends the picks");
+    }
+
+    #[test]
+    fn a_menu_on_a_picked_row_acts_for_every_picked_row() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let id = state.collection.playlists[0].id;
+        for song in ["a", "b", "c", "d"] {
+            state.collection.add(id, track(song));
+        }
+        state.page = Page::Playlist(id);
+        click(&mut state, "do:like:page-track:2");
+
+        click(&mut state, "select-mode");
+        click(&mut state, "select-toggle:page-track:0");
+        click(&mut state, "select-toggle:page-track:2");
+        assert_eq!(
+            click(&mut state, "do:queue:page-track:2"),
+            vec![Command::Enqueue(track("a")), Command::Enqueue(track("c"))]
+        );
+        assert_eq!(state.selecting, None);
+
+        click(&mut state, "select-mode");
+        click(&mut state, "select-toggle:page-track:1");
+        click(&mut state, "select-toggle:page-track:2");
+        click(&mut state, "do:like:page-track:1");
+        assert!(state.is_liked("b") && state.is_liked("c"), "a liked row stays liked");
+
+        click(&mut state, "select-mode");
+        click(&mut state, "select-toggle:page-track:0");
+        click(&mut state, "select-toggle:page-track:3");
+        click(&mut state, "do:remove:page-track:3");
+        let left: Vec<&str> = state
+            .collection
+            .playlist(id)
+            .unwrap()
+            .tracks
+            .iter()
+            .map(|track| track.id.as_str())
+            .collect();
+        assert_eq!(left, ["b", "c"]);
+    }
+
+    #[test]
+    fn picked_rows_move_to_the_top_or_the_bottom_keeping_their_order() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let id = state.collection.playlists[0].id;
+        for song in ["a", "b", "c", "d", "e"] {
+            state.collection.add(id, track(song));
+        }
+        state.page = Page::Playlist(id);
+        let order = |state: &State| -> Vec<String> {
+            state
+                .collection
+                .playlist(id)
+                .unwrap()
+                .tracks
+                .iter()
+                .map(|track| track.id.clone())
+                .collect()
+        };
+
+        click(&mut state, "select-mode");
+        click(&mut state, "select-toggle:page-track:1");
+        click(&mut state, "select-toggle:page-track:3");
+        click(&mut state, "select-top");
+        assert_eq!(order(&state), ["b", "d", "a", "c", "e"]);
+        assert_eq!(state.selecting, None);
+
+        // Picked rows d and c, in the list's order d then c.
+        click(&mut state, "select-mode");
+        click(&mut state, "select-toggle:page-track:1");
+        click(&mut state, "select-toggle:page-track:3");
+        click(&mut state, "select-bottom");
+        assert_eq!(order(&state), ["b", "a", "e", "d", "c"]);
+        click(&mut state, "select-mode");
+        click(&mut state, "select-toggle:page-track:0");
+        click(&mut state, "select-toggle:page-track:1");
+        click(&mut state, "select-bottom");
+        assert_eq!(order(&state), ["e", "d", "c", "b", "a"]);
+
+        click(&mut state, "page-sort:title");
+        click(&mut state, "select-mode");
+        click(&mut state, "select-toggle:page-track:0");
+        assert!(!state.can_reorder_selection());
+        click(&mut state, "select-top");
+        assert_eq!(order(&state), ["e", "d", "c", "b", "a"], "a sorted page keeps its order");
+    }
+
+    #[test]
     fn the_add_to_playlist_picker_adds_the_picked_rows_and_closes_everything() {
         let mut state = State::default();
         click(&mut state, "create:playlist");
@@ -11757,6 +12419,24 @@ mod tests {
     }
 
     #[test]
+    fn wrapped_demo_prefetches_catalog_art_and_previews_a_report_track() {
+        let mut state = State::default();
+        let report = crate::wrapped::WrappedReport::demo_2026();
+        let song = &report.top_tracks[2].item;
+        let portrait = report.top_artists[0].item.artwork_url.as_ref().unwrap();
+        let cover = song.artwork_url.as_ref().unwrap();
+
+        let commands = state.begin_wrapped(&report);
+        for url in [cover, portrait] {
+            assert_eq!(commands.iter().filter(|cmd| matches!(cmd, Command::FetchArtwork(requested) if requested == url)).count(), 1);
+        }
+        assert!(matches!(
+            click(&mut state, &format!("wrapped-song:{}", song.id)).as_slice(),
+            [Command::Preview { track, .. }] if track == song
+        ));
+    }
+
+    #[test]
     fn wrapped_plays_only_the_listeners_own_songs_and_gives_back_what_played() {
         let mut state = State::default();
         let now = chrono::Utc::now().timestamp();
@@ -13131,10 +13811,30 @@ mod tests {
     }
 
     #[test]
-    fn a_list_of_another_app_comes_in_by_its_link_and_goes_out_as_text() {
+    fn a_list_of_another_app_comes_in_through_the_four_step_flow_and_goes_out_as_text() {
+        use crate::import::{ImportedList, PendingList, ReadRequest};
         let mut state = State::default();
         let link = "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M";
+
+        // Step 1: Choose platform + search filter.
         click(&mut state, "import-open");
+        assert!(state.importing.is_some() && state.import_step == ImportStep::Choose);
+        state.update(&UiAction::InputChanged {
+            id: "import-filter".into(),
+            value: "deezer".into(),
+        });
+        assert!(ImportSource::Deezer.matches_query(&state.import_filter));
+        assert!(!ImportSource::Spotify.matches_query(&state.import_filter));
+
+        // Step 2: Pick Spotify, invalid link reports an error, valid link reads source preview.
+        click(&mut state, "import-source:spotify");
+        assert!(matches!(
+            state.import_step,
+            ImportStep::Input {
+                reading: false,
+                error: None
+            }
+        ));
         state.update(&UiAction::InputChanged {
             id: "import-link".into(),
             value: "viaje".into(),
@@ -13149,30 +13849,84 @@ mod tests {
             id: "import-link".into(),
             value: format!(" {link} "),
         });
-        let target = Target::Import(link.into());
+        let read_cmds = state.update(&UiAction::Submitted {
+            id: "import-link".into(),
+            value: String::new(),
+        });
         assert_eq!(
-            state.update(&UiAction::Submitted {
-                id: "import-link".into(),
-                value: String::new()
-            }),
-            vec![Command::Open(target.clone())]
+            read_cmds,
+            vec![Command::ImportRead {
+                seq: 1,
+                request: ReadRequest::Link(link.into())
+            }]
         );
+        assert!(matches!(
+            state.import_step,
+            ImportStep::Input {
+                reading: true,
+                error: None
+            }
+        ));
         assert!(
-            state.importing.is_none() && !state.settings.import_card_dismissed,
+            !state.settings.import_card_dismissed,
             "the card stays until its X is pressed"
         );
         click(&mut state, "import-dismiss");
         assert!(state.settings.import_card_dismissed);
 
-        state.apply(Event::Opened {
-            target: target.clone(),
-            result: Ok(Content::List {
+        // Step 3: Preview what was read, toggle playlists, start matching.
+        let wanted = |title: &str, artist: &str| transfer::Wanted {
+            title: title.into(),
+            artist: artist.into(),
+            ..Default::default()
+        };
+        let pending = vec![
+            PendingList {
+                name: "Viaje".into(),
+                wanted: vec![wanted("A", "B")],
+                ready: None,
+                selected: true,
+            },
+            PendingList {
+                name: "Omitir".into(),
+                wanted: vec![wanted("C", "D")],
+                ready: None,
+                selected: true,
+            },
+        ];
+        state.apply(Event::ImportRead {
+            seq: 1,
+            result: Ok(pending.clone()),
+        });
+        assert!(matches!(&state.import_step, ImportStep::Review { lists } if lists.len() == 2));
+        click(&mut state, "import-toggle:1");
+        let start_cmds = click(&mut state, "import-start");
+        assert_eq!(
+            start_cmds,
+            vec![Command::ImportBatch {
+                seq: 2,
+                lists: vec![pending[0].clone()]
+            }]
+        );
+        assert!(state.importing.is_none() && state.import_run.is_some());
+
+        // Step 4: Progress, finish with missed songs, copy missed, open playlist.
+        state.apply(Event::Importing { done: 1, of: 1 });
+        state.apply(Event::ImportFinished {
+            seq: 2,
+            result: Ok(vec![ImportedList {
                 name: "Viaje".into(),
                 tracks: vec![track("a"), track("b")],
                 missed: vec!["Zoé — Soñé".into(), "Zoé — Azul".into()],
-            }),
+            }]),
         });
         let id = state.collection.playlists[0].id;
+        assert!(
+            matches!(&state.import_step, ImportStep::Done { created, missed, .. } if created.len() == 1 && missed.len() == 2)
+        );
+        click(&mut state, "import-missed-copy");
+        assert_eq!(state.copy.take().as_deref(), Some("Zoé — Soñé\nZoé — Azul"));
+        click(&mut state, "import-open-result");
         assert_eq!(
             (
                 state.page.clone(),
@@ -13184,16 +13938,14 @@ mod tests {
             (Page::Playlist(id), Some((id, 2)))
         );
         click(&mut state, "import-missed");
-        click(&mut state, "import-missed-copy");
-        assert!(
-            state.missed_open && state.copy.take().as_deref() == Some("Zoé — Soñé\nZoé — Azul")
-        );
+        assert!(state.missed_open);
         click(&mut state, "playlist-export");
         assert_eq!(
             (state.copy.as_deref(), state.list_exported),
             (Some("artist - a\nartist - b"), Some(id))
         );
 
+        let target = Target::Import(link.into());
         // Pasted where songs are searched for, it is brought in all the same, on its card over
         // the page; and, the card hidden, it is kept even when its user has walked off meanwhile.
         state.query = link.into();
@@ -13219,6 +13971,54 @@ mod tests {
                 state.imported
             ),
             (2, Page::Settings, None)
+        );
+    }
+
+    #[test]
+    fn lastfm_and_csv_import_steps_handle_keys_cancel_and_back() {
+        use crate::import::ReadRequest;
+        use crate::scrobble::LastFm;
+        let mut state = State::default();
+        click(&mut state, "import-open");
+
+        // File picker cancel resets reading state.
+        click(&mut state, "import-source:file");
+        let cmds = click(&mut state, "import-pick-file");
+        assert_eq!(cmds, vec![Command::PickImportFile { seq: 1 }]);
+        assert!(matches!(state.import_step, ImportStep::Input { reading: true, .. }));
+        state.apply(Event::ImportPickCancelled { seq: 1 });
+        assert!(matches!(
+            state.import_step,
+            ImportStep::Input {
+                reading: false,
+                error: None
+            }
+        ));
+
+        // Back returns to step 1.
+        click(&mut state, "import-back");
+        assert_eq!(state.import_step, ImportStep::Choose);
+
+        // Last.fm uses the connected scrobbling account's API key when present.
+        state.scrobbling.lastfm = Some(LastFm {
+            user: "rj".into(),
+            key: "my-key".into(),
+            secret: "sec".into(),
+            session: "sk".into(),
+            waiting: Vec::new(),
+        });
+        click(&mut state, "import-source:lastfm");
+        assert_eq!(state.importing.as_deref(), Some("rj"));
+        let cmds = click(&mut state, "import-go");
+        assert_eq!(
+            cmds,
+            vec![Command::ImportRead {
+                seq: 3,
+                request: ReadRequest::LastFm {
+                    user: "rj".into(),
+                    api_key: "my-key".into()
+                }
+            }]
         );
     }
 

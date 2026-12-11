@@ -11,17 +11,14 @@ mod onboarding;
 mod playlist;
 mod playlist_picker;
 mod profile;
+mod promo;
 mod recognize;
-mod replay;
-mod replay_mobile;
-mod replay_story;
 mod rooms;
 mod settings;
 mod sheet;
 mod track_menu;
 pub(crate) mod wrapped;
 pub(crate) use cover_view::remember_origin;
-pub(super) use replay_mobile::entry as mobile_replay_entry;
 pub(crate) use sheet::{render as sheet, SheetSize};
 pub(crate) use track_menu::Flyout as TrackMenuSection;
 #[cfg(test)]
@@ -55,8 +52,7 @@ pub(crate) fn render_page(app: &mut SurcoApp, window: &mut Window, cx: &mut Cx<'
         Page::Settings | Page::SettingsPart(_) => settings::render(app, window, cx),
         Page::Equalizer => equalizer::render(&app.bridge.state, cx),
         Page::Recognize => recognize::render(app, cx),
-        Page::Replay if super::mobile_layout() => replay_mobile::render(app, window, cx),
-        Page::Replay => replay::render(app, cx),
+        Page::Replay => wrapped::hub::render(app, cx),
         Page::Together => rooms::render(app, window, cx),
         Page::Patches => settings::notes(&app.bridge.state, cx),
         _ => return None,
@@ -70,7 +66,6 @@ enum Overlay {
     TrackMenu,
     Crop,
     Onboarding,
-    Story,
     Share,
     Handoff,
     Import,
@@ -152,7 +147,6 @@ fn active_overlay(state: &State) -> Option<Overlay> {
         (state.menu.is_some(), Overlay::TrackMenu),
         (state.cropping.is_some(), Overlay::Crop),
         (state.onboarding.is_some(), Overlay::Onboarding),
-        (state.replay_story.is_some(), Overlay::Story),
         (state.sharing.is_some(), Overlay::Share),
         (state.handoff.is_some(), Overlay::Handoff),
         (state.scrobble_open.is_some(), Overlay::Scrobble),
@@ -207,7 +201,6 @@ fn overlay_dismiss(overlay: Overlay, state: &State) -> Option<&'static str> {
         Overlay::Welcome => Some("welcome-close"),
         Overlay::Scrobble => Some("scrobble-dismiss"),
         Overlay::Invite => Some("room-invite-close"),
-        Overlay::Story => Some("story-close:outside"),
         _ => None,
     }
 }
@@ -305,17 +298,8 @@ pub(crate) fn render_overlay(
         return Some(onboarding::screen(app, window, cx));
     }
 
-    // Your Replay story is a full-screen Instagram Stories–style experience (9:16 card on desktop).
-    if overlay == Overlay::Story {
-        return Some(if super::mobile_layout() {
-            replay_mobile::story(app, window, cx)
-        } else {
-            replay_story::render(app, window, cx)
-        });
-    }
-
-    if overlay == Overlay::Import && crate::ui::mobile_layout() {
-        return Some(import::mobile_sheet(app, window, cx));
+    if overlay == Overlay::Import {
+        return Some(import::screen(app, window, cx));
     }
 
     if overlay == Overlay::TrackMenu {
@@ -371,29 +355,46 @@ pub(crate) fn render_overlay(
         return Some(playlist_picker::render(app, window, cx));
     }
 
+    // Updates, the welcome and room invites are promo cards, on phones and desktop alike.
+    let promo = match overlay {
+        Overlay::MandatoryUpdate => mandatory_update(&app.bridge.state),
+        Overlay::Welcome => Some(promo::Promo {
+            wash: promo::Wash::Ember,
+            title: text("common-welcome-title").into(),
+            body: text("common-welcome-detail").into(),
+            badge: None,
+            progress: None,
+            cta: Some(("welcome-import", text("common-welcome-import").into(), true)),
+            note: None,
+            close: Some("welcome-close"),
+        }),
+        Overlay::Invite => Some(promo::Promo {
+            wash: promo::Wash::Lagoon,
+            title: text("common-together-invite-title").into(),
+            body: text("common-together-invite-detail").into(),
+            badge: app.bridge.state.room.as_ref().map(|room| room.code.clone().into()),
+            progress: None,
+            cta: Some(("room-copy", text("common-together-copy").into(), true)),
+            note: None,
+            close: Some("room-invite-close"),
+        }),
+        _ => None,
+    };
+    if let Some(promo) = promo {
+        return Some(promo::render(promo, app.bridge.state.motion, window, cx));
+    }
+
     let dismiss_id = overlay_dismiss(overlay, &app.bridge.state);
 
     let dialog = match overlay {
-        Overlay::MandatoryUpdate => render_mandatory_update(&app.bridge.state, cx),
+        Overlay::MandatoryUpdate => div(),
         Overlay::Confirm => crop::confirm(&app.bridge.state, cx),
         Overlay::Crop => crop::render(app, cx),
-        Overlay::Onboarding | Overlay::Story => div(),
+        Overlay::Onboarding => div(),
         Overlay::Share => crop::share(app, window, cx),
         Overlay::Handoff => handoff::render(app, window, cx),
-        Overlay::Import => import::render(app, window, cx),
-        Overlay::Welcome => column()
-            .child(title(text("common-welcome-title")))
-            .child(detail(text("common-welcome-detail")))
-            .child(
-                actions()
-                    .child(button("welcome-close", text("common-close"), cx))
-                    .child(primary_button(
-                        "welcome-import",
-                        text("common-welcome-import"),
-                        cx,
-                    )),
-            ),
-        Overlay::Invite => rooms::invite(&app.bridge.state, cx),
+        Overlay::Import => div(),
+        Overlay::Welcome | Overlay::Invite => div(),
         Overlay::Scrobble => match app.bridge.state.scrobble_open {
             Some(service) => div().child(settings::scrobble_dialog(app, service, window, cx)),
             None => div(),
@@ -558,7 +559,7 @@ fn render_account_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) 
             text("common-settings"),
             cx,
         ))
-        .child(popover_item("replay", "replay", "Replay", cx))
+        .child(popover_item("replay", "replay", text("wrapped-name"), cx))
         .child(div().my(px(4.)).h(px(1.)).bg(rgba(0xFFFFFF1A)))
         .child(popover_item(
             "account-handoff",
@@ -848,70 +849,54 @@ fn column() -> Div {
     div().flex().flex_col().gap_3()
 }
 
-fn render_mandatory_update(state: &State, cx: &mut Cx<'_>) -> Div {
-    let Some(release) = &state.update else {
-        return column();
-    };
+/// The update that must be taken, as a promo card with no way to close it.
+fn mandatory_update(state: &State) -> Option<promo::Promo> {
+    let release = state.update.as_ref()?;
     let version = release.version.as_str();
-    let (about, primary, progress): (
-        String,
-        Option<(&'static str, &'static str, bool)>,
-        Option<f32>,
-    ) = match &state.updating {
-        Updating::Idle if release.program.is_some() => (
-            localized!("desktop-update-mandatory-install", version = version),
-            Some(("update-get", text("desktop-update-now"), true)),
-            None,
-        ),
-        Updating::Idle => (
-            localized!("desktop-update-mandatory-download", version = version),
-            Some(("update-get", text("desktop-download"), true)),
-            None,
-        ),
-        Updating::Fetching(done) => (
-            localized!("desktop-update-downloading-version", version = version),
-            Some(("update-get", text("desktop-downloading"), false)),
-            Some(done.clamp(0.0, 1.0)),
-        ),
-        Updating::Ready => (
-            localized!("desktop-update-installed", version = version),
-            Some(("update-restart", text("desktop-restart-now"), true)),
-            None,
-        ),
-        Updating::Failed(why) => (
-            localized!("desktop-update-failed-why", why = why.as_str()),
-            Some(("update-get", text("common-retry"), true)),
-            None,
-        ),
-    };
-    let release_link = Button::new("update-page")
-        .ghost()
-        .small()
-        .rounded_full()
-        .font_weight(FontWeight::BOLD)
-        .label(text("desktop-see-release"))
-        .on_click({
-            let url = release.page.clone();
-            move |_, _, cx| cx.open_url(&url)
-        });
-    column()
-        .gap_4()
-        .child(title(text("desktop-update-mandatory")))
-        .child(detail(about))
-        .when_some(progress, |view, done| {
-            view.child(meter(done)).child(detail(localized!(
-                "common-percent",
-                percent = format!("{:.0}", done * 100.0)
-            )))
-        })
-        .child(
-            actions()
-                .child(release_link)
-                .when_some(primary, |row, (id, label, enabled)| {
-                    row.child(primary_button(id, label, cx).disabled(!enabled))
-                }),
-        )
+    let (about, cta, progress): (String, (&'static str, &'static str, bool), Option<f32>) =
+        match &state.updating {
+            Updating::Idle if release.program.is_some() => (
+                localized!("desktop-update-mandatory-install", version = version),
+                ("update-get", text("desktop-update-now"), true),
+                None,
+            ),
+            Updating::Idle => (
+                localized!("desktop-update-mandatory-download", version = version),
+                ("update-get", text("desktop-download"), true),
+                None,
+            ),
+            Updating::Fetching(done) => (
+                localized!("desktop-update-downloading-version", version = version),
+                ("update-get", text("desktop-downloading"), false),
+                Some(*done),
+            ),
+            Updating::Ready => (
+                localized!("desktop-update-installed", version = version),
+                ("update-restart", text("desktop-restart-now"), true),
+                None,
+            ),
+            Updating::Failed(why) => (
+                localized!("desktop-update-failed-why", why = why.as_str()),
+                ("update-get", text("common-retry"), true),
+                None,
+            ),
+        };
+    Some(promo::Promo {
+        wash: if matches!(state.updating, Updating::Failed(_)) {
+            promo::Wash::Orchid
+        } else {
+            promo::Wash::Aurora
+        },
+        title: text("desktop-update-mandatory").into(),
+        body: about.into(),
+        badge: None,
+        progress,
+        cta: Some((cta.0, cta.1.into(), cta.2)),
+        note: Some((text("desktop-see-release").into(), Some(release.page.clone()))),
+        close: None,
+    })
 }
+
 fn row() -> Div {
     div().flex().items_center().flex_wrap().gap_2()
 }

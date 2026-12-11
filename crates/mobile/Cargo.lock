@@ -7664,7 +7664,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "surco"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "async-channel",
  "chrono",
@@ -7681,7 +7681,7 @@ dependencies = [
 
 [[package]]
 name = "surco-audio"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "opus",
  "rodio",
@@ -7691,7 +7691,7 @@ dependencies = [
 
 [[package]]
 name = "surco-core"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "fastrand 2.5.0",
  "serde",
@@ -7699,7 +7699,7 @@ dependencies = [
 
 [[package]]
 name = "surco-engine"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -7738,7 +7738,7 @@ dependencies = [
 
 [[package]]
 name = "surco-mobile"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -7752,14 +7752,14 @@ dependencies = [
 
 [[package]]
 name = "surco-video"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "openh264",
 ]
 
 [[package]]
 name = "surco-youtube"
-version = "1.0.3"
+version = "1.1.0"
 dependencies = [
  "futures-util",
  "reqwest",

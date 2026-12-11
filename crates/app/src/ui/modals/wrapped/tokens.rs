@@ -16,6 +16,8 @@ pub(super) const PILL_RADIUS: Pixels = px(24.);
 pub(super) const FRAME_RADIUS: Pixels = px(14.);
 pub(super) const DISPLAY_TTF: &[u8] =
     include_bytes!("../../../../assets/fonts/ArchivoBlack-Regular.ttf");
+pub(super) const CONDENSED_TTF: &[u8] =
+    include_bytes!("../../../../assets/fonts/BarlowCondensed-Black.ttf");
 
 /// Accent colors stay independent of the story's charcoal surface.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -78,10 +80,7 @@ impl TypeRole {
 }
 
 pub(crate) fn install_fonts(cx: &App) -> Result<()> {
-    let fonts: [&[u8]; 2] = [
-        DISPLAY_TTF,
-        include_bytes!("../../../../assets/fonts/BarlowCondensed-Black.ttf"),
-    ];
+    let fonts: [&[u8]; 2] = [DISPLAY_TTF, CONDENSED_TTF];
     cx.text_system()
         .add_fonts(fonts.into_iter().map(Cow::Borrowed).collect())
 }

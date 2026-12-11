@@ -13,11 +13,15 @@ use surco_engine::wrapped::WrappedReport;
 use crate::{
     host::SurcoApp,
     icons::bundled_glyph,
-    ui::modals::{sheet, SheetSize},
+    ui::modals::{
+        sheet::{self, HANDLE_HEIGHT},
+        SheetSize,
+    },
 };
 
 use super::{
     components::chrome::equalizer,
+    fx::demo_art::{self, CoverArt},
     motion,
     slides::grouped,
     story::{art, DrawerKind, WrappedStory, PORTRAIT},
@@ -37,8 +41,8 @@ const LIST_IN: Duration = Duration::from_millis(320);
 const GLOW: f32 = 152.;
 /// Extra draggable zone covering the pinned title + period banner below the sheet handle.
 const HEADER_DRAG_ZONE: f32 = 96.;
-const PILL: f32 = 20.;
-const IDLE_DOT: f32 = 16.;
+const PILL: f32 = 24.;
+const IDLE_DOT: f32 = 24.;
 const MAX_BAR: f32 = 76.;
 const CORAL: u32 = 0xf08a80;
 const LAVENDER: u32 = 0x8e95f7;
@@ -46,6 +50,8 @@ const LIME: u32 = 0xc5f06d;
 const TEAL: u32 = 0x7fe0c6;
 /// The sheet's own charcoal grey, which the field's glow sinks into.
 const SHEET: u32 = 0x232323;
+/// The sheet's top corners: GPUI does not clip children to them, so the glow carries them too.
+const SHEET_RADIUS: f32 = 20.;
 const MONTHS: [&str; 12] = [
     "enero",
     "febrero",
@@ -347,33 +353,78 @@ fn full(props: FullProps, cx: &mut Context<SurcoApp>) -> Div {
         DrawerKind::Artists => "Reproducciones compensadas",
     };
     // The slide's thermal field shows through the sheet's top edge and sinks into its grey.
+    // It rises under the sheet's handle so the glow runs from the very edge.
     let band = div()
         .absolute()
-        .top_0()
+        .top(px(-HANDLE_HEIGHT))
         .left_0()
         .right_0()
-        .h(px(GLOW))
+        .h(px(GLOW * 1.4 + HANDLE_HEIGHT))
         .overflow_hidden()
         .when(glow.is_none(), |band| {
-            band.child(div().absolute().inset_0().bg(linear_gradient(
-                90.,
-                linear_color_stop(rgba(color << 8 | 0x8c), 0.),
-                linear_color_stop(rgba(TEAL << 8 | 0x8c), 1.),
-            )))
+            band.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded_t(px(SHEET_RADIUS))
+                    .bg(linear_gradient(
+                        90.,
+                        linear_color_stop(rgba(color << 8 | 0x8c), 0.),
+                        linear_color_stop(rgba(TEAL << 8 | 0x8c), 1.),
+                    )),
+            )
         })
         .children(glow.map(|image| {
             img(image)
                 .absolute()
-                .inset_0()
-                .size_full()
-                .object_fit(ObjectFit::Cover)
-                .opacity(0.9)
+                .rounded_t(px(SHEET_RADIUS))
+                .top_0()
+                .left_0()
+                .w_full()
+                .h(px(GLOW * 4.2))
+                .object_fit(ObjectFit::Fill)
+                .opacity(1.)
         }))
-        .child(div().absolute().inset_0().bg(linear_gradient(
-            180.,
-            linear_color_stop(rgba(SHEET << 8 | 0x28), 0.),
-            linear_color_stop(rgba(SHEET << 8 | 0xff), 0.85),
-        )));
+        // Darkens the centre so the corners keep their colour; the vertical fade goes over it.
+        .child(
+            div()
+                .absolute()
+                .rounded_tl(px(SHEET_RADIUS))
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .w(relative(0.5))
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(rgba(SHEET << 8 | 0x00), 0.),
+                    linear_color_stop(rgba(SHEET << 8 | 0xb0), 1.),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .rounded_tr(px(SHEET_RADIUS))
+                .top_0()
+                .bottom_0()
+                .right_0()
+                .w(relative(0.5))
+                .bg(linear_gradient(
+                    90.,
+                    linear_color_stop(rgba(SHEET << 8 | 0xb0), 0.),
+                    linear_color_stop(rgba(SHEET << 8 | 0x00), 1.),
+                )),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .rounded_t(px(SHEET_RADIUS))
+                .bg(linear_gradient(
+                    180.,
+                    linear_color_stop(rgba(SHEET << 8 | 0x00), 0.),
+                    linear_color_stop(rgba(SHEET << 8 | 0xff), 1.),
+                )),
+        );
     // Pinned header over the thermal glow (matches Spotify's scroll behavior at 02:55).
     let pinned_banner = div()
         .flex()
@@ -468,6 +519,7 @@ fn full(props: FullProps, cx: &mut Context<SurcoApp>) -> Div {
                 .min_h_0()
                 .opacity(fade)
                 .child(pinned_banner)
+                .child(div().h(hairline(scale)).w_full().bg(rgba(0xffffff1f)))
                 .child(
                     div()
                         .id("wrapped-drawer-list")
@@ -517,7 +569,7 @@ fn row(props: RowProps, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
     } else {
         px(4.)
     };
-    let chevron = bundled_glyph("chevron-down", 12., 0xb3b3b3);
+    let chevron = bundled_glyph("chevron-down", 14., 0xb3b3b3);
     let chevron = if grow.is_some() {
         chevron.with_transformation(Transformation::rotate(radians(PI)))
     } else {
@@ -528,6 +580,17 @@ fn row(props: RowProps, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
     let song_for_play = entry.song;
     let group_id = SharedString::from(format!("wrapped-drawer-row-grp-{index}"));
 
+    let cover = CoverArt::from_loaded(cover).or_else(|| {
+        let key = song_for_play.as_deref()?;
+        if !key.starts_with("demo:") {
+            return None;
+        }
+        Some(CoverArt::Procedural(if kind == DrawerKind::Artists {
+            demo_art::demo_avatar(&entry.name)
+        } else {
+            demo_art::demo_cover(key)
+        }))
+    });
     // Clicking the cover directly toggles play/pause for this song without toggling the chart.
     let cover_control = div()
         .id(("wrapped-drawer-play", index))
@@ -666,15 +729,15 @@ fn row(props: RowProps, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
                         .text_left()
                         .child(
                             div()
-                                .text_size(px(14.))
-                                .font_weight(FontWeight::MEDIUM)
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::NORMAL)
                                 .text_color(rgb(if is_current { color } else { WHITE }))
                                 .truncate()
                                 .child(entry.name),
                         )
                         .children(entry.detail.map(|detail| {
                             div()
-                                .text_size(px(11.))
+                                .text_size(px(12.))
                                 .text_color(rgba(0xfaf9f699))
                                 .truncate()
                                 .child(detail)
@@ -689,7 +752,7 @@ fn row(props: RowProps, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
                         .flex_shrink_0()
                         .child(
                             div()
-                                .text_size(px(14.))
+                                .text_size(px(15.))
                                 .text_color(rgb(WHITE))
                                 .child(grouped(entry.plays)),
                         )
@@ -702,7 +765,6 @@ fn row(props: RowProps, cx: &mut Context<SurcoApp>) -> Stateful<Div> {
 /// Twelve month slots: a dark circle for an idle month, otherwise a pill scaled to the peak month.
 fn chart(monthly: &[u32; 12], color: u32, grow: f32) -> Div {
     let peak = monthly.iter().copied().max().unwrap_or(0);
-    let tint = lighten(color, 0.32);
     let peak_index = (peak > 0)
         .then(|| monthly.iter().position(|&count| count == peak))
         .flatten();
@@ -714,12 +776,12 @@ fn chart(monthly: &[u32; 12], color: u32, grow: f32) -> Div {
                 .h(px(14.))
                 .text_size(px(11.))
                 .line_height(px(14.))
-                .font_weight(if peak_month {
-                    FontWeight::BOLD
+                .font_weight(FontWeight::NORMAL)
+                .text_color(if peak_month {
+                    rgb(color)
                 } else {
-                    FontWeight::NORMAL
+                    rgba(0xfaf9f6b3)
                 })
-                .text_color(rgba(0xfaf9f6d9))
                 .opacity(grow)
                 .child(grouped(count as u64))
         });
@@ -727,14 +789,18 @@ fn chart(monthly: &[u32; 12], color: u32, grow: f32) -> Div {
             div()
                 .size(px(IDLE_DOT))
                 .rounded_full()
-                .bg(rgb(0x3a3a3a))
-                .opacity(0.85)
+                .bg(rgb(0x2e2e2e))
+                .opacity(1.)
         } else {
             div()
                 .w(px(PILL))
                 .h(px((bar_height(count, peak) * grow).max(IDLE_DOT * grow)))
                 .rounded_full()
-                .bg(rgb(if peak_month { tint } else { color }))
+                .bg(rgb(if peak_month {
+                    lighten(color, 0.12)
+                } else {
+                    darken(color, 0.32)
+                }))
         };
         div()
             .flex_1()
@@ -766,7 +832,7 @@ fn chart(monthly: &[u32; 12], color: u32, grow: f32) -> Div {
                             .whitespace_nowrap()
                             .text_size(px(12.))
                             .line_height(px(16.))
-                            .font_weight(FontWeight::MEDIUM)
+                            .font_weight(FontWeight::NORMAL)
                             .text_color(rgb(color))
                             .opacity(grow)
                             .child(MONTHS[month])
@@ -775,11 +841,12 @@ fn chart(monthly: &[u32; 12], color: u32, grow: f32) -> Div {
     });
     div()
         .w_full()
-        .px(px(8.))
+        .pl(px(30.))
+        .pr(px(4.))
         .pt_1()
         .pb(px(16.))
         .flex()
-        .gap(px(3.))
+        .gap(px(4.))
         .children(slots)
 }
 
@@ -800,6 +867,15 @@ fn lighten(color: u32, amount: f32) -> u32 {
     (channel(16) << 16) | (channel(8) << 8) | (channel(0))
 }
 
+/// Mixes a palette color toward black by `amount`, for the non-peak months.
+fn darken(color: u32, amount: f32) -> u32 {
+    let channel = |shift: u32| {
+        let value = ((color >> shift) & 0xff) as f32;
+        (value * (1. - amount)).round() as u32
+    };
+    (channel(16) << 16) | (channel(8) << 8) | (channel(0))
+}
+
 /// The period from 1 January to the cutoff day, in Spanish.
 fn period_label(report: &WrappedReport) -> String {
     let (_, _, cutoff) = report.period.bounds();
@@ -816,13 +892,19 @@ fn period_text(day: u32, month: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::super::slides::grouped;
-    use super::{bar_height, period_text, MAX_BAR, PILL};
+    use super::{bar_height, darken, period_text, MAX_BAR, PILL};
 
     #[test]
     fn month_bars_scale_with_the_peak_between_the_min_and_max() {
         assert_eq!(bar_height(100, 100), MAX_BAR);
         assert_eq!(bar_height(50, 100), 38.);
         assert_eq!(bar_height(1, 100), PILL);
+    }
+
+    #[test]
+    fn darken_mixes_toward_black() {
+        assert_eq!(darken(0xffffff, 0.5), 0x808080);
+        assert_eq!(darken(0xf08a80, 0.), 0xf08a80);
     }
 
     #[test]
