@@ -129,8 +129,12 @@ def asc(values, key, env, path, body=None):
         with build_opener(NoRedirect).open(request, timeout=30) as response:
             return json.loads(response.read() or b"null")
     except HTTPError as error:
-        raise RuntimeError(f"App Store Connect API returned HTTP {error.code} for {path.split('?')[0]}; "
-                           "check the team API key and app access") from error
+        # Apple's own reason (no secrets in it) says more than the status code alone.
+        try:
+            reason = "; ".join(item.get("detail") or item.get("title", "") for item in json.loads(error.read())["errors"])
+        except Exception:
+            reason = "check the team API key and app access"
+        raise RuntimeError(f"App Store Connect API returned HTTP {error.code} for {path.split('?')[0]}: {reason}") from error
 
 
 def app_record(values, key, env):
@@ -157,10 +161,14 @@ def deliver(values, key, env, app_id, version, build, wait=time.sleep):
     else:
         raise RuntimeError(f"Apple has not processed {version} ({build}) in 30 minutes; add it to a group in App Store Connect")
     groups = asc(values, key, env, "/v1/betaGroups?" + urlencode({"filter[app]": app_id, "filter[isInternalGroup]": "true",
-                                                                  "fields[betaGroups]": "name"}))["data"]
+                                                                  "fields[betaGroups]": "name,hasAccessToAllBuilds"}))["data"]
     if not groups:
         raise RuntimeError("The app has no internal TestFlight group to deliver to")
     for group in groups:
+        # A group that sees every build already has this one; Apple refuses adding it by hand.
+        if group["attributes"].get("hasAccessToAllBuilds"):
+            print(f"TestFlight group {group['attributes']['name']} receives {version} ({build}) on its own", flush=True)
+            continue
         asc(values, key, env, f"/v1/betaGroups/{group['id']}/relationships/builds",
             {"data": [{"type": "builds", "id": builds[0]["id"]}]})
         print(f"Delivered {version} ({build}) to TestFlight group {group['attributes']['name']}", flush=True)
@@ -189,6 +197,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--preflight", action="store_true", help="check credentials, SDK, profile and the real app record, then stop")
     parser.add_argument("--upload", action="store_true", help="validate and upload the signed IPA to TestFlight")
+    parser.add_argument("--deliver", nargs=2, metavar=("VERSION", "BUILD"),
+                        help="add an already uploaded build to the internal TestFlight groups, then stop")
     args = parser.parse_args()
     values = credentials(os.environ)
     REDACTIONS.extend(values.values())
@@ -221,6 +231,9 @@ def main():
         app_id = app_record(values, key, public_env)
         print("Preflight passed: Xcode/SDK 26, App Store profile and Surco app record exist.", flush=True)
         if args.preflight:
+            return
+        if args.deliver:
+            deliver(values, key, public_env, app_id, *args.deliver)
             return
 
         # Only this invocation's keychain and profile are installed; existing user files remain intact.
