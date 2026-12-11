@@ -164,7 +164,22 @@ def deliver(values, key, env, app_id, version, build, wait=time.sleep):
                                                                   "fields[betaGroups]": "name,hasAccessToAllBuilds"}))["data"]
     if not groups:
         raise RuntimeError("The app has no internal TestFlight group to deliver to")
+    build_id = builds[0]["id"]
+    try:
+        detail = asc(values, key, env, f"/v1/builds/{build_id}/buildBetaDetail")["data"]["attributes"]
+        print(f"TestFlight state of {version} ({build}): internal {detail.get('internalBuildState')}, "
+              f"external {detail.get('externalBuildState')}", flush=True)
+    except RuntimeError as error:
+        print(f"TestFlight state of {version} ({build}) unread: {error}", flush=True)
     for group in groups:
+        # A build Apple already put in the group (or a resend of this one) needs nothing more.
+        try:
+            present = asc(values, key, env, f"/v1/betaGroups/{group['id']}/builds?" + urlencode({"fields[builds]": "version", "limit": "50"}))["data"]
+        except RuntimeError:
+            present = []
+        if any(item["id"] == build_id for item in present or []):
+            print(f"{version} ({build}) is already in TestFlight group {group['attributes']['name']}", flush=True)
+            continue
         # A group that sees every build already has this one; Apple refuses adding it by hand.
         if group["attributes"].get("hasAccessToAllBuilds"):
             print(f"TestFlight group {group['attributes']['name']} receives {version} ({build}) on its own", flush=True)
