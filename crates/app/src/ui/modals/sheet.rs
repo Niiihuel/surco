@@ -269,13 +269,16 @@ pub(crate) fn render_with_drag_zone(
                 dismiss.is_some(),
             ))
     });
+    let sink = height.map_or(0., |height| (chrome - height).max(0.));
     let surface = div()
         .id(id)
         .absolute()
         .left_0()
         .right_0()
-        .bottom(px(keyboard))
-        .when_some(height, |d, height| d.h(px(height)))
+        // Below its padding and grip a box cannot shrink: the rest of the way down it slides,
+        // so a dismissed sheet leaves at once instead of stopping at the safe area.
+        .bottom(px(keyboard - sink))
+        .when_some(height, |d, height| d.h(px(height.max(chrome))))
         .flex()
         .flex_col()
         .min_h_0()
@@ -349,7 +352,7 @@ pub(crate) fn render_with_drag_zone(
                 Animation::new(encore::MOTION_FAST).with_easing(entrance_opacity),
                 move |surface, progress| {
                     surface
-                        .bottom(px(keyboard - (1. - progress) * travel))
+                        .bottom(px(keyboard - sink - (1. - progress) * travel))
                         .opacity(progress)
                 },
             )

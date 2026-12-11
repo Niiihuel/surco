@@ -504,6 +504,16 @@ impl Player {
                 }
                 Vec::new()
             }
+            Command::ShuffleOn(on) => {
+                if on && !self.queue.is_shuffled() {
+                    self.queue.set_shuffle(true, &mut self.rng);
+                } else if !on && self.queue.is_shuffled() {
+                    self.smart = false;
+                    self.queue.unweave();
+                    self.queue.set_shuffle(false, &mut self.rng);
+                }
+                Vec::new()
+            }
             Command::Repeat => {
                 self.queue.repeat = match self.queue.repeat {
                     Repeat::Off => Repeat::All,
@@ -1036,6 +1046,17 @@ mod tests {
         player.command(Command::Repeat);
         let view = player.view();
         assert!(view.shuffle && view.repeat == Repeat::All);
+    }
+
+    #[test]
+    fn shuffle_is_put_back_as_it_was_left_without_stepping() {
+        let mut player = playing(&["a", "b", "c"], 0);
+        assert!(player.command(Command::ShuffleOn(true)).is_empty());
+        assert!(player.view().shuffle && !player.view().smart);
+        player.command(Command::ShuffleOn(true));
+        assert!(player.view().shuffle, "on again stays on, it does not step to the picks");
+        player.command(Command::ShuffleOn(false));
+        assert!(!player.view().shuffle);
     }
 
     #[test]

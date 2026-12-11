@@ -287,6 +287,7 @@ common-recognize-lately = Found lately
 
 ## Together
 common-together = Listen together
+common-together-or-join = or join with a code
 common-together-detail = A room with a code: what plays on the host plays for everyone, in step, each on their own device.
 common-together-host = Start a room
 common-together-host-detail = You are the host: what you play here, everyone who comes in with the code hears.

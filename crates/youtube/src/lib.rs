@@ -523,7 +523,7 @@ impl YouTube {
 
     /// Public music videos for an import that found no catalog song.
     pub async fn videos(&self, query: &str) -> Result<Vec<Track>> {
-        let videos = self.music().await?.search_videos(query).await?;
+        let videos = search::videos(self.music().await?, query).await?;
         Ok(videos.into_iter().filter_map(found_video).collect())
     }
 

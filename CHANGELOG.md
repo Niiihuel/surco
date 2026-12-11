@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.1.1
+
+### Added
+
+- Custom order for the library: drag playlists, albums and artists (and the playlists of a
+  folder, or into and out of one) where you want them, in lists and grids, while searching, and
+  on phones with a long press; the list scrolls on its own near its edges.
+- An import hidden while it runs leaves its result under the bell, to open later with the songs
+  not found.
+- The import's platforms show their own marks.
+
+### Changed
+
+- Import finds far more songs: a corrected spelling, or one odd row, no longer empties a search.
+- The import's result counts what came in and lists the songs not found as songs.
+- Shuffle is kept between runs.
+- Listen together's empty panel is centred and plain.
+- Wrapped: the albums show the demo hand instead of a wiggle, a page turns when the finger lifts,
+  each artist's top song is the one heard most, and the first date rolls as the reference does.
+
+### Fixed
+
+- Android's volume keys change the volume while the app is open.
+- A sheet dragged down leaves at once instead of stopping at the safe area.
+
 ## 1.1.0
 
 ### Added

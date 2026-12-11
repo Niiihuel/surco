@@ -30,13 +30,26 @@ pub(super) struct PageScroll {
 impl PageScroll {
     pub(super) fn turn(&mut self, event: &ScrollEvent, now: Instant) -> Option<StoryAction> {
         match event.source {
+            // A finger turns the page only when it lifts, however far it has dragged.
             ScrollSource::Touch => match event.touch_phase {
-                TouchPhase::Started => self.reset(),
-                TouchPhase::Ended | TouchPhase::Cancelled => {
-                    self.turned = true; // Discard the touch momentum until another finger lands.
+                TouchPhase::Started => {
+                    self.reset();
+                    self.sum += event.delta.pixel_delta(px(45.));
                     return None;
                 }
-                TouchPhase::Moved => {}
+                TouchPhase::Moved => {
+                    if !self.turned {
+                        self.sum += event.delta.pixel_delta(px(45.));
+                    }
+                    return None;
+                }
+                TouchPhase::Cancelled => {
+                    self.turned = true;
+                    return None;
+                }
+                // Then the momentum after it is discarded until another finger lands.
+                TouchPhase::Ended if self.turned => return None,
+                TouchPhase::Ended => {}
             },
             ScrollSource::Pointer => {
                 if self
@@ -52,6 +65,9 @@ impl PageScroll {
             return None;
         }
         self.sum += event.delta.pixel_delta(px(45.));
+        if event.source == ScrollSource::Touch {
+            self.turned = true;
+        }
         let threshold = if event.source == ScrollSource::Touch {
             px(48.)
         } else {
@@ -102,13 +118,27 @@ mod tests {
         assert_eq!(scroll.turn(&touch(TouchPhase::Started, 0.), now), None);
         assert_eq!(scroll.turn(&touch(TouchPhase::Moved, -30.), now), None);
         assert_eq!(
-            scroll.turn(&touch(TouchPhase::Moved, -30.), now),
+            scroll.turn(&touch(TouchPhase::Moved, -90.), now),
+            None,
+            "held past the threshold, the page waits for the finger to lift"
+        );
+        assert_eq!(
+            scroll.turn(&touch(TouchPhase::Ended, 0.), now),
             Some(StoryAction::Next)
         );
-        assert_eq!(scroll.turn(&touch(TouchPhase::Ended, 0.), now), None);
         assert_eq!(scroll.turn(&touch(TouchPhase::Moved, -120.), now), None);
+        assert_eq!(scroll.turn(&touch(TouchPhase::Ended, 0.), now), None);
+        assert_eq!(scroll.turn(&touch(TouchPhase::Started, 0.), now), None);
+        assert_eq!(scroll.turn(&touch(TouchPhase::Moved, 20.), now), None);
         assert_eq!(
-            scroll.turn(&touch(TouchPhase::Started, 50.), now),
+            scroll.turn(&touch(TouchPhase::Ended, 0.), now),
+            None,
+            "a short drag springs back"
+        );
+        assert_eq!(scroll.turn(&touch(TouchPhase::Started, 0.), now), None);
+        assert_eq!(scroll.turn(&touch(TouchPhase::Moved, 60.), now), None);
+        assert_eq!(
+            scroll.turn(&touch(TouchPhase::Ended, 0.), now),
             Some(StoryAction::Previous)
         );
     }

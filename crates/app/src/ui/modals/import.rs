@@ -6,6 +6,8 @@ use surco_engine::{
     state::{ImportSource, ImportStep},
 };
 
+use crate::icons::bundled_glyph;
+
 use super::wrapped::{still_art, FieldKind, RampTheme, ThermalSpec};
 use super::*;
 
@@ -376,15 +378,25 @@ fn platform_grid(filter: &str, phone: bool, cx: &mut Cx<'_>) -> Div {
 
 /// A platform tile: a tinted glyph disc above the platform's name, picking it on click.
 fn platform_tile(source: ImportSource, index: usize, cx: &mut Cx<'_>) -> AnyElement {
-    let ink = [LILAC, CORAL, LIME][index % 3];
-    let disc = div()
-        .size(px(40.))
-        .rounded_full()
-        .bg(rgba((ink << 8) | 0x2e))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(glyph(tile_glyph(source), 20., ink));
+    let disc = match brand(source) {
+        // A platform shows its own mark in its own colour, as the apps themselves do.
+        Some((mark, color)) => div()
+            .size(px(40.))
+            .flex()
+            .items_center()
+            .child(bundled_glyph(mark, 34., color)),
+        None => {
+            let ink = [LILAC, CORAL, LIME][index % 3];
+            div()
+                .size(px(40.))
+                .rounded_full()
+                .bg(rgba((ink << 8) | 0x2e))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(glyph("menu-folder", 20., ink))
+        }
+    };
     let tile = div()
         .flex_1()
         .min_w_0()
@@ -408,16 +420,16 @@ fn platform_tile(source: ImportSource, index: usize, cx: &mut Cx<'_>) -> AnyElem
     press(tile, format!("import-source:{}", source.slug()), cx).into_any_element()
 }
 
-/// The icon that stands for a platform on its tile.
-fn tile_glyph(source: ImportSource) -> &'static str {
-    match source {
-        ImportSource::Spotify => "music-notes",
-        ImportSource::Apple => "listen",
-        ImportSource::YouTube => "video",
-        ImportSource::Deezer => "equalizer",
-        ImportSource::LastFm => "profile",
-        ImportSource::File => "menu-folder",
-    }
+/// A platform's own mark and brand colour; a file has none.
+fn brand(source: ImportSource) -> Option<(&'static str, u32)> {
+    Some(match source {
+        ImportSource::Spotify => ("brand-spotify", 0x1ed760),
+        ImportSource::Apple => ("brand-applemusic", 0xfa2d48),
+        ImportSource::YouTube => ("brand-youtubemusic", 0xff0033),
+        ImportSource::Deezer => ("brand-deezer", 0xa238ff),
+        ImportSource::LastFm => ("brand-lastdotfm", 0xd51007),
+        ImportSource::File => return None,
+    })
 }
 
 /// Step 2: the numbered how-to and the field (link, Last.fm user, or the file picker).
@@ -746,9 +758,23 @@ fn progress_bar(fraction: f32) -> Div {
 
 /// Step 4 (done): the playlists made, then any songs that were not found.
 fn done_body(created: &[(u64, String, usize)], missed: &[String]) -> Div {
-    let mut view = column().gap_1();
+    let songs: usize = created.iter().map(|(_, _, count)| count).sum();
+    let mut view = column().w_full().gap_4().child(
+        div()
+            .flex()
+            .gap_3()
+            .child(stat(
+                songs,
+                LIME,
+                localized!("desktop-import-imported-label", count = songs),
+            ))
+            .when(!missed.is_empty(), |row| {
+                row.child(stat(missed.len(), CORAL, text("desktop-import-missed-label")))
+            }),
+    );
+    let mut lists = column().gap_1();
     for (index, (_, name, count)) in created.iter().enumerate() {
-        view = view.child(list_row(
+        lists = lists.child(list_row(
             (index + 1).to_string(),
             LIME,
             name.clone(),
@@ -756,28 +782,140 @@ fn done_body(created: &[(u64, String, usize)], missed: &[String]) -> Div {
             div(),
         ));
     }
-    if !missed.is_empty() {
-        view = view.child(
+    view = view.child(lists);
+    if missed.is_empty() {
+        return view;
+    }
+    let mut card = div()
+        .w_full()
+        .p(px(16.))
+        .rounded(px(16.))
+        .bg(rgb(TILE))
+        .flex()
+        .flex_col()
+        .gap_3()
+        .child(
+            column()
+                .gap_1()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(div().size(px(8.)).rounded_full().bg(rgb(CORAL)))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::BOLD)
+                                .text_size(px(15.))
+                                .text_color(rgb(INK))
+                                .child(localized!(
+                                    "desktop-import-missed-count",
+                                    count = missed.len()
+                                )),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(rgba(MUTED))
+                        .child(text("desktop-import-missed-hint")),
+                ),
+        );
+    let mut rows = column().gap_1();
+    for song in missed.iter().take(MISSED_SHOWN) {
+        rows = rows.child(missed_row(song));
+    }
+    card = card.child(rows);
+    if missed.len() > MISSED_SHOWN {
+        card = card.child(
             div()
-                .pt_4()
-                .font_weight(FontWeight::BOLD)
-                .text_size(px(15.))
-                .text_color(rgb(CORAL))
+                .pl(px(48.))
+                .text_size(px(13.))
+                .text_color(rgba(MUTED))
                 .child(localized!(
-                    "desktop-import-missed-count",
-                    count = missed.len()
+                    "desktop-import-missed-more",
+                    count = missed.len() - MISSED_SHOWN
                 )),
         );
-        for song in missed.iter().take(50) {
-            view = view.child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(rgba(MUTED))
-                    .child(song.clone()),
-            );
-        }
     }
-    view
+    view.child(card)
+}
+
+/// The songs a result lists by name before it says how many more there are.
+const MISSED_SHOWN: usize = 50;
+
+/// A big number over what it counts, on a tile.
+fn stat(value: usize, ink: u32, label: impl IntoElement) -> Div {
+    div()
+        .flex_1()
+        .min_w_0()
+        .p(px(16.))
+        .rounded(px(16.))
+        .bg(rgb(TILE))
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .font_family("Archivo Black")
+                .text_size(px(32.))
+                .line_height(px(36.))
+                .text_color(rgb(ink))
+                .child(value.to_string()),
+        )
+        .child(
+            div()
+                .text_size(px(13.))
+                .text_color(rgba(MUTED))
+                .child(label),
+        )
+}
+
+/// A song that was not found, as "Artist — Title": its title over its artists, by a blank cover.
+fn missed_row(song: &str) -> Div {
+    let (artist, title) = song
+        .split_once(" — ")
+        .map_or(("", song), |(artist, title)| (artist, title));
+    div()
+        .h(px(48.))
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .size(px(36.))
+                .flex_shrink_0()
+                .rounded(px(6.))
+                .bg(rgb(TILE_HOVER))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(glyph("music-notes", 16., 0x8a8a8a)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(rgb(INK))
+                        .truncate()
+                        .child(title.to_owned()),
+                )
+                .when(!artist.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(rgba(MUTED))
+                            .truncate()
+                            .child(artist.to_owned()),
+                    )
+                }),
+        )
 }
 
 /// The songs of every playlist kept on for import.

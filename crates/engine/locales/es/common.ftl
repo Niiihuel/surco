@@ -285,6 +285,7 @@ common-recognize-lately = Encontradas hace poco
 
 ## Together
 common-together = Escuchar juntos
+common-together-or-join = o unite con un código
 common-together-detail = Una sala con código: lo que suena en el anfitrión suena para todos, a la vez, cada uno en su dispositivo.
 common-together-host = Crear una sala
 common-together-host-detail = Sos el anfitrión: lo que pongas acá, lo escuchan todos los que entren con el código.

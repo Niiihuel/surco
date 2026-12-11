@@ -103,6 +103,23 @@ desktop-import-missed-count = { $count ->
     [one] 1 canción no se encontró
    *[other] { $count } canciones no se encontraron
 }
+desktop-import-imported-label = { $count ->
+    [one] canción importada
+   *[other] canciones importadas
+}
+desktop-import-missed-label = no encontradas
+desktop-import-missed-hint = No estaban en el catálogo. Buscalas a mano o copiá la lista para no perderlas.
+desktop-import-missed-more = y { $count } más
+desktop-import-report-title = Tu importación terminó
+desktop-import-report-detail = { $songs ->
+    [one] 1 canción importada
+   *[other] { $songs } canciones importadas
+}{ $missed ->
+    [0] {""}
+    [one] {" · "}1 no encontrada
+   *[other] {" · "}{ $missed } no encontradas
+}
+desktop-import-report-open = Ver detalle
 desktop-copy-list = Copiar la lista
 desktop-missed-title-short = No se encontraron
 desktop-missed-title = Canciones que no se encontraron

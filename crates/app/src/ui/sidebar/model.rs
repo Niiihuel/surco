@@ -182,6 +182,15 @@ pub(super) fn items(state: &State, rail: bool) -> Vec<Item> {
             Sort::Recents => (opened(), String::new(), String::new()),
             Sort::Alphabetical => (0, title(), String::new()),
             Sort::Creator => (0, item.creator.to_lowercase(), title()),
+            Sort::Custom => (
+                collection
+                    .order
+                    .iter()
+                    .position(|key| key == &item.key)
+                    .unwrap_or(usize::MAX),
+                String::new(),
+                String::new(),
+            ),
             // The collections are already newest first; there are no cross-collection timestamps.
             Sort::Added => Default::default(),
         };
@@ -255,6 +264,22 @@ mod tests {
         assert_eq!(
             keys,
             ["album:b", "album:a", "downloads", "liked", "album:c"]
+        );
+    }
+
+    #[test]
+    fn custom_puts_the_dragged_order_first_and_unknown_rows_last_in_their_usual_order() {
+        let mut state = State::default();
+        state.settings.library_sort = Sort::Custom;
+        state.collection.kept = vec![album("a"), album("b"), album("c")];
+        state.collection.order = vec!["album:c".into(), "album:a".into()];
+        let keys: Vec<String> = items(&state, false)
+            .into_iter()
+            .map(|row| row.key)
+            .collect();
+        assert_eq!(
+            keys,
+            ["album:c", "album:a", "downloads", "liked", "album:b"]
         );
     }
 }

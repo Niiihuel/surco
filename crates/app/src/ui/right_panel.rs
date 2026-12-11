@@ -1493,65 +1493,101 @@ fn render_activity_panel(
         None => {
             let code = app.bridge.state.room_code.clone();
             let code_input = room_input(app, "room-code", &code, "common-code", window, cx);
+            // Centred and quiet, as Spotify's own: people listening together, what it is, the
+            // way to start a room, and below a rule, the way into one.
+            let face = |ink: u32, size: f32, icon: Option<&'static str>| {
+                div()
+                    .size(px(size))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .border(px(3.))
+                    .border_color(rgb(0x121212))
+                    .bg(rgb(ink))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .children(icon.map(|icon| glyph(icon, size * 0.42, 0x000000)))
+            };
+            let faces = div()
+                .flex()
+                .items_center()
+                .child(face(0xF99498, 48., None))
+                .child(div().ml(px(-14.)).child(face(0xA9A0FF, 72., Some("together"))))
+                .child(div().ml(px(-14.)).child(face(0xC9F56C, 48., None)));
+            let rule = div()
+                .w_full()
+                .mt_8()
+                .flex()
+                .items_center()
+                .gap_3()
+                .child(div().flex_1().h(px(1.)).bg(rgba(0xFFFFFF1F)))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(TEXT_SECONDARY))
+                        .child(text("common-together-or-join")),
+                )
+                .child(div().flex_1().h(px(1.)).bg(rgba(0xFFFFFF1F)));
             body = body.child(
                 div()
-                    .p_4()
+                    .px_6()
+                    .pt_8()
+                    .pb_6()
                     .flex()
                     .flex_col()
+                    .items_center()
+                    .child(faces)
                     .child(
                         div()
-                            .text_base()
-                            .text_color(rgb(TEXT_PRIMARY))
+                            .mt_5()
+                            .max_w(px(280.))
+                            .text_center()
+                            .text_sm()
+                            .line_height(px(20.))
+                            .text_color(rgb(TEXT_SECONDARY))
                             .child(text("common-together-detail")),
                     )
                     .child(
-                        div()
-                            .mt_4()
-                            .flex()
-                            .flex_col()
-                            .child(placeholder_row(1.0))
-                            .child(placeholder_row(0.6))
-                            .child(placeholder_row(0.3)),
+                        div().w_full().mt_6().child(
+                            pill("activity-host", "room-host", text("common-together-host-go"), true, true, cx)
+                                .w_full()
+                            .h(px(44.)),
+                        ),
                     )
-                    .child(div().mt_6().child(pill(
-                        "activity-host",
-                        "room-host",
-                        text("common-together-host-go"),
-                        true,
-                        true,
-                        cx,
-                    )))
+                    .child(rule)
                     .child(
                         div()
-                            .mt_6()
+                            .w_full()
+                            .mt_4()
+                            .h(px(44.))
+                            .px_4()
+                            .rounded_full()
+                            .bg(rgba(0xFFFFFF14))
+                            .border_1()
+                            .border_color(rgba(0xFFFFFF14))
                             .flex()
                             .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(px(40.))
-                                    .px_3()
-                                    .rounded(px(4.))
-                                    .bg(rgba(0xFFFFFF1A))
-                                    .flex()
-                                    .items_center()
-                                    .child(code_input),
-                            )
-                            .child(pill(
+                            .child(code_input),
+                    )
+                    .child(
+                        div().w_full().mt_3().child(
+                            pill(
                                 "activity-join",
                                 "room-join",
                                 text("common-together-join-go"),
                                 false,
                                 !code.is_empty(),
                                 cx,
-                            )),
+                            )
+                            .w_full()
+                            .h(px(44.)),
+                        ),
                     )
                     .when_some(app.bridge.state.room_error.clone(), |d, error| {
                         d.child(
                             div()
                                 .mt_3()
+                                .text_center()
                                 .text_sm()
                                 .text_color(rgb(encore::TEXT_NEGATIVE))
                                 .child(error),
@@ -1877,45 +1913,6 @@ fn room_input(
         entity.focus_handle(cx).focus(window, cx);
     }
     Input::new(&entity).appearance(false)
-}
-
-/// A placeholder row of the empty activity: a disc and two bars, dimmed by its place in the list.
-fn placeholder_row(opacity: f32) -> Div {
-    const GREY: u32 = 0x2A2A2A;
-    div()
-        .h(px(56.))
-        .flex()
-        .items_center()
-        .gap_3()
-        .opacity(opacity)
-        .child(
-            div()
-                .size(px(40.))
-                .flex_shrink_0()
-                .rounded_full()
-                .bg(rgb(GREY)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(
-                    div()
-                        .h(px(12.))
-                        .w(relative(0.6))
-                        .rounded(px(6.))
-                        .bg(rgb(GREY)),
-                )
-                .child(
-                    div()
-                        .h(px(12.))
-                        .w(relative(0.4))
-                        .rounded(px(6.))
-                        .bg(rgb(GREY)),
-                ),
-        )
 }
 
 #[cfg(test)]

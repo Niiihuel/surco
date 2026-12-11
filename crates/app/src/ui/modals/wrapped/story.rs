@@ -1041,8 +1041,8 @@ impl WrappedStory {
                         div().overflow_hidden().child(
                             div()
                                 .relative()
+                                // Moves only: text faded mid-roll fringes at its edges.
                                 .top(px(18. * drift))
-                                .opacity(1. - drift * 0.5)
                                 .flex()
                                 .flex_col()
                                 .items_center()
@@ -1698,7 +1698,7 @@ impl Render for WrappedStory {
 
         let interactive_anim = (slide == Slide::Albums
             && (self.crate_state.transitioning(now)
-                || (!self.crate_state.interacted && t >= timer && t < timer + motion::CRATE_NUDGE)))
+                || (!self.crate_state.interacted && t >= timer)))
             || (slide == Slide::ArtistPack && self.pack_state.is_animating(now))
             || (slide == Slide::TopArtists
                 && now.duration_since(self.artists_flip_at).as_secs_f32() < motion::FLIP + 0.06)

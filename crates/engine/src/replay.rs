@@ -206,7 +206,7 @@ pub fn summarize_top<Tz: TimeZone>(
         let mut ranked: Vec<Ranked> = groups
             .into_values()
             .map(|list| Ranked {
-                track: list[0].track.clone(),
+                track: favourite(&list).clone(),
                 plays: list.len(),
                 minutes: minutes(&list),
             })
@@ -388,6 +388,19 @@ pub(crate) fn song_key(track: &Track) -> String {
     )
 }
 
+/// The song a group of plays stands for: its most played, the first heard on a tie.
+fn favourite<'a>(list: &[&'a Play]) -> &'a Track {
+    let mut counts: HashMap<String, (usize, usize)> = HashMap::new();
+    for (index, play) in list.iter().enumerate() {
+        counts.entry(song_key(&play.track)).or_insert((0, index)).0 += 1;
+    }
+    let (_, first) = counts
+        .into_values()
+        .max_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)))
+        .unwrap_or((0, 0));
+    &list[first].track
+}
+
 pub(crate) fn main_artist(credit: &str) -> &str {
     let mut first = credit;
     // Not " y " or " & ": "Ciro y los Persas" and "Simon & Garfunkel" are one each.
@@ -484,6 +497,25 @@ mod tests {
             .and_utc()
             .timestamp()
             + 3 * 3600
+    }
+
+    #[test]
+    fn an_artist_stands_for_the_song_of_theirs_heard_most() {
+        let zone = FixedOffset::west_opt(3 * 3600).unwrap();
+        let now = DateTime::from_timestamp(at(21, 12), 0)
+            .unwrap()
+            .with_timezone(&zone);
+        let plays: Vec<Play> = ["once", "most", "most", "most"]
+            .iter()
+            .enumerate()
+            .map(|(hour, id)| Play {
+                track: track(id, "Cerati"),
+                at: at(20, hour as u32),
+                seconds: 180,
+            })
+            .collect();
+        let summary = summarize(&plays, Period::Month, now);
+        assert_eq!(summary.top_artists[0].track.id, "most");
     }
 
     #[test]

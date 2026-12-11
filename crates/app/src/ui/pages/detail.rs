@@ -1016,6 +1016,7 @@ pub(super) fn render_account_pages(
                 .update
                 .as_ref()
                 .map(|rel| render_update_card(&app.bridge.state, rel, phone, cx));
+            let import_card = render_import_card(&app.bridge.state, phone, cx);
             let music_state = window.use_keyed_state("news-filter-music", cx, |_, _| false);
             let music_on = *music_state.read(cx);
             let mut view = div().flex().flex_col();
@@ -1111,9 +1112,12 @@ pub(super) fn render_account_pages(
                     )
                     .when_some(update_card, |view, card| {
                         view.child(div().mt_4().child(card))
+                    })
+                    .when_some(import_card, |view, card| {
+                        view.child(div().mt_4().child(card))
                     });
             } else {
-                view = view.children(update_card).child(header).child(
+                view = view.children(update_card).children(import_card).child(header).child(
                     div()
                         .mt_1()
                         .text_base()
@@ -1353,6 +1357,77 @@ pub(super) fn render_account_pages(
         }
         _ => div(),
     }
+}
+
+/// The bell's card for an import that finished while hidden: what came in, what did not, and
+/// the way back to its result.
+fn render_import_card(state: &State, phone: bool, cx: &mut Context<SurcoApp>) -> Option<Div> {
+    let surco_engine::state::ImportStep::Done { created, missed, .. } = state.import_report.as_ref()?
+    else {
+        return None;
+    };
+    let songs: usize = created.iter().map(|(_, _, count)| count).sum();
+    let open = div()
+        .id("import-report")
+        .h(px(36.))
+        .px_4()
+        .flex_shrink_0()
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgb(0xFFFFFF))
+        .hover(|s| s.bg(rgb(0xE8E8E8)))
+        .text_sm()
+        .font_weight(FontWeight::BOLD)
+        .text_color(rgb(0x000000))
+        .cursor_pointer()
+        .on_click(cx.listener(|app, _, _, cx| {
+            app.dispatch(
+                UiAction::Clicked {
+                    id: "import-report".into(),
+                },
+                cx,
+            );
+        }))
+        .child(text("desktop-import-report-open"));
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .text_base()
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(0xFFFFFF))
+                .child(text("desktop-import-report-title")),
+        )
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgba(0xFFFFFFB3))
+                .child(localized!(
+                    "desktop-import-report-detail",
+                    songs = songs,
+                    missed = missed.len()
+                )),
+        );
+    Some(
+        div()
+            .mb(px(if phone { 16. } else { 32. }))
+            .p_4()
+            .rounded(px(12.))
+            .bg(rgb(0x2B2350))
+            .border_l(px(4.))
+            .border_color(rgb(if missed.is_empty() { 0xC9F56C } else { 0xF99498 }))
+            .flex()
+            .when(phone, |d| d.flex_col().gap_3())
+            .when(!phone, |d| d.items_center().gap_4())
+            .child(words)
+            .child(open),
+    )
 }
 
 fn render_update_card(

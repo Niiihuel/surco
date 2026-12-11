@@ -103,6 +103,23 @@ desktop-import-missed-count = { $count ->
     [one] 1 song wasn't found
    *[other] { $count } songs weren't found
 }
+desktop-import-imported-label = { $count ->
+    [one] song imported
+   *[other] songs imported
+}
+desktop-import-missed-label = not found
+desktop-import-missed-hint = They weren't in the catalog. Look for them by hand or copy the list to keep it.
+desktop-import-missed-more = and { $count } more
+desktop-import-report-title = Your import is done
+desktop-import-report-detail = { $songs ->
+    [one] 1 song imported
+   *[other] { $songs } songs imported
+}{ $missed ->
+    [0] {""}
+    [one] {" · "}1 not found
+   *[other] {" · "}{ $missed } not found
+}
+desktop-import-report-open = See details
 desktop-copy-list = Copy the list
 desktop-missed-title-short = Not found
 desktop-missed-title = Songs that weren't found

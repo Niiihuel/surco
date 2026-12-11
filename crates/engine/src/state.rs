@@ -440,6 +440,10 @@ pub struct Collection {
     /// What the library lists first, in the order it was pinned, by what each row is.
     #[serde(default)]
     pub pinned: Vec<String>,
+    /// The library rows in the order the user dragged them into, by what each row is. Rows
+    /// not among them sort after, in their usual order.
+    #[serde(default)]
+    pub order: Vec<String>,
     /// The folders the library groups playlists in, the first made first.
     #[serde(default)]
     pub folders: Vec<Folder>,
@@ -615,6 +619,8 @@ pub struct Settings {
     pub sponsorblock: u8,
     /// Pass by the silence a song opens and closes with.
     pub skip_silence: bool,
+    /// Shuffle as it was left, so the next start plays shuffled too.
+    pub shuffle: bool,
     /// How loud normalized tracks play, against the reference.
     pub loudness: Loudness,
     /// Say each new song in a desktop notification.
@@ -768,15 +774,18 @@ pub enum Sort {
     Alphabetical,
     /// By whose it is.
     Creator,
+    /// As the user dragged them into order: `Collection::order`.
+    Custom,
 }
 
 impl Sort {
     /// Spotify's order in its menu.
-    pub const ALL: [Sort; 4] = [
+    pub const ALL: [Sort; 5] = [
         Sort::Recents,
         Sort::Added,
         Sort::Alphabetical,
         Sort::Creator,
+        Sort::Custom,
     ];
 
     pub fn slug(self) -> &'static str {
@@ -785,6 +794,7 @@ impl Sort {
             Sort::Added => "added",
             Sort::Alphabetical => "alphabetical",
             Sort::Creator => "creator",
+            Sort::Custom => "custom",
         }
     }
 
@@ -794,6 +804,7 @@ impl Sort {
             Sort::Added => t!("state-sort-added"),
             Sort::Alphabetical => t!("state-sort-alphabetical"),
             Sort::Creator => t!("common-creator"),
+            Sort::Custom => t!("desktop-sort-custom"),
         })
     }
 }
@@ -1122,6 +1133,7 @@ impl Default for Settings {
             onboarded: false,
             sponsorblock: crate::sponsorblock::DEFAULT,
             skip_silence: false,
+            shuffle: false,
             loudness: Loudness::Normal,
             track_notifications: false,
             close_minimizes: false,
@@ -2007,6 +2019,8 @@ pub struct State {
     /// The list being brought in goes on out of sight, a ring beside the bell on the desktop;
     /// it lands in the library, or its card comes back to say why it could not.
     pub import_hidden: bool,
+    /// The result of an import that finished hidden, waiting under the bell to be looked at.
+    pub import_report: Option<ImportStep>,
     pub confirm: Option<Confirm>,
     /// The room the downloads take on disk.
     pub saved_bytes: u64,
@@ -2671,6 +2685,7 @@ impl Default for State {
             import_progress: None,
             import_run: None,
             import_hidden: false,
+            import_report: None,
             confirm: None,
             saved_bytes: 0,
             left_width: Side::Left.limits().default,
@@ -3130,6 +3145,7 @@ impl State {
                 Command::Loudness(settings.loudness.offset_db()),
                 Command::SponsorBlock(settings.sponsorblock),
                 Command::SkipSilence(settings.skip_silence),
+                Command::ShuffleOn(settings.shuffle),
             ]);
         }
         if let Some(equalizer) = bundle
@@ -5093,6 +5109,31 @@ impl State {
                         let tracks = self.collection.playlist(source)?.tracks.clone();
                         if self.collection.add_tracks(target, tracks) {
                             self.playlist_revision += 1;
+                        }
+                        Vec::new()
+                    }
+                    // The folder's playlists as dragged; ids not in the folder are ignored, and
+                    // any it was not given keep their places after the ones it was.
+                    "folder-order" => {
+                        let (folder, keys) = rest.split_once(':')?;
+                        let folder = number(folder)?;
+                        if let Some(held) = self
+                            .collection
+                            .folders
+                            .iter_mut()
+                            .find(|held| held.id == folder)
+                        {
+                            let mut ordered: Vec<u64> = Vec::new();
+                            for id in keys
+                                .split(',')
+                                .filter_map(number)
+                                .chain(held.playlists.clone())
+                            {
+                                if held.playlists.contains(&id) && !ordered.contains(&id) {
+                                    ordered.push(id);
+                                }
+                            }
+                            held.playlists = ordered;
                         }
                         Vec::new()
                     }
@@ -7340,6 +7381,19 @@ impl State {
                 self.import_hidden = false;
                 Vec::new()
             }
+            // The bell's card of a hidden import opens its result where the import left off.
+            "import-report" => {
+                if let Some(step) = self.import_report.take() {
+                    if let ImportStep::Done { created, missed, .. } = &step {
+                        if let Some((id, _, _)) = created.first() {
+                            self.imported = Some((*id, missed.clone()));
+                        }
+                    }
+                    self.importing = Some(String::new());
+                    self.import_step = step;
+                }
+                Vec::new()
+            }
             "import-retry" => {
                 if let Some((_, lists)) = self.import_batch.take() {
                     self.start_import_batch(lists)
@@ -7400,6 +7454,7 @@ impl State {
                     "sort:added" => self.settings.library_sort = Sort::Added,
                     "sort:alphabetical" => self.settings.library_sort = Sort::Alphabetical,
                     "sort:creator" => self.settings.library_sort = Sort::Creator,
+                    "sort:custom" => self.settings.library_sort = Sort::Custom,
                     "sort:recents" => self.settings.library_sort = Sort::Recents,
                     "view:compact" => self.settings.library_view = LibraryView::Compact,
                     "view:list" => self.settings.library_view = LibraryView::List,
@@ -7408,6 +7463,19 @@ impl State {
                     _ => {}
                 }
                 self.library_menu = false;
+                Vec::new()
+            }
+            _ if id.starts_with("library-order:") => {
+                // Keys never contain a comma, so the list splits cleanly.
+                let keys: Vec<String> = id["library-order:".len()..]
+                    .split(',')
+                    .filter(|key| !key.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                if !keys.is_empty() {
+                    self.collection.order = keys;
+                    self.settings.library_sort = Sort::Custom;
+                }
                 Vec::new()
             }
             "library-expand" => {
@@ -7578,6 +7646,11 @@ impl State {
                             }
                         }
                         if hidden {
+                            self.import_report = Some(ImportStep::Done {
+                                created,
+                                missed,
+                                copied: false,
+                            });
                             return Vec::new();
                         }
                         if let Some((first_id, _, _)) = created.first() {
@@ -7613,6 +7686,7 @@ impl State {
                     }),
             } => {
                 self.import_progress = None;
+                let (title, count) = (name.clone(), tracks.len());
                 let id = self.collection.create(Draft {
                     name,
                     collaborative: false,
@@ -7626,6 +7700,13 @@ impl State {
                 let carded = ours && !std::mem::take(&mut self.import_hidden);
                 if ours {
                     self.import_run = None;
+                }
+                if ours && !carded {
+                    self.import_report = Some(ImportStep::Done {
+                        created: vec![(id, title, count)],
+                        missed: missed.clone(),
+                        copied: false,
+                    });
                 }
                 if !carded && self.page != Page::Loading(target) {
                     return Vec::new();
@@ -8297,6 +8378,10 @@ impl State {
         if player.position != self.player.position || player.playing != self.player.playing {
             self.heard = (player.position, Instant::now());
         }
+        // Shuffle turned on or off is kept for the next start.
+        if player.shuffle != self.player.shuffle {
+            self.settings.shuffle = player.shuffle;
+        }
         self.player = player;
         // The song's own video in its place is that song still.
         let song = self.swapped.clone().or_else(|| self.player.current.clone());
@@ -8468,6 +8553,7 @@ impl State {
     /// How many things the bell has to say.
     pub fn news_count(&self) -> usize {
         usize::from(self.update.is_some())
+            + usize::from(self.import_report.is_some())
             + self
                 .collection
                 .news
@@ -12367,6 +12453,51 @@ mod tests {
     }
 
     #[test]
+    fn a_folders_playlists_take_the_dragged_order_and_ignore_strangers() {
+        let mut state = State::default();
+        click(&mut state, "create:playlist");
+        let a = state.collection.playlists[0].id;
+        click(&mut state, "create:playlist");
+        let b = state.collection.playlists[0].id;
+        click(&mut state, "create:playlist");
+        let c = state.collection.playlists[0].id;
+        click(&mut state, &format!("pl-move-new:{a}"));
+        let folder = state.collection.folders[0].id;
+        click(&mut state, &format!("pl-move:{b}:{folder}"));
+        click(&mut state, &format!("pl-move:{c}:{folder}"));
+        assert_eq!(state.collection.folders[0].playlists, [a, b, c]);
+
+        // Ids outside the folder are ignored; the one not given follows the given ones.
+        click(&mut state, &format!("folder-order:{folder}:{c},999,{a}"));
+        assert_eq!(state.collection.folders[0].playlists, [c, a, b]);
+        // A repeated id counts once.
+        click(&mut state, &format!("folder-order:{folder}:{b},{b}"));
+        assert_eq!(state.collection.folders[0].playlists, [b, c, a]);
+        // An unknown folder changes nothing.
+        click(&mut state, &format!("folder-order:999:{a}"));
+        assert_eq!(state.collection.folders[0].playlists, [b, c, a]);
+    }
+
+    #[test]
+    fn custom_order_is_listed_last_and_a_drag_saves_the_rows_order() {
+        assert_eq!(Sort::ALL.last(), Some(&Sort::Custom));
+        assert_eq!(Sort::Custom.slug(), "custom");
+        let mut state = State::default();
+        click(&mut state, "library-order:playlist:2,liked,album:x");
+        assert_eq!(state.collection.order, ["playlist:2", "liked", "album:x"]);
+        assert_eq!(state.settings.library_sort, Sort::Custom);
+        click(&mut state, "library-order:");
+        assert_eq!(
+            state.collection.order,
+            ["playlist:2", "liked", "album:x"],
+            "an empty order is ignored"
+        );
+        click(&mut state, "library-sort:recents");
+        click(&mut state, "library-sort:custom");
+        assert_eq!(state.settings.library_sort, Sort::Custom);
+    }
+
+    #[test]
     fn choosing_replay_from_the_account_menu_closes_it() {
         let mut state = State::default();
         click(&mut state, "account");
@@ -13968,10 +14099,18 @@ mod tests {
             (
                 state.collection.playlists.len(),
                 state.page.clone(),
-                state.imported
+                state.imported.clone()
             ),
             (2, Page::Settings, None)
         );
+        // Its result waits under the bell, and opens where the import would have shown it.
+        assert_eq!(state.news_count(), 1);
+        click(&mut state, "import-report");
+        assert!(
+            matches!(&state.import_step, ImportStep::Done { created, .. } if created.len() == 1 && created[0].1 == "Otra")
+        );
+        assert!(state.importing.is_some() && state.import_report.is_none());
+        assert_eq!(state.news_count(), 0);
     }
 
     #[test]
@@ -14872,6 +15011,18 @@ mod tests {
             lines,
             "a late plain result cannot downgrade synchronized words"
         );
+    }
+
+    #[test]
+    fn shuffle_turned_on_or_off_is_kept_in_the_settings() {
+        let mut state = State::default();
+        state.show(PlayerView {
+            shuffle: true,
+            ..PlayerView::default()
+        });
+        assert!(state.settings.shuffle);
+        state.show(PlayerView::default());
+        assert!(!state.settings.shuffle);
     }
 
     #[test]

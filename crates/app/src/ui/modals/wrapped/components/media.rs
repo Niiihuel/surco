@@ -10,6 +10,7 @@ use crate::icons::bundled_glyph;
 
 use super::{
     chrome::equalizer,
+    swipe_hint,
     super::{
         fx::demo_art::CoverArt,
         motion::{self, phase, CoverGridFrame},
@@ -609,13 +610,11 @@ pub(in crate::ui::modals::wrapped) fn album_crate(
     let eject_p = motion::ease_in((elapsed / motion::CRATE_EJECT).clamp(0., 1.));
     let eject_alpha = 1.0 - (elapsed / motion::CRATE_EJECT).clamp(0., 1.);
 
-    // 1.15 s nudge gesture hint once the slide timer finishes (while untouched).
-    let (nudge_dx, nudge_deg) = if motion_on && !crate_state.interacted && slide_t > timer {
-        let (dx, deg) = motion::crate_nudge(slide_t - timer);
-        (dx * scale, deg)
-    } else {
-        (0.0, 0.0)
-    };
+    // Until the listener touches the crate, the demo hand drags the front sleeve to the left.
+    let demo = (motion_on && !crate_state.interacted && slide_t > timer)
+        .then(|| motion::swipe_demo(slide_t - timer));
+    let nudge_dx = demo.as_ref().map_or(0., |demo| -demo.lift * side * 0.3);
+    let nudge_deg = nudge_dx * 0.05;
 
     let sleeve_art = |step: usize| -> Div {
         if step == 0 || count == 0 {
@@ -752,23 +751,11 @@ pub(in crate::ui::modals::wrapped) fn album_crate(
             1.0,
         ))
         .child(front_card)
-        .children(outgoing);
-
-    let arrow = |turn: f32| {
-        bundled_glyph("arrow-up", 11., 0xfaf9f6)
-            .opacity(0.85)
-            .with_transformation(Transformation::rotate(radians(turn)))
-    };
-    let swipe_hint = div()
-        .pt(px(4.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .text_size(px(13.))
-        .text_color(rgba(0xfaf9f6d9))
-        .child(arrow(-std::f32::consts::FRAC_PI_2))
-        .child("Deslizá para explorar")
-        .child(arrow(std::f32::consts::FRAC_PI_2));
+        .children(outgoing)
+        .children(demo.map(|demo| {
+            let left = (stage_w - side) * 0.5;
+            swipe_hint::touch((left + side * (0.8 - 0.55 * demo.hand), top_pad + side * 0.62), demo)
+        }).into_iter().flatten());
 
     // Opacity-only caption swap: 83 ms out -> 130 ms blank -> 367 ms in (zero vertical motion!).
     let (show_new, text_alpha) = if motion_on && crate_state.from.is_some() {
@@ -873,7 +860,6 @@ pub(in crate::ui::modals::wrapped) fn album_crate(
         .items_center()
         .gap(px(10.))
         .child(stage)
-        .child(swipe_hint)
         .child(div().w_full().min_h(px(108.)).flex().justify_center().child(caption))
 }
 

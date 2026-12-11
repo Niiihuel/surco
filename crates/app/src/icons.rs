@@ -47,6 +47,12 @@ fn embedded(name: &str) -> Option<&'static [u8]> {
         "bell-fill.svg" => include_bytes!("../assets/icons/glyph/bell-fill.svg"),
         "bell.svg" => include_bytes!("../assets/icons/glyph/bell.svg"),
         "brand-mark.svg" => BRAND_MARK_SVG,
+        // The platforms' own marks, from Simple Icons (CC0), for the import's tiles.
+        "brand-spotify.svg" => include_bytes!("../assets/icons/brand/spotify.svg"),
+        "brand-applemusic.svg" => include_bytes!("../assets/icons/brand/applemusic.svg"),
+        "brand-youtubemusic.svg" => include_bytes!("../assets/icons/brand/youtubemusic.svg"),
+        "brand-deezer.svg" => include_bytes!("../assets/icons/brand/deezer.svg"),
+        "brand-lastdotfm.svg" => include_bytes!("../assets/icons/brand/lastdotfm.svg"),
         "hand-point.svg" => HAND_POINT_SVG,
         "browse-fill.svg" => include_bytes!("../assets/icons/glyph/browse-fill.svg"),
         "browse.svg" => include_bytes!("../assets/icons/glyph/browse.svg"),

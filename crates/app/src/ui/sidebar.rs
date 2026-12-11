@@ -165,9 +165,18 @@ pub(super) fn render(
         LibraryView::Grid => Shape::Tile,
     };
     let art_size = if wide { 150. } else { art_size };
+    // A phone's search field holding the keyboard keeps its rows still: the first touch only
+    // takes the keyboard away.
+    let phone = super::mobile_layout();
+    let search_focused = phone && app.bridge.state.focus.as_deref() == Some("library-query");
+    let drag = window.use_keyed_state("library-drag", cx, |_, _| {
+        Rc::new(RefCell::new(LibraryDrag::default()))
+    });
+    let drag = drag.read(cx).clone();
+    drag.borrow_mut().enabled = !search_focused;
     let mut cards = items(&app.bridge.state, false).into_iter().map(|item| {
         let thumb = (art_size > 0.).then(|| thumbnail(app, &item, art_size));
-        expanded_row(item, thumb, shape, cx)
+        expanded_row(item, thumb, shape, Some((drag.clone(), None)), cx)
     });
     let rows = if wide {
         div().flex().flex_wrap().gap_6().px_4().children(cards)
@@ -192,8 +201,11 @@ pub(super) fn render(
         }
         rows
     };
-
-    let folders = folder_block(app, window, cx);
+    let folders = folder_block(app, window, cx, drag.clone());
+    let scroll = window
+        .use_keyed_state("library-scroll", cx, |_, _| ScrollHandle::default())
+        .read(cx)
+        .clone();
     // Open, the narrow library's search reaches the sort icon: the row's width less its
     // padding, the gap, the icon and the magnifier it opens from.
     let row_width = if super::mobile_layout() {
@@ -223,7 +235,6 @@ pub(super) fn render(
         cx,
     );
     let sort_trigger = sort_view(sort, view, menu_open, !(searching || wide), cx);
-    let phone = super::mobile_layout();
     let import = shown_import.then(|| {
         let card = import_card(cx);
         if phone {
@@ -361,12 +372,21 @@ pub(super) fn render(
                 .children(search_row)
                 .child(
                     div()
+                        .id("library-scroll")
                         .min_h_0()
                         .flex_1()
                         .px_2()
-                        .overflow_y_scrollbar()
-                        .child(folders)
-                        .child(rows)
+                        .overflow_y_scroll()
+                        .track_scroll(&scroll)
+                        .vertical_scrollbar(&scroll)
+                        .child(
+                            div()
+                                .relative()
+                                .child(folders)
+                                .child(rows)
+                                .child(drag_overlay(drag.clone(), scroll, cx.weak_entity()))
+                                .children(drag_ghost(&drag)),
+                        )
                         .when(phone, |d| {
                             d.child(div().h(px(super::mobile::bottom_clearance(&app.bridge.state))))
                         }),
@@ -899,7 +919,12 @@ fn create_row(
 
 /// The library's folders, each with its playlists under it when it is open. Renaming a folder
 /// shows its name as an input, which Enter saves and Escape drops.
-fn folder_block(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoApp>) -> Div {
+fn folder_block(
+    app: &mut SurcoApp,
+    window: &mut Window,
+    cx: &mut Context<SurcoApp>,
+    drag: Rc<RefCell<LibraryDrag>>,
+) -> Div {
     let state = &app.bridge.state;
     let mut block = div().flex().flex_col();
     if !matches!(state.filter, Filter::All | Filter::Lists) {
@@ -1000,6 +1025,7 @@ fn folder_block(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoA
             );
         let row = div()
             .id(SharedString::from(format!("folder:{id}")))
+            .relative()
             .flex()
             .items_center()
             .gap_3()
@@ -1009,6 +1035,14 @@ fn folder_block(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoA
             .hover(|s| s.bg(rgba(encore::BACKGROUND_TINTED_BASE)))
             .child(tile)
             .child(label)
+            .child(row_bounds(
+                format!("folder:{id}"),
+                String::new(),
+                false,
+                Some(id),
+                true,
+                drag.clone(),
+            ))
             .on_aux_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
                 if !event.is_right_click()
                     && !matches!(event, ClickEvent::Touch(tap) if tap.long_press)
@@ -1055,6 +1089,7 @@ fn folder_block(app: &mut SurcoApp, window: &mut Window, cx: &mut Context<SurcoA
                     item,
                     Some(thumb),
                     Shape::Row,
+                    Some((drag.clone(), Some(id))),
                     cx,
                 )));
             }
@@ -1599,8 +1634,25 @@ fn expanded_row(
     item: Item,
     thumb: Option<Div>,
     shape: Shape,
+    // The drag and the folder the row is in, `None` at the root.
+    drag: Option<(Rc<RefCell<LibraryDrag>>, Option<u64>)>,
     cx: &mut Context<SurcoApp>,
 ) -> impl IntoElement {
+    // Pinned rows stay where they are: they neither drag nor take a drop.
+    let movable = drag.filter(|_| !item.pinned);
+    let lifted = movable
+        .as_ref()
+        .is_some_and(|(drag, _)| drag.borrow().lifts(&item.key));
+    let track = movable.clone().map(|(drag, lane)| {
+        row_bounds(
+            item.key.clone(),
+            item.title.clone(),
+            shape != Shape::Row,
+            lane,
+            false,
+            drag,
+        )
+    });
     // Compact rows and compact tiles have no subtitle, so their pin sits beside the title.
     let tile = shape != Shape::Row;
     let subtitled = thumb.is_some() && shape != Shape::CompactTile;
@@ -1666,10 +1718,569 @@ fn expanded_row(
             }))
         })
         .cursor_pointer()
+        .when(lifted, |d| d.opacity(0.4))
+        .when(movable.is_some(), |d| d.relative())
         .children(thumb)
-        .child(label.when(tile, |d| d.w_full()));
-    interactive(row, item, false, cx)
+        .child(label.when(tile, |d| d.w_full()))
+        .children(track);
+    interactive(row, item, false, movable.map(|(drag, _)| drag), cx)
 }
+
+/// The rows of a drag as they were painted: the list's rows and the folder rows, each with its
+/// key, its bounds and the part of them the scroll area shows.
+#[derive(Default)]
+struct LibraryDrag {
+    /// Whether a row may start a drag now: not while a phone's search field has the keyboard.
+    enabled: bool,
+    rows: Vec<LibraryRow>,
+    /// The part of the scroll area the list shows, and where its content starts, as last painted.
+    area: Bounds<Pixels>,
+    origin: Point<Pixels>,
+    /// The index in `rows` of the row pressed, while the press lasts.
+    press: Option<usize>,
+    start: Point<Pixels>,
+    pointer: Point<Pixels>,
+    dragging: bool,
+    /// Whether the press moved on, so its release is not also a click or a menu.
+    moved: bool,
+    /// Whether the press is a phone's long press, which claims the touch.
+    touch: bool,
+}
+
+struct LibraryRow {
+    key: String,
+    title: String,
+    /// Whether the row is a grid cell rather than a line of a list.
+    tile: bool,
+    /// The folder the row is in, `None` at the root. A folder's own row carries its folder.
+    lane: Option<u64>,
+    /// A folder's own row: a drop target for root playlists, never dragged.
+    header: bool,
+    bounds: Bounds<Pixels>,
+    visible: Bounds<Pixels>,
+}
+
+/// Where a drag lets go: before or after a row of a lane, or into a folder.
+#[derive(Clone, Debug, PartialEq)]
+enum Drop {
+    Reorder {
+        key: String,
+        after: bool,
+        lane: Option<u64>,
+    },
+    Into(u64),
+}
+
+/// A drag that let go on a drop: the row dragged, the lane it came from and where it went.
+struct Move {
+    key: String,
+    from: Option<u64>,
+    drop: Drop,
+}
+
+/// Past this many pixels a press is a drag, not a click.
+const DRAG_SLOP: f32 = 4.;
+/// Within this many pixels of the top or bottom of the list, a drag scrolls it, by up to
+/// `AUTO_SCROLL_STEP` a frame.
+const AUTO_SCROLL_ZONE: f32 = 48.;
+const AUTO_SCROLL_STEP: f32 = 14.;
+
+fn beyond_slop(from: Point<Pixels>, to: Point<Pixels>) -> bool {
+    let (dx, dy) = (f32::from(to.x - from.x), f32::from(to.y - from.y));
+    dx * dx + dy * dy > DRAG_SLOP * DRAG_SLOP
+}
+
+fn distance(a: Point<Pixels>, b: Point<Pixels>) -> f32 {
+    let (dx, dy) = (f32::from(a.x - b.x), f32::from(a.y - b.y));
+    dx * dx + dy * dy
+}
+
+/// How far a drag scrolls the list this frame, in pixels of content moved down: up near the top,
+/// down near the bottom, and nothing in between.
+fn auto_scroll(pointer: f32, top: f32, bottom: f32) -> f32 {
+    let up = (top + AUTO_SCROLL_ZONE - pointer) / AUTO_SCROLL_ZONE;
+    let down = (pointer - (bottom - AUTO_SCROLL_ZONE)) / AUTO_SCROLL_ZONE;
+    if up > 0. {
+        AUTO_SCROLL_STEP * up.min(1.)
+    } else if down > 0. {
+        -AUTO_SCROLL_STEP * down.min(1.)
+    } else {
+        0.
+    }
+}
+
+/// The order after `dragged` is put before (or after) `target`, the other rows keeping their
+/// places. Without a target it goes last.
+fn reorder<T: Clone + PartialEq>(full: &[T], dragged: &T, target: Option<(T, bool)>) -> Vec<T> {
+    let mut keys: Vec<T> = full.iter().filter(|key| *key != dragged).cloned().collect();
+    let at = target.map_or(keys.len(), |(target, after)| {
+        keys.iter()
+            .position(|key| *key == target)
+            .map_or(keys.len(), |index| index + usize::from(after))
+    });
+    keys.insert(at, dragged.clone());
+    keys
+}
+
+impl LibraryDrag {
+    fn lifts(&self, key: &str) -> bool {
+        self.dragging
+            && self
+                .press
+                .and_then(|index| self.rows.get(index))
+                .is_some_and(|row| row.key == key)
+    }
+
+    /// Where the dragged row would land: the drop, the mark that shows it, and whether the mark
+    /// outlines a folder rather than drawing a line or an edge.
+    fn target(&self) -> Option<(Drop, Bounds<Pixels>, bool)> {
+        let from = self.rows.get(self.press?)?;
+        let pointer = self.pointer;
+        if from.lane.is_none() && from.key.starts_with("playlist:") {
+            let header = self
+                .rows
+                .iter()
+                .find(|row| row.header && row.visible.contains(&pointer));
+            if let Some(header) = header {
+                let top = f32::from(header.bounds.top());
+                let height = f32::from(header.bounds.size.height);
+                let y = f32::from(pointer.y);
+                if let (Some(folder), true) = (
+                    header.lane,
+                    y >= top + height / 4. && y <= top + height * 3. / 4.,
+                ) {
+                    return Some((Drop::Into(folder), header.bounds, true));
+                }
+            }
+        }
+        // Out of a folder, the root rows are the targets once the pointer is down among them.
+        let root_top = self
+            .rows
+            .iter()
+            .filter(|row| !row.header && row.lane.is_none())
+            .map(|row| f32::from(row.bounds.top()))
+            .reduce(f32::min);
+        let to_root = from.lane.is_none()
+            || root_top.is_some_and(|top| f32::from(pointer.y) >= top);
+        let lane = if to_root { None } else { from.lane };
+        let cands: Vec<&LibraryRow> = self
+            .rows
+            .iter()
+            .filter(|row| !row.header && row.key != from.key && row.lane == lane)
+            .collect();
+        if cands.first()?.tile {
+            let nearest = cands.iter().min_by(|a, b| {
+                let near = |row: &&&LibraryRow| distance(row.bounds.center(), pointer);
+                near(a).total_cmp(&near(b))
+            })?;
+            let cell = nearest.bounds;
+            let after = pointer.x > cell.center().x;
+            let x = if after { cell.right() - px(2.) } else { cell.left() };
+            let mark = Bounds::new(point(x, cell.top()), size(px(2.), cell.size.height));
+            let drop = Drop::Reorder {
+                key: nearest.key.clone(),
+                after,
+                lane,
+            };
+            return Some((drop, mark, false));
+        }
+        // A list: before the first row whose middle is below the pointer, else after the last.
+        let (row, after) = match cands
+            .iter()
+            .find(|row| f32::from(row.bounds.center().y) > f32::from(pointer.y))
+        {
+            Some(row) => (*row, false),
+            None => (*cands.last()?, true),
+        };
+        let y = if after {
+            row.bounds.bottom()
+        } else {
+            row.bounds.top()
+        };
+        let mark = Bounds::new(
+            point(row.bounds.left(), y - px(1.)),
+            size(row.bounds.size.width, px(2.)),
+        );
+        let drop = Drop::Reorder {
+            key: row.key.clone(),
+            after,
+            lane,
+        };
+        Some((drop, mark, false))
+    }
+
+    /// The drag as it lets go, if it lets go on a drop.
+    fn release(&self) -> Option<Move> {
+        if !self.dragging {
+            return None;
+        }
+        let from = self.rows.get(self.press?)?;
+        let (drop, _, _) = self.target()?;
+        Some(Move {
+            key: from.key.clone(),
+            from: from.lane,
+            drop,
+        })
+    }
+}
+
+/// A row that can be dragged, or a folder row that takes a drop, records its bounds as it paints.
+fn row_bounds(
+    key: String,
+    title: String,
+    tile: bool,
+    lane: Option<u64>,
+    header: bool,
+    drag: Rc<RefCell<LibraryDrag>>,
+) -> impl IntoElement {
+    canvas(
+        |bounds, _, _| bounds,
+        move |_, bounds, window, _| {
+            let visible = bounds.intersect(&window.content_mask().bounds);
+            drag.borrow_mut().rows.push(LibraryRow {
+                key,
+                title,
+                tile,
+                lane,
+                header,
+                bounds,
+                visible,
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// The engine clicks that carry out a drop, in order.
+fn drop_clicks(state: &State, moved: &Move) -> Vec<String> {
+    let playlist = |key: &str| {
+        key.strip_prefix("playlist:")
+            .and_then(|id| id.parse::<u64>().ok())
+    };
+    let root_order = |dragged: &str, target: Option<(String, bool)>| {
+        let mut full: Vec<String> = items(state, true)
+            .into_iter()
+            .filter(|item| !item.pinned)
+            .map(|item| item.key)
+            .collect();
+        // The rail puts Liked first; the list, after the playlists. Never placed yet, it stays
+        // where the list shows it.
+        if !state.collection.order.iter().any(|key| key == "liked") {
+            if let Some(at) = full.iter().position(|key| key == "liked") {
+                let liked = full.remove(at);
+                let after = full.iter().rposition(|key| key.starts_with("playlist:") || key == "downloads");
+                full.insert(after.map_or(0, |at| at + 1), liked);
+            }
+        }
+        let order = reorder(&full, &dragged.to_owned(), target);
+        format!("library-order:{}", order.join(","))
+    };
+    match (&moved.drop, moved.from) {
+        (Drop::Into(folder), _) => playlist(&moved.key)
+            .map(|id| format!("pl-move:{id}:{folder}"))
+            .into_iter()
+            .collect(),
+        (Drop::Reorder { key, after, lane: None }, None) => {
+            vec![root_order(&moved.key, Some((key.clone(), *after)))]
+        }
+        (Drop::Reorder { key, after, lane: None }, Some(_)) => {
+            let Some(id) = playlist(&moved.key) else {
+                return Vec::new();
+            };
+            vec![
+                format!("pl-move:{id}:root"),
+                root_order(&moved.key, Some((key.clone(), *after))),
+            ]
+        }
+        (Drop::Reorder { key, after, lane: Some(folder) }, Some(from)) if from == *folder => {
+            let Some(held) = state.collection.folders.iter().find(|held| held.id == *folder) else {
+                return Vec::new();
+            };
+            let (Some(dragged), Some(target)) = (playlist(&moved.key), playlist(key)) else {
+                return Vec::new();
+            };
+            let ids = reorder(&held.playlists, &dragged, Some((target, *after)));
+            let ids: Vec<String> = ids.iter().map(u64::to_string).collect();
+            vec![format!("folder-order:{folder}:{}", ids.join(","))]
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// Lets a drag go where the pointer is: the moves it asks for, or none when it lets go outside
+/// the list. The press ends either way.
+fn finish(
+    drag: &Rc<RefCell<LibraryDrag>>,
+    at: Point<Pixels>,
+    app: &WeakEntity<SurcoApp>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let moved = {
+        let mut state = drag.borrow_mut();
+        state.pointer = at;
+        let moved = if state.area.contains(&at) {
+            state.release()
+        } else {
+            None
+        };
+        state.press = None;
+        state.dragging = false;
+        state.touch = false;
+        moved
+    };
+    redraw(app, window, cx);
+    if let Some(moved) = moved {
+        let _ = app.update(cx, |app, cx| {
+            for id in drop_clicks(&app.bridge.state, &moved) {
+                app.dispatch(UiAction::Clicked { id }, cx);
+            }
+        });
+    }
+}
+
+fn redraw(app: &WeakEntity<SurcoApp>, window: &mut Window, cx: &mut App) {
+    window.refresh();
+    let _ = app.update(cx, |_, cx| cx.notify());
+}
+
+/// The pill that follows the pointer while a row is dragged, with the row's title.
+fn drag_ghost(drag: &Rc<RefCell<LibraryDrag>>) -> Option<Div> {
+    let state = drag.borrow();
+    if !state.dragging {
+        return None;
+    }
+    let title = state
+        .press
+        .and_then(|index| state.rows.get(index))
+        .map(|row| row.title.clone())?;
+    let x = f32::from(state.pointer.x - state.origin.x) + 12.;
+    let y = f32::from(state.pointer.y - state.origin.y) + 12.;
+    Some(
+        div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .max_w(px(220.))
+            .px_3()
+            .py_1p5()
+            .rounded_full()
+            .bg(rgb(encore::CONTEXT_MENU_BG))
+            .text_size(px(13.))
+            .text_color(rgb(TEXT_PRIMARY))
+            .truncate()
+            .child(title),
+    )
+}
+
+/// Listens for the drag over the whole list, scrolls it near its edges, and paints the mark of
+/// where the row would land. It paints last, after the rows have recorded themselves. Its
+/// listeners are the window's, so a press anywhere on the list is seen.
+fn drag_overlay(
+    drag: Rc<RefCell<LibraryDrag>>,
+    scroll: ScrollHandle,
+    app: WeakEntity<SurcoApp>,
+) -> impl IntoElement {
+    let dragging = drag.borrow().dragging;
+    let reset = drag.clone();
+    let viewport = scroll.clone();
+    canvas(
+        move |bounds, _, _| {
+            let mut state = reset.borrow_mut();
+            state.rows.clear();
+            state.origin = bounds.origin;
+            state.area = viewport.bounds();
+        },
+        move |_, _, window, _| {
+            let presses = drag.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, _, _| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                let mut state = presses.borrow_mut();
+                state.moved = false;
+                state.dragging = false;
+                state.touch = false;
+                let found = state
+                    .rows
+                    .iter()
+                    .position(|row| !row.header && row.visible.contains(&event.position));
+                state.press = (event.button == MouseButton::Left && state.enabled)
+                    .then_some(found)
+                    .flatten();
+                state.start = event.position;
+                state.pointer = event.position;
+            });
+
+            let moves = drag.clone();
+            let move_app = app.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                let mut state = moves.borrow_mut();
+                if state.press.is_none() {
+                    return;
+                }
+                if !event.dragging() {
+                    // The release came where no listener saw it.
+                    state.press = None;
+                    state.dragging = false;
+                    drop(state);
+                    redraw(&move_app, window, cx);
+                    return;
+                }
+                state.pointer = event.position;
+                let started = !state.dragging && beyond_slop(state.start, event.position);
+                if started {
+                    state.dragging = true;
+                    state.moved = true;
+                }
+                drop(state);
+                if started {
+                    // The search field gives up the keyboard to the drag.
+                    let _ = move_app.update(cx, |app, cx| app.root_focus.focus(window, cx));
+                }
+                redraw(&move_app, window, cx);
+            });
+
+            let releases = drag.clone();
+            let release_app = app.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                    return;
+                }
+                let dragging = releases.borrow().dragging;
+                if dragging {
+                    finish(&releases, event.position, &release_app, window, cx);
+                } else {
+                    releases.borrow_mut().press = None;
+                }
+            });
+
+            // A phone's long press claims the touch: the list stops scrolling under the finger,
+            // and the moves that follow are the drag.
+            let touches = drag.clone();
+            let touch_app = app.clone();
+            window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                match event.phase {
+                    TouchPhase::Started => {
+                        let mut state = touches.borrow_mut();
+                        if !state.enabled {
+                            return;
+                        }
+                        let found = state.rows.iter().position(|row| {
+                            !row.header && row.visible.contains(&event.start_position)
+                        });
+                        let Some(index) = found else {
+                            return;
+                        };
+                        window.prevent_default();
+                        state.press = Some(index);
+                        state.start = event.start_position;
+                        state.pointer = event.start_position;
+                        state.dragging = false;
+                        state.moved = false;
+                        state.touch = true;
+                    }
+                    TouchPhase::Moved => {
+                        let mut state = touches.borrow_mut();
+                        if !state.touch || state.press.is_none() {
+                            return;
+                        }
+                        state.pointer = event.position;
+                        let started = !state.dragging && beyond_slop(state.start, event.position);
+                        if started {
+                            state.dragging = true;
+                            state.moved = true;
+                        }
+                        drop(state);
+                        if started {
+                            let _ = touch_app.update(cx, |app, cx| {
+                                app.root_focus.focus(window, cx)
+                            });
+                        }
+                        redraw(&touch_app, window, cx);
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        if touches.borrow().touch {
+                            finish(&touches, event.position, &touch_app, window, cx);
+                        }
+                    }
+                }
+            });
+
+            // While a drag runs, the list takes no wheel or pan scrolling.
+            let scrolls = drag.clone();
+            window.on_mouse_event(move |_: &ScrollEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && scrolls.borrow().dragging {
+                    cx.stop_propagation();
+                }
+            });
+
+            // Escape cancels a drag: the release that follows drops nothing.
+            let cancels = drag.clone();
+            let cancel_app = app.clone();
+            window.on_key_event(move |event: &KeyDownEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || event.keystroke.key != "escape" {
+                    return;
+                }
+                let dragging = cancels.borrow().dragging;
+                if dragging {
+                    let mut state = cancels.borrow_mut();
+                    state.press = None;
+                    state.dragging = false;
+                    state.touch = false;
+                    drop(state);
+                    redraw(&cancel_app, window, cx);
+                }
+            });
+
+            let (pointer, area) = {
+                let state = drag.borrow();
+                (state.pointer, state.area)
+            };
+            if dragging {
+                let delta = auto_scroll(
+                    f32::from(pointer.y),
+                    f32::from(area.top()),
+                    f32::from(area.bottom()),
+                );
+                if delta != 0. {
+                    let offset = scroll.offset();
+                    let max = f32::from(scroll.max_offset().y);
+                    let y = (f32::from(offset.y) + delta).clamp(-max, 0.);
+                    scroll.set_offset(point(offset.x, px(y)));
+                    // The drag keeps scrolling while the pointer stays in the zone.
+                    window.request_animation_frame();
+                }
+            }
+            let mark = drag.borrow().target();
+            if let Some((_, bounds, folder)) = mark {
+                if folder {
+                    window.paint_quad(quad(
+                        bounds,
+                        px(6.),
+                        rgba(0x00000000),
+                        px(2.),
+                        rgb(ACCENT),
+                        BorderStyle::Solid,
+                    ));
+                } else {
+                    window.paint_quad(fill(bounds, rgb(ACCENT)));
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .when(dragging, |d| d.cursor(CursorStyle::ClosedHand))
+}
+
 fn pin_indicator() -> Div {
     let green = rgb(encore::TEXT_BRIGHT_ACCENT);
     div()
@@ -1771,7 +2382,7 @@ fn rail_item(item: Item, thumb: Div, cx: &mut Context<SurcoApp>) -> impl IntoEle
                     .child(pin_indicator()),
             )
         });
-    interactive(row, item, true, cx)
+    interactive(row, item, true, None, cx)
 }
 
 struct RailTip {
@@ -1810,11 +2421,16 @@ fn interactive(
     row: Stateful<Div>,
     item: Item,
     rail: bool,
+    drag: Option<Rc<RefCell<LibraryDrag>>>,
     cx: &Context<SurcoApp>,
 ) -> Stateful<Div> {
     let key = item.key;
     let open = item.open;
     row.on_click(cx.listener(move |app, _, _, cx| {
+        // A drag that moved is not a click on the row it began on.
+        if drag.as_ref().is_some_and(|drag| drag.borrow().moved) {
+            return;
+        }
         app.dispatch(UiAction::Clicked { id: open.clone() }, cx);
     }))
     .on_aux_click(cx.listener(move |app, event: &ClickEvent, window, cx| {
@@ -2194,5 +2810,26 @@ mod tests {
         assert!(!kept_row_active(&album, &album_page("another-id")));
         assert!(!kept_row_active(&artist, &Page::Liked));
         assert!(!kept_row_active(&album, &Page::Liked));
+    }
+
+    #[test]
+    fn a_drop_while_searching_keeps_the_hidden_rows_in_their_places() {
+        let full = ["a", "b", "c", "d", "e"].map(str::to_owned).to_vec();
+        let s = |key: &str| key.to_owned();
+        // "b" and "d" are hidden by the search, "a", "c" and "e" show.
+        assert_eq!(
+            super::reorder(&full, &s("e"), Some((s("c"), false))),
+            ["a", "b", "e", "c", "d"]
+        );
+        assert_eq!(
+            super::reorder(&full, &s("a"), Some((s("e"), true))),
+            ["b", "c", "d", "e", "a"],
+            "after the last visible row"
+        );
+        assert_eq!(
+            super::reorder(&full, &s("a"), None),
+            ["b", "c", "d", "e", "a"],
+            "no target goes last"
+        );
     }
 }

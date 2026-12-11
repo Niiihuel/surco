@@ -1,12 +1,23 @@
 //! Song search through the provider's public raw-response and parsing APIs.
 
 use ytmapi_rs::auth::noauth::NoAuthToken;
-use ytmapi_rs::parse::SearchResultSong;
-use ytmapi_rs::query::search::{FilteredSearch, SearchQuery, SongsFilter, SpellingMode};
+use ytmapi_rs::parse::{SearchResultSong, SearchResultVideo};
+use ytmapi_rs::query::search::{FilteredSearch, SearchQuery, SongsFilter, SpellingMode, VideosFilter};
+use ytmapi_rs::query::Query;
 
 use super::{Music, Result};
 
 type SongsQuery<'a> = SearchQuery<'a, FilteredSearch<SongsFilter>>;
+type VideosQuery<'a> = SearchQuery<'a, FilteredSearch<VideosFilter>>;
+
+/// Music videos for one query, read as forgivingly as songs are.
+pub(super) async fn videos(music: &Music, text: &str) -> Result<Vec<SearchResultVideo>> {
+    let query = SearchQuery::new_filtered(text, VideosFilter);
+    let raw = music.raw_json_query::<VideosQuery<'_>>(&query).await?;
+    let mut response: serde_json::Value = serde_json::from_str(&raw)?;
+    shelves_only(&mut response);
+    forgiving(response, &query)
+}
 
 pub(super) async fn songs(music: &Music, text: &str) -> Result<Vec<SearchResultSong>> {
     songs_with_spelling(music, text, SpellingMode::WithSuggestions).await
@@ -19,13 +30,44 @@ pub(super) async fn songs_with_spelling(music: &Music, text: &str, spelling: Spe
 }
 
 fn parse_response(raw: &str, query: &SongsQuery<'_>) -> Result<Vec<SearchResultSong>> {
-    let error = match ytmapi_rs::process_json::<SongsQuery<'_>, NoAuthToken>(raw.to_owned(), query) {
+    let mut response: serde_json::Value = serde_json::from_str(raw)?;
+    // A corrected spelling puts its notice ahead of the songs, and upstream reads only the first
+    // section: with the notice there it finds no songs at all.
+    shelves_only(&mut response);
+    normalize_song_rows(&mut response);
+    forgiving(response, query)
+}
+
+/// What upstream reads of a search, or, where it refuses the page, of each of its rows.
+fn forgiving<Q, T>(response: serde_json::Value, query: &Q) -> Result<Vec<T>>
+where
+    Q: Query<NoAuthToken, Output = Vec<T>>,
+{
+    let parse = |response: &serde_json::Value| ytmapi_rs::process_json::<Q, NoAuthToken>(response.to_string(), query);
+    let error = match parse(&response) {
         Ok(songs) => return Ok(songs),
         Err(error) => error,
     };
-    let mut response: serde_json::Value = serde_json::from_str(raw)?;
-    if !normalize_song_rows(&mut response) { return Err(error.into()); }
-    Ok(ytmapi_rs::process_json::<SongsQuery<'_>, NoAuthToken>(response.to_string(), query)?)
+    // Upstream refuses the whole page for one row it cannot read: each row is read on its own,
+    // and the ones it cannot read are left out.
+    let rows = response.pointer(SHELF_ROWS).and_then(serde_json::Value::as_array).cloned().unwrap_or_default();
+    let songs: Vec<T> = rows.into_iter().filter_map(|row| {
+        let mut alone = response.clone();
+        *alone.pointer_mut(SHELF_ROWS)? = serde_json::Value::Array(vec![row]);
+        parse(&alone).ok()
+    }).flatten().collect();
+    if songs.is_empty() { Err(error.into()) } else { Ok(songs) }
+}
+
+const SECTIONS: &str = "/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents";
+const SHELF_ROWS: &str = "/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicShelfRenderer/contents";
+
+/// Leaves only the sections that list songs, when there are any.
+fn shelves_only(response: &mut serde_json::Value) {
+    let Some(sections) = response.pointer_mut(SECTIONS).and_then(serde_json::Value::as_array_mut) else { return };
+    if sections.iter().any(|section| section.get("musicShelfRenderer").is_some()) {
+        sections.retain(|section| section.get("musicShelfRenderer").is_some());
+    }
 }
 
 fn normalize_song_rows(response: &mut serde_json::Value) -> bool {
@@ -78,6 +120,7 @@ fn normalize_song_rows(response: &mut serde_json::Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::found_song;
     use serde_json::Value;
 
@@ -112,13 +155,30 @@ mod tests {
     }
 
     #[test]
-    fn unrelated_invalid_song_data_still_returns_an_error() {
+    fn a_row_that_cannot_be_read_is_left_out_and_the_rest_kept() {
         let query = SearchQuery::new_filtered("prueba", SongsFilter);
         let mut response: Value = serde_json::from_str(RESPONSE).unwrap();
+        let rows = response.pointer("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicShelfRenderer/contents").unwrap().as_array().unwrap().len();
         let song = response.pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicShelfRenderer/contents/0/musicResponsiveListItemRenderer").unwrap();
         song.as_object_mut().unwrap().remove("playlistItemData");
+        let songs = parse_response(&response.to_string(), &query).unwrap();
+        assert_eq!(songs.len(), rows - 1);
+        // Every row unreadable is still an error.
+        let shelf = response.pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents/0/musicShelfRenderer/contents").unwrap();
+        *shelf = Value::Array(shelf.as_array().unwrap()[..1].to_vec());
         let error = parse_response(&response.to_string(), &query).unwrap_err();
         assert!(error.to_string().contains("videoId"), "{error}");
+    }
+
+    #[test]
+    fn a_spelling_notice_ahead_of_the_songs_does_not_hide_them() {
+        let query = SearchQuery::new_filtered("prueba", SongsFilter);
+        let mut response: Value = serde_json::from_str(RESPONSE).unwrap();
+        let expected = parse_response(&response.to_string(), &query).unwrap().len();
+        let sections = response.pointer_mut("/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content/sectionListRenderer/contents").unwrap().as_array_mut().unwrap();
+        sections.insert(0, serde_json::json!({"itemSectionRenderer": {"contents": []}}));
+        assert_eq!(parse_response(&response.to_string(), &query).unwrap().len(), expected);
+        assert!(expected > 0);
     }
 
     #[test]

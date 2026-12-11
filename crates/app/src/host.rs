@@ -178,6 +178,8 @@ impl HostBridge {
         if let Some(Session { tracks, position }) = self.session.take() {
             commands.push(Command::Session { tracks, position });
         }
+        // After the session, so a list brought back plays shuffled as it was left.
+        commands.push(Command::ShuffleOn(settings.shuffle));
         commands.extend(state.collection_covers());
         commands.extend(state.ask_picks());
         commands.extend(state.ask_news());

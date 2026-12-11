@@ -35,7 +35,6 @@ pub(super) const CRATE_SETTLE: f32 = 0.25;
 pub(super) const CRATE_TEXT_OUT: f32 = 0.083;
 pub(super) const CRATE_TEXT_BLANK: f32 = 0.130;
 pub(super) const CRATE_TEXT_IN: f32 = 0.367;
-pub(super) const CRATE_NUDGE: f32 = 1.15;
 pub(super) const CARD_DEAL_OUT: f32 = 0.167;
 pub(super) const CARD_DEAL_STEP: f32 = 0.283;
 pub(super) const CAROUSEL_SETTLE: f32 = 0.28;
@@ -283,8 +282,9 @@ pub(super) fn date_roll(
     target_hour: u32,
     target_minute: u32,
 ) -> (u32, u32, u32, u32, f32) {
-    let hold_start = 0.55;
-    let duration = 1.65;
+    // As the reference: a beat on January 1, a roll of about a second, then a second at rest.
+    let hold_start = 0.35;
+    let duration = 1.2;
     if t <= hold_start {
         return (0, 1, 0, 0, 0.);
     }
@@ -333,25 +333,6 @@ pub(super) fn crate_text_transition(elapsed: f32) -> (bool, f32) {
     } else {
         let p = ((elapsed - CRATE_TEXT_OUT - CRATE_TEXT_BLANK) / CRATE_TEXT_IN).clamp(0., 1.);
         (true, p)
-    }
-}
-
-/// Crate 1.15 s nudge gesture hint (`bundle.css:215-216`):
-/// 0 -> (-10 pt, -1 deg) at 30%, (+10 pt, +1 deg) at 65%, back to 0 at 100%.
-pub(super) fn crate_nudge(elapsed: f32) -> (f32, f32) {
-    if elapsed <= 0. || elapsed >= CRATE_NUDGE {
-        return (0., 0.);
-    }
-    let p = elapsed / CRATE_NUDGE;
-    if p < 0.30 {
-        let f = ease_in_out(p / 0.30);
-        (-10. * f, -f)
-    } else if p < 0.65 {
-        let f = ease_in_out((p - 0.30) / 0.35);
-        (-10. + 20. * f, -1. + 2. * f)
-    } else {
-        let f = ease_in_out((p - 0.65) / 0.35);
-        (10. * (1. - f), 1. * (1. - f))
     }
 }
 
@@ -600,16 +581,6 @@ mod tests {
         assert!(swapped_mid && a_mid == 0.0);
         let (swapped_in, a_in) = crate_text_transition(0.083 + 0.130 + 0.367);
         assert!(swapped_in && (a_in - 1.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn crate_nudge_swings_left_right_and_settles_over_1150ms() {
-        assert_eq!(crate_nudge(0.0), (0., 0.));
-        let (dx_left, deg_left) = crate_nudge(CRATE_NUDGE * 0.30);
-        assert!((dx_left + 10.).abs() < 0.2 && (deg_left + 1.).abs() < 0.05);
-        let (dx_right, deg_right) = crate_nudge(CRATE_NUDGE * 0.65);
-        assert!((dx_right - 10.).abs() < 0.2 && (deg_right - 1.).abs() < 0.05);
-        assert_eq!(crate_nudge(CRATE_NUDGE), (0., 0.));
     }
 
     #[test]

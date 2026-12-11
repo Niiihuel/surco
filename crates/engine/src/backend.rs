@@ -217,6 +217,8 @@ pub enum Command {
     Volume(f32),
     /// Turns shuffle on or off.
     Shuffle,
+    /// Puts shuffle as it was left, without stepping through its states.
+    ShuffleOn(bool),
     /// Steps repeat: off, the list, the track.
     Repeat,
     Equalizer(EqualizerValues),
