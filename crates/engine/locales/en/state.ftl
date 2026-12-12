@@ -2,6 +2,8 @@
 
 state-sort-added = Recently added
 state-sort-alphabetical = Alphabetical
+state-catalog-youtube-music = YouTube Music
+state-catalog-spotify = Spotify
 state-quality-low = Low
 state-quality-normal = Normal
 state-quality-high = High

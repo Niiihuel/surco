@@ -163,6 +163,7 @@ impl HostBridge {
             Command::Autoplay(settings.autoplay),
             Command::Crossfade(f64::from(settings.crossfade)),
             Command::Quality(settings.quality.bps()),
+            Command::Catalog(settings.catalog),
             Command::VideoHeight(settings.video_quality.height()),
             Command::Mono(settings.mono),
             Command::Normalize(settings.normalize),
@@ -318,6 +319,8 @@ pub(crate) struct SurcoApp {
     pub(crate) lyrics_expanded: bool,
     pub(crate) lyrics_cover: bool,
     pub(crate) mobile_player_scroll: gpui_kit::ScrollHandle,
+    /// The row a desktop table's drag-to-select last reached; None when no drag is on.
+    pub(crate) marquee: Option<String>,
     pub(crate) wrapped_story: Option<Entity<crate::ui::modals::wrapped::WrappedStory>>,
     /// When the splash began, until the first screen's images are in and it fades out.
     pub(crate) splash: Option<Instant>,
@@ -453,6 +456,7 @@ impl SurcoApp {
             lyrics_expanded: false,
             lyrics_cover: false,
             mobile_player_scroll: gpui_kit::ScrollHandle::new(),
+            marquee: None,
             wrapped_story: None,
             splash: Some(Instant::now()),
             splash_done: None,

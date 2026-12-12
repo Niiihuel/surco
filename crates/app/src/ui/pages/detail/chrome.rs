@@ -321,6 +321,10 @@ impl DetailChrome {
         }
     }
 
+    pub(in crate::ui::pages) fn scroll_handle(&self) -> ScrollHandle {
+        self.scroll.clone()
+    }
+
     /// The table, measured at paint time: while its head is stuck, `sticky_row` draws the copy.
     pub(super) fn track_table(&self, table: Div) -> Div {
         let stuck = self.table_stuck.clone();

@@ -228,7 +228,7 @@ impl RenderOnce for StoryChrome {
     }
 }
 
-fn control(story: &WeakEntity<WrappedStory>, action: StoryAction, label: &'static str) -> Button {
+pub(in crate::ui::modals::wrapped) fn control(story: &WeakEntity<WrappedStory>, action: StoryAction, label: &'static str) -> Button {
     let story = story.clone();
     Button::new(action.element_id())
         .accessibility_label(label)

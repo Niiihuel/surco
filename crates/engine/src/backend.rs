@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -13,6 +13,7 @@ use surco_audio::equalizer::{self, EqualizerValues};
 use surco_audio::{AudioOutputDevice, Load, MediaBuffer, NativeAudio};
 use surco_core::discover;
 use surco_core::lyrics::Line;
+use surco_spotify::Spotify;
 
 mod lyrics;
 use futures_util::future::join_all;
@@ -29,7 +30,7 @@ use crate::i18n::t;
 use crate::library::Library;
 use crate::media_keys::{MediaEvent, MediaKeys};
 use crate::player::{Effect, Player, PlayerView};
-use crate::state::{cover_at, Autostart, COVER_SIDE};
+use crate::state::{cover_at, Autostart, Catalog, COVER_SIDE};
 use crate::types::{RasterImage, RasterImageFormat, Wake};
 use crate::update;
 
@@ -90,7 +91,9 @@ pub enum Command {
         request: crate::import::ReadRequest,
     },
     /// Ask the user for a CSV file to import playlists from.
-    PickImportFile { seq: u64 },
+    PickImportFile {
+        seq: u64,
+    },
     /// Match the confirmed playlists against the catalog and import them.
     ImportBatch {
         seq: u64,
@@ -228,6 +231,8 @@ pub enum Command {
     Crossfade(f64),
     /// The most bits per second a stream may have, from the next track on.
     Quality(u64),
+    /// Where search and the artists and albums come from.
+    Catalog(Catalog),
     /// The tallest video rendition to fetch for the window.
     VideoHeight(u64),
     /// Play through this device, or through the system's own when there is none.
@@ -536,7 +541,9 @@ pub enum Event {
         result: Result<Vec<crate::import::PendingList>, String>,
     },
     /// The user dismissed the CSV file picker without choosing a file.
-    ImportPickCancelled { seq: u64 },
+    ImportPickCancelled {
+        seq: u64,
+    },
     /// Result of matching and importing one or more confirmed playlists.
     ImportFinished {
         seq: u64,
@@ -609,6 +616,12 @@ struct Downloads {
 struct Shared {
     reply: Box<dyn Fn(Event) + Send + Sync>,
     youtube: YouTube,
+    /// Metadata from Spotify, used while the catalog is set to it.
+    spotify: Spotify,
+    spotify_catalog: AtomicBool,
+    /// Spotify track ids and the YouTube videos their audio was found at, kept in `matches_path`.
+    matches: Mutex<HashMap<String, String>>,
+    matches_path: PathBuf,
     lyrics: lyrics::Provider,
     audio: NativeAudio,
     /// Bumped by every `Effect::Play`. A task that finds another number was overtaken and stops.
@@ -1031,6 +1044,13 @@ fn start(
     views: watch::Receiver<PlayerView>,
 ) -> Result<Shared, String> {
     let youtube = YouTube::new().map_err(|error| error.to_string())?;
+    let spotify = Spotify::new(youtube.http().clone());
+    // Beside the library's folder, in the data folder it sits in.
+    let matches_path = library.with_file_name("spotify-matches.json");
+    let matches = std::fs::read(&matches_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
     let events = inputs.clone();
     let audio = NativeAudio::start(None, move |event| drop(events.send(Input::Engine(event))))
         .map_err(|error| {
@@ -1039,6 +1059,10 @@ fn start(
     Ok(Shared {
         reply: Box::new(reply),
         youtube,
+        spotify,
+        spotify_catalog: AtomicBool::new(false),
+        matches: Mutex::new(matches),
+        matches_path,
         lyrics: lyrics::Provider::default(),
         audio,
         generation: AtomicU64::new(0),
@@ -1076,12 +1100,9 @@ fn handle(
         (Command::Search(query), Ok(shared)) => {
             let shared = shared.clone();
             tokio::spawn(async move {
-                let event = match shared.youtube.search(&query).await {
+                let event = match search(&shared, &query).await {
                     Ok(found) => Event::SearchResults { query, found },
-                    Err(error) => Event::SearchFailed {
-                        query,
-                        message: error.to_string(),
-                    },
+                    Err(message) => Event::SearchFailed { query, message },
                 };
                 (shared.reply)(event);
             });
@@ -1106,7 +1127,10 @@ fn handle(
         (Command::ImportRead { seq, request }, Ok(shared)) => {
             let shared = shared.clone();
             tokio::spawn(async move {
-                let result = crate::import::read(&shared.youtube, &request).await;
+                let keep_spotify = shared.spotify_catalog.load(Ordering::SeqCst);
+                let result =
+                    crate::import::read(&shared.youtube, &shared.spotify, keep_spotify, &request)
+                        .await;
                 (shared.reply)(Event::ImportRead { seq, result });
             });
         }
@@ -1475,6 +1499,10 @@ fn handle(
         (Command::SponsorBlock(_), Err(_)) => {}
         (Command::Quality(bps), Ok(shared)) => shared.quality.store(bps, Ordering::SeqCst),
         (Command::Quality(_), Err(_)) => {}
+        (Command::Catalog(catalog), Ok(shared)) => shared
+            .spotify_catalog
+            .store(catalog == Catalog::Spotify, Ordering::SeqCst),
+        (Command::Catalog(_), Err(_)) => {}
         (Command::VideoHeight(height), Ok(shared)) => {
             shared.video_height.store(height, Ordering::SeqCst)
         }
@@ -1533,7 +1561,11 @@ fn handle(
         (Command::Lyrics(track), Ok(shared)) => {
             let shared = shared.clone();
             tokio::spawn(async move {
-                let event = match shared.lyrics.fetch(&shared.youtube, &track).await {
+                // Lyrics are keyed by the YouTube video, so a Spotify track's are looked up under its match.
+                let source = audible(&shared, &track)
+                    .await
+                    .unwrap_or_else(|_| track.clone());
+                let event = match shared.lyrics.fetch(&shared.youtube, &source).await {
                     Ok(Some(lyrics::Found::Synced(lines))) => Event::Lyrics {
                         track_id: track.id,
                         lines: Some(lines),
@@ -1603,10 +1635,8 @@ fn handle(
         ) => {
             let shared = shared.clone();
             tokio::spawn(async move {
-                let radios: Vec<Vec<Track>> = join_all(seeds.iter().map(|seed| async {
-                    shared.youtube.radio(&seed.id).await.unwrap_or_default()
-                }))
-                .await;
+                let radios: Vec<Vec<Track>> =
+                    join_all(seeds.iter().map(|seed| radio_of(&shared, seed))).await;
                 (shared.reply)(Event::Suggested {
                     playlist,
                     tracks: discover::blend(&radios, &known, SUGGESTIONS),
@@ -1628,8 +1658,8 @@ fn handle(
                 // A track by several names them all; the first is whose it is.
                 let name = track.artist.split(',').next().unwrap_or_default().trim();
                 let id = match &track.artist_id {
-                    Some(id) => Some(id.clone()),
-                    None => shared
+                    Some(id) if !surco_spotify::is_spotify(id) => Some(id.clone()),
+                    _ => shared
                         .youtube
                         .artist_named(name)
                         .await
@@ -1784,23 +1814,55 @@ fn handle(
 
 async fn open(shared: &Shared, target: &Target) -> Result<Content, String> {
     let youtube = &shared.youtube;
-    let content = match target {
-        Target::Artist(id) => youtube.artist(id).await.map(Content::Artist),
-        Target::ArtistNamed(name) => match youtube.find_artist(name).await {
-            Ok(Some(id)) => youtube.artist(&id).await.map(Content::Artist),
-            Ok(None) => {
-                return Err(t!("backend-artist-not-found", name = name.as_str()).into_owned())
+    // A Spotify id opens on Spotify whichever catalog is chosen, so saved ones keep working.
+    match target {
+        Target::Artist(id) if surco_spotify::is_spotify(id) => shared
+            .spotify
+            .artist(id)
+            .await
+            .map(Content::Artist)
+            .map_err(|error| error.to_string()),
+        Target::Artist(id) => youtube
+            .artist(id)
+            .await
+            .map(Content::Artist)
+            .map_err(|error| error.to_string()),
+        Target::ArtistNamed(name) => {
+            if shared.spotify_catalog.load(Ordering::SeqCst) {
+                if let Some(artist) = spotify_named(shared, name).await {
+                    return Ok(Content::Artist(artist));
+                }
             }
-            Err(error) => Err(error),
-        },
-        Target::Album(id) => youtube.album(id).await.map(Content::Album),
-        Target::Song(id) => youtube.song(id).await.map(Content::Song),
+            match youtube.find_artist(name).await {
+                Ok(Some(id)) => youtube
+                    .artist(&id)
+                    .await
+                    .map(Content::Artist)
+                    .map_err(|error| error.to_string()),
+                Ok(None) => {
+                    return Err(t!("backend-artist-not-found", name = name.as_str()).into_owned())
+                }
+                Err(error) => Err(error.to_string()),
+            }
+        }
+        Target::Album(id) if surco_spotify::is_spotify(id) => shared
+            .spotify
+            .album(id)
+            .await
+            .map(Content::Album)
+            .map_err(|error| error.to_string()),
+        Target::Album(id) => youtube
+            .album(id)
+            .await
+            .map(Content::Album)
+            .map_err(|error| error.to_string()),
+        Target::Song(id) => song(shared, id).await.map(Content::Song),
         Target::List { name, ids } => {
             // A few at a time, in the order of the list. A track the catalog no longer has is left out.
             let mut tracks = Vec::new();
             for some in ids.chunks(8) {
                 tracks.extend(
-                    join_all(some.iter().map(|id| youtube.song(id)))
+                    join_all(some.iter().map(|id| song(shared, id)))
                         .await
                         .into_iter()
                         .flatten(),
@@ -1822,16 +1884,111 @@ async fn open(shared: &Shared, target: &Target) -> Result<Content, String> {
         }
         Target::Import(link) => {
             let told = |done, of| (shared.reply)(Event::Importing { done, of });
-            return crate::import::list(youtube, link, &told).await.map(
-                |(name, tracks, missed)| Content::List {
-                    name,
-                    tracks,
-                    missed,
-                },
-            );
+            return crate::import::list(
+                youtube,
+                &shared.spotify,
+                shared.spotify_catalog.load(Ordering::SeqCst),
+                link,
+                &told,
+            )
+            .await
+            .map(|(name, tracks, missed)| Content::List {
+                name,
+                tracks,
+                missed,
+            });
+        }
+    }
+}
+
+/// A track by its id, from the catalog the id came from.
+async fn song(shared: &Shared, id: &str) -> Result<Track, String> {
+    if surco_spotify::is_spotify(id) {
+        shared
+            .spotify
+            .track(id)
+            .await
+            .map_err(|error| error.to_string())
+    } else {
+        shared
+            .youtube
+            .song(id)
+            .await
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// The first artist a search of `name` finds on Spotify, or none: the caller then asks YouTube.
+async fn spotify_named(shared: &Shared, name: &str) -> Option<Artist> {
+    let found = shared.spotify.search(name).await.ok()?;
+    let first = found.artists.first()?;
+    shared.spotify.artist(&first.id).await.ok()
+}
+
+/// The search of the chosen catalog. A Spotify search that fails is asked of YouTube, so a
+/// search never breaks.
+async fn search(shared: &Shared, query: &str) -> Result<Found, String> {
+    if shared.spotify_catalog.load(Ordering::SeqCst) {
+        match shared.spotify.search(query).await {
+            Ok(found) => return Ok(found),
+            Err(error) => eprintln!("[surco::spotify] search: {error}"),
+        }
+    }
+    shared
+        .youtube
+        .search(query)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// The YouTube track whose audio plays for `track`. A Spotify track's is the video that matches
+/// it, found once and kept; any other track is its own.
+async fn audible(shared: &Shared, track: &Track) -> Result<Track, String> {
+    if !surco_spotify::is_spotify(&track.id) {
+        return Ok(track.clone());
+    }
+    let known = shared.matches.lock().unwrap().get(&track.id).cloned();
+    let video = match known {
+        Some(video) => video,
+        None => {
+            let found = crate::import::find(&shared.youtube, &crate::import::wanted(track))
+                .await
+                .ok()
+                .flatten()
+                .ok_or_else(|| t!("backend-spotify-no-match").into_owned())?;
+            remember_match(shared, &track.id, &found.id);
+            found.id
         }
     };
-    content.map_err(|error| error.to_string())
+    Ok(Track {
+        id: video,
+        ..track.clone()
+    })
+}
+
+/// Keeps a match, and writes the matches down so the next run has them.
+fn remember_match(shared: &Shared, spotify: &str, video: &str) {
+    let mut matches = shared.matches.lock().unwrap();
+    matches.insert(spotify.to_owned(), video.to_owned());
+    // Written beside the file and renamed over it, so a crash leaves the old one whole.
+    let temp = shared.matches_path.with_extension("json.tmp");
+    let written = serde_json::to_vec(&*matches)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| std::fs::write(&temp, bytes).map_err(|error| error.to_string()))
+        .and_then(|()| {
+            std::fs::rename(&temp, &shared.matches_path).map_err(|error| error.to_string())
+        });
+    if let Err(error) = written {
+        eprintln!("[surco::spotify] matches not kept: {error}");
+    }
+}
+
+/// The YouTube radio of a track, empty when the track has no audio to go by.
+async fn radio_of(shared: &Shared, track: &Track) -> Vec<Track> {
+    match audible(shared, track).await {
+        Ok(source) => shared.youtube.radio(&source.id).await.unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
 }
 
 /// Hosts a room, or joins the one `code` names, leaving any other first.
@@ -2021,7 +2178,10 @@ fn run(shared: &Arc<Shared>, effect: Effect) {
             let shared = shared.clone();
             tokio::spawn(async move {
                 // Without an answer the track simply ends the queue.
-                if let Ok(tracks) = shared.youtube.radio(&track.id).await {
+                let Ok(seed) = audible(&shared, &track).await else {
+                    return;
+                };
+                if let Ok(tracks) = shared.youtube.radio(&seed.id).await {
                     let _ = shared.inputs.send(Input::Radio {
                         seed: track.id,
                         tracks,
@@ -2998,13 +3158,8 @@ const MORE_OF: usize = 12;
 /// The home page's picks, out of the radios of what the user plays. Each part is sent as
 /// soon as it is ready, and a part the catalog fails is a shelf less.
 async fn discover(shared: &Shared, taste: Taste) {
-    let radios: Vec<Vec<Track>> = join_all(
-        taste
-            .seeds
-            .iter()
-            .map(|seed| async { shared.youtube.radio(&seed.id).await.unwrap_or_default() }),
-    )
-    .await;
+    let radios: Vec<Vec<Track>> =
+        join_all(taste.seeds.iter().map(|seed| radio_of(shared, seed))).await;
     let mix = discover::blend(&radios, &taste.tracks, MIX);
     // A seed's own mix goes further into its radio than the blend of them all did.
     let mut shown = taste.tracks.clone();
@@ -3077,13 +3232,8 @@ async fn discover(shared: &Shared, taste: Taste) {
     (shared.reply)(Event::Discovered(Picks::Albums(albums)));
 
     // Today's: what goes with the latest plays, past what the user has and the mix.
-    let latest: Vec<Vec<Track>> = join_all(
-        taste
-            .recent
-            .iter()
-            .map(|track| async { shared.youtube.radio(&track.id).await.unwrap_or_default() }),
-    )
-    .await;
+    let latest: Vec<Vec<Track>> =
+        join_all(taste.recent.iter().map(|track| radio_of(shared, track))).await;
     (shared.reply)(Event::Discovered(Picks::Recent(discover::blend(
         &latest, &shown, MIX,
     ))));
@@ -3157,9 +3307,10 @@ async fn fans_of(
 
 /// Downloads a track whole and keeps it, with its cover, in the library.
 async fn save(shared: &Arc<Shared>, track: &Track) -> Result<(), String> {
+    let source = audible(shared, track).await?;
     let stream = shared
         .youtube
-        .stream(&track.id)
+        .stream(&source.id)
         .await
         .map_err(|error| error.to_string())?;
     let best = stream.best().ok_or_else(|| t!("backend-no-audio"))?.clone();
@@ -3235,13 +3386,14 @@ async fn fetch(
     if let Some(ready) = saved(shared, track, standby).await {
         return Ok(ready);
     }
-    let playback = shared.youtube.playback(track).await.map_err(|error| {
-        eprintln!("Surco stream {}: {}", track.id, causes(&*error));
+    let source = audible(shared, track).await?;
+    let playback = shared.youtube.playback(&source).await.map_err(|error| {
+        eprintln!("Surco stream {}: {}", source.id, causes(&*error));
         error.to_string()
     })?;
     let surco_youtube::Playback { source_id, stream } = playback;
-    if source_id != track.id {
-        eprintln!("Surco playback fallback {} -> {}", track.id, source_id);
+    if source_id != source.id {
+        eprintln!("Surco playback fallback {} -> {}", source.id, source_id);
     }
     let best = stream
         .at_most(shared.quality.load(Ordering::SeqCst))
@@ -3439,7 +3591,10 @@ async fn pick_picture(_camera: bool) -> Option<Vec<u8>> {
 /// A CSV file from the user's files, through the system's own dialog.
 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 async fn pick_import_file() -> Option<(String, Vec<u8>)> {
-    let file = rfd::AsyncFileDialog::new().add_filter("CSV", &["csv"]).pick_file().await?;
+    let file = rfd::AsyncFileDialog::new()
+        .add_filter("CSV", &["csv"])
+        .pick_file()
+        .await?;
     let name = file.file_name();
     Some((name, file.read().await))
 }

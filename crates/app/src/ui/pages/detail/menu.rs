@@ -59,11 +59,14 @@ fn actions(state: &State) -> Vec<Action> {
             actions.extend(download);
             actions
         }
-        Page::Profile => vec![
-            ("profile-edit", "desktop-profile-edit-menu"),
-            ("replay", "desktop-replay"),
-            ("account-handoff", "desktop-handoff"),
-        ],
+        Page::Profile => [
+            Some(("profile-edit", "desktop-profile-edit-menu")),
+            state.mobile.then_some(("replay", "desktop-replay")),
+            Some(("account-handoff", "desktop-handoff")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         _ => Vec::new(),
     }
 }
@@ -336,6 +339,7 @@ mod tests {
     fn profile_menu_offers_edit_replay_and_handoff() {
         let mut state = State::default();
         state.page = Page::Profile;
+        state.mobile = true;
         assert_eq!(
             actions(&state),
             [
@@ -344,6 +348,8 @@ mod tests {
                 ("account-handoff", "desktop-handoff")
             ]
         );
+        state.mobile = false;
+        assert!(!actions(&state).contains(&("replay", "desktop-replay")));
         assert!(click(&mut state, "profile-edit").is_empty());
         assert_eq!(state.profile_draft.as_deref(), Some(""));
     }

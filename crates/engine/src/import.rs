@@ -8,6 +8,7 @@ use serde_json::Value;
 use surco_core::csv::{self, CsvError};
 use surco_core::transfer::{self, Source, Wanted};
 use surco_core::Track;
+use surco_spotify::Spotify;
 use surco_youtube::YouTube;
 
 use crate::i18n::t;
@@ -58,9 +59,14 @@ pub enum ReadRequest {
 
 /// Reads an external source (link or Last.fm username) into previewable playlists without
 /// matching against YouTube Music yet.
-pub async fn read(youtube: &YouTube, request: &ReadRequest) -> Result<Vec<PendingList>, String> {
+pub async fn read(
+    youtube: &YouTube,
+    api: &Spotify,
+    keep_spotify: bool,
+    request: &ReadRequest,
+) -> Result<Vec<PendingList>, String> {
     match request {
-        ReadRequest::Link(link) => Ok(vec![read_link(youtube, link).await?]),
+        ReadRequest::Link(link) => Ok(vec![read_link(youtube, api, keep_spotify, link).await?]),
         ReadRequest::LastFm { user, api_key } => {
             Ok(vec![read_lastfm(youtube, user, api_key).await?])
         }
@@ -68,7 +74,12 @@ pub async fn read(youtube: &YouTube, request: &ReadRequest) -> Result<Vec<Pendin
 }
 
 /// Reads a single playlist or album link into a `PendingList`.
-pub async fn read_link(youtube: &YouTube, link: &str) -> Result<PendingList, String> {
+pub async fn read_link(
+    youtube: &YouTube,
+    api: &Spotify,
+    keep_spotify: bool,
+    link: &str,
+) -> Result<PendingList, String> {
     let source =
         transfer::source(link).ok_or_else(|| t!("state-import-unknown-link").into_owned())?;
     let source = match source {
@@ -94,22 +105,36 @@ pub async fn read_link(youtube: &YouTube, link: &str) -> Result<PendingList, Str
         Source::Deezer(kind, id) => read_deezer(youtube, kind, &id).await,
         Source::DeezerShort(_) => Err(t!("state-import-unknown-link").into_owned()),
         Source::Spotify(kind, id) => {
+            // Spotify's own catalog has the whole list; its embed page stops at a hundred songs
+            // and is read only when the catalog does not answer.
+            if let Some((name, tracks)) = spotify_list(api, kind, &id).await {
+                if tracks.is_empty() {
+                    return Err(t!("state-import-empty-playlist").into_owned());
+                }
+                // With Spotify as the catalog its tracks are the list; otherwise each is matched on YouTube.
+                return Ok(if keep_spotify {
+                    PendingList {
+                        name,
+                        wanted: Vec::new(),
+                        ready: Some(tracks),
+                        selected: true,
+                    }
+                } else {
+                    PendingList {
+                        name,
+                        wanted: tracks.iter().map(wanted).collect(),
+                        ready: None,
+                        selected: true,
+                    }
+                });
+            }
             let page = fetch_text(
                 youtube,
                 &format!("https://open.spotify.com/embed/{kind}/{id}"),
             )
             .await?;
-            let (name, mut wanted) =
+            let (name, wanted) =
                 spotify(&page).ok_or_else(|| t!("state-import-unreadable-list").into_owned())?;
-            // Spotify's page stops at a hundred songs: a playlist that fills it may go on.
-            if kind == "playlist" && wanted.len() >= SPOTIFY_PAGE {
-                if let Some(whole) = spotify_whole(youtube, &id)
-                    .await
-                    .filter(|whole| whole.len() > wanted.len())
-                {
-                    wanted = whole;
-                }
-            }
             if wanted.is_empty() {
                 return Err(t!("state-import-empty-playlist").into_owned());
             }
@@ -247,10 +272,12 @@ fn format_missed(song: &Wanted) -> String {
 /// many of its songs have been looked for, out of how many: a long list takes minutes.
 pub async fn list(
     youtube: &YouTube,
+    api: &Spotify,
+    keep_spotify: bool,
     link: &str,
     told: &(dyn Fn(usize, usize) + Sync),
 ) -> Result<(String, Vec<Track>, Vec<String>), String> {
-    let pending = read_link(youtube, link).await?;
+    let pending = read_link(youtube, api, keep_spotify, link).await?;
     let mut imported = match_lists(youtube, &[pending], told).await?;
     let first = imported
         .pop()
@@ -532,7 +559,7 @@ fn lastfm_loved_page(json: &Value) -> Result<(Vec<Wanted>, usize), LastFmError> 
 /// The song wanted, as the catalog has it: ISRC lookup first when present, then the best
 /// answer to every way of asking unless one is sure enough to stop at; then the same asked
 /// without spelling suggestions; and last, a video that names it exactly.
-async fn find(youtube: &YouTube, song: &Wanted) -> Result<Option<Track>, ()> {
+pub(crate) async fn find(youtube: &YouTube, song: &Wanted) -> Result<Option<Track>, ()> {
     find_with(
         song,
         |query| async move {
@@ -548,6 +575,31 @@ async fn find(youtube: &YouTube, song: &Wanted) -> Result<Option<Track>, ()> {
         |query| async move { youtube.videos(&query).await.map_err(|_| ()) },
     )
     .await
+}
+
+/// What a track is to look for on YouTube: its title, its artists, its length and its album.
+pub(crate) fn wanted(track: &Track) -> Wanted {
+    Wanted {
+        title: track.title.clone(),
+        artist: track.artist.clone(),
+        duration_ms: track.duration_ms,
+        album: track.album.clone(),
+        isrc: None,
+    }
+}
+
+/// A Spotify playlist's or album's name and tracks, as Spotify's own catalog has them; none
+/// when it does not answer.
+async fn spotify_list(api: &Spotify, kind: &str, id: &str) -> Option<(String, Vec<Track>)> {
+    match kind {
+        "playlist" => api.playlist(id).await.ok(),
+        "album" => api
+            .album(id)
+            .await
+            .ok()
+            .map(|album| (album.title, album.tracks)),
+        _ => None,
+    }
 }
 
 /// Pure async matcher driven by search closures so the ISRC and fallback rules can be tested offline.
@@ -621,172 +673,6 @@ fn keep(kept: &mut Option<(f32, Track)>, song: &Wanted, answers: &[Track]) -> bo
         *kept = Some((score, track.clone()));
     }
     score >= transfer::SURE
-}
-
-/// Where the secret Spotify's web player proves itself with is kept, by its version, by
-/// people who follow its changes.
-const SPOTIFY_SECRETS: &str =
-    "https://raw.githubusercontent.com/xyloflake/spot-secrets-go/main/secrets/secretDict.json";
-/// The name the web player's service knows the question for a playlist's songs by.
-const SPOTIFY_PLAYLIST_QUESTION: &str =
-    "86dde7b9d9356e2369414647cf6950cfed96e778e129cfdfc99aea6c1613b3b0";
-/// How many songs Spotify's page shows, and its service hands over at a time.
-const SPOTIFY_PAGE: usize = 100;
-
-/// All the songs of a Spotify playlist, past the hundred its page shows: asked of its web
-/// player's own service, the way the player asks. Spotify promises none of this and
-/// changes every part of it: where a step fails, what was read until then stands.
-async fn spotify_whole(youtube: &YouTube, id: &str) -> Option<Vec<Wanted>> {
-    use serde_json::json;
-    let http = youtube.http();
-    let get = |address: &str| http.get(address).header("User-Agent", BROWSER);
-    let secrets: Value = get(SPOTIFY_SECRETS).send().await.ok()?.json().await.ok()?;
-    let (version, secret) = secrets
-        .as_object()?
-        .iter()
-        .filter_map(|(version, secret)| Some((version.parse::<u32>().ok()?, secret)))
-        .max_by_key(|(version, _)| *version)?;
-    // The code is made of the secret, each number of it turned by its place, and of the
-    // time: Spotify's own, which a clock set wrong does not tell.
-    let key: String = secret
-        .as_array()?
-        .iter()
-        .enumerate()
-        .filter_map(|(place, number)| {
-            Some((number.as_u64()? ^ (place as u64 % 33 + 9)).to_string())
-        })
-        .collect();
-    let front = get("https://open.spotify.com/").send().await.ok()?;
-    let theirs = front
-        .headers()
-        .get("date")
-        .and_then(|date| chrono::DateTime::parse_from_rfc2822(date.to_str().ok()?).ok());
-    let code = totp(
-        key.as_bytes(),
-        theirs.map_or_else(|| chrono::Utc::now().timestamp(), |date| date.timestamp()) as u64,
-    );
-    let token = format!("https://open.spotify.com/api/token?reason=init&productType=web-player&totp={code}&totpServer={code}&totpVer={version}");
-    let token: Value = get(&token)
-        .header("Referer", "https://open.spotify.com/")
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    let (access, client) = (token["accessToken"].as_str()?, token["clientId"].as_str()?);
-    let device = format!("{:032x}", fastrand::u128(..));
-    let device = format!(
-        "{}-{}-{}-{}-{}",
-        &device[..8],
-        &device[8..12],
-        &device[12..16],
-        &device[16..20],
-        &device[20..]
-    );
-    let player = json!({ "client_data": { "client_version": "1.2.99", "client_id": client, "js_sdk_data": {
-        "device_brand": "unknown", "device_model": "unknown", "os": "windows", "os_version": "NT 10.0", "device_id": device, "device_type": "computer" } } });
-    let granted = http
-        .post("https://clienttoken.spotify.com/v1/clienttoken")
-        .header("User-Agent", BROWSER)
-        .header("Accept", "application/json")
-        .json(&player);
-    let granted: Value = granted.send().await.ok()?.json().await.ok()?;
-    let client_token = granted["granted_token"]["token"].as_str()?;
-
-    let mut songs = Vec::new();
-    for from in (0..).step_by(SPOTIFY_PAGE) {
-        let question = json!({ "operationName": "fetchPlaylist",
-            "variables": { "uri": format!("spotify:playlist:{id}"), "offset": from, "limit": SPOTIFY_PAGE, "enableWatchFeedEntrypoint": false, "includeEpisodeContentRatingsV2": true },
-            "extensions": { "persistedQuery": { "version": 1, "sha256Hash": SPOTIFY_PLAYLIST_QUESTION } } });
-        let asked = http
-            .post("https://api-partner.spotify.com/pathfinder/v1/query")
-            .bearer_auth(access)
-            .header("client-token", client_token)
-            .header("app-platform", "WebPlayer");
-        let asked = asked
-            .header("User-Agent", BROWSER)
-            .header("Origin", "https://open.spotify.com")
-            .header("Referer", "https://open.spotify.com/")
-            .json(&question);
-        let answer: Option<Value> = async { asked.send().await.ok()?.json().await.ok() }.await;
-        let Some(page) = answer
-            .as_ref()
-            .and_then(|answer| answer["data"]["playlistV2"]["content"].as_object())
-        else {
-            break;
-        };
-        let items = page
-            .get("items")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice);
-        songs.extend(spotify_whole_items(items));
-        if items.is_empty()
-            || from + SPOTIFY_PAGE
-                >= page.get("totalCount").and_then(Value::as_u64).unwrap_or(0) as usize
-        {
-            break;
-        }
-    }
-    Some(songs)
-}
-
-/// Extracts tracks (including album title) from Spotify's pathfinder `playlistV2.content.items`.
-fn spotify_whole_items(items: &[Value]) -> Vec<Wanted> {
-    items
-        .iter()
-        .filter_map(|item| {
-            let song = &item["itemV2"]["data"];
-            let title = song["name"]
-                .as_str()
-                .filter(|_| song["__typename"] == "Track")?
-                .to_owned();
-            let artist = song["artists"]["items"]
-                .as_array()?
-                .iter()
-                .filter_map(|artist| artist["profile"]["name"].as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            let duration_ms = song["trackDuration"]["totalMilliseconds"]
-                .as_u64()
-                .unwrap_or(0);
-            let album = song["albumOfTrack"]["name"]
-                .as_str()
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned);
-            Some(Wanted {
-                title,
-                artist,
-                duration_ms,
-                album,
-                isrc: None,
-            })
-        })
-        .collect()
-}
-
-/// The six digits a secret and a moment make: RFC 6238's, with SHA-1 and steps of thirty seconds.
-fn totp(key: &[u8], seconds: u64) -> String {
-    use sha1::{Digest, Sha1};
-    // HMAC, by hand: the key over a block, turned one way inside the hash and another outside it.
-    let mut block = [0u8; 64];
-    if key.len() > block.len() {
-        block[..20].copy_from_slice(&Sha1::digest(key));
-    } else {
-        block[..key.len()].copy_from_slice(key);
-    }
-    let inner = Sha1::new()
-        .chain_update(block.map(|byte| byte ^ 0x36))
-        .chain_update((seconds / 30).to_be_bytes())
-        .finalize();
-    let hash = Sha1::new()
-        .chain_update(block.map(|byte| byte ^ 0x5c))
-        .chain_update(inner)
-        .finalize();
-    let at = usize::from(hash[19] & 0xf);
-    let number = u32::from_be_bytes([hash[at] & 0x7f, hash[at + 1], hash[at + 2], hash[at + 3]]);
-    format!("{:06}", number % 1_000_000)
 }
 
 /// The name and the songs of the list a page of Apple Music shows. The page carries its
@@ -912,9 +798,12 @@ mod tests {
     #[ignore = "reads public YouTube Music lists over the network"]
     async fn public_youtube_music_album_and_playlist_links_import() {
         let youtube = YouTube::new().unwrap();
+        let spotify = Spotify::new(youtube.http().clone());
         let album =
             "https://music.youtube.com/playlist?list=OLAK5uy_khL-3qIv3An2R3B0mBXdO7vgCo3P-GA5c";
-        let (name, tracks, missed) = list(&youtube, album, &|_, _| ()).await.unwrap();
+        let (name, tracks, missed) = list(&youtube, &spotify, false, album, &|_, _| ())
+            .await
+            .unwrap();
         assert_eq!(name, "Cigarettes After Sex");
         assert_eq!(tracks.len(), 10);
         assert!(missed.is_empty());
@@ -922,7 +811,9 @@ mod tests {
         assert_eq!(tracks.last().unwrap().title, "Young & Dumb");
 
         let playlist = "https://music.youtube.com/playlist?list=PLcU2QLIBn7eo";
-        let (name, tracks, missed) = list(&youtube, playlist, &|_, _| ()).await.unwrap();
+        let (name, tracks, missed) = list(&youtube, &spotify, false, playlist, &|_, _| ())
+            .await
+            .unwrap();
         assert_eq!(name, "睡前");
         assert!(!tracks.is_empty());
         assert!(missed.is_empty());
@@ -932,8 +823,11 @@ mod tests {
     #[ignore = "reads a public YouTube Music playlist with multiple pages over the network"]
     async fn public_youtube_music_playlist_imports_past_its_first_page() {
         let youtube = YouTube::new().unwrap();
+        let spotify = Spotify::new(youtube.http().clone());
         let (name, tracks, _) = list(
             &youtube,
+            &spotify,
+            false,
             "https://music.youtube.com/playlist?list=PLFDRC9rgfQf8",
             &|_, _| (),
         )
@@ -941,27 +835,6 @@ mod tests {
         .unwrap();
         assert_eq!(name, "SjK 1000 Songs");
         assert!(tracks.len() > 100, "only {} tracks imported", tracks.len());
-    }
-
-    #[tokio::test]
-    #[ignore = "reads a public Spotify playlist of more than a hundred songs over the network"]
-    async fn a_spotify_playlist_is_read_past_the_hundred_songs_its_page_shows() {
-        let youtube = YouTube::new().unwrap();
-        let whole = spotify_whole(&youtube, "37i9dQZF1DX4UtSsGT1Sbe")
-            .await
-            .unwrap();
-        assert!(whole.len() > 100, "only {} songs read", whole.len());
-        assert!(whole
-            .iter()
-            .all(|song| !song.title.is_empty() && !song.artist.is_empty() && song.duration_ms > 0));
-    }
-
-    #[test]
-    fn a_code_is_made_of_a_secret_and_a_moment_as_the_standard_has_it() {
-        // RFC 6238's own examples, their last six digits.
-        assert_eq!(totp(b"12345678901234567890", 59), "287082");
-        assert_eq!(totp(b"12345678901234567890", 1_111_111_109), "081804");
-        assert_eq!(totp(&[b'k'; 80], 59).len(), 6);
     }
 
     #[test]
@@ -993,33 +866,18 @@ mod tests {
     }
 
     #[test]
-    fn spotify_whole_extracts_album_titles() {
-        let items: Value = serde_json::json!([
-            {
-                "itemV2": {
-                    "data": {
-                        "__typename": "Track",
-                        "name": "One More Time",
-                        "artists": { "items": [{ "profile": { "name": "Daft Punk" } }] },
-                        "trackDuration": { "totalMilliseconds": 320000 },
-                        "albumOfTrack": { "name": "Discovery" }
-                    }
-                }
-            },
-            {
-                "itemV2": { "data": { "__typename": "Episode", "name": "Skip me" } }
-            }
-        ]);
-        let parsed = spotify_whole_items(items.as_array().unwrap());
+    fn a_spotify_track_is_looked_for_by_its_title_artists_length_and_album() {
+        let mut spotify = track("sp:1", "One More Time", "Daft Punk", 320);
+        spotify.album = Some("Discovery".into());
         assert_eq!(
-            parsed,
-            vec![Wanted {
+            wanted(&spotify),
+            Wanted {
                 title: "One More Time".into(),
                 artist: "Daft Punk".into(),
                 duration_ms: 320_000,
                 album: Some("Discovery".into()),
                 isrc: None,
-            }]
+            }
         );
     }
 

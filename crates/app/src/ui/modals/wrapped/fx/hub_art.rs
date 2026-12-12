@@ -29,11 +29,11 @@ impl HubArt {
         static LAVENDER: OnceLock<Arc<RenderImage>> = OnceLock::new();
         static WARP: OnceLock<Arc<RenderImage>> = OnceLock::new();
         let (cache, field, theme, time, size) = match self {
-            Self::Cover => (&COVER, Field::Blobs, Ramp::Lilac, 1.6, (420, 180)),
-            Self::Lime => (&LIME, Field::Blobs, Ramp::Lime, 0.7, (192, 160)),
-            Self::Coral => (&CORAL, Field::Rings, Ramp::Coral, 1.2, (192, 160)),
-            Self::Lavender => (&LAVENDER, Field::Arcs, Ramp::Lilac, 2.8, (192, 160)),
-            Self::Warp => (&WARP, Field::RadialWarp, Ramp::Lilac, 2.0, (192, 160)),
+            Self::Cover => (&COVER, Field::Blobs, Ramp::Lilac, 1.6, (1260, 540)),
+            Self::Lime => (&LIME, Field::Blobs, Ramp::Lime, 0.7, (576, 480)),
+            Self::Coral => (&CORAL, Field::Rings, Ramp::Coral, 1.2, (576, 480)),
+            Self::Lavender => (&LAVENDER, Field::Arcs, Ramp::Lilac, 2.8, (576, 480)),
+            Self::Warp => (&WARP, Field::RadialWarp, Ramp::Lilac, 2.0, (576, 480)),
         };
         Arc::clone(cache.get_or_init(|| {
             let (width, height) = size;

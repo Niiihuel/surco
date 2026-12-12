@@ -4,7 +4,7 @@
 
 use std::{f32::consts::TAU, sync::OnceLock};
 
-use super::raster::{byte, smooth, Raster, RasterSize};
+use super::raster::{byte, for_row_bands, smooth, Raster, RasterSize};
 
 const REF_W: f32 = 402.0;
 const REF_H: f32 = 874.0;
@@ -149,53 +149,60 @@ impl ThermalSpec {
         let w = size.width as usize;
         let h = size.height as usize;
         let lut = self.theme.lut();
-        for y in 0..h {
-            let yf = (y as f32 + 0.5) / h.max(1) as f32;
-            // Keep the top-bar region clean behind controls when requested.
-            let top_atten = if self.clear_top_bar {
+        let clear_top_bar = self.clear_top_bar;
+        for_row_bands(&mut raster.field, w, |first, band| {
+            for (r, row) in band.chunks_exact_mut(w).enumerate() {
+                let yf = ((first + r) as f32 + 0.5) / h.max(1) as f32;
+                // Keep the top-bar region clean behind controls when requested.
                 // Fade out smoothly inside y < 12.5% (top bar sits around y = 6..12%).
-                let band = smoothstep(0.055, 0.165, yf);
-                0.28 + 0.72 * band
-            } else {
-                1.0
-            };
-            let row_off = y * w;
-            for x in 0..w {
-                let idx = row_off + x;
-                let mut v = raster.field[idx] * gain;
-                if self.clear_top_bar && yf < 0.17 {
-                    // Extra clearing around the centered now-playing pill / brand mark.
-                    let xf = (x as f32 + 0.5) / w.max(1) as f32;
-                    let center_clear = 1.0
-                        - 0.55
-                            * smoothstep(0.42, 0.12, (xf - 0.5).abs())
-                            * smoothstep(0.16, 0.06, yf);
-                    v *= top_atten * center_clear;
+                let top_atten = if clear_top_bar {
+                    0.28 + 0.72 * smoothstep(0.055, 0.165, yf)
+                } else {
+                    1.0
+                };
+                for (x, cell) in row.iter_mut().enumerate() {
+                    let mut v = *cell * gain;
+                    if clear_top_bar && yf < 0.17 {
+                        // Extra clearing around the centered now-playing pill / brand mark.
+                        let xf = (x as f32 + 0.5) / w.max(1) as f32;
+                        let center_clear = 1.0
+                            - 0.55
+                                * smoothstep(0.42, 0.12, (xf - 0.5).abs())
+                                * smoothstep(0.16, 0.06, yf);
+                        v *= top_atten * center_clear;
+                    }
+                    *cell = v.clamp(0., 1.);
                 }
-                let heat = v.clamp(0., 1.);
-                raster.field[idx] = heat;
-                raster.bgra[idx] = lut[byte(heat * 255.) as usize];
             }
-        }
+        });
+        let field = &raster.field;
+        for_row_bands(&mut raster.bgra, w, |first, band| {
+            for (i, pixel) in band.iter_mut().enumerate() {
+                *pixel = lut[byte(field[first * w + i] * 255.) as usize];
+            }
+        });
 
         let blur_step = match self.field {
             FieldKind::RadialWarp => 1,
             FieldKind::Card => 3,
             _ => 2,
         };
-        raster.diffuse(size, blur_step);
+        raster.soften(size, blur_step);
     }
 }
 
-fn grid_ref(size: RasterSize, values: &mut [f32], mut f: impl FnMut(f32, f32) -> f32) {
+fn grid_ref(size: RasterSize, values: &mut [f32], f: impl Fn(f32, f32) -> f32 + Sync) {
+    let width = size.width as usize;
     let sx = REF_W / size.width.max(1) as f32;
     let sy = REF_H / size.height.max(1) as f32;
-    for (y, strip) in values.chunks_exact_mut(size.width as usize).enumerate() {
-        let ry = (y as f32 + 0.5) * sy;
-        for (x, cell) in strip.iter_mut().enumerate() {
-            *cell = f((x as f32 + 0.5) * sx, ry).clamp(0., 1.);
+    for_row_bands(values, width, |first, band| {
+        for (y, strip) in band.chunks_exact_mut(width).enumerate() {
+            let ry = ((first + y) as f32 + 0.5) * sy;
+            for (x, cell) in strip.iter_mut().enumerate() {
+                *cell = f((x as f32 + 0.5) * sx, ry).clamp(0., 1.);
+            }
         }
-    }
+    });
 }
 
 /// Ported 1:1 from `FIELDS.blobs` (`bundle.js:137-155`).
@@ -288,24 +295,27 @@ fn arcs(size: RasterSize, t: f32, values: &mut [f32]) {
 /// stretch with its aspect: the dip is a share of the height, the pitch is in height units.
 fn card(size: RasterSize, t: f32, values: &mut [f32]) {
     let (w, h) = (size.width as f32, size.height as f32);
+    let width = size.width as usize;
     let period = 0.12;
     let cycle = 5.4;
     let birth = 0.22;
-    for (y, row) in values.chunks_exact_mut(size.width as usize).enumerate() {
-        let d = ((y as f32 + 0.5) / h - 0.5).abs();
-        for (x, cell) in row.iter_mut().enumerate() {
-            let x = (x as f32 + 0.5) / w - 0.5;
-            let v = d + 0.6 * x * x;
-            if v < birth {
-                *cell = 0.;
-                continue;
+    for_row_bands(values, width, |first, band| {
+        for (r, row) in band.chunks_exact_mut(width).enumerate() {
+            let d = (((first + r) as f32 + 0.5) / h - 0.5).abs();
+            for (x, cell) in row.iter_mut().enumerate() {
+                let x = (x as f32 + 0.5) / w - 0.5;
+                let v = d + 0.6 * x * x;
+                if v < birth {
+                    *cell = 0.;
+                    continue;
+                }
+                let heat = smoothstep(birth, birth + 0.30, v);
+                let sides = 1.0 - smoothstep(0.28, 0.5, x.abs()) * 0.6;
+                let wave = 0.5 + 0.5 * (TAU * (v / period - t / cycle)).cos();
+                *cell = (heat * sides * (0.12 + 0.88 * wave * (0.35 + 0.65 * heat))).clamp(0., 1.);
             }
-            let heat = smoothstep(birth, birth + 0.30, v);
-            let sides = 1.0 - smoothstep(0.28, 0.5, x.abs()) * 0.6;
-            let wave = 0.5 + 0.5 * (TAU * (v / period - t / cycle)).cos();
-            *cell = (heat * sides * (0.12 + 0.88 * wave * (0.35 + 0.65 * heat))).clamp(0., 1.);
         }
-    }
+    });
 }
 
 /// Ported 1:1 from `FIELDS.fan` (`bundle.js:169-177`) — bottom-only leaning petals for `AgeTease`.
@@ -532,7 +542,7 @@ mod tests {
         };
         for (w, h) in [(360., 196.), (660., 220.)] {
             for t in [0., 1.8] {
-                let size = RasterSize::fit(w, h);
+                let size = RasterSize::fit(w, h, 1.);
                 let mut raster = Raster::default();
                 ThermalSpec::new(FieldKind::Card, RampTheme::Lilac, 100, false).paint(
                     size,
@@ -570,6 +580,27 @@ mod tests {
         );
         assert_ne!(lime[140], coral[140]);
         assert_ne!(coral[140], lilac[140]);
+    }
+
+    /// `cargo test -p surco --lib --release -- --ignored --nocapture blobs_hd_timing`
+    #[test]
+    #[ignore]
+    fn blobs_hd_timing() {
+        let size = RasterSize {
+            width: 540,
+            height: 1170,
+        };
+        let spec = ThermalSpec::new(FieldKind::Blobs, RampTheme::Lilac, 90, true);
+        let mut raster = Raster::default();
+        spec.paint(size, 0.5, &mut raster);
+        let started = std::time::Instant::now();
+        spec.paint(size, 0.7, &mut raster);
+        println!(
+            "blobs {}x{}: {:.2} ms",
+            size.width,
+            size.height,
+            started.elapsed().as_secs_f64() * 1e3
+        );
     }
 
     #[test]

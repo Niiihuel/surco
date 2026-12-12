@@ -592,6 +592,8 @@ pub struct Settings {
     pub quality: Quality,
     /// How tall the window's video is fetched; it takes effect from the next song.
     pub video_quality: VideoQuality,
+    /// Where search and the artists and albums come from; audio always comes from YouTube.
+    pub catalog: Catalog,
     /// Explicit opt-in. Older versions stored their enabled default as "clips".
     #[serde(rename = "autoplay_clips")]
     pub clips: bool,
@@ -874,6 +876,30 @@ impl Quality {
     }
 }
 
+/// Where search and the artists and albums come from. Spotify gives metadata only: a track's
+/// audio is still found on YouTube.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Catalog {
+    #[default]
+    YouTubeMusic,
+    Spotify,
+}
+
+impl Catalog {
+    pub const ALL: [(Catalog, &'static str); 2] = [
+        (Catalog::YouTubeMusic, "youtube-music"),
+        (Catalog::Spotify, "spotify"),
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Catalog::YouTubeMusic => Label("state-catalog-youtube-music"),
+            Catalog::Spotify => Label("state-catalog-spotify"),
+        }
+        .text()
+    }
+}
+
 /// How tall a song's video is asked for. H.264, the one kind it decodes, goes no higher than 1080 lines.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VideoQuality {
@@ -1120,6 +1146,7 @@ impl Default for Settings {
             crossfade: 0.0,
             quality: Quality::High,
             video_quality: VideoQuality::Automatic,
+            catalog: Catalog::default(),
             clips: false,
             npv_on_play: true,
             library_sort: Sort::Recents,
@@ -1287,7 +1314,10 @@ impl ImportSource {
 
     /// Whether this source reads from a public playlist or album URL.
     pub fn is_link(self) -> bool {
-        matches!(self, Self::Spotify | Self::Apple | Self::YouTube | Self::Deezer)
+        matches!(
+            self,
+            Self::Spotify | Self::Apple | Self::YouTube | Self::Deezer
+        )
     }
 
     /// Whether this platform matches the step-1 search filter.
@@ -3139,6 +3169,7 @@ impl State {
                 Command::Autoplay(settings.autoplay),
                 Command::Crossfade(f64::from(settings.crossfade)),
                 Command::Quality(settings.quality.bps()),
+                Command::Catalog(settings.catalog),
                 Command::VideoHeight(settings.video_quality.height()),
                 Command::Mono(settings.mono),
                 Command::Normalize(settings.normalize),
@@ -3391,23 +3422,50 @@ impl State {
 
     /// Prefetch the story's art and register the only tracks its player may preview.
     pub fn begin_wrapped(&mut self, report: &crate::wrapped::WrappedReport) -> Vec<Command> {
-        let tracks = report
-            .first_play
-            .iter()
-            .map(|first| &first.track)
-            .chain(report.top_tracks.iter().map(|ranked| &ranked.item))
-            .chain(report.top_artists.iter().filter_map(|ranked| ranked.preview.as_ref()))
-            .chain(report.top_albums.iter().filter_map(|ranked| ranked.preview.as_ref()))
-            .chain(report.genres.iter().flat_map(|genres| {
-                genres.top.iter().filter_map(|genre| genre.preview.as_ref())
-            }))
-            .chain(report.highlights.most_repeated.iter().map(|(track, _)| track))
-            .collect::<Vec<_>>();
+        let tracks =
+            report
+                .first_play
+                .iter()
+                .map(|first| &first.track)
+                .chain(report.top_tracks.iter().map(|ranked| &ranked.item))
+                .chain(
+                    report
+                        .top_artists
+                        .iter()
+                        .filter_map(|ranked| ranked.preview.as_ref()),
+                )
+                .chain(
+                    report
+                        .top_albums
+                        .iter()
+                        .filter_map(|ranked| ranked.preview.as_ref()),
+                )
+                .chain(report.genres.iter().flat_map(|genres| {
+                    genres.top.iter().filter_map(|genre| genre.preview.as_ref())
+                }))
+                .chain(
+                    report
+                        .highlights
+                        .most_repeated
+                        .iter()
+                        .map(|(track, _)| track),
+                )
+                .collect::<Vec<_>>();
         let urls = tracks
             .iter()
             .map(|track| &track.artwork_url)
-            .chain(report.top_artists.iter().map(|ranked| &ranked.item.artwork_url))
-            .chain(report.top_albums.iter().map(|ranked| &ranked.item.artwork_url));
+            .chain(
+                report
+                    .top_artists
+                    .iter()
+                    .map(|ranked| &ranked.item.artwork_url),
+            )
+            .chain(
+                report
+                    .top_albums
+                    .iter()
+                    .map(|ranked| &ranked.item.artwork_url),
+            );
         let commands = cover_requests(&mut self.covers, &mut self.artwork_order, urls);
         if self.wrapped_songs.is_none() {
             self.wrapped_songs = Some(tracks.into_iter().cloned().collect());
@@ -3447,12 +3505,8 @@ impl State {
             period @ Period::PastYear(_) => period,
             _ => Period::Year,
         };
-        let summary = crate::replay::summarize_top(
-            &self.collection.plays,
-            period,
-            chrono::Local::now(),
-            30,
-        );
+        let summary =
+            crate::replay::summarize_top(&self.collection.plays, period, chrono::Local::now(), 30);
         let mut names = Vec::new();
         for ranked in &summary.top_artists {
             let key = crate::wrapped::artist_key(&ranked.track.artist);
@@ -3931,7 +3985,10 @@ impl State {
 
     /// Whether a Last.fm API key is already available without asking the user to type one.
     pub fn has_saved_lastfm_key(&self) -> bool {
-        self.scrobbling.lastfm.as_ref().is_some_and(|account| !account.key.trim().is_empty())
+        self.scrobbling
+            .lastfm
+            .as_ref()
+            .is_some_and(|account| !account.key.trim().is_empty())
             || option_env!("SURCO_LASTFM_API_KEY").is_some_and(|key| !key.trim().is_empty())
     }
 
@@ -3943,8 +4000,14 @@ impl State {
             .as_ref()
             .map(|account| account.key.trim())
             .filter(|key| !key.is_empty())
-            .or_else(|| option_env!("SURCO_LASTFM_API_KEY").map(str::trim).filter(|key| !key.is_empty()))
-            .or_else(|| (!self.import_lastfm_key.trim().is_empty()).then_some(self.import_lastfm_key.trim()))
+            .or_else(|| {
+                option_env!("SURCO_LASTFM_API_KEY")
+                    .map(str::trim)
+                    .filter(|key| !key.is_empty())
+            })
+            .or_else(|| {
+                (!self.import_lastfm_key.trim().is_empty()).then_some(self.import_lastfm_key.trim())
+            })
     }
 
     /// The page a click leads to, if it leads to one.
@@ -5432,7 +5495,11 @@ impl State {
             let bulk = matches!(action, "queue" | "next" | "save" | "like" | "remove")
                 || (action.starts_with("add-") && action != "add-new");
             // A row of a multi-selection acts for every picked row; the others act for the row alone.
-            let picked = if bulk { self.picked_rows_with(row) } else { None };
+            let picked = if bulk {
+                self.picked_rows_with(row)
+            } else {
+                None
+            };
             if let Some(rows) = picked {
                 self.selecting = None;
                 return self.bulk_act(action, rows);
@@ -6681,9 +6748,9 @@ impl State {
                 commands.extend(self.genre_requests());
                 commands
             }
-            "wrapped-open" => {
-                self.prepare_wrapped().map_or_else(Vec::new, |(_, commands)| commands)
-            }
+            "wrapped-open" => self
+                .prepare_wrapped()
+                .map_or_else(Vec::new, |(_, commands)| commands),
             // A song of the open Wrapped, by its id: the slide's own or the one picked in a list.
             _ if id.starts_with("wrapped-song:") => {
                 let wanted = &id["wrapped-song:".len()..];
@@ -7095,6 +7162,16 @@ impl State {
                 self.settings.quality = quality;
                 vec![Command::Quality(quality.bps())]
             }
+            _ if id.starts_with("setting:catalog:") => {
+                let Some((catalog, ..)) = Catalog::ALL
+                    .into_iter()
+                    .find(|(_, key)| Some(*key) == id.strip_prefix("setting:catalog:"))
+                else {
+                    return Vec::new();
+                };
+                self.settings.catalog = catalog;
+                vec![Command::Catalog(catalog)]
+            }
             _ if id.starts_with("setting:video-quality:") => {
                 let Some((quality, ..)) = VideoQuality::ALL
                     .into_iter()
@@ -7341,10 +7418,16 @@ impl State {
                         return Vec::new();
                     };
                     self.import_seq = self.import_seq.wrapping_add(1);
-                    self.import_step = ImportStep::Input { reading: true, error: None };
+                    self.import_step = ImportStep::Input {
+                        reading: true,
+                        error: None,
+                    };
                     return vec![Command::ImportRead {
                         seq: self.import_seq,
-                        request: crate::import::ReadRequest::LastFm { user: value, api_key },
+                        request: crate::import::ReadRequest::LastFm {
+                            user: value,
+                            api_key,
+                        },
                     }];
                 }
                 if !self.import_source.is_link() {
@@ -7359,7 +7442,10 @@ impl State {
                     return Vec::new();
                 }
                 self.import_seq = self.import_seq.wrapping_add(1);
-                self.import_step = ImportStep::Input { reading: true, error: None };
+                self.import_step = ImportStep::Input {
+                    reading: true,
+                    error: None,
+                };
                 vec![Command::ImportRead {
                     seq: self.import_seq,
                     request: crate::import::ReadRequest::Link(value),
@@ -7384,7 +7470,10 @@ impl State {
             // The bell's card of a hidden import opens its result where the import left off.
             "import-report" => {
                 if let Some(step) = self.import_report.take() {
-                    if let ImportStep::Done { created, missed, .. } = &step {
+                    if let ImportStep::Done {
+                        created, missed, ..
+                    } = &step
+                    {
                         if let Some((id, _, _)) = created.first() {
                             self.imported = Some((*id, missed.clone()));
                         }
@@ -10224,7 +10313,10 @@ mod tests {
 
         click(&mut state, "select:page-track:0");
         click(&mut state, "select-more:page-track:2");
-        assert_eq!(state.selecting, Some(vec!["page-track:0".into(), "page-track:2".into()]));
+        assert_eq!(
+            state.selecting,
+            Some(vec!["page-track:0".into(), "page-track:2".into()])
+        );
         assert_eq!(state.selected_row.as_deref(), Some("page-track:2"));
         click(&mut state, "select-more:page-track:2");
         click(&mut state, "select-more:page-track:0");
@@ -10233,15 +10325,26 @@ mod tests {
         click(&mut state, "select:page-track:1");
         click(&mut state, "select-range:page-track:3");
         assert_eq!(state.selection_count(), 3);
-        assert_eq!(state.selected_row.as_deref(), Some("page-track:1"), "the anchor stays");
+        assert_eq!(
+            state.selected_row.as_deref(),
+            Some("page-track:1"),
+            "the anchor stays"
+        );
         click(&mut state, "select-range:page-track:0");
-        assert_eq!(state.selecting, Some(vec!["page-track:0".into(), "page-track:1".into()]));
+        assert_eq!(
+            state.selecting,
+            Some(vec!["page-track:0".into(), "page-track:1".into()])
+        );
 
         state.mobile = true;
         click(&mut state, "select-all");
         assert_eq!(state.selection_count(), 4);
         click(&mut state, "deselect");
-        assert_eq!(state.selection_count(), 4, "a phone's select mode survives a click elsewhere");
+        assert_eq!(
+            state.selection_count(),
+            4,
+            "a phone's select mode survives a click elsewhere"
+        );
         click(&mut state, "select-all");
         assert_eq!(state.selection_count(), 0, "all picked again, none picked");
 
@@ -10254,7 +10357,10 @@ mod tests {
         click(&mut state, "select-more:page-track:0");
         click(&mut state, "select-more:page-track:1");
         click(&mut state, "more:page-track:3");
-        assert_eq!(state.selecting, None, "a menu beside an unpicked row ends the picks");
+        assert_eq!(
+            state.selecting, None,
+            "a menu beside an unpicked row ends the picks"
+        );
     }
 
     #[test]
@@ -10281,7 +10387,10 @@ mod tests {
         click(&mut state, "select-toggle:page-track:1");
         click(&mut state, "select-toggle:page-track:2");
         click(&mut state, "do:like:page-track:1");
-        assert!(state.is_liked("b") && state.is_liked("c"), "a liked row stays liked");
+        assert!(
+            state.is_liked("b") && state.is_liked("c"),
+            "a liked row stays liked"
+        );
 
         click(&mut state, "select-mode");
         click(&mut state, "select-toggle:page-track:0");
@@ -10342,7 +10451,11 @@ mod tests {
         click(&mut state, "select-toggle:page-track:0");
         assert!(!state.can_reorder_selection());
         click(&mut state, "select-top");
-        assert_eq!(order(&state), ["e", "d", "c", "b", "a"], "a sorted page keeps its order");
+        assert_eq!(
+            order(&state),
+            ["e", "d", "c", "b", "a"],
+            "a sorted page keeps its order"
+        );
     }
 
     #[test]
@@ -12559,7 +12672,15 @@ mod tests {
 
         let commands = state.begin_wrapped(&report);
         for url in [cover, portrait] {
-            assert_eq!(commands.iter().filter(|cmd| matches!(cmd, Command::FetchArtwork(requested) if requested == url)).count(), 1);
+            assert_eq!(
+                commands
+                    .iter()
+                    .filter(
+                        |cmd| matches!(cmd, Command::FetchArtwork(requested) if requested == url)
+                    )
+                    .count(),
+                1
+            );
         }
         assert!(matches!(
             click(&mut state, &format!("wrapped-song:{}", song.id)).as_slice(),
@@ -12883,6 +13004,21 @@ mod tests {
             vec![Command::Output(Some("speakers".into()))],
             "a failed output can be retried"
         );
+    }
+
+    #[test]
+    fn the_catalog_is_chosen_in_settings_and_restored_with_the_rest() {
+        let mut state = State::default();
+        assert_eq!(
+            click(&mut state, "setting:catalog:spotify"),
+            vec![Command::Catalog(Catalog::Spotify)]
+        );
+        assert_eq!(state.settings.catalog, Catalog::Spotify);
+        let saved = serde_json::to_string(&state.settings).unwrap();
+        let restored: Settings = serde_json::from_str(&saved).unwrap();
+        assert_eq!(restored.catalog, Catalog::Spotify);
+        assert!(click(&mut state, "setting:catalog:nope").is_empty());
+        assert_eq!(state.settings.catalog, Catalog::Spotify);
     }
 
     #[test]
@@ -13508,6 +13644,7 @@ mod tests {
         let older: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(older.table_columns, TableColumns::default());
         assert_eq!(older.video_quality, VideoQuality::Automatic);
+        assert_eq!(older.catalog, Catalog::YouTubeMusic);
     }
 
     #[test]
@@ -14124,7 +14261,10 @@ mod tests {
         click(&mut state, "import-source:file");
         let cmds = click(&mut state, "import-pick-file");
         assert_eq!(cmds, vec![Command::PickImportFile { seq: 1 }]);
-        assert!(matches!(state.import_step, ImportStep::Input { reading: true, .. }));
+        assert!(matches!(
+            state.import_step,
+            ImportStep::Input { reading: true, .. }
+        ));
         state.apply(Event::ImportPickCancelled { seq: 1 });
         assert!(matches!(
             state.import_step,

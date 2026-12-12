@@ -49,6 +49,7 @@ fn startup_configures_playback_before_requests() {
             Command::Autoplay(_),
             Command::Crossfade(_),
             Command::Quality(_),
+            Command::Catalog(_),
             Command::VideoHeight(720),
             Command::Mono(_),
             Command::Normalize(_),
@@ -57,9 +58,9 @@ fn startup_configures_playback_before_requests() {
             ..
         ]
     ));
-    assert!(matches!(&commands[10], Command::Output(Some(device)) if device == "Test speakers"));
+    assert!(matches!(&commands[11], Command::Output(Some(device)) if device == "Test speakers"));
     assert!(
-        matches!(&commands[11], Command::Session { tracks, position } if tracks == &[track] && *position == 12.0)
+        matches!(&commands[12], Command::Session { tracks, position } if tracks == &[track] && *position == 12.0)
     );
     assert!(commands
         .iter()

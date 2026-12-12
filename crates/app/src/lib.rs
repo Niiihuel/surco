@@ -74,6 +74,15 @@ pub fn set_share_image(share: ShareImage) {
     let _ = SHARE_IMAGE.set(share);
 }
 
+/// Hands a PNG to the system's share sheet; false where there is none, as on the desktop.
+pub(crate) fn share_image(png: &[u8]) -> bool {
+    SHARE_IMAGE.get().is_some_and(|share| {
+        share(png)
+            .map_err(|error| eprintln!("share image: {error}"))
+            .is_ok()
+    })
+}
+
 static HAPTIC: OnceLock<fn()> = OnceLock::new();
 
 /// The phone's platform layer gives a short tick, as on a long press.

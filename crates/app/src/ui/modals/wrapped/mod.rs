@@ -7,6 +7,7 @@ mod fx;
 pub(in crate::ui) mod hub;
 mod input;
 mod motion;
+mod share_card;
 mod slides;
 mod story;
 mod text_fit;

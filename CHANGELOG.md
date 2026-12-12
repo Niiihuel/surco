@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.0
+
+### Added
+
+- A music catalog setting: search, artists and albums can come from Spotify instead of YouTube
+  Music. Audio always comes from YouTube.
+- Wrapped: share a story page as a card.
+- Drag over a page's songs to select them, and the page scrolls on near its edges.
+
+### Changed
+
+- Wrapped is for phones only: the desktop no longer shows its filter, card or menu entries.
+
 ## 1.1.1
 
 ### Added

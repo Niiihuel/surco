@@ -11,8 +11,8 @@ use surco_engine::{
     scrobble::Service,
     sponsorblock::CATEGORIES,
     state::{
-        equalizer_preset, Autostart, Language, LibraryView, Loudness, Quality, SettingsPart, Sort,
-        Updating, VideoQuality, CROSSFADE_MAX, EQUALIZER_DB, EQUALIZER_PRESETS,
+        equalizer_preset, Autostart, Catalog, Language, LibraryView, Loudness, Quality,
+        SettingsPart, Sort, Updating, VideoQuality, CROSSFADE_MAX, EQUALIZER_DB, EQUALIZER_PRESETS,
     },
     update::Note,
 };
@@ -286,6 +286,16 @@ fn sections(
                 settings.autoplay,
                 motion,
                 window,
+                cx,
+            )],
+        ));
+        sections.push(section(
+            text("desktop-catalog"),
+            vec![choice_row(
+                state,
+                "setting:catalog",
+                text("desktop-catalog-detail"),
+                true,
                 cx,
             )],
         ));
@@ -936,6 +946,19 @@ fn choices(state: &State, id: &str) -> Option<(&'static str, Options)> {
                         format!("setting:quality:{key}"),
                         label.text().into(),
                         settings.quality == quality,
+                    )
+                })
+                .collect(),
+        ),
+        "setting:catalog" => (
+            text("desktop-catalog"),
+            Catalog::ALL
+                .into_iter()
+                .map(|(catalog, key)| {
+                    (
+                        format!("setting:catalog:{key}"),
+                        catalog.label().into(),
+                        settings.catalog == catalog,
                     )
                 })
                 .collect(),

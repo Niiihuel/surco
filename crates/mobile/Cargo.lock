@@ -7664,7 +7664,7 @@ checksum = "13c2bddecc57b384dee18652358fb23172facb8a2c51ccc10d74c157bdea3292"
 
 [[package]]
 name = "surco"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "async-channel",
  "chrono",
@@ -7681,7 +7681,7 @@ dependencies = [
 
 [[package]]
 name = "surco-audio"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "opus",
  "rodio",
@@ -7691,7 +7691,7 @@ dependencies = [
 
 [[package]]
 name = "surco-core"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "fastrand 2.5.0",
  "serde",
@@ -7699,7 +7699,7 @@ dependencies = [
 
 [[package]]
 name = "surco-engine"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -7722,11 +7722,11 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
- "sha1 0.10.7",
  "sha2 0.10.9",
  "souvlaki",
  "surco-audio",
  "surco-core",
+ "surco-spotify",
  "surco-video",
  "surco-youtube",
  "sys-locale",
@@ -7738,7 +7738,7 @@ dependencies = [
 
 [[package]]
 name = "surco-mobile"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "android-activity",
  "android_logger",
@@ -7751,15 +7751,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "surco-spotify"
+version = "1.2.0"
+dependencies = [
+ "chrono",
+ "fastrand 2.5.0",
+ "reqwest",
+ "serde_json",
+ "sha1 0.10.7",
+ "surco-core",
+ "tokio",
+]
+
+[[package]]
 name = "surco-video"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "openh264",
 ]
 
 [[package]]
 name = "surco-youtube"
-version = "1.1.1"
+version = "1.2.0"
 dependencies = [
  "futures-util",
  "reqwest",

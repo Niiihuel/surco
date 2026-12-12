@@ -6,6 +6,7 @@ pub(super) mod grain;
 pub(super) mod hub_art;
 pub(super) mod loader;
 mod raster;
+pub(super) mod still;
 pub(super) mod text_art;
 mod thermal;
 

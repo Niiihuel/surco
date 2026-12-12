@@ -1,10 +1,13 @@
 use std::{
     collections::HashSet,
+    path::PathBuf,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use gpui_kit::{prelude::*, *};
+use gpui_kit::{component::button::{Button, ButtonCustomVariant, ButtonVariants}, prelude::*, *};
+use image::{Frame, RgbaImage};
+use smallvec::smallvec;
 use surco_core::{ArtistRef, Track};
 use surco_engine::wrapped::{artist_key, Ranked, WrappedReport};
 
@@ -13,7 +16,7 @@ use crate::{host::SurcoApp, icons::bundled_glyph};
 use super::{
     components::{
         cards::{self, DragSurface, PackAction, PackState},
-        chrome::{equalizer, footer_height, StoryChrome},
+        chrome::{control, equalizer, footer_height, StoryChrome},
         foil_preview,
         media::{self, CrateState},
         summary, swipe_hint,
@@ -24,10 +27,14 @@ use super::{
     },
     input::{self, PageScroll},
     motion::{self, phase, PAGE},
-    slides::{self, grouped, Slide},
+    share_card,
+    slides::{self, grouped, Slide, SlideCopy},
     text_fit::{Fit, FitCache},
-    tokens::{hairline, SlidePalette, TypeRole, CONTROL, FRAME_RADIUS, SURFACE, WHITE},
+    tokens::{hairline, SlidePalette, TypeRole, CONTROL, FRAME_RADIUS, PILL_RADIUS, SURFACE, WHITE},
 };
+
+/// The preview is shown at about 70% of the story height, so this keeps it sharp without the full card.
+const PREVIEW_SIZE: (u32, u32) = (720, 1280);
 
 pub(super) const PORTRAIT: f32 = 384. / 848.;
 /// Seconds into a slide that render it fully revealed: the leaving page, reduced motion.
@@ -60,6 +67,9 @@ pub(super) enum StoryAction {
     TogglePlay,
     Share,
     Top20,
+    SaveImage,
+    CopyText,
+    CloseShare,
 }
 
 impl StoryAction {
@@ -73,11 +83,48 @@ impl StoryAction {
             Self::TogglePlay => "wrapped-now-playing",
             Self::Share => "wrapped-share",
             Self::Top20 => "wrapped-top20",
+            Self::SaveImage => "wrapped-share-save",
+            Self::CopyText => "wrapped-share-copy",
+            Self::CloseShare => "wrapped-share-close",
         }
     }
 }
 
 pub(super) struct StoryClosed;
+
+/// The desktop share sheet: the finished card (PNG bytes to save) and a downscaled preview.
+struct ShareSheet {
+    png: Arc<[u8]>,
+    preview: Arc<RenderImage>,
+}
+
+/// The share text: the slide's copy, then the year.
+fn share_text(copy: &SlideCopy, year: u16) -> String {
+    [
+        Some(copy.title.clone()),
+        copy.number.clone(),
+        copy.detail.clone(),
+        Some(format!("Surco Wrapped {year}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// Pictures when the home folder has it, otherwise the home folder itself.
+fn save_dir() -> PathBuf {
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let pictures = home.join("Pictures");
+    if pictures.is_dir() {
+        pictures
+    } else {
+        home
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DrawerKind {
@@ -111,6 +158,9 @@ pub(crate) struct WrappedStory {
     /// The song last sent to the player, so each slide asks for its own only once.
     sounding: Option<String>,
     copied: bool,
+    /// True while the card is being rendered for a share.
+    preparing: bool,
+    share_sheet: Option<ShareSheet>,
     focus: FocusHandle,
     return_focus: FocusHandle,
     scroll: PageScroll,
@@ -154,6 +204,7 @@ impl WrappedStory {
         cx.on_release_in(window, |story, window, _| {
             story.effects.unmount(window);
             story.retire_leaving(window);
+            story.close_share(window);
         })
         .detach();
         let window_observers = [
@@ -192,6 +243,8 @@ impl WrappedStory {
             paused_by_user: false,
             navigated: index > 2,
             copied: false,
+            preparing: false,
+            share_sheet: None,
             focus,
             return_focus,
             scroll: PageScroll::default(),
@@ -761,6 +814,17 @@ impl WrappedStory {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // While the share sheet is open, only its own buttons and Escape act.
+        if self.share_sheet.is_some() {
+            match action {
+                StoryAction::Close | StoryAction::CloseShare => self.close_share(window),
+                StoryAction::SaveImage => self.save_share(window, cx),
+                StoryAction::CopyText => self.copy_share_text(window, cx),
+                _ => {}
+            }
+            cx.notify();
+            return;
+        }
         // While the drawer is open, Escape closes only it and the page keeps its slide.
         if self.drawer.is_some() {
             if action == StoryAction::Close {
@@ -843,25 +907,109 @@ impl WrappedStory {
                     }
                 }
             }
+            // Only the share sheet uses these; see the gate at the top.
+            StoryAction::SaveImage | StoryAction::CopyText | StoryAction::CloseShare => {}
             StoryAction::Share => {
-                let copy = self.current().copy(&self.report);
-                let content = [
-                    Some(copy.title),
-                    copy.number,
-                    copy.detail,
-                    Some(format!("Surco Wrapped {}", self.report.period.year())),
-                ]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join("\n");
-                if !crate::share(&content) {
-                    cx.write_to_clipboard(ClipboardItem::new_string(content));
+                if !self.preparing {
+                    self.preparing = true;
+                    let slide = self.current();
+                    let copy = slide.copy(&self.report);
+                    let year = self.report.period.year();
+                    let accent = slide.palette().hex();
+                    let text = share_text(&copy, year);
+                    let rendering = cx.background_executor().spawn(async move {
+                        let png = share_card::render(slide, &copy, year, accent)?;
+                        let mut preview = image::load_from_memory(&png)
+                            .ok()?
+                            .thumbnail(PREVIEW_SIZE.0, PREVIEW_SIZE.1)
+                            .into_rgba8();
+                        // GPUI images are BGRA.
+                        preview.chunks_exact_mut(4).for_each(|pixel| pixel.swap(0, 2));
+                        Some((png, preview))
+                    });
+                    cx.spawn_in(window, async move |story, cx| {
+                        let rendered = rendering.await;
+                        let _ = story.update_in(cx, |story, window, cx| {
+                            story.finish_share(rendered, text, window, cx)
+                        });
+                    })
+                    .detach();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Hands the card to the phone's share sheet; on the desktop it opens the in-story sheet.
+    /// Without a card (rendering failed), the text goes to the share sheet or the clipboard.
+    fn finish_share(
+        &mut self,
+        rendered: Option<(Vec<u8>, RgbaImage)>,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.preparing = false;
+        match rendered {
+            Some((png, preview)) => {
+                if !crate::share_image(&png) {
+                    self.close_share(window);
+                    self.share_sheet = Some(ShareSheet {
+                        png: png.into(),
+                        preview: Arc::new(RenderImage::new(smallvec![Frame::new(preview)])),
+                    });
+                }
+            }
+            None => {
+                if !crate::share(&text) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
                     self.copied = true;
                 }
             }
         }
         cx.notify();
+    }
+
+    fn close_share(&mut self, window: &mut Window) {
+        if let Some(sheet) = self.share_sheet.take() {
+            let _ = window.drop_image(sheet.preview);
+        }
+    }
+
+    /// Asks where to save the card, then writes it and reveals the file; cancelling keeps the sheet.
+    fn save_share(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(png) = self.share_sheet.as_ref().map(|sheet| sheet.png.clone()) else {
+            return;
+        };
+        let name = format!("surco-wrapped-{}.png", self.report.period.year());
+        let picked = cx.prompt_for_new_path(&save_dir(), Some(&name));
+        cx.spawn_in(window, async move |story, cx| {
+            let path = match picked.await {
+                Ok(Ok(Some(path))) => path,
+                Ok(Ok(None)) | Err(_) => return,
+                Ok(Err(error)) => {
+                    eprintln!("guardar imagen: {error}");
+                    return;
+                }
+            };
+            if let Err(error) = std::fs::write(&path, &png[..]) {
+                eprintln!("guardar imagen: {error}");
+                return;
+            }
+            let _ = story.update_in(cx, |story, window, cx| {
+                cx.reveal_path(&path);
+                story.close_share(window);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn copy_share_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = share_text(&self.current().copy(&self.report), self.report.period.year());
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.copied = true;
+        self.close_share(window);
     }
 
     fn tilt_to(&mut self, tilt: Tilt, cx: &mut Context<Self>) {
@@ -1823,7 +1971,9 @@ impl Render for WrappedStory {
                     .top(px(enter_dy))
                     .opacity(enter_alpha),
                 );
-            let share_label = if slide == Slide::Summary {
+            let share_label = if self.preparing {
+                "Preparando…"
+            } else if slide == Slide::Summary {
                 "Compartir"
             } else {
                 "Compartir esta historia"
@@ -1971,6 +2121,48 @@ impl Render for WrappedStory {
             None => (None, px(0.)),
         };
 
+        let share_sheet = self.share_sheet.as_ref().map(|sheet| {
+            let height = frame_height * 0.7;
+            div()
+                .id("wrapped-share-sheet")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgba(0x000000b3))
+                .on_click(cx.listener(|story, _: &ClickEvent, window, cx| {
+                    story.perform(StoryAction::CloseShare, window, cx);
+                }))
+                .child(
+                    div()
+                        .id("wrapped-share-card")
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap_6()
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(
+                            img(sheet.preview.clone())
+                                .h(height)
+                                .w(height * 9. / 16.)
+                                .flex_shrink_0()
+                                .rounded(px(12.))
+                                .object_fit(ObjectFit::Contain),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .gap_2()
+                                .child(sheet_button(&cx.weak_entity(), StoryAction::SaveImage, "Guardar imagen", true, cx))
+                                .child(sheet_button(&cx.weak_entity(), StoryAction::CopyText, "Copiar texto", false, cx))
+                                .child(sheet_button(&cx.weak_entity(), StoryAction::CloseShare, "Cerrar", false, cx)),
+                        ),
+                )
+        });
+
         div()
             .id("wrapped-story")
             .relative()
@@ -2075,5 +2267,39 @@ impl Render for WrappedStory {
                         }))
                     }),
             )
+            .children(share_sheet)
+    }
+}
+
+/// A pill of the share sheet: white for the main action, dark glass for the others.
+fn sheet_button(
+    story: &WeakEntity<WrappedStory>,
+    action: StoryAction,
+    label: &'static str,
+    primary: bool,
+    cx: &App,
+) -> Button {
+    let text = TypeRole::Control
+        .apply(div(), px(180.))
+        .whitespace_nowrap()
+        .child(label);
+    let button = control(story, action, label).h(CONTROL).px(px(16.)).rounded(PILL_RADIUS);
+    if primary {
+        button
+            .custom(
+                ButtonCustomVariant::new(cx)
+                    .foreground(SURFACE.into())
+                    .hover(rgb(0xeae8e4).into())
+                    .active(rgb(0xd8d6d2).into()),
+            )
+            .bg(rgb(WHITE))
+            .text_color(SURFACE)
+            .child(text)
+    } else {
+        button
+            .ghost()
+            .bg(rgba(0x262626b8))
+            .text_color(rgb(WHITE))
+            .child(text)
     }
 }

@@ -42,7 +42,11 @@ pub(crate) fn still_art(spec: ThermalSpec, radius: Pixels) -> Canvas<()> {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
-            let size = RasterSize::fit(f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let size = RasterSize::fit(
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+                window.scale_factor(),
+            );
             let image = STILLS.with_borrow_mut(|stills| {
                 let slot = stills.iter().position(|(kept, ..)| *kept == spec);
                 if let Some(index) = slot.filter(|&index| stills[index].1 == size) {
@@ -74,7 +78,11 @@ pub(in crate::ui::modals::wrapped) fn card_art(motion: bool, radius: Pixels) -> 
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
-            let size = RasterSize::fit(f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let size = RasterSize::fit(
+                f32::from(bounds.size.width),
+                f32::from(bounds.size.height),
+                window.scale_factor(),
+            );
             let now = Instant::now();
             let animate = motion && window.is_window_active();
             let image = STATE.with_borrow_mut(|state| {

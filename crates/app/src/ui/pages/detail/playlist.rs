@@ -302,7 +302,7 @@ pub(super) fn render(
         } else if phone {
             div()
                 .mb_4()
-                .child(playlist_rows(view, RowLayout::Phone, cx))
+                .child(playlist_rows(view, RowLayout::Phone, None, cx))
         } else {
             let table = Table {
                 row: "page-track",
@@ -314,7 +314,8 @@ pub(super) fn render(
                 dates: true,
             };
             let (cols, hidden) = table_columns(&mut app.bridge.state, table, width - 2. * inset);
-            let rows = playlist_rows(view, RowLayout::Desktop(cols), cx);
+            let scroll = chrome.scroll_handle();
+            let rows = playlist_rows(view, RowLayout::Desktop(cols), Some(scroll), cx);
             table_body(
                 &app.bridge.state,
                 Some(&mut chrome),
@@ -1419,6 +1420,15 @@ pub(in crate::ui::pages) fn track_table(
             cx,
         ));
     }
+    if table.row == "page-track" {
+        let indices: Vec<usize> = rows_data.iter().map(|(index, _)| *index).collect();
+        let row_at_position =
+            Rc::new(move |at: usize| indices.get(at).map(|index| format!("page-track:{index}")));
+        let scroll = chrome.as_ref().map(|chrome| chrome.scroll_handle());
+        rows = rows
+            .relative()
+            .child(marquee_layer(row_at_position, rows_data.len(), scroll, cx));
+    }
     table_body(
         &app.bridge.state,
         chrome,
@@ -1505,16 +1515,29 @@ fn row_window(
     first.saturating_sub(overscan).min(count)..end.min(count)
 }
 
-fn playlist_rows(view: Rc<PlaylistView>, layout: RowLayout, cx: &Context<SurcoApp>) -> AnyElement {
+fn playlist_rows(
+    view: Rc<PlaylistView>,
+    layout: RowLayout,
+    scroll: Option<ScrollHandle>,
+    cx: &Context<SurcoApp>,
+) -> AnyElement {
     let height = match &layout {
         RowLayout::Desktop(_) => encore::ROW_HEIGHT,
         RowLayout::Phone | RowLayout::Edit(_) => PHONE_ROW,
     };
     let total = px(height) * view.count;
     let app = cx.weak_entity();
+    let desktop = matches!(layout, RowLayout::Desktop(_));
+    let at = view.clone();
+    let row_at_position: Rc<dyn Fn(usize) -> Option<String>> = Rc::new(move |position| {
+        at.indices(position..position + 1)
+            .next()
+            .map(|index| format!("page-track:{index}"))
+    });
+    let marquee = desktop.then(|| marquee_layer(row_at_position.clone(), view.count, scroll, cx));
     // Reserve the full scroll extent. Prepaint sees the actual clipped viewport after scroll,
     // including touch momentum, without adding a second scroll container or a one-frame delay.
-    canvas(
+    let rows = canvas(
         move |bounds, window, cx| {
             let drag = match &layout {
                 RowLayout::Edit(drag) => {
@@ -1618,8 +1641,136 @@ fn playlist_rows(view: Rc<PlaylistView>, layout: RowLayout, cx: &Context<SurcoAp
     )
     .w_full()
     .h(total)
-    .flex_shrink_0()
-    .into_any_element()
+    .flex_shrink_0();
+    match marquee {
+        Some(marquee) => div()
+            .relative()
+            .w_full()
+            .h(total)
+            .flex_shrink_0()
+            .child(rows)
+            .child(marquee)
+            .into_any_element(),
+        None => rows.into_any_element(),
+    }
+}
+
+/// Edge of the page, in pixels, where a drag starts to scroll it.
+const MARQUEE_EDGE: f32 = 56.;
+
+/// The row under a pointer at `pointer_y`, rows of `height` from `top`, clamped to the table.
+fn row_at(pointer_y: f32, top: f32, height: f32, count: usize) -> Option<usize> {
+    (count > 0).then(|| {
+        ((pointer_y - top) / height)
+            .floor()
+            .clamp(0., (count - 1) as f32) as usize
+    })
+}
+
+/// Pixels the page scrolls this frame during a drag, negative up: zero away from its top and
+/// bottom edges, and faster the further past an edge the pointer is.
+fn edge_speed(pointer_y: f32, top: f32, bottom: f32) -> f32 {
+    let past = if pointer_y < top + MARQUEE_EDGE {
+        pointer_y - (top + MARQUEE_EDGE)
+    } else if pointer_y > bottom - MARQUEE_EDGE {
+        pointer_y - (bottom - MARQUEE_EDGE)
+    } else {
+        0.
+    };
+    past.clamp(-120., 120.) * 0.35
+}
+
+/// Drag-to-select over a page's rows: a press on a row starts a drag (see `track_row`), and while
+/// the button is held the rows the pointer passes are picked as a range. Near the page's top or
+/// bottom edge the page scrolls on. Painted without a hitbox, so it never takes a click from a row.
+fn marquee_layer(
+    rows: Rc<dyn Fn(usize) -> Option<String>>,
+    count: usize,
+    scroll: Option<ScrollHandle>,
+    cx: &Context<SurcoApp>,
+) -> impl IntoElement {
+    let app = cx.weak_entity();
+    // Mouse listeners can only be registered while painting.
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, cx| {
+            if !app
+                .read_with(cx, |app, _| app.marquee.is_some())
+                .unwrap_or(false)
+            {
+                return;
+            }
+            let height = encore::ROW_HEIGHT;
+            let pointer = window.mouse_position();
+            let mut top = f32::from(bounds.top());
+            if let Some(scroll) = &scroll {
+                let viewport = window.content_mask().bounds;
+                let speed = edge_speed(
+                    f32::from(pointer.y),
+                    f32::from(viewport.top()),
+                    f32::from(viewport.bottom()),
+                );
+                let mut offset = scroll.offset();
+                let max = f32::from(scroll.max_offset().y);
+                let y = (f32::from(offset.y) - speed).clamp(-max, 0.);
+                let moved = y - f32::from(offset.y);
+                if moved != 0. {
+                    offset.y = px(y);
+                    scroll.set_offset(offset);
+                    top += moved;
+                    window.request_animation_frame();
+                }
+            }
+            let up = app.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble && event.button == MouseButton::Left {
+                    up.update(cx, |app, cx| {
+                        app.marquee = None;
+                        cx.notify();
+                    })
+                    .ok();
+                }
+            });
+            let moving = app.clone();
+            let on_move = rows.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, _, _, cx| {
+                moving
+                    .update(cx, |app, cx| {
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            app.marquee = None;
+                            cx.notify();
+                        } else if let Some(row) =
+                            row_at(f32::from(event.position.y), top, height, count)
+                                .and_then(|at| on_move(at))
+                        {
+                            extend_marquee(app, row, cx);
+                        }
+                    })
+                    .ok();
+            });
+            // The row under the pointer, once the page has moved under it.
+            if let Some(row) =
+                row_at(f32::from(pointer.y), top, height, count).and_then(|at| rows(at))
+            {
+                app.update(cx, |app, cx| extend_marquee(app, row, cx)).ok();
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// Picks the rows from the drag's anchor to `row`, when the pointer has reached a new row.
+fn extend_marquee(app: &mut SurcoApp, row: String, cx: &mut Context<SurcoApp>) {
+    if app.marquee.as_ref() != Some(&row) {
+        app.marquee = Some(row.clone());
+        app.dispatch(
+            UiAction::Clicked {
+                id: format!("select-range:{row}"),
+            },
+            cx,
+        );
+    }
 }
 
 fn row_art(
@@ -1846,7 +1997,7 @@ fn edit_rows(view: Rc<PlaylistView>, window: &mut Window, cx: &mut Context<Surco
         .flex()
         .flex_col()
         .child(touch)
-        .child(playlist_rows(view, RowLayout::Edit(drag), cx))
+        .child(playlist_rows(view, RowLayout::Edit(drag), None, cx))
 }
 
 fn edit_row(
@@ -2588,6 +2739,7 @@ fn track_row(
         })
         .collect();
     let click_id = row_id.clone();
+    let press_id = row_id.clone();
     let select_id = format!("select:{row_id}");
     let range_id = format!("select-range:{row_id}");
     let more_id = format!("select-more:{row_id}");
@@ -2595,7 +2747,25 @@ fn track_row(
     div()
         .id(SharedString::from(format!("track-row:{row_id}")))
         // The page's own press lets the selection go; a press on a row keeps it for Shift and Ctrl.
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        // A plain press on a page's row also starts a drag-to-select from it (see `marquee_layer`).
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |app, event: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+                let modifiers = event.modifiers;
+                let plain =
+                    !(modifiers.shift || modifiers.control || modifiers.platform || modifiers.alt);
+                if plain && press_id.starts_with("page-track:") && !crate::ui::mobile_layout() {
+                    app.marquee = Some(press_id.clone());
+                    app.dispatch(
+                        UiAction::Clicked {
+                            id: format!("select:{press_id}"),
+                        },
+                        cx,
+                    );
+                }
+            }),
+        )
         .on_mouse_down(
             MouseButton::Right,
             cx.listener(move |app, event: &MouseDownEvent, _, cx| {
@@ -2613,6 +2783,12 @@ fn track_row(
                 range_id.clone()
             } else if modifiers.control || modifiers.platform {
                 more_id.clone()
+            } else if !modifiers.alt
+                && select_id.starts_with("select:page-track:")
+                && !crate::ui::mobile_layout()
+            {
+                // The press already selected it; a drag let go back on this row keeps its range.
+                return;
             } else {
                 select_id.clone()
             };
@@ -3028,9 +3204,28 @@ mod tests {
     use gpui_kit::{point, px, size, Bounds};
 
     use super::{
-        age_in_days, calendar, columns, row_window, Shown, COVER_PREFETCH, NARROW_TABLE, OVERSCAN,
-        ROW_PAD,
+        age_in_days, calendar, columns, edge_speed, row_at, row_window, Shown, COVER_PREFETCH,
+        NARROW_TABLE, OVERSCAN, ROW_PAD,
     };
+
+    #[test]
+    fn a_drag_picks_the_row_under_the_pointer_clamped_to_the_table() {
+        // Rows of 60 from y = 100: the first spans 100..160, the second 160..220.
+        assert_eq!(row_at(105., 100., 60., 10), Some(0));
+        assert_eq!(row_at(165., 100., 60., 10), Some(1));
+        assert_eq!(row_at(-500., 100., 60., 10), Some(0));
+        assert_eq!(row_at(1e6, 100., 60., 10), Some(9));
+        assert_eq!(row_at(105., 100., 60., 0), None);
+    }
+
+    #[test]
+    fn the_page_scrolls_only_near_its_edges_and_faster_further_out() {
+        assert_eq!(edge_speed(300., 0., 600.), 0.);
+        assert!(edge_speed(10., 0., 600.) < 0.);
+        assert!(edge_speed(590., 0., 600.) > 0.);
+        assert!(edge_speed(-1000., 0., 600.) < edge_speed(-10., 0., 600.));
+        assert_eq!(edge_speed(-1000., 0., 600.), -42.);
+    }
 
     #[test]
     fn a_deep_scroll_builds_only_visible_rows_with_overscan() {

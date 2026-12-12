@@ -559,7 +559,9 @@ fn render_account_popover(app: &SurcoApp, window: &mut Window, cx: &mut Cx<'_>) 
             text("common-settings"),
             cx,
         ))
-        .child(popover_item("replay", "replay", text("wrapped-name"), cx))
+        .when(crate::ui::mobile_layout(), |d| {
+            d.child(popover_item("replay", "replay", text("wrapped-name"), cx))
+        })
         .child(div().my(px(4.)).h(px(1.)).bg(rgba(0xFFFFFF1A)))
         .child(popover_item(
             "account-handoff",

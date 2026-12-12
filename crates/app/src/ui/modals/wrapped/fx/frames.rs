@@ -138,9 +138,10 @@ impl Effects {
         if self.closed {
             return None;
         }
+        let scale = window.scale_factor();
         let selection = selection.map(|(effect, view)| Surface {
             effect,
-            size: RasterSize::fit(f32::from(view.width), f32::from(view.height)),
+            size: RasterSize::fit(f32::from(view.width), f32::from(view.height), scale),
         });
         if self.selection != selection {
             self.clear(window);

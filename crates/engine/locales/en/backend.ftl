@@ -16,6 +16,7 @@ backend-update-mismatch = The download isn't the program the version published.
 backend-update-no-location = Couldn't tell where the program is installed.
 backend-update-replace-failed = Couldn't replace the program: { $error }
 backend-update-allow = Allow Surco to install apps, then tap Retry.
+backend-spotify-no-match = This song couldn't be found on YouTube.
 backend-no-audio = YouTube didn't offer audio for this track.
 backend-download-cut = The download stopped before it finished.
 backend-save-failed = Couldn't save to disk: { $error }

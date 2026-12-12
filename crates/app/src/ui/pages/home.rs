@@ -115,7 +115,8 @@ pub(super) fn render(
     let has_plays = !app.bridge.state.collection.plays.is_empty();
     let editorial_available = because.iter().take(3).any(|(_, tracks)| !tracks.is_empty());
     let available = Available {
-        wrapped: has_plays,
+        // Wrapped is phone-only.
+        wrapped: has_plays && phone,
         music: !heard.is_empty()
             || !recent_picks.is_empty()
             || !picked_albums.is_empty()
@@ -373,7 +374,7 @@ pub(super) fn render(
             app, columns, cx,
         ));
     }
-    if has_plays && matches!(selected, Category::All | Category::Wrapped) {
+    if phone && has_plays && matches!(selected, Category::All | Category::Wrapped) {
         top_section = top_section.child(crate::ui::modals::wrapped::hub::home_banner(
             !reduce_motion,
             cx,
