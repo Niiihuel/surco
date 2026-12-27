@@ -1,5 +1,7 @@
 package io.github.niiihuel.music;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
@@ -126,5 +128,16 @@ final class Native {
         MAIN.post(() -> {
             if (activity != null) activity.startActivity(Intent.createChooser(send, null));
         });
+    }
+
+    private static void copy(byte[] text) {
+        app.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(null, text(text)));
+    }
+
+    /** Android gives it only while the app is in front. */
+    private static byte[] paste() {
+        final ClipData clip = app.getSystemService(ClipboardManager.class).getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return bytes(null);
+        return bytes(clip.getItemAt(0).coerceToText(app).toString());
     }
 }

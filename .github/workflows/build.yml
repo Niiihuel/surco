@@ -81,7 +81,12 @@ jobs:
           }
           see() { sleep "$2"; screencapture -x "shots/$1.png"; }
           touch_at() { ./press Surco 1244 760 "$@"; }
+          keys() { osascript -e "tell application \"System Events\" to $1"; }
           see 1-home 0
+          touch_at 95 131; sleep 2; touch_at 1134 68; sleep 1
+          keys 'keystroke "mira"'; see 1-typed 2
+          printf ' vale' | pbcopy; keys 'keystroke "v" using command down'; see 1-pasted 2
+          touch_at 95 174; sleep 2
           touch_at 860 260; see 2-album 4
           touch_at 902 394; see 3-playing 3
           touch_at 740 715; see 4-player 5
@@ -132,6 +137,8 @@ jobs:
         run: |
           # Without the drawing of a phone around it, the window is its screen.
           defaults write com.apple.iphonesimulator ShowChrome -bool false
+          # And without the Mac's keyboard it shows its own.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
           xcrun simctl boot "$(xcrun simctl list devices available | grep 'iPhone 17 (' | tail -1 | grep -oE '[0-9A-F-]{36}')"
           open -a Simulator
           Platform/Apple.sh --simulator --demo
@@ -142,6 +149,13 @@ jobs:
           touch_at() { ./press Simulator 402 874 "$@"; }
           keys() { osascript -e 'tell application "Simulator" to activate' -e "tell application \"System Events\" to $1"; }
           see 1-home 0
+          touch_at 342 832; sleep 2; touch_at 200 143; see 1-keyboard 4
+          touch_at 319 721; touch_at 300 613; see 1-typed 3
+          printf 'vale' | xcrun simctl pbcopy booted
+          touch_at 250 89; see 1-menu 2
+          touch_at 64 136; see 1-pasted 3
+          xcrun simctl terminate booted io.github.niiihuel.surco
+          xcrun simctl launch booted io.github.niiihuel.surco; sleep 8
           touch_at 100 330; see 2-album 4
           touch_at 207 530; see 3-playing 4
           touch_at 130 765; see 4-player 5

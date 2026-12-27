@@ -1,3 +1,33 @@
+diff --git a/Source/Controllers/TabBarController/TabBarController.cpp b/Source/Controllers/TabBarController/TabBarController.cpp
+index 4c094c3..0047626 100644
+--- a/Source/Controllers/TabBarController/TabBarController.cpp
++++ b/Source/Controllers/TabBarController/TabBarController.cpp
+@@ -994,7 +994,8 @@ void TabBarController::pageDidScroll(ScrollView &scrollView) {
+     const double start = -inset.top_;
+     const double end =
+         std::max(start, scrollView.contentSize().height + inset.bottom_ - scrollView.bounds().size.height);
+-    const double offset = scrollView.contentOffset().y;
++    // What springs back beyond an end is not a scroll.
++    const double offset = std::clamp(scrollView.contentOffset().y, start, end);
+     // From the end that the content starts from, where the whole bar waits.
+     const double distance =
+         minimizeBehavior_ == TabBarMinimizeBehavior::OnScrollUp ? end - offset : offset - start;
+@@ -1005,8 +1006,13 @@ void TabBarController::pageDidScroll(ScrollView &scrollView) {
+         // Only the person's scrolls count.
+         scrollTurn_.reset();
+     } else {
+-        scrollTurn_ = std::min(scrollTurn_.value_or(distance), distance);
+-        scrolledAway_ = scrolledAway_ || distance - *scrollTurn_ > minimizingDistance;
++        // As far back as it went since it turned, or as far away while the bar is small.
++        const double turn = scrollTurn_.value_or(distance);
++        scrollTurn_ = scrolledAway_ ? std::max(turn, distance) : std::min(turn, distance);
++        if (std::abs(distance - *scrollTurn_) > minimizingDistance) {
++            scrolledAway_ = !scrolledAway_;
++            scrollTurn_ = distance;
++        }
+     }
+     updateMinimized();
+ }
 diff --git a/Source/Views/ScrollView/ScrollView.cpp b/Source/Views/ScrollView/ScrollView.cpp
 index d3c3162..5eb26b4 100644
 --- a/Source/Views/ScrollView/ScrollView.cpp
@@ -28,3 +58,17 @@ index d3c3162..5eb26b4 100644
          )
      };
  }
+diff --git a/include/Morphglass/Controllers/TabBarController/TabBarController.h b/include/Morphglass/Controllers/TabBarController/TabBarController.h
+index 6908d25..cc061a5 100644
+--- a/include/Morphglass/Controllers/TabBarController/TabBarController.h
++++ b/include/Morphglass/Controllers/TabBarController/TabBarController.h
+@@ -299,7 +299,8 @@ class TabBarController : public ViewController, public TabBarDelegate {
+     std::shared_ptr<ScrollViewDelegate> scrollObserver_;
+     std::weak_ptr<ScrollView> observedScrollView_;
+     std::vector<std::shared_ptr<ScrollEdgeElementContainerInteraction>> edgeElements_;
+-    // The nearest that a scroll has been to the end where the whole bar waits.
++    // The nearest that a scroll has been to the end where the whole bar waits, or the farthest from it once the bar
++    // is small.
+     std::optional<double> scrollTurn_;
+     bool scrolledAway_ = false;
+     bool searching_ = false;

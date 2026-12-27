@@ -84,7 +84,7 @@ if(APPLE)
     if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
         set(MUSIC_BUILD 1 CACHE STRING "Which build of this version it is, for TestFlight")
         add_executable(Music MACOSX_BUNDLE Platform/iOS/main.mm Platform/iOS/Sound.mm Platform/iOS/Film.mm
-            Platform/iOS/SignIn.mm ${musicDemo})
+            Platform/iOS/SignIn.mm Platform/iOS/Keyboard.mm ${musicDemo})
         target_link_libraries(Music PRIVATE MusicApp Morphglass::UIKit "-framework UIKit" "-framework AVFoundation"
             "-framework CoreMedia" "-framework CoreVideo" "-framework MediaPlayer" "-framework WebKit")
         set_target_properties(Music PROPERTIES
@@ -101,7 +101,8 @@ if(APPLE)
         target_sources(Music PRIVATE ${musicPhoneResources})
         set_source_files_properties(${musicPhoneResources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     else()
-        add_executable(Music MACOSX_BUNDLE Platform/macOS/main.mm Platform/macOS/Surco.icns ${musicDemo})
+        add_executable(Music MACOSX_BUNDLE Platform/macOS/main.mm Platform/macOS/Keyboard.mm Platform/macOS/Surco.icns
+            ${musicDemo})
         set_source_files_properties(Platform/macOS/Surco.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
         set_target_properties(Music PROPERTIES MACOSX_BUNDLE_ICON_FILE Surco)
         target_link_libraries(Music PRIVATE MusicApp Morphglass::AppKit "-framework AppKit")

@@ -7,6 +7,7 @@
 #include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Views/CollectionView/CollectionViewDragAndDrop.h"
 #include "Morphglass/Views/CollectionViewCompositionalLayout/CollectionViewCompositionalLayout.h"
+#include "Morphglass/Views/ContentUnavailable/ContentUnavailableConfiguration.h"
 #include <set>
 
 namespace music {
@@ -109,6 +110,8 @@ class PageController final : public morphglass::ViewController,
     void showSearches();
     // Until what the page has now comes.
     void showLoading();
+
+    void showMessage(morphglass::ContentUnavailableConfiguration message);
     // Songs that would go well in the playlist.
     void suggest();
     // Puts the song in the playlist, or gives it to whom it is chosen for.

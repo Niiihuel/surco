@@ -26,6 +26,8 @@ struct Phone {
     jmethodID order = nullptr;
     jmethodID signIn = nullptr;
     jmethodID share = nullptr;
+    jmethodID copy = nullptr;
+    jmethodID paste = nullptr;
     jmethodID playerShown = nullptr;
 };
 Phone phone;
@@ -135,8 +137,11 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     phone.order = env->GetStaticMethodID(phone.native, "order", "(IJ)V");
     phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "()V");
     phone.share = env->GetStaticMethodID(phone.native, "share", "([B)V");
+    phone.copy = env->GetStaticMethodID(phone.native, "copy", "([B)V");
+    phone.paste = env->GetStaticMethodID(phone.native, "paste", "()[B");
     phone.playerShown = env->GetStaticMethodID(phone.native, "playerShown", "(Z)V");
-    return phone.run && phone.load && phone.order && phone.signIn && phone.share && phone.playerShown
+    return phone.run && phone.load && phone.order && phone.signIn && phone.share && phone.copy &&
+                   phone.paste && phone.playerShown
                ? JNI_VERSION_1_6
                : JNI_ERR;
 }
@@ -170,6 +175,27 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArra
             clearJNIException(env);
         }
     };
+    morphglass::Pasteboard::general().setSystem(
+        [](const std::string &copied) {
+            if (const auto env = currentJNIEnv()) {
+                const auto text = bytes(env, copied);
+                env->CallStaticVoidMethod(phone.native, phone.copy, text);
+                clearJNIException(env);
+                env->DeleteLocalRef(text);
+            }
+        },
+        [](const morphglass::Pasteboard::Completion &done) {
+            std::string copied;
+            if (const auto env = currentJNIEnv()) {
+                const auto got = static_cast<jbyteArray>(env->CallStaticObjectMethod(phone.native, phone.paste));
+                if (clearJNIException(env); got) {
+                    copied = text(env, got);
+                    env->DeleteLocalRef(got);
+                }
+            }
+            done(std::move(copied));
+        }
+    );
     return bytes(env, music::Engine::shared().start(std::move(options)));
 }
 

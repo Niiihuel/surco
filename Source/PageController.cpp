@@ -12,7 +12,6 @@
 #include "Morphglass/Menus/DeferredMenuElement/DeferredMenuElement.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/CollectionViewListCell/CollectionViewListCell.h"
-#include "Morphglass/Views/ContentUnavailable/ContentUnavailableConfiguration.h"
 #include "Morphglass/Views/NavigationBar/NavigationBar.h"
 #include "Morphglass/Views/NavigationItem/NavigationItem.h"
 #include "Morphglass/Controllers/TabBarController/TabBarController.h"
@@ -217,6 +216,7 @@ void PageController::viewDidLoad() {
         search->setSearchResultsUpdater(self());
         search->setDelegate(self());
         navigationItem()->setSearchController(search);
+        navigationItem()->setHidesSearchBarWhenScrolling(false);
         results_->setOpener([weak](const Item &item) {
             if (const auto controller = weak.lock()) {
                 controller->open(item);
@@ -228,6 +228,7 @@ void PageController::viewDidLoad() {
         search->searchBar()->setPlaceholder(address_ == playlists ? tr("Find in Playlists") : tr("Artists, Songs, and More"));
         search->setSearchResultsUpdater(self());
         navigationItem()->setSearchController(search);
+        navigationItem()->setHidesSearchBarWhenScrolling(false);
         navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::Stacked);
     }
     makeFinder();
@@ -567,7 +568,7 @@ void PageController::load() {
         empty.button.configuration = ButtonConfiguration::glass(ButtonConfiguration::Style::ProminentGlass);
         empty.button.configuration.title = tr("Sign In");
         empty.button.action = [] { Engine::shared().signIn(); };
-        setContentUnavailableConfiguration(std::make_shared<ContentUnavailableConfiguration>(empty));
+        showMessage(std::move(empty));
         return;
     }
     if (page_.sections.empty() && !loaded_) {
@@ -583,9 +584,16 @@ void PageController::load() {
 void PageController::showLoading() {
     page_ = {};
     rebuild();
-    setContentUnavailableConfiguration(
-        std::make_shared<ContentUnavailableConfiguration>(ContentUnavailableConfiguration::loading())
-    );
+    showMessage(ContentUnavailableConfiguration::loading());
+}
+
+void PageController::showMessage(ContentUnavailableConfiguration message) {
+    if (!sections_.empty()) {
+        // In what the links leave.
+        collection_->layoutIfNeeded();
+        message.directionalLayoutMargins.top += collection_->contentSize().height;
+    }
+    setContentUnavailableConfiguration(std::make_shared<ContentUnavailableConfiguration>(std::move(message)));
 }
 
 void PageController::suggest() {
@@ -686,12 +694,13 @@ void PageController::showFailure(const std::string &reason) {
             controller->load();
         }
     };
-    setContentUnavailableConfiguration(std::make_shared<ContentUnavailableConfiguration>(failure));
+    showMessage(std::move(failure));
 }
 
 void PageController::rebuild() {
     sections_.clear();
-    if (!links_.empty() && isCompact()) {
+    // Without an account none of them leads anywhere.
+    if (!links_.empty() && isCompact() && library_) {
         auto links = links_;
         if (youtube_) {
             std::erase_if(links, [](const Item &link) { return link.address == "library:podcasts"; });
@@ -760,7 +769,7 @@ void PageController::rebuild() {
     if (!found && filter_.empty()) {
         empty.text = address_ == "queue" ? tr("The Queue Is Empty") : tr("Nothing Here Yet");
     }
-    setContentUnavailableConfiguration(std::make_shared<ContentUnavailableConfiguration>(empty));
+    showMessage(std::move(empty));
 }
 
 void PageController::stateChanged() {
@@ -1221,6 +1230,12 @@ double PageController::scrolled() const {
 
 void PageController::scrollViewWillBeginDragging(ScrollView &) {
     const bool phone = traitCollection().userInterfaceIdiom == UserInterfaceIdiom::Phone;
+    if (const auto window = view()->window(); window && !isOnDesktop()) {
+        // The keyboard makes way for what is looked at.
+        if (const auto writing = window->firstResponder(); writing && window->windowScene()->textInput()) {
+            writing->resignFirstResponder();
+        }
+    }
     if (!finder_ || !phone || finderHeight_ > 0 || scrolled() > 1) {
         return;
     }
