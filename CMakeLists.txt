@@ -117,6 +117,8 @@ if(ANDROID)
     add_library(MusicAndroid SHARED Platform/Android/MusicAndroid.cpp ${musicDemo})
     target_include_directories(MusicAndroid PRIVATE "${MUSIC_MORPHGLASS}")
     target_link_libraries(MusicAndroid PRIVATE MusicApp Morphglass::Android)
+    # The threads of the demo that stop on their own are still experimental in the NDK.
+    target_compile_options(MusicAndroid PRIVATE $<$<BOOL:${MUSIC_DEMO}>:-fexperimental-library>)
     # Only what Java calls is seen from outside, and what is not used goes away. Android 15 has pages of 16 KB.
     target_link_options(MusicAndroid PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,--gc-sections" "-Wl,-z,max-page-size=16384")
 endif()

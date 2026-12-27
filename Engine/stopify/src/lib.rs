@@ -24,18 +24,20 @@ mod store;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use reqwest::{RequestBuilder, Response, StatusCode};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use session::Session;
 
 /// Spotify answers its web player, and nothing else, on these addresses.
 const BROWSER: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36";
 const APP_VERSION: &str = "1.3.6.121.g2b2ea800fe12";
+/// What is told when Spotify refuses the saved login.
+pub const LOGIN_ENDED: &str = "Spotify ended this login. Sign in again.";
 const ORIGIN: &str = "https://open.spotify.com";
 const QUERY_URL: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
 /// Hashes are looked up again in the player's code at most this often.
@@ -113,7 +115,7 @@ pub struct Engine {
     store: store::Store,
     session: tokio::sync::Mutex<Option<Session>>,
     /// Spotify refused the saved login the last time it was asked.
-    ended: AtomicBool,
+    ended: watch::Sender<bool>,
     hashes: tokio::sync::RwLock<HashMap<&'static str, String>>,
     /// When the hashes were last looked up again; held while they are, so callers queue behind it.
     rediscovered: tokio::sync::Mutex<Option<Instant>>,
@@ -165,7 +167,7 @@ impl Engine {
             http,
             store,
             session: tokio::sync::Mutex::new(session),
-            ended: AtomicBool::new(false),
+            ended: watch::Sender::default(),
             hashes: tokio::sync::RwLock::new(hashes::DEFAULT.into_iter().map(|(name, hash)| (name, hash.to_owned())).collect()),
             rediscovered: tokio::sync::Mutex::new(None),
             lyrics: Mutex::default(),
@@ -187,7 +189,7 @@ impl Engine {
         })?;
         *slot = Some(fresh);
         drop(slot);
-        self.ended.store(false, Ordering::Relaxed);
+        self.ended.send_replace(false);
         // After a login that ended, somebody else may come in: what the other one had here goes.
         if let Some(before) = self.store.read(|saved| saved.profile.clone())
             && self.profile().await.is_ok_and(|now| now.id != before.id)
@@ -203,17 +205,17 @@ impl Engine {
         let mut slot = self.session.lock().await;
         self.store.update(|saved| saved.session = Some(session.clone()))?;
         *slot = Some(session);
-        self.ended.store(false, Ordering::Relaxed);
+        self.ended.send_replace(false);
         Ok(())
     }
 
     pub fn signed_in(&self) -> bool {
-        self.store.read(|saved| !saved.cookies.is_empty() || saved.session.as_ref().is_some_and(|session| !session.anonymous))
+        !*self.ended.borrow() && self.store.read(|saved| !saved.cookies.is_empty() || saved.session.as_ref().is_some_and(|session| !session.anonymous))
     }
 
-    /// Whether Spotify refused the saved login the last time: only signing in again helps.
-    pub fn login_ended(&self) -> bool {
-        self.ended.load(Ordering::Relaxed)
+    /// Whether Spotify refused the saved login: until somebody signs in, or the app opens again, there is no account.
+    pub fn login_ended(&self) -> watch::Receiver<bool> {
+        self.ended.subscribe()
     }
 
     /// Forgets the account and everything of it but the downloads.
@@ -222,7 +224,7 @@ impl Engine {
         let mut slot = self.session.lock().await;
         self.store.update(|saved| *saved = store::Saved { device_id: std::mem::take(&mut saved.device_id), ..Default::default() })?;
         *slot = None;
-        self.ended.store(false, Ordering::Relaxed);
+        self.ended.send_replace(false);
         Ok(())
     }
 
@@ -237,17 +239,30 @@ impl Engine {
         if let Some(current) = slot.as_ref().filter(|current| current.fresh()) {
             return Ok(current.clone());
         }
-        let mut cookies = self.store.read(|saved| saved.cookies.clone());
-        // Tokens a web view gave have no cookies to renew them: only the app can bring new ones.
-        if cookies.is_empty() && slot.as_ref().is_some_and(|old| !old.anonymous) {
-            return Err(Error::Auth("the session ended; bring new tokens".into()));
+        if !*self.ended.borrow() {
+            let saved = self.store.read(|saved| saved.cookies.clone());
+            // Tokens a web view gave have no cookies to renew them: only the app can bring new ones.
+            if saved.is_empty() && slot.as_ref().is_some_and(|old| !old.anonymous) {
+                return Err(Error::Auth("the session ended; bring new tokens".into()));
+            }
+            let mut cookies = saved.clone();
+            let fresh = session::create(&self.http, &mut cookies, &self.device_id()).await;
+            // Kept even when what came after them failed: the old ones may not be good any more.
+            if cookies != saved {
+                self.store.update(|saved| saved.cookies = cookies)?;
+            }
+            if saved.is_empty() || !matches!(fresh, Err(Error::Auth(_))) {
+                let fresh = fresh?;
+                self.store.update(|saved| saved.session = Some(fresh.clone()))?;
+                *slot = Some(fresh.clone());
+                return Ok(fresh);
+            }
+            self.ended.send_replace(true);
         }
-        let fresh = session::create(&self.http, &mut cookies, &self.device_id()).await;
-        self.ended.store(!cookies.is_empty() && matches!(fresh, Err(Error::Auth(_))), Ordering::Relaxed);
-        let fresh = fresh?;
-        self.store.update(|saved| (saved.cookies, saved.session) = (cookies, Some(fresh.clone())))?;
-        *slot = Some(fresh.clone());
-        Ok(fresh)
+        // What Spotify shows to anybody. The login stays saved, and is tried again when the app opens.
+        let nobody = session::create(&self.http, &mut String::new(), &self.device_id()).await?;
+        *slot = Some(nobody.clone());
+        Ok(nobody)
     }
 
     /// Ends `refused`, unless someone already replaced it.

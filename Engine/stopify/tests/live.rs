@@ -104,3 +104,20 @@ async fn only_what_an_artist_made() {
     println!("{:?}", songs.iter().map(|song| (&song.name, &song.track.as_ref().unwrap().artist)).collect::<Vec<_>>());
     assert!(songs.len() > 3 && songs.iter().all(|song| song.track.as_ref().unwrap().artist.contains("Beatles")));
 }
+
+#[tokio::test]
+#[ignore = "network"]
+async fn a_login_that_spotify_refuses_leaves_what_anybody_sees_and_stays_saved() {
+    let data_dir = std::env::temp_dir().join(format!("stopify-live-ended-{}", std::process::id()));
+    std::fs::create_dir_all(&data_dir).unwrap();
+    let login = format!("sp_dc=AQ{}", "b".repeat(150));
+    std::fs::write(data_dir.join("state.json"), format!(r#"{{ "cookies": "{login}" }}"#)).unwrap();
+    let engine = engine("ended");
+    let ended = engine.login_ended();
+    assert!(engine.signed_in() && !*ended.borrow());
+    assert!(!engine.home("").await.unwrap().sections.is_empty());
+    assert!(!engine.signed_in() && *ended.borrow());
+    assert!(engine.go_online().await.unwrap_err().to_string().contains(stopify_engine::LOGIN_ENDED));
+    assert!(std::fs::read_to_string(data_dir.join("state.json")).unwrap().contains(&login));
+    std::fs::remove_dir_all(data_dir).unwrap();
+}

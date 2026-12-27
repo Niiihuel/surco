@@ -335,7 +335,7 @@ impl Engine {
             return Ok(());
         }
         if self.session().await?.anonymous {
-            return Err(Error::Auth("sign in to play".into()));
+            return Err(self.nobody());
         }
         let mut connection = self.connect.connection.subscribe();
         {
@@ -348,6 +348,11 @@ impl Engine {
             Ok(Ok(_)) => Ok(()),
             _ => Err(Error::Network("Spotify Connect did not answer".into())),
         }
+    }
+
+    /// Why there is no account.
+    fn nobody(&self) -> Error {
+        Error::Auth(if *self.ended.borrow() { crate::LOGIN_ENDED } else { "sign in to play" }.into())
     }
 
     /// Stops being a Connect device.
@@ -382,6 +387,9 @@ impl Engine {
     async fn listen(&self) -> Result<std::convert::Infallible> {
         let lost = |error: tungstenite::Error| Error::Network(error.to_string());
         let session = self.session().await?;
+        if session.anonymous {
+            return Err(self.nobody());
+        }
         let mut request = format!("wss://dealer.spotify.com/?access_token={}", session.access).into_client_request().map_err(lost)?;
         for (name, value) in [("User-Agent", BROWSER), ("Origin", ORIGIN)] {
             request.headers_mut().insert(name, tungstenite::http::HeaderValue::from_static(value));

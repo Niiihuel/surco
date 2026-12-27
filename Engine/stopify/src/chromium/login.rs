@@ -17,6 +17,10 @@ const PAGE: &str = "https://accounts.spotify.com/en/login?continue=https%3A%2F%2
 /// Where the browser saves its cookies, up to half a minute after it gets them. Windows has the second.
 const SAVED: [&str; 2] = ["Default/Cookies", "Default/Network/Cookies"];
 
+/// The browser that is asked for the cookies opens Spotify's page again, by [`KEEP`]. With a network the page would get new
+/// ones for itself, and those already read could stop being good.
+const ALONE: &str = "--host-resolver-rules=MAP * ~NOTFOUND";
+
 /// Without it a browser forgets, when it opens again, the cookies that last one session.
 const KEEP: &str = "--restore-last-session";
 
@@ -99,7 +103,7 @@ async fn visit(engine: &Engine, args: &[&str]) -> Result<Vec<(String, String)>> 
     }
     drop(window);
     let _ = std::fs::remove_file(profile.0.join("DevToolsActivePort"));
-    let reader = Browser::open(&profile.0, &["--headless=new", "--remote-debugging-port=0", "about:blank"])?;
+    let reader = Browser::open(&profile.0, &["--headless=new", "--remote-debugging-port=0", ALONE, "about:blank"])?;
     let cookies = tokio::time::timeout(Duration::from_secs(20), read(&profile.0)).await;
     let _ = tokio::task::spawn_blocking(move || drop((reader, profile))).await;
     cookies.unwrap_or_else(|_| Err(Error::Data("the browser did not give its cookies".into())))

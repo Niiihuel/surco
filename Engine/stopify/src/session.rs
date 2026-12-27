@@ -103,7 +103,7 @@ pub async fn create(http: &reqwest::Client, cookies: &mut String, device_id: &st
 }
 
 fn ended() -> Error {
-    Error::Auth("Spotify ended this login. Sign in again.".into())
+    Error::Auth(crate::LOGIN_ENDED.into())
 }
 
 /// Takes the new values of the login's cookies out of `Set-Cookie` headers. One that deletes a cookie changes nothing.

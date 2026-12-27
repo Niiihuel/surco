@@ -20,7 +20,7 @@ use stopify_engine::connect::Command;
 use stopify_engine::chromium::{self, Chromium};
 use stopify_engine::models::{Kind, Track};
 use stopify_engine::player::{AudioEvent, Player};
-use stopify_engine::{Config, Engine, Error, Result};
+use stopify_engine::{Config, Engine, Error, LOGIN_ENDED, Result};
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, mpsc, watch};
 
@@ -465,6 +465,7 @@ impl Inner {
     async fn watch(self: Arc<Self>) {
         let (mut states, mut clusters, mut failures, mut updated) =
             (self.player.state(), self.engine.cluster(), self.failure.subscribe(), self.updated.subscribe());
+        let mut ended = self.engine.login_ended();
         loop {
             self.publish();
             let changed = tokio::select! {
@@ -472,6 +473,12 @@ impl Inner {
                 changed = clusters.changed() => changed,
                 changed = failures.changed() => changed,
                 changed = updated.changed() => changed,
+                changed = ended.changed() => {
+                    if *ended.borrow_and_update() {
+                        self.failed(Err(Error::Auth(LOGIN_ENDED.into())));
+                    }
+                    changed
+                }
             };
             if changed.is_err() {
                 return;
