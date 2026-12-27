@@ -31,7 +31,8 @@ case $kind in
         cmake --build "$build" --target Music --parallel "$jobs"
         xcrun simctl bootstatus booted 2> /dev/null || {
             xcrun simctl boot "$(xcrun simctl list devices available | grep -o 'iPhone.*([0-9A-F-]*)' | tail -1 | grep -oE '[0-9A-F-]{36}')"
-            open -a Simulator
+            # From Xcode 27 on it is Device Hub.
+            open -a Simulator 2> /dev/null || open -b com.apple.dt.Devices
         }
         xcrun simctl install booted "$build/Music.app"
         xcrun simctl launch booted io.github.niiihuel.music

@@ -50,8 +50,8 @@ jobs:
 
   ios:
     name: iOS
-    # iOS 27 is on this one.
-    runs-on: xcode-27
+    # Xcode 27 has no Simulator to press: Device Hub took its place.
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
@@ -65,7 +65,8 @@ jobs:
         run: |
           # Without the drawing of a phone around it, the window is its screen.
           defaults write com.apple.iphonesimulator ShowChrome -bool false
-          xcrun simctl boot 'iPhone 17' && open -a Simulator
+          xcrun simctl boot "$(xcrun simctl list devices available | grep 'iPhone 17 (' | tail -1 | grep -oE '[0-9A-F-]{36}')"
+          open -a Simulator
           Platform/Apple.sh --simulator --demo
       - name: Use it
         run: |
