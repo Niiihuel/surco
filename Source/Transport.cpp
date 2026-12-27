@@ -1,4 +1,7 @@
 #include "Transport.h"
+#include "App.h"
+#include "Morphglass/Application/Window.h"
+#include "Morphglass/Events/EventDispatcher.h"
 
 using namespace morphglass;
 
@@ -6,6 +9,8 @@ namespace music {
 namespace {
 constexpr double fullWidth = 700;
 constexpr double button = 40;
+// The track of the kit's slider is 7 points, and there are two lines of text over it.
+constexpr double timelineScale = 0.55;
 
 std::function<void()> perform(MusicAction action) {
     return [action] { Engine::shared().perform(action); };
@@ -32,6 +37,10 @@ void Transport::install() {
     song_->addSubview(title_);
     song_->addSubview(artist_);
     addSubview(song_);
+    timeline_ = makeTimeline();
+    timeline_->setMinimumTrackTintColor(Color::secondaryLabel());
+    timeline_->setTransform(lightmorph::Transform3D::scale(1, timelineScale));
+    addSubview(timeline_);
 
     shuffle_ = makeSymbolButton("shuffle", 16, "Shuffle", [] {
         Engine::shared().perform(MusicActionShuffle, !Engine::shared().state().shuffle);
@@ -72,7 +81,37 @@ void Transport::update() {
         view->setEnabled(!empty);
     }
     more_->setMenu(empty ? nullptr : songMenu(state.song(), more_, handlers_.open));
+    updateTime();
     setNeedsLayout();
+}
+
+void Transport::updateTime() {
+    const auto duration = Engine::shared().state().duration;
+    if (duration > 0 && !timeline_->isTracking()) {
+        timeline_->setValue(float(double(Engine::shared().position()) / double(duration)));
+    }
+}
+
+void Transport::updateClock() {
+    const bool runs = window() && !timeline_->isHidden() && Engine::shared().state().playing;
+    if (runs && !clock_) {
+        clock_ = Timer::create(1, true, [this](Timer &) {
+            // Nothing is drawn under the player.
+            if (shell().transport()) {
+                updateTime();
+            }
+        });
+        window()->eventDispatcher()->addTimer(clock_);
+    } else if (!runs && clock_) {
+        std::exchange(clock_, nullptr)->invalidate();
+    }
+}
+
+void Transport::didMoveToWindow() {
+    View::didMoveToWindow();
+    if (timeline_) {
+        updateClock();
+    }
 }
 
 lightmorph::Size Transport::sizeThatFits(lightmorph::Size size) const {
@@ -100,6 +139,10 @@ void Transport::layoutSubviews() {
     for (const auto &view : {shuffle_, backward_, repeat_, more_, lyrics_, queue_, volume_}) {
         view->setHidden(!full);
     }
+    const auto &state = Engine::shared().state();
+    const bool timed = full && !state.address.empty() && state.duration > 0;
+    timeline_->setHidden(!timed);
+    updateClock();
     // It fades as the bar closes.
     forward_->setAlpha(!full && inlined ? 0 : 1);
     forward_->setUserInteractionEnabled(full || !inlined);
@@ -111,9 +154,12 @@ void Transport::layoutSubviews() {
         const double text = cover + 10;
         const double width = std::max(0.0, right - left - text - 8);
         const bool alone = artist_->text().empty();
-        title_->setFrame({text, alone ? 0 : size.height / 2 - 17, width, alone ? size.height : 18});
-        artist_->setFrame({text, size.height / 2 + 1, width, 15});
+        const double raise = timed ? 4 : 0;
+        title_->setFrame({text, alone ? 0 : size.height / 2 - 17 - raise, width, alone ? size.height : 18});
+        artist_->setFrame({text, size.height / 2 + 1 - raise, width, 15});
         artist_->setHidden(alone);
+        timeline_->setBounds({0, 0, width, 14 / timelineScale});
+        timeline_->setCenter({left + text + width / 2, size.height - 8});
     };
     if (full) {
         double left = 14;

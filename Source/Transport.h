@@ -29,10 +29,14 @@ class Transport final : public morphglass::View {
     protected:
     void layoutSubviews() override;
     void traitCollectionDidChange(const morphglass::TraitCollection &previous) override;
+    void didMoveToWindow() override;
 
     private:
     void install();
     void update();
+    void updateTime();
+    // It runs only while the time shows and changes.
+    void updateClock();
 
     Handlers handlers_;
     double room_ = 0;
@@ -40,6 +44,8 @@ class Transport final : public morphglass::View {
     std::shared_ptr<morphglass::AsyncImageView> cover_;
     std::shared_ptr<morphglass::Label> title_;
     std::shared_ptr<morphglass::Label> artist_;
+    std::shared_ptr<morphglass::Slider> timeline_;
+    std::shared_ptr<morphglass::Timer> clock_;
     std::shared_ptr<morphglass::Button> shuffle_;
     std::shared_ptr<morphglass::Button> backward_;
     std::shared_ptr<morphglass::Button> play_;

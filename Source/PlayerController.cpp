@@ -96,22 +96,9 @@ void PlayerController::viewDidLoad() {
     elapsed_ = time();
     remaining_ = time();
     remaining_->setTextAlignment(TextAlignment::Right);
-    const auto slider = [] {
-        auto control = std::make_shared<Slider>();
-        control->setSliderStyle(SliderStyle::Thumbless);
-        control->setMinimumTrackTintColor(Color::white().withAlphaComponent(0.85f));
-        control->setMaximumTrackTintColor(Color::white().withAlphaComponent(0.25f));
-        return control;
-    };
-    timeline_ = slider();
-    timeline_->addAction(
-        [](const std::shared_ptr<Control> &control) {
-            const double part = std::static_pointer_cast<Slider>(control)->value();
-            Engine::shared().perform(MusicActionSeek, part * double(Engine::shared().state().duration));
-        },
-        ControlEvent::TouchUpInside | ControlEvent::TouchUpOutside
-    );
-    volume_ = slider();
+    timeline_ = makeTimeline();
+    volume_ = std::make_shared<Slider>();
+    volume_->setSliderStyle(SliderStyle::Thumbless);
     volume_->setMinimumValueImage(symbol("speaker.fill", 13));
     volume_->setMaximumValueImage(symbol("speaker.wave.3.fill", 13));
     volume_->setTintColor(Color::secondaryLabel());

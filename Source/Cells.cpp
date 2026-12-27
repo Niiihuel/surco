@@ -85,6 +85,21 @@ std::shared_ptr<AsyncImageView> makeCover(double radius) {
     return cover;
 }
 
+std::shared_ptr<Slider> makeTimeline() {
+    auto slider = std::make_shared<Slider>();
+    slider->setSliderStyle(SliderStyle::Thumbless);
+    // The kit's slider says nothing when it is let go but this, which it then says only once.
+    slider->setContinuous(false);
+    slider->addAction(
+        [](const std::shared_ptr<Control> &control) {
+            const double part = std::static_pointer_cast<Slider>(control)->value();
+            Engine::shared().perform(MusicActionSeek, part * double(Engine::shared().state().duration));
+        },
+        ControlEvent::ValueChanged
+    );
+    return slider;
+}
+
 std::string timeText(uint64_t milliseconds) {
     const auto seconds = milliseconds / 1000;
     char text[32];

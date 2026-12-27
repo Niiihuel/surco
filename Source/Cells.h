@@ -6,6 +6,7 @@
 #include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
 #include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Views/AsyncImageView/AsyncImageView.h"
+#include "Morphglass/Views/Slider/Slider.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/CollectionView/CollectionView.h"
@@ -30,6 +31,8 @@ makeLabel(double size, morphglass::FontWeight weight, morphglass::Color color = 
 
 // A picture with rounded corners, and a note while there is none.
 std::shared_ptr<morphglass::AsyncImageView> makeCover(double radius);
+// How far the song is, that goes to another part of it once it is let go.
+std::shared_ptr<morphglass::Slider> makeTimeline();
 
 // Such as 3:07.
 std::string timeText(uint64_t milliseconds);
