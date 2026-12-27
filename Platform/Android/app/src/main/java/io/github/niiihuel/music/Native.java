@@ -137,7 +137,7 @@ final class Native {
     /** Android gives it only while the app is in front. */
     private static byte[] paste() {
         final ClipData clip = app.getSystemService(ClipboardManager.class).getPrimaryClip();
-        if (clip == null || clip.getItemCount() == 0) return bytes(null);
-        return bytes(clip.getItemAt(0).coerceToText(app).toString());
+        if (clip == null || clip.getItemCount() == 0) return utf8(null);
+        return utf8(clip.getItemAt(0).coerceToText(app).toString());
     }
 }

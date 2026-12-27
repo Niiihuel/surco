@@ -1,5 +1,6 @@
 #include "App.h"
 #include "Engine.h"
+#include "Morphglass/Application/Pasteboard.h"
 // shortcut: Morphglass has no public header for this; use it once there is one.
 #include "Platform/Android/Internal/AndroidGraphicsBridge.h"
 #include "MorphglassAndroidHost.h"
