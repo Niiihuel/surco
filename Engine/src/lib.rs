@@ -309,8 +309,6 @@ impl Inner {
         }
         lock(&self.pages).clear();
         self.publish();
-        // The account is there already: that other devices cannot be reached is told on its own.
-        self.failed(self.engine.go_online().await);
         Ok(self.engine.profile().await.map(|profile| profile.name).unwrap_or_default())
     }
 
@@ -696,10 +694,15 @@ pub unsafe extern "C" fn musicPerform(
     let inner = music.inner.clone();
     music.runtime.spawn(async move {
         let result = inner.perform(action, number, words).await;
+        let signed = action == 12 && result.is_ok();
         if request == 0 {
             inner.failed(result.map(drop));
         } else {
             inner.host.finish(request, result.map_err(|error| error.to_string()));
+        }
+        if signed {
+            // The account is there already: that other devices cannot be reached is told on its own.
+            inner.failed(inner.engine.go_online().await);
         }
     });
 }
