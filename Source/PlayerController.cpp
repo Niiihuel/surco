@@ -224,6 +224,11 @@ void PlayerController::viewDidAppear(bool animated) {
     ViewController::viewDidAppear(animated);
     if (view()->window() && !std::exchange(appeared_, true)) {
         Engine::shared().setPlayerShown(true);
+        // Nobody sees the page below, and its glass would be drawn again with every change here. It is not taken away,
+        // as with FullScreen: one that comes back to a window of another size cannot be pulled down to.
+        if (const auto below = presentingViewController()) {
+            below->view()->setHidden(true);
+        }
         updateClock();
         updateFilm();
         updateRest();
@@ -234,6 +239,9 @@ void PlayerController::viewWillDisappear(bool animated) {
     ViewController::viewWillDisappear(animated);
     if (std::exchange(appeared_, false)) {
         Engine::shared().setPlayerShown(false);
+        if (const auto below = presentingViewController()) {
+            below->view()->setHidden(false);
+        }
         updateClock();
         updateFilm();
         updateRest();
