@@ -7,7 +7,11 @@ use std::collections::HashSet;
 use futures_util::future::join_all;
 use serde_json::{Value, json};
 
-use crate::connect::Source;
+mod family;
+mod stream;
+pub(crate) use family::Families;
+pub(crate) use stream::{Streams, retryable};
+
 use crate::models::{Category, Home, Item, Kind, Look, LyricLine, Lyrics, Section, Track};
 use crate::mp4;
 use crate::parse::{id, list, text};
@@ -23,8 +27,6 @@ const PLAYER_BROWSER: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) App
 /// A device that YouTube refuses is not another one again before this.
 const RENEWED_MS: u64 = 30 * 60 * 1000;
 const REFUSED: &str = "YouTube does not give its music to this device now. Try again later, or choose Spotify in Settings.";
-/// AAC at 128 kbps in MP4, which every platform plays.
-const AUDIO: u64 = 140;
 /// Stops a list whose pages never end.
 const MOST_PAGES: usize = 100;
 /// How long what goes behind a song is.
@@ -70,7 +72,7 @@ impl Engine {
             return Ok(name);
         }
         if refused.is_some() && now_ms().saturating_sub(renewed) < RENEWED_MS {
-            return Err(Error::Auth(REFUSED.into()));
+            return Err(Error::Unavailable(REFUSED.into()));
         }
         let answer = self.http.get("https://www.youtube.com/sw.js_data").header("User-Agent", PLAYER_BROWSER).send().await?;
         let answer = answer.error_for_status()?.text().await?;
@@ -372,65 +374,6 @@ impl Engine {
         })
     }
 
-    /// The files of a video.
-    async fn files(&self, video: &str) -> Result<Vec<Value>> {
-        let mut visitor = self.visitor(None).await?;
-        loop {
-            let body = json!({
-                "context": { "client": { "clientName": PLAYER_NAME, "clientVersion": PLAYER_VERSION, "deviceMake": "Apple", "deviceModel": "RealityDevice17,1",
-                    "osName": "visionOS", "osVersion": "26.5.23O471", "userAgent": PLAYER_BROWSER, "hl": self.config.language, "visitorData": visitor } },
-                "videoId": video, "contentCheckOk": true, "racyCheckOk": true,
-            });
-            let ask = self.http.post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").header("User-Agent", PLAYER_BROWSER);
-            let ask = ask.header("X-YouTube-Client-Name", "101").header("X-YouTube-Client-Version", PLAYER_VERSION);
-            let answer: Value = ask.header("X-Goog-Visitor-Id", &visitor).json(&body).send().await?.error_for_status()?.json().await?;
-            let status = &answer["playabilityStatus"];
-            if status["status"] == "OK" {
-                let files: Vec<_> = list(&answer["streamingData"]["adaptiveFormats"]).iter().filter(|file| file["url"].is_string()).cloned().collect();
-                // Some devices get only the beginning of every file, which would stop a song in its middle.
-                let end = files.first().and_then(|file| file["contentLength"].as_str()?.parse::<u64>().ok()?.checked_sub(1));
-                let whole = match (files.first(), end) {
-                    (Some(file), Some(end)) => !matches!(self.part(file, end, end).await, Err(Error::Http { status: 403, .. })),
-                    _ => true,
-                };
-                if whole {
-                    return Ok(files);
-                }
-            } else if status["status"] != "LOGIN_REQUIRED" {
-                let reason = status["reason"].as_str().unwrap_or("it does not say why");
-                return Err(Error::Data(format!("YouTube does not play this: {reason}")));
-            }
-            visitor = self.visitor(Some(&visitor)).await?;
-        }
-    }
-
-    /// Where the audio of a song is. Nothing locks it.
-    pub(crate) async fn youtube_source(&self, track: &Track) -> Result<Source> {
-        let files = self.files(&track.id).await?;
-        // A video with other languages has one for each.
-        let own = |file: &&Value| file["itag"] == AUDIO && file["audioTrack"]["audioIsDefault"] != false;
-        let file = files.iter().find(own).ok_or_else(|| Error::Data("YouTube has no audio for this".into()))?;
-        let url = text(&file["url"]).unwrap_or_default();
-        let playlist = if cfg!(target_os = "ios") { Some(mp4::playlist(&url, &self.index(file).await?.1, "")) } else { None };
-        Ok(Source { url, license_url: "", license_headers: Vec::new(), playlist })
-    }
-
-    /// The beginning of a file, up to its first piece, and where every piece is.
-    async fn index(&self, file: &Value) -> Result<(Vec<u8>, Vec<mp4::Piece>)> {
-        let end = file["indexRange"]["end"].as_str().and_then(|end| end.parse().ok()).ok_or_else(|| Error::Data("this file has no index".into()))?;
-        let head = self.part(file, 0, end).await?;
-        let pieces = mp4::pieces(&head).ok_or_else(|| Error::Data("this file has no index".into()))?;
-        Ok((head, pieces))
-    }
-
-    async fn part(&self, file: &Value, from: u64, to: u64) -> Result<Vec<u8>> {
-        let answer = self.http.get(file["url"].as_str().unwrap_or_default()).header("Range", format!("bytes={from}-{to}")).send().await?;
-        if answer.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-            return Err(Error::Http { status: answer.status().as_u16(), body: "YouTube did not give the file".into() });
-        }
-        Ok(answer.bytes().await?.to_vec())
-    }
-
     /// The video of a song, if it has one.
     pub async fn youtube_video(&self, track: &Track) -> Result<Option<String>> {
         // A video has a still of itself for a cover.
@@ -441,10 +384,17 @@ impl Engine {
     /// Some seconds of a video, without sound, to go behind its song.
     pub async fn youtube_clip(&self, video: &str) -> Result<Vec<u8>> {
         let files = self.files(video).await?;
-        // H.264 is what every platform reads.
-        let fits = files.iter().filter(|file| file["mimeType"].as_str().is_some_and(|kind| kind.contains("avc1")));
-        let side = |file: &&Value| file["width"].as_u64().unwrap_or(0).min(file["height"].as_u64().unwrap_or(0));
-        let file = fits.filter(|file| side(file) <= 1080).max_by_key(side).ok_or_else(|| missing("video"))?;
+        let mut last = missing("video");
+        for file in files.video.iter().take(2) {
+            match self.clip_from(file).await {
+                Err(error) if retryable(&error) => last = error,
+                result => return result,
+            }
+        }
+        Err(last)
+    }
+
+    async fn clip_from(&self, file: &stream::File) -> Result<Vec<u8>> {
         let (head, pieces) = self.index(file).await?;
         let length = pieces.last().map_or(0.0, |last| last.end);
         // Past its titles, and before its end.
@@ -758,6 +708,9 @@ mod tests {
         println!("{:?}", engine.lyrics(&song).await.unwrap().lines[2]);
         let source = engine.source(&song).await.unwrap();
         assert!(source.url.starts_with("https://") && source.license_url.is_empty());
+        let answer = engine.families.send(&source.url, |http| http.get(&source.url).header("Range", "bytes=0-99")).await.unwrap();
+        println!("the audio is for {}", if family::tied(&source.url).unwrap().is_ipv6() { "IPv6" } else { "IPv4" });
+        assert_eq!(answer.remote_addr().unwrap().is_ipv6(), family::tied(&source.url).unwrap().is_ipv6());
         let video = engine.youtube_video(&song).await.unwrap().unwrap();
         println!("official: {video}");
         let clip = engine.youtube_clip(&video).await.unwrap();

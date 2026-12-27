@@ -128,9 +128,13 @@ class Song {
   play() { this.audio?.play().catch((error) => { if (error.name !== "AbortError") this.fail(error); }); }
 
   async bytes(from, to) {
-    const answer = await fetch(`audio/${this.id}`, { headers: { Range: `bytes=${from}-${to}` } });
-    if (answer.status !== 206) throw new Error(`the audio answered ${answer.status}`);
-    return answer.arrayBuffer();
+    // What was read ahead still sounds while a network that failed comes back.
+    for (let wait = 500; ; wait *= 2) {
+      const answer = await fetch(`audio/${this.id}`, { headers: { Range: `bytes=${from}-${to}` } });
+      if (answer.status === 206) return answer.arrayBuffer();
+      if (answer.status !== 502 || !this.ready || !this.audio || wait > 8000) throw new Error(`the audio answered ${answer.status}`);
+      await new Promise((done) => setTimeout(done, wait));
+    }
   }
 
   async unlock({ initDataType, initData }) {

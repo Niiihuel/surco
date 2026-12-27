@@ -47,6 +47,7 @@ const BROWSERS: &[&str] = &["google-chrome-stable", "google-chrome", "chromium",
 
 struct Shared {
     http: reqwest::Client,
+    families: crate::youtube::Families,
     /// The path only our page knows.
     secret: String,
     /// Songs the page may ask for.
@@ -88,6 +89,7 @@ impl Chromium {
         let (events, heard) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared {
             http: engine.http.clone(),
+            families: engine.families.clone(),
             secret,
             sources: Mutex::default(),
             current: AtomicU64::new(0),
@@ -338,7 +340,9 @@ impl Shared {
                 Ok(bytes) => reply(&mut socket, 206, BYTES, &bytes).await,
                 Err(error) => {
                     log::warn!("audio: {error}");
-                    reply(&mut socket, 502, BYTES, b"").await
+                    // The page asks again for what the network lost, but an address that is refused is good no more.
+                    let status = if matches!(error, Error::Http { .. }) { 410 } else { 502 };
+                    reply(&mut socket, status, BYTES, b"").await
                 }
             },
             ("GET", Some(path)) if let Some(id) = path.strip_prefix("/clip/").and_then(|id| id.parse::<u64>().ok()) => {
@@ -435,7 +439,7 @@ impl Shared {
             file.take(to - from + 1).read_to_end(&mut bytes).await?;
             return Ok(bytes);
         }
-        let answer = self.http.get(url).header("range", format!("bytes={from}-{to}")).send().await?;
+        let answer = self.families.send(&source.url, |http| http.get(url.clone()).header("range", format!("bytes={from}-{to}"))).await?;
         // Whoever ignores the range would send all of it.
         if answer.status() != reqwest::StatusCode::PARTIAL_CONTENT {
             return Err(Error::Http { status: answer.status().as_u16(), body: String::new() });

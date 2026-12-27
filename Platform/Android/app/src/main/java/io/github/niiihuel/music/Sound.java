@@ -15,7 +15,10 @@ import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.okhttp.OkHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.SessionToken;
@@ -25,6 +28,8 @@ import com.google.common.util.concurrent.ListenableFuture;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+
+import okhttp3.Dns;
 
 /**
  * The player: ExoPlayer, with the phone's own Widevine, and the session that the lock screen reads. It
@@ -52,7 +57,9 @@ final class Sound implements Player.Listener {
     private Sound(Context app) {
         this.app = app;
         AudioAttributes music = new AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).setUsage(C.USAGE_MEDIA).build();
+        OkHttpDataSource.Factory web = new OkHttpDataSource.Factory(new Families(Dns.SYSTEM));
         player = new ExoPlayer.Builder(app)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(app, web)))
                 .setAudioAttributes(music, true)
                 .setHandleAudioBecomingNoisy(true)
                 // The next song has to come with the screen off.

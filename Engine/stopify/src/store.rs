@@ -18,6 +18,8 @@ pub struct Saved {
     pub device_id: String,
     pub cookies: String,
     pub session: Option<Session>,
+    /// The last one the player's codes were made with, by its version.
+    pub secret: Option<(u32, String)>,
     pub profile: Option<Profile>,
     /// Track ids.
     pub favorites: BTreeSet<String>,
@@ -73,6 +75,13 @@ impl Store {
         file.sync_all()?;
         std::fs::rename(next, &self.path)?;
         Ok(result)
+    }
+
+    /// For what has to go on without a disk: a change that cannot be saved still holds until the app closes.
+    pub fn keep(&self, change: impl FnOnce(&mut Saved)) {
+        if let Err(error) = self.update(change) {
+            log::warn!("state not saved: {error}");
+        }
     }
 }
 

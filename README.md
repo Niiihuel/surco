@@ -89,7 +89,7 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
 
 `ninja -C .build/linux MusicTests && .build/linux/MusicTests` checks the colors taken from the covers, the picture of
 the lock screen, the favorites, the playlists, the links and the settings. `cargo test` in `Engine` and in `Engine/stopify` checks the
-engine.
+engine, and `./gradlew testDebugUnitTest` in `Platform/Android` how a phone with Android asks for the songs.
 
 ## Support
 

@@ -330,6 +330,20 @@ impl Engine {
         self.connect.commands.subscribe()
     }
 
+    /// Start even when the first request may fail offline. Only actual playback has to wait for the device.
+    pub fn connect_in_background(self: &Arc<Self>) {
+        if self.signed_in() && !self.on_youtube() {
+            self.start_connect();
+        }
+    }
+
+    fn start_connect(self: &Arc<Self>) {
+        let mut task = self.connect.task.lock().unwrap();
+        if task.as_ref().is_none_or(AbortHandle::is_finished) {
+            *task = Some(tokio::spawn(self.clone().stay_online()).abort_handle());
+        }
+    }
+
     /// Shows this app as a Connect device and keeps it so until [`Engine::disconnect`].
     pub async fn go_online(self: &Arc<Self>) -> Result<()> {
         if self.connect.connection.borrow().is_some() {
@@ -339,12 +353,7 @@ impl Engine {
             return Err(self.nobody());
         }
         let mut connection = self.connect.connection.subscribe();
-        {
-            let mut task = self.connect.task.lock().unwrap();
-            if task.as_ref().is_none_or(AbortHandle::is_finished) {
-                *task = Some(tokio::spawn(self.clone().stay_online()).abort_handle());
-            }
-        }
+        self.start_connect();
         match tokio::time::timeout(Duration::from_secs(15), connection.wait_for(Option::is_some)).await {
             Ok(Ok(_)) => Ok(()),
             _ => Err(Error::Network("Spotify Connect did not answer".into())),
@@ -370,10 +379,19 @@ impl Engine {
         let mut pause = Duration::from_secs(1);
         loop {
             let started = Instant::now();
-            let Err(error) = self.listen().await;
+            let error = match self.session().await {
+                Err(error) => error,
+                Ok(session) if session.anonymous => self.nobody(),
+                Ok(session) => tokio::select! {
+                    Err(error) = self.listen(&session) => error,
+                    () = self.keep_login() => self.nobody(),
+                },
+            };
             self.connect.connection.send_replace(None);
             log::warn!("Connect socket: {error}");
             if matches!(error, Error::Auth(_)) {
+                self.connect.cluster.send_replace(Cluster::default());
+                self.connect.machine.send_replace(Machine::default());
                 return;
             }
             if started.elapsed() > Duration::from_secs(60) {
@@ -384,13 +402,21 @@ impl Engine {
         }
     }
 
-    /// One life of the socket.
-    async fn listen(&self) -> Result<std::convert::Infallible> {
-        let lost = |error: tungstenite::Error| Error::Network(error.to_string());
-        let session = self.session().await?;
-        if session.anonymous {
-            return Err(self.nobody());
+    /// Runs only while Connect is on. A quiet player may go hours without a catalog request.
+    async fn keep_login(&self) {
+        loop {
+            let delay = match self.session().await {
+                Ok(session) if !session.anonymous => session.refresh_in(now_ms()).max(1_000),
+                Ok(_) | Err(Error::Auth(_)) => return,
+                Err(_) => 30_000,
+            };
+            tokio::time::sleep(Duration::from_millis(delay)).await;
         }
+    }
+
+    /// One life of the socket.
+    async fn listen(&self, session: &crate::session::Session) -> Result<std::convert::Infallible> {
+        let lost = |error: tungstenite::Error| Error::Network(error.to_string());
         let mut request = format!("wss://dealer.spotify.com/?access_token={}", session.access).into_client_request().map_err(lost)?;
         for (name, value) in [("User-Agent", BROWSER), ("Origin", ORIGIN)] {
             request.headers_mut().insert(name, tungstenite::http::HeaderValue::from_static(value));
@@ -406,7 +432,7 @@ impl Engine {
             }
             Err(tungstenite::Error::Http(answer)) => {
                 if answer.status().as_u16() == 401 {
-                    self.expire(&session).await;
+                    self.expire(session).await;
                 }
                 return Err(Error::Network(format!("refused with HTTP {}", answer.status())));
             }
@@ -703,6 +729,32 @@ fn payloads(message: &Value) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn only_a_saved_spotify_account_starts_a_background_connection() {
+        let data_dir = std::env::temp_dir().join(format!("stopify-background-{:x}", fastrand::u64(..)));
+        let engine = Engine::new(crate::Config { data_dir, device_name: "Test".into(), language: "en".into(), time_zone: "UTC".into(), plays: false }).unwrap();
+        let started = || engine.connect.task.lock().unwrap().is_some();
+        engine.connect_in_background();
+        assert!(!started());
+
+        // Block the first renewal so this never needs a network connection.
+        let pending = engine.session.lock().await;
+        engine.store.update(|saved| saved.cookies = "sp_dc=synthetic_login_123456789".into()).unwrap();
+        engine.connect_in_background();
+        assert!(started());
+        engine.set_youtube(true).unwrap();
+        engine.connect_in_background();
+        assert!(!started());
+        engine.set_youtube(false).unwrap();
+        engine.connect_in_background();
+        assert!(started());
+        drop(pending);
+        engine.sign_out().await.unwrap();
+        engine.connect_in_background();
+        assert!(!started());
+        std::fs::remove_dir_all(&engine.config.data_dir).unwrap();
+    }
 
     fn machine() -> Value {
         json!({ "state_machine": { "state_machine_id": "m",

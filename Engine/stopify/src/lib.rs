@@ -27,7 +27,7 @@ pub mod youtube;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use reqwest::{RequestBuilder, Response, StatusCode};
@@ -45,6 +45,8 @@ pub const LOGIN_ENDED: &str = "Spotify ended this login. Sign in again.";
 const SIGN_IN: &str = "sign-in";
 const ORIGIN: &str = "https://open.spotify.com";
 const QUERY_URL: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
+/// How long what anybody sees stands for a login that was refused, before that login is tried again.
+const REFUSED_MS: u64 = 10 * 60_000;
 /// Hashes are looked up again in the player's code at most this often.
 const REDISCOVER_EVERY: Duration = Duration::from_secs(600);
 
@@ -54,6 +56,8 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     /// The session is missing, expired or refused: ask the user to sign in.
     Auth(String),
+    /// The service says this song cannot be played. Repeating a load will give the same answer.
+    Unavailable(String),
     /// Spotify answered with an error.
     Http { status: u16, body: String },
     /// No answer.
@@ -67,7 +71,7 @@ pub enum Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Auth(text) | Self::Network(text) | Self::Data(text) => f.write_str(text),
+            Self::Auth(text) | Self::Unavailable(text) | Self::Network(text) | Self::Data(text) => f.write_str(text),
             Self::Http { status, body } => write!(f, "HTTP {status}: {body}"),
             Self::Io(error) => error.fmt(f),
         }
@@ -115,6 +119,8 @@ pub struct Config {
 }
 
 pub struct Engine {
+    /// Itself, for what goes on without whoever asked for it.
+    me: Weak<Self>,
     config: Config,
     http: reqwest::Client,
     store: store::Store,
@@ -129,6 +135,9 @@ pub struct Engine {
     connect: connect::State,
     /// Held while YouTube names this device, so callers queue behind it.
     visit: tokio::sync::Mutex<()>,
+    streams: youtube::Streams,
+    /// Reads audio and video.
+    families: youtube::Families,
 }
 
 /// Checks certificates as the system does.
@@ -163,13 +172,18 @@ fn tls() -> Result<rustls::ClientConfig> {
 impl Engine {
     /// Reads the saved state. Nothing is sent until the first request.
     pub fn new(config: Config) -> Result<Arc<Self>> {
-        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(20));
+        let client = || reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(20));
         #[cfg(target_os = "android")]
-        let http = http.tls_backend_preconfigured(tls()?);
-        let http = http.build()?;
+        let client = {
+            let tls = tls()?;
+            move || client().tls_backend_preconfigured(tls.clone())
+        };
+        let http = client().build()?;
+        let families = youtube::Families::new(client)?;
         let store = store::Store::open(&config.data_dir)?;
         let session = store.read(|saved| saved.session.clone());
-        Ok(Arc::new(Self {
+        Ok(Arc::new_cyclic(|me| Self {
+            me: me.clone(),
             config,
             http,
             store,
@@ -181,6 +195,8 @@ impl Engine {
             canvases: Mutex::default(),
             connect: connect::State::default(),
             visit: tokio::sync::Mutex::default(),
+            streams: youtube::Streams::default(),
+            families,
         }))
     }
 
@@ -189,15 +205,24 @@ impl Engine {
     pub async fn sign_in(&self, cookies: &str) -> Result<()> {
         let mut cookies = session::parse_cookies(cookies).ok_or_else(|| Error::Auth("no sp_dc cookie in that text".into()))?;
         let mut slot = self.session.lock().await;
-        let fresh = session::create(&self.http, &mut cookies, &self.device_id()).await?;
+        // The browser no longer has this login: a network that fails for a moment must not cost the user another.
+        let mut attempt = 0;
+        let fresh = loop {
+            attempt += 1;
+            match session::create(&self.http, &self.store, &mut cookies, false).await {
+                Err(error) if attempt < 3 && !matches!(error, Error::Auth(_)) => log::warn!("signing in again: {error}"),
+                result => break result?,
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        };
         self.disconnect();
         self.store.update(|saved| {
             saved.cookies = cookies;
             saved.session = Some(fresh.clone());
         })?;
         *slot = Some(fresh);
-        drop(slot);
         self.ended.send_replace(false);
+        drop(slot);
         // After a login that ended, somebody else may come in: what the other one had here goes.
         if let Some(before) = self.store.read(|saved| saved.profile.clone())
             && self.profile().await.is_ok_and(|now| now.id != before.id)
@@ -209,7 +234,7 @@ impl Engine {
 
     /// Takes the tokens a web view saw open.spotify.com use, for when Spotify refuses the direct way.
     pub async fn set_tokens(&self, access: &str, client: &str, expires_ms: u64) -> Result<()> {
-        let session = Session { access: access.to_owned(), client: client.to_owned(), expires_ms, anonymous: false };
+        let session = Session { access: access.to_owned(), client: client.to_owned(), expires_ms, anonymous: false, retry_ms: expires_ms };
         let mut slot = self.session.lock().await;
         self.store.update(|saved| saved.session = Some(session.clone()))?;
         *slot = Some(session);
@@ -221,7 +246,7 @@ impl Engine {
         !*self.ended.borrow() && self.store.read(|saved| !saved.cookies.is_empty() || saved.session.as_ref().is_some_and(|session| !session.anonymous))
     }
 
-    /// Whether Spotify refused the saved login: until somebody signs in, or the app opens again, there is no account.
+    /// Whether Spotify refused the saved login: until somebody signs in, or Spotify takes it again, there is no account.
     pub fn login_ended(&self) -> watch::Receiver<bool> {
         self.ended.subscribe()
     }
@@ -230,7 +255,7 @@ impl Engine {
     pub async fn sign_out(&self) -> Result<()> {
         self.disconnect();
         let mut slot = self.session.lock().await;
-        self.store.update(|saved| *saved = store::Saved { device_id: std::mem::take(&mut saved.device_id), device: std::mem::take(&mut saved.device), ..Default::default() })?;
+        self.store.update(|saved| *saved = store::Saved { device_id: std::mem::take(&mut saved.device_id), device: std::mem::take(&mut saved.device), secret: saved.secret.take(), ..Default::default() })?;
         *slot = None;
         self.ended.send_replace(false);
         // The browser that signed in, which may know other accounts of the user.
@@ -245,34 +270,71 @@ impl Engine {
         self.store.read(|saved| saved.device_id.clone())
     }
 
+    fn arc(&self) -> Arc<Self> {
+        self.me.upgrade().expect("only Engine::new makes one")
+    }
+
     /// The session in use, or a new one when there is none or it is about to end.
     async fn session(&self) -> Result<Session> {
-        let mut slot = self.session.lock().await;
-        if let Some(current) = slot.as_ref().filter(|current| current.fresh()) {
+        let me = self.arc();
+        self.renewed(move |mut cookies| {
+            let me = me.clone();
+            async move { session::create(&me.http, &me.store, &mut cookies, true).await }
+        })
+        .await
+    }
+
+    /// Another song or a lost connection ends whoever asks, but never a renewal: Spotify may have changed the login already,
+    /// and only its answer has the new one.
+    async fn renewed<F: Future<Output = Result<Session>> + Send>(&self, issue: impl Fn(String) -> F + Send + Sync + 'static) -> Result<Session> {
+        if let Some(current) = self.session.lock().await.as_ref().filter(|current| current.refresh_in(now_ms()) > 0) {
             return Ok(current.clone());
         }
-        if !*self.ended.borrow() {
-            let saved = self.store.read(|saved| saved.cookies.clone());
-            // Tokens a web view gave have no cookies to renew them: only the app can bring new ones.
-            if saved.is_empty() && slot.as_ref().is_some_and(|old| !old.anonymous) {
-                return Err(Error::Auth("the session ended; bring new tokens".into()));
-            }
-            let mut cookies = saved.clone();
-            let fresh = session::create(&self.http, &mut cookies, &self.device_id()).await;
-            // Kept even when what came after them failed: the old ones may not be good any more.
-            if cookies != saved {
-                self.store.update(|saved| saved.cookies = cookies)?;
-            }
-            if saved.is_empty() || !matches!(fresh, Err(Error::Auth(_))) {
-                let fresh = fresh?;
-                self.store.update(|saved| saved.session = Some(fresh.clone()))?;
-                *slot = Some(fresh.clone());
-                return Ok(fresh);
-            }
-            self.ended.send_replace(true);
+        let me = self.arc();
+        apart(async move { me.session_with(issue).await }).await
+    }
+
+    async fn session_with<F: Future<Output = Result<Session>>>(&self, issue: impl Fn(String) -> F) -> Result<Session> {
+        // The timer, Connect, the queue and the catalog must never rotate the same cookie independently.
+        let mut slot = self.session.lock().await;
+        if let Some(current) = slot.as_ref().filter(|current| current.refresh_in(now_ms()) > 0) {
+            return Ok(current.clone());
         }
-        // What Spotify shows to anybody. The login stays saved, and is tried again when the app opens.
-        let nobody = session::create(&self.http, &mut String::new(), &self.device_id()).await?;
+        let cookies = || self.store.read(|saved| saved.cookies.clone());
+        let saved = cookies();
+        let signed = !saved.is_empty();
+        // Tokens a web view gave have no cookies to renew them: only the app can bring new ones.
+        if !signed && let Some(old) = slot.as_ref().filter(|old| !old.anonymous) {
+            return if old.expires_ms > now_ms() { Ok(old.clone()) } else { Err(Error::Auth("the session ended; bring new tokens".into())) };
+        }
+        let ended = *self.ended.borrow();
+        let mut fresh = issue(saved).await;
+        // A failed early renewal leaves the current token usable up to its real expiry.
+        let now = now_ms();
+        if fresh.is_err()
+            && let Some(current) = slot.as_mut().filter(|current| current.expires_ms > now)
+        {
+            current.retry_ms = now + 30_000;
+            return Ok(current.clone());
+        }
+        // A single anonymous response or 401 can be temporary. Confirm with the latest cookies.
+        if signed && !ended && matches!(fresh, Err(Error::Auth(_))) {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            fresh = issue(cookies()).await;
+        }
+        let refused = signed && fresh.as_ref().is_err_and(|error| ended || matches!(error, Error::Auth(_)));
+        if !refused {
+            let fresh = fresh?;
+            self.store.keep(|saved| saved.session = Some(fresh.clone()));
+            *slot = Some(fresh.clone());
+            self.ended.send_if_modified(std::mem::take);
+            return Ok(fresh);
+        }
+        self.ended.send_if_modified(|ended| !std::mem::replace(ended, true));
+        // What Spotify shows to anybody. The login stays saved, and is tried again after a while: if it was good, the user has
+        // nothing to do.
+        let mut nobody = issue(String::new()).await?;
+        nobody.expires_ms = nobody.expires_ms.min(now_ms() + REFUSED_MS);
         *slot = Some(nobody.clone());
         Ok(nobody)
     }
@@ -415,6 +477,11 @@ impl Engine {
     async fn page(&self, url: &str) -> Result<String> {
         Ok(self.http.get(url).header("User-Agent", BROWSER).send().await?.error_for_status()?.text().await?)
     }
+}
+
+/// Goes on to its end, even if whoever waits for it leaves.
+async fn apart<T: Send + 'static>(work: impl Future<Output = Result<T>> + Send + 'static) -> Result<T> {
+    tokio::spawn(work).await.unwrap_or_else(|error| Err(Error::Network(error.to_string())))
 }
 
 fn stale_hash(text: &str) -> bool {

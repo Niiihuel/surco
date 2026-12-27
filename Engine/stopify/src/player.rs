@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-use tokio::sync::{broadcast, mpsc, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 
 use crate::connect::{Command, Moment, NowPlaying, Repeat, Source};
@@ -14,6 +14,8 @@ use crate::{Engine, Error, Result};
 
 /// How long before the end the next song is loaded.
 const PRELOAD_MS: u64 = 30_000;
+/// What has to be heard of a song that broke and was loaded again before that is done once more.
+const MENDED_MS: u64 = 10_000;
 /// A song still loading after this is tried again.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 /// Spotify can still name the device that played before for this long after one starts here.
@@ -104,16 +106,18 @@ struct Tasks {
     fill: Option<AbortHandle>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
 enum Phase {
     /// The output still has the song before, whose events no longer matter.
     Waiting,
-    Loading,
+    /// A failed attempt goes back to the loader. Only its final failure belongs in PlayerState.
+    Loading(oneshot::Sender<Option<String>>),
     On,
 }
 
 struct Progress {
     phase: Phase,
+    /// It broke while it was heard, and was loaded again from there.
+    mended: bool,
     /// Milliseconds really heard of this song: a jump forward does not count.
     heard: u64,
     last: u64,
@@ -149,7 +153,7 @@ impl Player {
             state: watch::Sender::new(PlayerState { volume: 1.0, autoplay: true, ..PlayerState::default() }),
             queue: Mutex::new(queue),
             tasks: Mutex::default(),
-            progress: Mutex::new(Progress { phase: Phase::Waiting, heard: 0, last: 0, started: Instant::now() }),
+            progress: Mutex::new(Progress { phase: Phase::Waiting, mended: false, heard: 0, last: 0, started: Instant::now() }),
             reports,
             engine,
         });
@@ -206,14 +210,15 @@ impl Player {
     }
 
     fn want(&self, play: bool) {
-        let phase = self.progress.lock().unwrap().phase;
-        if phase != Phase::On {
+        let (on, waiting) = {
+            let progress = self.progress.lock().unwrap();
+            (matches!(progress.phase, Phase::On), matches!(progress.phase, Phase::Waiting))
+        };
+        if !on {
             self.state.send_modify(|state| state.playing = play);
         }
-        match (phase, play) {
-            (Phase::Waiting, _) => {}
-            (_, true) => self.output.play(),
-            (_, false) => self.output.pause(),
+        if !waiting {
+            if play { self.output.play() } else { self.output.pause() }
         }
     }
 
@@ -334,26 +339,41 @@ impl Player {
     // What the platform's audio tells.
 
     pub fn on_audio(self: &Arc<Self>, event: AudioEvent) {
-        let phase = self.progress.lock().unwrap().phase;
-        if phase == Phase::Waiting {
-            return;
-        }
+        let attempt = {
+            let mut progress = self.progress.lock().unwrap();
+            match (&progress.phase, &event) {
+                (Phase::Waiting, _) => return,
+                (Phase::Loading(_), AudioEvent::Ready { .. }) => Some(std::mem::replace(&mut progress.phase, Phase::On)),
+                (Phase::Loading(_), AudioEvent::Failed(_)) => Some(std::mem::replace(&mut progress.phase, Phase::Waiting)),
+                _ => None,
+            }
+        };
         match event {
             AudioEvent::Buffering => self.state.send_modify(|state| state.buffering = true),
-            AudioEvent::Ready { duration_ms } => self.state.send_modify(|state| {
-                state.buffering = false;
-                state.duration_ms = duration_ms.unwrap_or(state.duration_ms);
-            }),
+            AudioEvent::Ready { duration_ms } => {
+                self.state.send_modify(|state| {
+                    state.buffering = false;
+                    state.duration_ms = duration_ms.unwrap_or(state.duration_ms);
+                });
+                if let Some(Phase::Loading(done)) = attempt {
+                    let _ = done.send(None);
+                }
+            }
             AudioEvent::Playing => self.set_playing(true),
             AudioEvent::Paused => self.set_playing(false),
             AudioEvent::Position(position) => self.moved(position),
             AudioEvent::Next => self.next(),
             AudioEvent::Previous => self.previous(),
-            AudioEvent::Failed(error) => self.state.send_modify(|state| {
-                (state.buffering, state.error) = (false, Some(error));
-                // While it loads there may be another try.
-                state.playing &= phase == Phase::Loading;
-            }),
+            AudioEvent::Failed(error) => {
+                if let Some(track) = self.state.borrow().track.as_ref().filter(|track| crate::youtube::owns(&track.uri)) {
+                    self.engine.streams.forget(&track.id);
+                }
+                if let Some(Phase::Loading(done)) = attempt {
+                    let _ = done.send(Some(error));
+                } else if !self.mend() {
+                    self.state.send_modify(|state| (state.playing, state.buffering, state.error) = (false, false, Some(error)));
+                }
+            }
             AudioEvent::Ended => {
                 self.finished();
                 let (repeat, current) = {
@@ -378,6 +398,20 @@ impl Player {
                 }
             }
         }
+    }
+
+    /// Loads the song again from where it was, with a new address: the old one may have expired during a long pause, or the
+    /// network changed. Not over and over: before the next time some of it has to be heard.
+    fn mend(self: &Arc<Self>) -> bool {
+        let can = {
+            let progress = self.progress.lock().unwrap();
+            !progress.mended || progress.heard >= MENDED_MS
+        };
+        let state = self.state.borrow().clone();
+        let Some(track) = state.track.filter(|_| can && state.playing) else { return false };
+        self.start(track, state.position_ms);
+        self.progress.lock().unwrap().mended = true;
+        true
     }
 
     fn set_playing(&self, playing: bool) {
@@ -454,11 +488,12 @@ impl Player {
     }
 
     fn show(&self, track: &Track, position_ms: u64, phase: Phase) {
-        *self.progress.lock().unwrap() = Progress { phase, heard: 0, last: position_ms, started: Instant::now() };
+        let buffering = !matches!(phase, Phase::On);
+        *self.progress.lock().unwrap() = Progress { phase, mended: false, heard: 0, last: position_ms, started: Instant::now() };
         let queue = self.queue.lock().unwrap();
         self.state.send_modify(|state| {
             state.track = Some(track.clone());
-            state.buffering = phase != Phase::On;
+            state.buffering = buffering;
             state.playing = true;
             state.position_ms = position_ms;
             state.duration_ms = track.duration_ms;
@@ -468,9 +503,10 @@ impl Player {
     }
 
     async fn load(self: Arc<Self>, track: Track) {
-        let mut states = self.state.subscribe();
         let mut failure = String::new();
-        for attempt in 0..3 {
+        let youtube = crate::youtube::owns(&track.uri);
+        let attempts = if youtube { 2 } else { 3 };
+        for attempt in 0..attempts {
             if attempt > 0 {
                 tokio::time::sleep(Duration::from_millis(600)).await;
             }
@@ -478,7 +514,7 @@ impl Player {
                 Ok(source) => source,
                 Err(error) => {
                     failure = error.to_string();
-                    if matches!(error, Error::Auth(_)) {
+                    if matches!(error, Error::Auth(_)) || (youtube && !crate::youtube::retryable(&error)) {
                         break;
                     }
                     continue;
@@ -490,20 +526,22 @@ impl Player {
                 let state = self.state.borrow();
                 (state.playing, state.position_ms)
             };
-            self.progress.lock().unwrap().phase = Phase::Loading;
+            let (done, result) = oneshot::channel();
+            self.progress.lock().unwrap().phase = Phase::Loading(done);
             self.output.load(source, &track, from, play);
-            failure = match tokio::time::timeout(LOAD_TIMEOUT, states.wait_for(|state| !state.buffering || state.error.is_some())).await {
-                Ok(Ok(state)) => match &state.error {
-                    None => String::new(),
-                    Some(error) => error.clone(),
-                },
-                _ => "the song took too long to load".into(),
+            failure = match tokio::time::timeout(LOAD_TIMEOUT, result).await {
+                Ok(Ok(None)) => return self.begun(track),
+                Ok(Ok(Some(error))) => error,
+                // The user picked another song.
+                Ok(Err(_)) => return,
+                Err(_) => {
+                    self.progress.lock().unwrap().phase = Phase::Waiting;
+                    if youtube {
+                        self.engine.streams.forget(&track.id);
+                    }
+                    "the song took too long to load".into()
+                }
             };
-            if failure.is_empty() {
-                self.progress.lock().unwrap().phase = Phase::On;
-                return self.begun(track);
-            }
-            self.progress.lock().unwrap().phase = Phase::Waiting;
         }
         self.output.pause();
         self.state.send_modify(|state| (state.playing, state.buffering, state.error) = (false, false, Some(failure)));
@@ -519,13 +557,13 @@ impl Player {
     }
 
     fn jump(&self, position_ms: u64) {
-        let phase = {
+        let waiting = {
             let mut progress = self.progress.lock().unwrap();
             progress.last = position_ms;
-            progress.phase
+            matches!(progress.phase, Phase::Waiting)
         };
         self.state.send_modify(|state| state.position_ms = position_ms);
-        if phase != Phase::Waiting {
+        if !waiting {
             self.output.seek(position_ms);
         }
     }
@@ -775,7 +813,7 @@ mod tests {
         let config = crate::Config { data_dir: dir.clone(), device_name: "Test".into(), language: "en".into(), time_zone: "UTC".into(), plays: true };
         let engine = Engine::new(config).unwrap();
         // Anonymous, so reports end before the network too.
-        let session = crate::session::Session { access: "a".into(), client: "c".into(), expires_ms: u64::MAX, anonymous: true };
+        let session = crate::session::Session { access: "a".into(), client: "c".into(), expires_ms: u64::MAX, anonymous: true, retry_ms: 0 };
         *engine.session.try_lock().unwrap() = Some(session);
         let fake = Fake::default();
         let player = Player::new(engine, fake.clone());
@@ -783,12 +821,19 @@ mod tests {
         (player, fake, tracks, dir)
     }
 
-    async fn on(player: &Arc<Player>) {
+    async fn ready(player: &Arc<Player>) {
         player.on_audio(AudioEvent::Ready { duration_ms: Some(100_000) });
+        let id = player.state().borrow().track.as_ref().unwrap().id.clone();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while player.engine.history().first().is_none_or(|track| track.id != id) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+    }
+
+    async fn on(player: &Arc<Player>) {
+        ready(player).await;
         player.on_audio(AudioEvent::Playing);
-        while player.progress.lock().unwrap().phase != Phase::On {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
     }
 
     #[tokio::test]
@@ -836,6 +881,56 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_retry_keeps_the_users_seek_and_pause_and_only_a_terminal_failure_is_visible() {
+        let (player, fake, tracks, dir) = player("retry");
+        player.play_track(tracks[0].clone());
+        fake.until("load a 0 true").await;
+        player.on_audio(AudioEvent::Failed("temporary".into()));
+        player.pause();
+        player.seek(7000);
+        fake.until("load a 7000 false").await;
+        let state = player.state().borrow().clone();
+        assert!(state.buffering && !state.playing && state.error.is_none());
+        ready(&player).await;
+        assert!(!player.state().borrow().playing);
+        player.on_audio(AudioEvent::Failed("stopped".into()));
+        let state = player.state().borrow().clone();
+        assert!(!state.buffering && !state.playing);
+        assert_eq!(state.error.as_deref(), Some("stopped"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_song_that_breaks_goes_on_from_where_it_was_but_not_over_and_over() {
+        let (player, fake, tracks, dir) = player("mended");
+        player.play_track(tracks[0].clone());
+        fake.until("load a 0 true").await;
+        on(&player).await;
+        player.on_audio(AudioEvent::Position(1500));
+        player.on_audio(AudioEvent::Failed("the address expired".into()));
+        let state = player.state().borrow().clone();
+        assert!(state.playing && state.buffering && state.error.is_none());
+        fake.until("load a 1500 true").await;
+        on(&player).await;
+        // It breaks again at once: that is told.
+        player.on_audio(AudioEvent::Failed("broken".into()));
+        let state = player.state().borrow().clone();
+        assert!(!state.playing && state.error.as_deref() == Some("broken"));
+        // Once heard for a while, it is another time.
+        player.resume();
+        while !matches!(player.progress.lock().unwrap().phase, Phase::Loading(_)) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        on(&player).await;
+        player.progress.lock().unwrap().mended = true;
+        (1..=6).for_each(|step| player.on_audio(AudioEvent::Position(1500 + step * 2000)));
+        player.on_audio(AudioEvent::Failed("lost".into()));
+        assert!(player.state().borrow().error.is_none());
+        fake.until("load a 13500 true").await;
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn a_song_that_fails_is_tried_three_times_and_can_be_tried_again() {
         let (player, fake, tracks, dir) = player("failing");
         player.play_track(tracks[0].clone());
@@ -845,6 +940,8 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
             player.on_audio(AudioEvent::Failed("no".into()));
+            let state = player.state().borrow().clone();
+            assert!(state.buffering && state.playing && state.error.is_none());
         }
         let mut state = player.state();
         let last = tokio::time::timeout(Duration::from_secs(2), state.wait_for(|state| !state.playing)).await.unwrap().unwrap().error.clone();

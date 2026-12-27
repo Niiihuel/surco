@@ -375,6 +375,8 @@ impl Inner {
         } else {
             self.engine.sign_in(cookies).await?;
         }
+        self.failed(Ok(()));
+        self.engine.connect_in_background();
         lock(&self.pages).clear();
         self.publish();
         Ok(self.engine.profile().await.map(|profile| profile.name).unwrap_or_default())
@@ -410,6 +412,7 @@ impl Inner {
             13 => {
                 player.pause();
                 let gone = self.engine.sign_out().await;
+                self.failed(Ok(()));
                 // They tell what was heard.
                 let _ = std::fs::remove_dir_all(&self.films);
                 lock(&self.pages).clear();
@@ -492,12 +495,10 @@ impl Inner {
             }
             28 => {
                 self.engine.set_youtube(on)?;
+                self.engine.connect_in_background();
                 // The same address is another page there.
                 lock(&self.pages).clear();
                 self.publish();
-                if !on && self.engine.signed_in() {
-                    self.engine.go_online().await?;
-                }
             }
             _ => {}
         }
@@ -509,8 +510,10 @@ impl Inner {
         let state = self.player.state().borrow().clone();
         let cluster = self.engine.cluster().borrow().clone();
         let mut texts = Texts::default();
+        let youtube = self.engine.on_youtube();
+        let library = youtube || self.engine.signed_in();
         let failure = self.failure.borrow().clone();
-        let error = state.error.as_deref().filter(|_| failure.is_empty()).unwrap_or(&failure);
+        let error = playback_error(&failure, state.error.as_deref(), library);
         let mut queue = DefaultHasher::new();
         state.upcoming.iter().for_each(|track| track.uri.hash(&mut queue));
         let mut shown = State {
@@ -533,8 +536,8 @@ impl Inner {
             repeat: state.repeat,
             autoplay: state.autoplay,
             favorite: false,
-            library: self.engine.on_youtube() || self.engine.signed_in(),
-            youtube: self.engine.on_youtube(),
+            library,
+            youtube,
             plays: self.plays,
             update: *self.updated.borrow(),
         };
@@ -567,6 +570,7 @@ impl Inner {
         let (mut states, mut clusters, mut failures, mut updated) =
             (self.player.state(), self.engine.cluster(), self.failure.subscribe(), self.updated.subscribe());
         let mut ended = self.engine.login_ended();
+        self.engine.connect_in_background();
         loop {
             self.publish();
             let changed = tokio::select! {
@@ -575,7 +579,11 @@ impl Inner {
                 changed = failures.changed() => changed,
                 changed = updated.changed() => changed,
                 changed = ended.changed() => {
-                    if *ended.borrow_and_update() {
+                    if !*ended.borrow_and_update() {
+                        // Spotify may have taken the login again by itself. What anybody sees is not the account's.
+                        self.engine.connect_in_background();
+                        lock(&self.pages).clear();
+                    } else if !self.engine.on_youtube() {
                         self.failed(Err(Error::Auth(LOGIN_ENDED.into())));
                     }
                     changed
@@ -595,6 +603,11 @@ impl Inner {
         let failure = result.err().map(|error| error.to_string()).unwrap_or_default();
         self.failure.send_if_modified(|last| std::mem::replace(last, failure.clone()) != failure);
     }
+}
+
+/// A delayed Spotify notification must not cover YouTube or a newly signed-in account.
+fn playback_error<'a>(failure: &'a str, playback: Option<&'a str>, library: bool) -> &'a str {
+    [failure, playback.unwrap_or_default()].into_iter().find(|error| !error.is_empty() && !(library && *error == LOGIN_ENDED)).unwrap_or_default()
 }
 
 /// What a page of the library is narrowed to.
@@ -717,10 +730,6 @@ fn open(configuration: &Configuration) -> Result<Music> {
         release: Mutex::default(),
     });
     tokio::spawn(inner.clone().watch());
-    if inner.engine.signed_in() && !inner.engine.on_youtube() {
-        let inner = inner.clone();
-        tokio::spawn(async move { inner.failed(inner.engine.go_online().await) });
-    }
     drop(inside);
     Ok(Music { runtime, inner })
 }
@@ -812,15 +821,10 @@ pub unsafe extern "C" fn musicPerform(
     let inner = music.inner.clone();
     music.runtime.spawn(async move {
         let result = inner.perform(action, number, words).await;
-        let signed = action == 12 && result.is_ok();
         if request == 0 {
             inner.failed(result.map(drop));
         } else {
             inner.host.finish(request, result.map_err(|error| error.to_string()));
-        }
-        if signed {
-            // The account is there already: that other devices cannot be reached is told on its own.
-            inner.failed(inner.engine.go_online().await);
         }
     });
 }
@@ -841,6 +845,14 @@ pub unsafe extern "C" fn musicHeard(music: *const Music, song: i64, what: i32, n
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_old_spotify_login_error_does_not_hide_playback_errors_or_follow_a_change_of_source() {
+        assert_eq!(playback_error(LOGIN_ENDED, None, false), LOGIN_ENDED);
+        assert_eq!(playback_error(LOGIN_ENDED, None, true), "");
+        assert_eq!(playback_error("", Some(LOGIN_ENDED), true), "");
+        assert_eq!(playback_error(LOGIN_ENDED, Some("track unavailable"), true), "track unavailable");
+    }
 
     #[test]
     fn only_the_last_videos_stay_and_none_is_downloaded_twice() {

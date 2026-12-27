@@ -31,6 +31,7 @@ async fn the_server_answers_only_the_secret_address_and_gives_pieces_of_a_downlo
     let source = Source { url, license_url: "http://127.0.0.1:9", license_headers: Vec::new(), playlist: None };
     let shared = Shared {
         http: reqwest::Client::new(),
+        families: crate::youtube::Families::new(reqwest::Client::builder).unwrap(),
         secret: "s3cret".into(),
         sources: Mutex::new(HashMap::from([(7, source)])),
         current: AtomicU64::new(7),
@@ -134,6 +135,64 @@ async fn encrypted_audio_plays_seeks_and_goes_on_to_the_next() {
     wait("next's start", &|event| matches!(event, AudioEvent::Position(100..4_000))).await;
     drop(output);
     // The browser's other processes write for a moment more.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// A server that drops every connection for a while, and at last refuses the address.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Chromium with Widevine and a network"]
+async fn a_network_that_fails_for_a_moment_is_not_heard_and_a_refused_address_is_told_at_once() {
+    let dir = folder();
+    let engine = engine(dir.clone());
+    let song = "https://storage.googleapis.com/shaka-demo-assets/angel-one-widevine/a-eng-0128k-aac-2c.mp4";
+    let song = engine.http.get(song).send().await.unwrap().bytes().await.unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    // 0 while it answers, 1 while it does not, 2 once it refuses.
+    let (state, lost) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+    let (now, drops) = (state.clone(), lost.clone());
+    let server = tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (from, to) = Request::read(&mut socket).await.unwrap().range.unwrap();
+            let piece = &song[from as usize..=(to as usize).min(song.len() - 1)];
+            match now.load(Ordering::SeqCst) {
+                0 => reply(&mut socket, 206, "audio/mp4", piece).await.unwrap(),
+                1 => drop(drops.fetch_add(1, Ordering::SeqCst)),
+                _ => reply(&mut socket, 403, "audio/mp4", b"").await.unwrap(),
+            }
+        }
+    });
+    let (output, mut events) = Chromium::new(&engine).await.unwrap();
+    let source = Source { url, license_url: "https://cwip-shaka-proxy.appspot.com/no_auth", license_headers: Vec::new(), playlist: None };
+    output.set_volume(0.001);
+    output.load(source, &Track::default(), 1_000, true);
+    let mut until = async |wanted: &dyn Fn(&AudioEvent) -> bool| {
+        let found = async { while !wanted(&events.recv().await.unwrap()) {} };
+        tokio::time::timeout(Duration::from_secs(20), found).await
+    };
+    until(&|event| matches!(event, AudioEvent::Position(_))).await.unwrap();
+    state.store(1, Ordering::SeqCst);
+    // Past what was read ahead.
+    output.seek(45_000);
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    assert!(lost.load(Ordering::SeqCst) > 0);
+    state.store(0, Ordering::SeqCst);
+    until(&|event| {
+        assert!(!matches!(event, AudioEvent::Failed(_)), "{event:?}");
+        matches!(event, AudioEvent::Position(45_000..50_000))
+    })
+    .await
+    .unwrap();
+    state.store(2, Ordering::SeqCst);
+    output.seek(1_000);
+    output.seek(20_000);
+    let refused = std::time::Instant::now();
+    until(&|event| matches!(event, AudioEvent::Failed(why) if why.contains("410"))).await.unwrap();
+    assert!(refused.elapsed() < Duration::from_secs(5));
+    server.abort();
+    drop(output);
     tokio::time::sleep(Duration::from_millis(500)).await;
     std::fs::remove_dir_all(dir).unwrap();
 }

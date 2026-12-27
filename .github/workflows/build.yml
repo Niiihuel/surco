@@ -47,6 +47,8 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
           rustup update stable && rustup default stable && rustup target add aarch64-linux-android
           JAVA_HOME="$JAVA_HOME_21_X64" MORPHGLASS="$PWD/.build/Morphglass" Platform/Android/build.sh
+      - name: Test
+        run: cd Platform/Android && JAVA_HOME="$JAVA_HOME_21_X64" ./gradlew -q testDebugUnitTest -Pmorphglass="$OLDPWD/.build/Morphglass"
       - uses: actions/upload-artifact@v7
         with:
           name: android
