@@ -32,28 +32,28 @@ jobs:
       - name: Use it
         run: |
           swiftc -O .github/press.swift -o press && mkdir shots && sleep 8
-          pgrep -x Music || {
+          pgrep -x Surco || {
             # Why it is not there.
-            .build/macos/Music.app/Contents/MacOS/Music > shots/macos.log 2>&1 & sleep 20
-            cp ~/Library/Logs/DiagnosticReports/Music* shots/ || true
-            head -c 12000 shots/macos.log shots/Music* || true
+            .build/macos/Surco.app/Contents/MacOS/Surco > shots/macos.log 2>&1 & sleep 20
+            cp ~/Library/Logs/DiagnosticReports/Surco* shots/ || true
+            head -c 12000 shots/macos.log shots/Surco* || true
             exit 1
           }
           see() { sleep "$2"; screencapture -x "shots/$1.png"; }
-          touch_at() { ./press Music 1244 760 "$@"; }
+          touch_at() { ./press Surco 1244 760 "$@"; }
           see 1-home 0
           touch_at 860 260; see 2-album 4
           touch_at 730 360; see 3-playing 3
           touch_at 740 722; see 4-player 5
           touch_at 503 716; see 5-airplay 3
-          pgrep -x Music
+          pgrep -x Surco
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: macos
           path: |
             shots
-            ~/Library/Logs/DiagnosticReports/Music*
+            ~/Library/Logs/DiagnosticReports/Surco*
 
   engine:
     name: Engine
@@ -109,12 +109,12 @@ jobs:
           keys 'keystroke "h" using {command down, shift down}'; see 6-island 4
           keys 'keystroke "l" using command down'; see 7-locked 5
           screencapture -x shots/screen.png
-          xcrun simctl spawn booted log show --last 5m --style compact --predicate 'process == "Music"' > shots/log.txt || true
-          xcrun simctl spawn booted launchctl list | grep niiihuel.music
+          xcrun simctl spawn booted log show --last 5m --style compact --predicate 'process == "Surco"' > shots/log.txt || true
+          xcrun simctl spawn booted launchctl list | grep niiihuel.surco
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ios
           path: |
             shots
-            ~/Library/Logs/DiagnosticReports/Music*
+            ~/Library/Logs/DiagnosticReports/Surco*

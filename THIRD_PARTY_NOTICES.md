@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Morphglass Music is under the MIT License (`LICENSE`). It has or uses the work of others, each under its own.
+Surco is under the MIT License (`LICENSE`). It has or uses the work of others, each under its own.
 
 ## Stopify
 

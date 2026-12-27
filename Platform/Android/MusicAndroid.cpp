@@ -211,6 +211,7 @@ MUSIC_NATIVE(jlong, open)(JNIEnv *env, jclass, jobject view, jbyteArray cache) {
     // The host is the session's, so these do not outlive it.
     const auto raw = session.get();
     auto &host = *session->host;
+    host.connectAccessibility(env, view);
     host.setWakeCallback([raw, frame = method("scheduleFrame", "()V")] { raw->call(frame); });
     host.setHapticCallback([raw, haptic = method("performMorphglassHaptic", "(ID)V")](int kind, double intensity) {
         raw->call(haptic, static_cast<jint>(kind), static_cast<jdouble>(intensity));

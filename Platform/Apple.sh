@@ -23,7 +23,7 @@ case $kind in
     macos)
         cmake "${options[@]}" -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0
         cmake --build "$build" --target Music --parallel "$jobs"
-        open "$build/Music.app"
+        open "$build/Surco.app"
         ;;
     simulator)
         rustup target add aarch64-apple-ios-sim
@@ -34,8 +34,8 @@ case $kind in
             # From Xcode 27 on it is Device Hub.
             open -a Simulator 2> /dev/null || open -b com.apple.dt.Devices
         }
-        xcrun simctl install booted "$build/Music.app"
-        xcrun simctl launch booted io.github.niiihuel.music
+        xcrun simctl install booted "$build/Surco.app"
+        xcrun simctl launch booted io.github.niiihuel.surco
         ;;
     iphone)
         rustup target add aarch64-apple-ios
@@ -43,6 +43,6 @@ case $kind in
             -DCMAKE_XCODE_ATTRIBUTE_DEVELOPMENT_TEAM="${TEAM:?the ten letters of your team at developer.apple.com}" \
             -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGN_STYLE=Automatic
         cmake --build "$build" --target Music --config Release -- -allowProvisioningUpdates -quiet
-        echo "$PWD/$build/Release-iphoneos/Music.app"
+        echo "$PWD/$build/Release-iphoneos/Surco.app"
         ;;
 esac

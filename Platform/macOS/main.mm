@@ -13,8 +13,8 @@
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     NSMenu *menu = [NSMenu new];
     NSMenuItem *item = [NSMenuItem new];
-    item.submenu = [[NSMenu alloc] initWithTitle:@"Music"];
-    [item.submenu addItemWithTitle:@"Quit Music" action:@selector(terminate:) keyEquivalent:@"q"];
+    item.submenu = [[NSMenu alloc] initWithTitle:@"Surco"];
+    [item.submenu addItemWithTitle:@"Quit Surco" action:@selector(terminate:) keyEquivalent:@"q"];
     [menu addItem:item];
     NSApp.mainMenu = menu;
 
@@ -30,7 +30,7 @@
     // It plays through Chromium, which also tells the system's Now Playing.
     music::Engine::Options options;
     options.dataDirectory = folder.path.UTF8String ?: "";
-    options.deviceName = "Morphglass Music";
+    options.deviceName = "Surco";
     options.language = "en";
     options.timeZone = NSTimeZone.localTimeZone.name.UTF8String;
     options.dispatch = [](std::function<void()> work) {
@@ -41,7 +41,7 @@
     const auto failure = music::Engine::shared().start(std::move(options));
     if (!failure.empty()) {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = @"Music cannot start";
+        alert.messageText = @"Surco cannot start";
         alert.informativeText = @(failure.c_str()) ?: @"";
         [alert runModal];
         [NSApp terminate:nil];
@@ -54,7 +54,7 @@
                                                     NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
                                             backing:NSBackingStoreBuffered
                                               defer:NO];
-    _window.title = @"Music";
+    _window.title = @"Surco";
     _window.contentMinSize = NSMakeSize(360, 480);
     _window.releasedWhenClosed = NO;
     const auto app = music::makeApp();

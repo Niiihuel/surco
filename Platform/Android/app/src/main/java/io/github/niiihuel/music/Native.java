@@ -29,7 +29,8 @@ final class Native {
     static void start(Context context) {
         if (app != null) return;
         app = context.getApplicationContext();
-        byte[] failure = start(utf8(app.getFilesDir().getPath()), utf8(Build.MODEL), utf8(TimeZone.getDefault().getID()));
+        // In a folder of its own: Surco 1 had its library in a file of the same name.
+        byte[] failure = start(utf8(app.getFilesDir().getPath() + "/music"), utf8(Build.MODEL), utf8(TimeZone.getDefault().getID()));
         if (failure.length > 0) throw new IllegalStateException(text(failure));
     }
 

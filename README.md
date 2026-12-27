@@ -1,14 +1,20 @@
-# Morphglass Music
+<img src="Resources/icon.png" width="96" alt="">
 
-A music player made with [Morphglass](https://github.com/Niiihuel/Morphglass), to see the kit at work in a real app
-on Linux, macOS, Android, iPhone and iPad. All of its interface is C++ and is the same everywhere; each system only
-has a small host in `Platform`. Windows waits for the kit's text and pictures there.
+# Surco
+
+A music player for Linux, macOS, Android, iPhone and iPad, made with
+[Morphglass](https://github.com/Niiihuel/Morphglass). All of its interface is C++ and is the same everywhere; each
+system only has a small host in `Platform`. Windows waits for the kit's text and pictures there.
 
 - Covers that melt into their own color, in the pages, in the player and on the lock screen.
 - Lyrics that follow the voice, word by word.
 - The queue, the devices of the account, the library and the search.
 - Playlists to make, edit, fill with suggestions, share and delete.
 - The controls of each system: the lock screen, the control panel, the Dynamic Island and the media keys.
+
+This is Surco written again from nothing, and it counts its versions from 0.0.1. The one before it, up to 1.2.0, was
+another app, in Rust: it needed no account, and its library does not come over to this one. Its code is in the tags from
+`v1.2.0` back, under the GPL-3.0.
 
 ## Build
 

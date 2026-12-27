@@ -53,14 +53,14 @@ int main() {
         options.dataDirectory = path;
         SDL_free(path);
     }
-    options.deviceName = "Morphglass Music";
+    options.deviceName = "Surco";
     options.language = "en";
     options.timeZone = timeZone();
     options.dispatch = dispatch;
 
     // The window first: what the engine says goes through SDL's loop.
     morphglass::SDLHost::Options window;
-    window.title = "Music";
+    window.title = "Surco";
     window.size = windowSize();
     // The buttons at the top touch neither the title bar nor the edge of the sidebar, which begins at 10.
     window.safeAreaInsets = {20, 0, 0, 0};
@@ -75,7 +75,7 @@ int main() {
         return failure.empty() ? music::makeApp() : std::make_shared<morphglass::ViewController>();
     });
     if (!host || !failure.empty()) {
-        std::fprintf(stderr, "Music cannot start: %s\n", failure.c_str());
+        std::fprintf(stderr, "Surco cannot start: %s\n", failure.c_str());
         return 1;
     }
     host->run();

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="name">Morphglass Music</string>
+    <string name="name">Surco</string>
+    <color name="icon_ground">#121212</color>
     <style name="Music" parent="@android:style/Theme.DeviceDefault.DayNight">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>

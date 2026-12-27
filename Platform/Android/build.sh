@@ -32,5 +32,5 @@ apk=$PWD/app/build/outputs/apk/debug/app-debug.apk
 echo "$apk"
 if $install; then
     "$ANDROID_HOME/platform-tools/adb" install -r "$apk"
-    "$ANDROID_HOME/platform-tools/adb" shell am start -n io.github.niiihuel.music/.MusicActivity
+    "$ANDROID_HOME/platform-tools/adb" shell am start -n io.github.niiihuel.surco/io.github.niiihuel.music.MusicActivity
 fi

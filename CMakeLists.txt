@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Music VERSION 0.1.0 LANGUAGES CXX)
+project(Music VERSION 0.0.1 LANGUAGES CXX)
 
 # Morphglass from a checkout beside this one, or else from GitHub.
 set(MUSIC_MORPHGLASS "${CMAKE_CURRENT_SOURCE_DIR}/../UIKit-components" CACHE PATH "Checkout of Morphglass")
@@ -70,14 +70,14 @@ if(APPLE)
             "-framework CoreMedia" "-framework CoreVideo" "-framework MediaPlayer" "-framework WebKit")
         set_target_properties(Music PROPERTIES
             MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Platform/iOS/Info.plist"
-            XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER io.github.niiihuel.music
+            XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER io.github.niiihuel.surco
             XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
     else()
         add_executable(Music MACOSX_BUNDLE Platform/macOS/main.mm ${musicDemo})
         target_link_libraries(Music PRIVATE MusicApp Morphglass::AppKit "-framework AppKit")
     endif()
-    set_target_properties(Music PROPERTIES OBJCXX_STANDARD 20 MACOSX_BUNDLE_GUI_IDENTIFIER io.github.niiihuel.music
-        MACOSX_BUNDLE_BUNDLE_NAME Music MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+    set_target_properties(Music PROPERTIES OBJCXX_STANDARD 20 MACOSX_BUNDLE_GUI_IDENTIFIER io.github.niiihuel.surco
+        OUTPUT_NAME Surco MACOSX_BUNDLE_BUNDLE_NAME Surco MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
     target_compile_options(Music PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
     morphglass_add_system_resources(Music)
     # What draws, which goes with the resources.
@@ -89,6 +89,7 @@ elseif(NOT ANDROID)
     find_package(SDL3 REQUIRED CONFIG)
     add_executable(Music Platform/Desktop/main.cpp)
     target_link_libraries(Music PRIVATE MusicApp Morphglass::SDL SDL3::SDL3)
+    set_target_properties(Music PROPERTIES OUTPUT_NAME surco)
     morphglass_add_system_resources(Music)
 
     # The interface with an engine that makes everything up: no network, account or sound.

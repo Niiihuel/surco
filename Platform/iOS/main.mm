@@ -29,7 +29,8 @@ std::string start() {
                                                            create:YES
                                                             error:nil];
     music::Engine::Options options;
-    options.dataDirectory = folder.path.UTF8String ?: "";
+    // In a folder of its own: Surco 1 had its library in a file of the same name.
+    options.dataDirectory = [folder URLByAppendingPathComponent:@"Music"].path.UTF8String ?: "";
     options.deviceName = UIDevice.currentDevice.name.UTF8String;
     options.language = "en";
     options.timeZone = NSTimeZone.localTimeZone.name.UTF8String;
@@ -74,7 +75,7 @@ std::string start() {
     label.backgroundColor = UIColor.systemBackgroundColor;
     label.textAlignment = NSTextAlignmentCenter;
     label.numberOfLines = 0;
-    label.text = [@"Music cannot start: " stringByAppendingString:@(failure.c_str())];
+    label.text = [@"Surco cannot start: " stringByAppendingString:@(failure.c_str())];
     self.view = label;
 }
 
