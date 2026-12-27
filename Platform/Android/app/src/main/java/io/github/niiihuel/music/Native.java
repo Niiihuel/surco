@@ -10,6 +10,7 @@ import android.view.Surface;
 import io.github.niiihuel.morphglass.MorphglassHostView;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.TimeZone;
 
 /** The app in C++ ({@code MusicAndroid.cpp}), and what it asks of the phone. Texts go between them in UTF-8. */
@@ -30,7 +31,8 @@ final class Native {
         if (app != null) return;
         app = context.getApplicationContext();
         // In a folder of its own: Surco 1 had its library in a file of the same name.
-        byte[] failure = start(utf8(app.getFilesDir().getPath() + "/music"), utf8(Build.MODEL), utf8(TimeZone.getDefault().getID()));
+        byte[] failure = start(utf8(app.getFilesDir().getPath() + "/music"), utf8(Build.MODEL), utf8(TimeZone.getDefault().getID()),
+            utf8(Locale.getDefault().toLanguageTag()));
         if (failure.length > 0) throw new IllegalStateException(text(failure));
     }
 
@@ -44,7 +46,7 @@ final class Native {
 
     // All of these are for the UI thread, but for `heard`.
 
-    private static native byte[] start(byte[] files, byte[] name, byte[] zone);
+    private static native byte[] start(byte[] files, byte[] name, byte[] zone, byte[] language);
 
     /** What `run` was given. */
     private static native void perform(long work);

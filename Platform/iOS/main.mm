@@ -34,6 +34,7 @@ std::string start() {
     options.deviceName = UIDevice.currentDevice.name.UTF8String;
     options.language = "en";
     options.timeZone = NSTimeZone.localTimeZone.name.UTF8String;
+    options.translation = NSLocale.preferredLanguages.firstObject.UTF8String ?: "";
     options.dispatch = [](std::function<void()> work) {
         dispatch_async(dispatch_get_main_queue(), ^{
           work();

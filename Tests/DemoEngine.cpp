@@ -416,12 +416,21 @@ void musicPage(Music *music, uint64_t request, const char *text) {
         error = "Not found";
     } else if (address.starts_with("lyrics:")) {
         auto &list = page.items.emplace_back();
-        const std::string lines[] = {
-            "", "We left the porch light on for you", "To burn away the dark", "", "And every street we ever knew is quiet now",
-            "Hold on", "Hold on", "It is a long way home", "But I can see the lanterns from the hill",
+        const std::pair<std::string, const char *> lines[] = {
+            {"", ""},
+            {"We left the porch light on for you", "Te dejamos encendida la luz del porche"},
+            {"To burn away the dark", "Para quemar la oscuridad"},
+            {"", ""},
+            {"And every street we ever knew is quiet now", "Y cada calle que conocimos ahora está en silencio"},
+            {"Hold on", "Aguanta"},
+            {"Hold on", "Aguanta"},
+            {"It is a long way home", "El camino a casa es largo"},
+            {"But I can see the lanterns from the hill", "Pero veo los faroles desde la colina"},
         };
         uint64_t time = 0;
-        for (const auto &line : lines) {
+        // One of the songs has no translation.
+        const bool translated = address != "lyrics:demo:track:2";
+        for (const auto &[line, translation] : lines) {
             std::string times;
             const uint64_t start = time;
             std::istringstream words(line);
@@ -433,12 +442,16 @@ void musicPage(Music *music, uint64_t request, const char *text) {
             }
             time += line.empty() ? 5000 : 500;
             list.push_back(
-                {"", page.keep(line), "", "", page.keep(times), "", "", MusicKindLine, 0, start, true, false}
+                {"", page.keep(line), translated ? translation : "", "", page.keep(times), "", "", MusicKindLine, 0, start, true, false}
             );
         }
         subtitle = "Mira Vale, Ola June";
         detail = "synced";
         page.sections.push_back({"", MusicLookSongs, list.data(), list.size()});
+    } else if (address.starts_with("canvas:")) {
+        // MUSIC_FILM=<video> goes behind every other song.
+        const char *film = std::getenv("MUSIC_FILM");
+        detail = film && (address.back() - '0') % 2 == 0 ? film : "";
     } else if (address == "search:error") {
         error = "The network is unreachable";
     } else if (address == "search:nothing") {

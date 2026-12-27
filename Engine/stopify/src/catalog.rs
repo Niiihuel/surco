@@ -325,6 +325,7 @@ impl Engine {
                 .iter()
                 .map(|line| LyricLine { start_ms: time(&line["startTimeMs"]), end_ms: time(&line["endTimeMs"]), words: text(&line["words"]).unwrap_or_default() })
                 .collect(),
+            translations: list(&lyrics["alternatives"]).iter().filter_map(parse::translation).collect(),
             background: color("background", -16_744_529),
             text: color("text", -16_777_216),
             highlight: color("highlightText", -1),

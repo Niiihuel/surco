@@ -141,12 +141,13 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
                : JNI_ERR;
 }
 
-MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArray name, jbyteArray zone) {
+MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArray name, jbyteArray zone, jbyteArray language) {
     music::Engine::Options options;
     options.dataDirectory = text(env, files);
     options.deviceName = text(env, name);
     options.language = "en";
     options.timeZone = text(env, zone);
+    options.translation = text(env, language);
     options.dispatch = dispatch;
     options.load = load;
     options.order = order;

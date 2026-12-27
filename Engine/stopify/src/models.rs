@@ -181,11 +181,19 @@ pub struct LyricLine {
     pub words: String,
 }
 
+/// The lines of some lyrics in another language, such as "es", one for each of them.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Translation {
+    pub language: String,
+    pub lines: Vec<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Lyrics {
     /// Lines carry their times; otherwise they are plain text.
     pub synced: bool,
     pub lines: Vec<LyricLine>,
+    pub translations: Vec<Translation>,
     /// ARGB.
     pub background: i32,
     pub text: i32,

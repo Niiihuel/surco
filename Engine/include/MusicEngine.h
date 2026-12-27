@@ -36,6 +36,7 @@ typedef struct {
     // What opens or plays it.
     const char *address;
     const char *name;
+    // Of a line of the lyrics, its translation, where there is one.
     const char *subtitle;
     const char *cover;
     // Of a song, the name of its album, and the addresses of its album and its artist. Of a line of the lyrics,
@@ -133,6 +134,8 @@ typedef struct {
     const char *deviceName;
     const char *language;
     const char *timeZone;
+    // The language to translate lyrics to, such as "es".
+    const char *translation;
     // Goes with every callback. They come from any thread.
     void *context;
     void (*page)(void *context, uint64_t request, const MusicPage *page);
@@ -200,7 +203,8 @@ typedef enum {
 Music *musicOpen(const MusicConfiguration *configuration, void (*failed)(void *context, const char *reason));
 void musicClose(Music *music);
 // The page at an address: home, new, browse, radio, library, library:albums, liked, recent, queue, devices, account,
-// search:words, find:words in the library, lyrics:song, suggested:playlist, or one that an item has.
+// search:words, find:words in the library, lyrics:song, suggested:playlist, or one that an item has. Of canvas:song the
+// detail is the file of the video that goes behind it, or nothing.
 void musicPage(Music *music, uint64_t request, const char *address);
 void musicPicture(Music *music, uint64_t request, const char *url);
 // Plays a page that was read or not, from one of its songs, from the first one or in any order.

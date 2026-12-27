@@ -362,12 +362,23 @@ impl Engine {
 
     /// The bytes of a cover or an avatar.
     pub async fn picture(&self, url: &str) -> Result<Vec<u8>> {
-        const MOST: usize = 8 << 20;
+        self.bytes(url, 8 << 20).await
+    }
+
+    /// The file of a video at an address that [`Engine::canvas`] gave.
+    pub async fn video(&self, url: &str) -> Result<Vec<u8>> {
+        if !url.starts_with("https://") {
+            return Err(Error::Data("the video's address is not safe".into()));
+        }
+        self.bytes(url, 32 << 20).await
+    }
+
+    async fn bytes(&self, url: &str, most: usize) -> Result<Vec<u8>> {
         let mut answer = self.http.get(url).send().await?.error_for_status()?;
         let mut bytes = Vec::new();
         while let Some(chunk) = answer.chunk().await? {
-            if bytes.len() + chunk.len() > MOST {
-                return Err(Error::Data("the picture is too large".into()));
+            if bytes.len() + chunk.len() > most {
+                return Err(Error::Data("it is too large".into()));
             }
             bytes.extend_from_slice(&chunk);
         }

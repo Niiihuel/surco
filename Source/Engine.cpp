@@ -83,6 +83,7 @@ std::string Engine::start(Options options) {
     configuration.deviceName = options_.deviceName.c_str();
     configuration.language = options_.language.c_str();
     configuration.timeZone = options_.timeZone.c_str();
+    configuration.translation = options_.translation.c_str();
     configuration.context = this;
     configuration.page = [](void *context, uint64_t request, const MusicPage *page) {
         const auto self = static_cast<Engine *>(context);
@@ -303,6 +304,8 @@ void Engine::readSettings() {
             settings_.autoplay = number != 0;
         } else if (name == "updates") {
             settings_.checksForUpdates = number != 0;
+        } else if (name == "translation") {
+            settings_.translatesLyrics = number != 0;
         }
     }
 }
@@ -311,7 +314,7 @@ void Engine::setSettings(const Settings &settings) {
     settings_ = settings;
     std::ofstream file(std::filesystem::path(options_.dataDirectory) / "settings.txt", std::ios::trunc);
     file << "appearance " << int(settings.appearance) << "\nautoplay " << settings.autoplay << "\nupdates "
-         << settings.checksForUpdates << '\n';
+         << settings.checksForUpdates << "\ntranslation " << settings.translatesLyrics << '\n';
     if (options_.appearance) {
         options_.appearance(settings.appearance);
     }

@@ -81,13 +81,14 @@ int testEngine() {
     check(settings.autoplay && settings.checksForUpdates, "the settings do not begin on");
     settings.appearance = morphglass::UserInterfaceStyle::Dark;
     settings.checksForUpdates = false;
+    settings.translatesLyrics = true;
     engine.setSettings(settings);
     engine.perform(MusicActionAutoplay, 0);
     engine.stop();
     check(engine.start(options).empty(), "the engine does not start again");
     finish();
     check(
-        engine.settings().appearance == morphglass::UserInterfaceStyle::Dark && !engine.settings().checksForUpdates &&
+        engine.settings().appearance == morphglass::UserInterfaceStyle::Dark && !engine.settings().checksForUpdates && engine.settings().translatesLyrics &&
             !engine.settings().autoplay && !engine.state().autoplay,
         "the settings are not kept"
     );

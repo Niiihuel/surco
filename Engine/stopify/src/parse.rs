@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 
-use crate::models::{Category, Home, Item, Kind, LibraryEntry, Look, Person, Section, Track};
+use crate::models::{Category, Home, Item, Kind, LibraryEntry, Look, Person, Section, Track, Translation};
 
 pub fn text(value: &Value) -> Option<String> {
     value.as_str().filter(|text| !text.is_empty()).map(str::to_owned)
@@ -218,6 +218,12 @@ fn promotion(data: &Value) -> Option<Item> {
         track: None,
         uri,
     })
+}
+
+pub fn translation(entry: &Value) -> Option<Translation> {
+    // One that says nothing keeps its place.
+    let lines = list(&entry["lines"]).iter().map(|line| line.as_str().unwrap_or_default().to_owned()).collect();
+    Some(Translation { language: text(&entry["language"])?, lines })
 }
 
 /// Who can add songs to a playlist, its owner first. Nobody when that is only the owner.

@@ -70,6 +70,13 @@ int main() {
     options.deviceName = "Surco";
     options.language = "en";
     options.timeZone = timeZone();
+    // MUSIC_TRANSLATION=es translates lyrics to it, instead of to the system's language.
+    if (const char *language = std::getenv("MUSIC_TRANSLATION")) {
+        options.translation = language;
+    } else if (SDL_Locale **locales = SDL_GetPreferredLocales(nullptr)) {
+        options.translation = locales[0] ? locales[0]->language : "";
+        SDL_free(locales);
+    }
     options.dispatch = dispatch;
     std::weak_ptr<morphglass::SDLHost> shown;
     std::string next;

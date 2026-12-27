@@ -111,6 +111,7 @@ pub struct Configuration {
     pub device_name: *const c_char,
     pub language: *const c_char,
     pub time_zone: *const c_char,
+    pub translation: *const c_char,
     pub context: *mut c_void,
     pub page: extern "C" fn(*mut c_void, u64, *const FfiPage),
     pub picture: extern "C" fn(*mut c_void, u64, *const u8, usize),

@@ -12,7 +12,7 @@ mod update;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use stopify_engine::connect::Command;
@@ -47,6 +47,10 @@ struct Inner {
     events: mpsc::UnboundedSender<AudioEvent>,
     /// This device can sound.
     plays: bool,
+    /// The language that lyrics are translated to.
+    translation: String,
+    /// The videos of the last songs.
+    films: PathBuf,
     /// What plays from each page that was read.
     pages: Mutex<HashMap<String, Vec<Track>>>,
     /// Why the last thing that was asked for was not done.
@@ -138,8 +142,19 @@ impl Inner {
             "lyrics" => {
                 let tracks = engine.tracks(&[rest.to_owned()]).await?;
                 let track = tracks.first().ok_or_else(|| Error::Data("no such song".into()))?;
-                let words = lyrics::find(engine, track).await;
+                let words = lyrics::find(engine, track, &self.translation).await;
                 words.map(Page::lyrics).ok_or_else(|| Error::Data("no lyrics".into()))
+            }
+            "canvas" => {
+                let tracks = engine.tracks(&[rest.to_owned()]).await?;
+                let track = tracks.first().ok_or_else(|| Error::Data("no such song".into()))?;
+                // Some are only a picture.
+                let url = engine.canvas(track).await?.filter(|url| url.ends_with(".mp4"));
+                let file = match url {
+                    Some(url) => film(&self.films, &track.id, engine.video(&url)).await?.to_string_lossy().into_owned(),
+                    None => String::new(),
+                };
+                Ok(Page { detail: file, ..Page::default() })
             }
             _ => {
                 let (page, saved) = tokio::join!(self.open(address), self.saved(address));
@@ -329,6 +344,8 @@ impl Inner {
             13 => {
                 player.pause();
                 self.engine.sign_out().await?;
+                // They tell what was heard.
+                let _ = std::fs::remove_dir_all(&self.films);
                 lock(&self.pages).clear();
                 self.publish();
             }
@@ -485,15 +502,40 @@ fn grouped(number: u64) -> String {
     text
 }
 
+/// The file of a song's video, which is only downloaded once while it is among the last ones.
+async fn film(folder: &Path, song: &str, video: impl Future<Output = Result<Vec<u8>>>) -> Result<PathBuf> {
+    const MOST: usize = 20;
+    let file = folder.join(format!("{song}.mp4"));
+    if file.exists() {
+        return Ok(file);
+    }
+    let bytes = video.await?;
+    std::fs::create_dir_all(folder)?;
+    let mut others: Vec<_> = std::fs::read_dir(folder)?
+        .flatten()
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    others.sort();
+    for (_, old) in others.iter().take((others.len() + 1).saturating_sub(MOST)) {
+        std::fs::remove_file(old)?;
+    }
+    // Whole or not at all, if the app closes meanwhile.
+    let part = folder.join(format!("{song}.part"));
+    std::fs::write(&part, bytes)?;
+    std::fs::rename(&part, &file)?;
+    Ok(file)
+}
+
 fn open(configuration: &Configuration) -> Result<Music> {
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     // SAFETY: the header asks for texts that end in a zero.
-    let [data_dir, device_name, language, time_zone] = unsafe {
+    let [data_dir, device_name, language, time_zone, translation] = unsafe {
         [
             text(configuration.data_directory),
             text(configuration.device_name),
             text(configuration.language),
             text(configuration.time_zone),
+            text(configuration.translation),
         ]
     };
     let context = configuration.context;
@@ -503,6 +545,7 @@ fn open(configuration: &Configuration) -> Result<Music> {
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let plays = phone.is_some();
     let data_dir = PathBuf::from(data_dir);
+    let films = data_dir.join("canvas");
     let engine = Engine::new(Config { data_dir, device_name, language, time_zone, plays })?;
     let (events, mut heard) = mpsc::unbounded_channel();
     let inside = runtime.enter();
@@ -540,6 +583,8 @@ fn open(configuration: &Configuration) -> Result<Music> {
         phone,
         events,
         plays,
+        translation,
+        films,
         pages: Mutex::default(),
         failure: watch::Sender::default(),
         unwanted: Notify::new(),
@@ -666,7 +711,26 @@ pub unsafe extern "C" fn musicHeard(music: *const Music, song: i64, what: i32, n
 
 #[cfg(test)]
 mod tests {
-    use super::grouped;
+    use super::*;
+
+    #[test]
+    fn only_the_last_videos_stay_and_none_is_downloaded_twice() {
+        let folder = std::env::temp_dir().join(format!("surco-films-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let runtime = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        runtime.block_on(async {
+            for song in 0..21 {
+                let file = film(&folder, &song.to_string(), async { Ok(vec![1]) }).await.unwrap();
+                let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(song);
+                std::fs::File::options().write(true).open(file).unwrap().set_modified(time).unwrap();
+            }
+            let failed = || async { Err(Error::Data("downloaded".into())) };
+            assert!(film(&folder, "0", failed()).await.is_err());
+            assert!(film(&folder, "1", failed()).await.is_ok());
+        });
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 20);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn a_number_goes_in_groups_of_three() {

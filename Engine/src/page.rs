@@ -160,14 +160,14 @@ impl Page {
     }
 
     /// `detail` says whether its lines have a time, and that of a line when each of its words is sung: where it
-    /// starts and ends, in milliseconds, and its bytes. `subtitle` is who wrote it.
+    /// starts and ends, in milliseconds, and its bytes. `subtitle` is who wrote it, and that of a line its translation.
     pub fn lyrics(words: Words) -> Self {
         let rows = words.lines.into_iter().map(|line| {
             let times = line.words.iter().map(|word| format!("{} {} {}", word.start, word.end, word.text.len()));
             Row {
                 milliseconds: line.start,
                 detail: times.collect::<Vec<_>>().join(" "),
-                ..Row::new(String::new(), line.text, String::new(), None, What::Line)
+                ..Row::new(String::new(), line.text, line.translation, None, What::Line)
             }
         });
         let parts = vec![Part { title: String::new(), shape: Shape::Songs, rows: rows.collect() }];

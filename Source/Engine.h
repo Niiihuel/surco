@@ -91,6 +91,7 @@ struct Settings {
     morphglass::UserInterfaceStyle appearance = morphglass::UserInterfaceStyle::Unspecified;
     bool autoplay = true;
     bool checksForUpdates = true;
+    bool translatesLyrics = false;
 };
 
 // The Rust engine on the thread of the interface, which every function here belongs to.
@@ -101,6 +102,8 @@ class Engine {
         std::string deviceName;
         std::string language;
         std::string timeZone;
+        // The language of the system, such as "es-AR", which lyrics are translated to.
+        std::string translation;
         // Runs it later on the thread of the interface. Called from any thread.
         std::function<void(std::function<void()>)> dispatch;
         // The player of a phone. Without it the engine plays by itself.
