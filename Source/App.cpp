@@ -120,8 +120,6 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         }
     }
 
-    // shortcut: Morphglass centers the accessory in the window, under the sidebar; remove this once it centers
-    // it in what the sidebar leaves.
     void viewWillLayoutSubviews() override {
         const auto placeTransport = [this] {
             const auto page = selectedViewController();
@@ -131,8 +129,6 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             const auto safe = page->view()->safeAreaInsets();
             const double room = view()->bounds().size.width - safe.left - safe.right;
             transport_->setRoom(room - 2 * transportMargin);
-            const auto glass = transport_->superview()->superview();
-            glass->setCenter({safe.left + room / 2, glass->center().y});
         };
         placeTransport();
         TabBarController::viewWillLayoutSubviews();
@@ -169,17 +165,6 @@ class App final : public TabBarController, public TabBarControllerDelegate {
 
     void sidebarVisibilityDidChange(TabBarController &) override {
         view()->setNeedsLayout();
-        const auto navigation = std::dynamic_pointer_cast<NavigationController>(selectedViewController());
-        const auto window = view()->window();
-        if (!navigation || !window) {
-            return;
-        }
-        // shortcut: the bar's glass stays where it was while an animation moves the bar's buttons, so it is told of
-        // each frame; remove this once Morphglass takes it along.
-        const auto follow = [bar = navigation->navigationBar()] { bar->setNeedsAnimationUpdate(); };
-        const auto frames = window->windowScene()->createUpdateLink([follow](const UpdateInfo &) { follow(); });
-        // The page goes along with the glass of the sidebar, which takes this long.
-        View::animateSpring(0.5, 0, 0, 0, {}, [this] { view()->layoutIfNeeded(); }, [follow, frames](bool) { follow(); });
     }
 
     private:
