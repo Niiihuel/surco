@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""Writes the symbols that Morphglass lacks, from Phosphor's icons (MIT License), as its own are made.
+
+    symbols.py <checkout of Morphglass> <checkout of https://github.com/phosphor-icons/core>
+"""
+import json
+import pathlib
+import re
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(pathlib.Path(sys.argv[1]) / "script/resources"))
+import import_phosphor  # noqa: E402
+
+# Each one's icon, whether it is the filled one, and its size.
+import_phosphor.SYMBOLS = {
+    "music.note": ("music-note", True, 1),
+    "music.mic": ("microphone-stage", False, 1),
+    "quote.bubble": ("chat-centered-text", False, 1),
+    "quotes": ("quotes", True, 1),
+    "infinity": ("infinity", False, 1),
+    "plus.circle": ("plus-circle", False, 1),
+    "text.badge.plus": ("list-plus", False, 1),
+    "text.line.first.and.arrowtriangle.forward": ("rows-plus-top", False, 1),
+    "text.line.last.and.arrowtriangle.forward": ("rows-plus-bottom", False, 1),
+    "repeat": ("repeat", False, 1),
+    "repeat.1": ("repeat-once", False, 1),
+    "shuffle": ("shuffle", False, 1),
+}
+import_phosphor.FILLED = {}
+(HERE / "System.json").write_text('{"images": [], "symbols": []}\n')
+sys.argv = [sys.argv[0], sys.argv[2], "--output", str(HERE / "Symbols")]
+import_phosphor.main()
+
+
+def shapes(path):
+    """The shapes of a path, with the corners of each."""
+    for shape in re.findall(r"M[^M]*", path):
+        numbers = [float(number) for number in re.findall(r"-?[0-9.]+", shape)]
+        xs, ys = numbers[::2], numbers[1::2]
+        yield shape, (min(xs), min(ys), max(xs), max(ys))
+
+
+# Quotes in place of the lines of text within the bubble.
+bubble_file, quotes_file = (HERE / f"Symbols/{name}.json" for name in ("quote.bubble", "quotes"))
+bubble, quotes = (json.loads(file.read_text()) for file in (bubble_file, quotes_file))
+# A filled icon is the same in every weight.
+by_scale = {marks["scale"]: marks for marks in quotes["variants"]}
+for variant in bubble["variants"]:
+    marks = by_scale[variant["scale"]]
+    layer = variant["layers"][0]
+    size = lambda shape: (shape[1][2] - shape[1][0]) * (shape[1][3] - shape[1][1])  # noqa: E731
+    outline = sorted(shapes(layer["path"]), key=size, reverse=True)[:2]
+    left, bottom, right, top = outline[1][1]
+    path = marks["layers"][0]["path"]
+    boxes = [box for _, box in shapes(path)]
+    middle = [(min(b[i] for b in boxes) + max(b[i + 2] for b in boxes)) / 2 for i in (0, 1)]
+    # The tail is not part of its middle.
+    center = [(left + right) / 2, top - (top - bottom) * 0.44 if top > bottom else top]
+    scale = (right - left) * 0.52 / (max(b[2] for b in boxes) - min(b[0] for b in boxes))
+    move = lambda pair: " ".join(  # noqa: E731
+        f"{center[i] + (float(value) - middle[i]) * scale:.4f}" for i, value in enumerate(pair.group().split())
+    )
+    layer["path"] = " ".join(shape.strip() for shape, _ in outline) + " " + re.sub(r"-?[0-9.]+ -?[0-9.]+", move, path)
+bubble["source"] = "Phosphor Icons, chat-centered-text and quotes"
+bubble_file.write_text(json.dumps(bubble, indent=2) + "\n")
+quotes_file.unlink()
+catalog = json.loads((HERE / "System.json").read_text())
+catalog["symbols"].remove("quotes")
+(HERE / "System.json").write_text(json.dumps(catalog, indent=2) + "\n")

@@ -1,0 +1,9 @@
+/.build/
+/Engine/target/
+/Platform/Android/.gradle/
+/Platform/Android/build/
+/Platform/Android/app/build/
+/Platform/Android/app/src/main/jniLibs/
+/Platform/Android/local.properties
+/shots/
+/press

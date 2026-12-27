@@ -1,0 +1,874 @@
+#include "Cells.h"
+#include "Morphglass/Controllers/ActivityViewController/ActivityViewController.h"
+#include "Morphglass/Interactions/ToolTipInteraction/ToolTipInteraction.h"
+#include "Morphglass/Menus/Action/Action.h"
+#include "Morphglass/Resources/ResourceBundle.h"
+#include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
+#include <algorithm>
+#include <cstdio>
+#include <span>
+
+namespace morphglass::detail {
+std::span<const uint8_t> musicResourceArchive();
+}
+
+using namespace morphglass;
+
+namespace music {
+namespace {
+// Over the picture of a pressed cell.
+constexpr double pressedAlpha = 0.7;
+
+class Placeholder final : public View {
+    public:
+    void create() {
+        setBackgroundColor(Color::secondarySystemFill());
+        image_ = std::make_shared<ImageView>(symbol("music.note", 40));
+        image_->setContentGravity(lightmorph::ContentGravity::ResizeAspect);
+        image_->setTintColor(Color::tertiaryLabel());
+        addSubview(image_);
+    }
+
+    protected:
+    void layoutSubviews() override {
+        const auto size = bounds().size;
+        const double side = std::min(size.width, size.height) * 0.45;
+        image_->setFrame({(size.width - side) / 2, (size.height - side) / 2, side, side});
+    }
+
+    private:
+    std::shared_ptr<ImageView> image_;
+};
+
+std::shared_ptr<GradientView> makeShade() {
+    auto shade = GradientView::create(Gradient::linear(
+        Gradient::evenly({Color::black().withAlphaComponent(0), Color::black().withAlphaComponent(0.75f)})
+    ));
+    shade->setUserInteractionEnabled(false);
+    return shade;
+}
+} // namespace
+
+Color accentColor() {
+    return Color::dynamic([](const TraitCollection &traits) {
+        return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? Color(1, 0.29f, 0.37f)
+                                                                     : Color(0.98f, 0.14f, 0.23f);
+    });
+}
+
+std::shared_ptr<const Image> symbol(const std::string &name, double size, ImageSymbolWeight weight) {
+    static const auto bundle = [] {
+        const auto data = morphglass::detail::musicResourceArchive();
+        return ResourceBundle::fromData({data.begin(), data.end()});
+    }();
+    const auto configuration = ImageSymbolConfiguration::withPointSize(size, weight);
+    const auto image = bundle ? Image::named(name, *bundle, configuration) : nullptr;
+    return image ? image : Image::systemNamed(name, configuration);
+}
+
+std::shared_ptr<Label> makeLabel(double size, FontWeight weight, Color color) {
+    auto label = std::make_shared<Label>();
+    label->setFont(Font::systemFont(size, weight));
+    label->setTextColor(std::move(color));
+    return label;
+}
+
+std::shared_ptr<AsyncImageView> makeCover(double radius) {
+    auto cover = AsyncImageView::create();
+    auto placeholder = std::make_shared<Placeholder>();
+    placeholder->create();
+    cover->setPlaceholder(placeholder);
+    cover->layer()->setCornerRadius(radius);
+    cover->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+    cover->setUserInteractionEnabled(false);
+    return cover;
+}
+
+std::string timeText(uint64_t milliseconds) {
+    const auto seconds = milliseconds / 1000;
+    char text[32];
+    if (seconds >= 3600) {
+        std::snprintf(
+            text, sizeof text, "%d:%02d:%02d", int(seconds / 3600), int(seconds / 60 % 60), int(seconds % 60)
+        );
+    } else {
+        std::snprintf(text, sizeof text, "%d:%02d", int(seconds / 60), int(seconds % 60));
+    }
+    return text;
+}
+
+namespace {
+// Spotify names the copies of a cover by their size. Any other address stays.
+std::string otherCover(std::string url, std::string_view copy) {
+    constexpr std::string_view usual = "/ab67616d0000b273";
+    if (const auto at = url.find(usual); at != std::string::npos) {
+        url.replace(at, usual.size(), copy);
+    }
+    return url;
+}
+} // namespace
+
+std::string smallCover(std::string url) {
+    return otherCover(std::move(url), "/ab67616d00001e02");
+}
+
+std::string largeCover(std::string url) {
+    return otherCover(std::move(url), "/ab67616d000082c1");
+}
+
+void closeWithEscape(ViewController &controller) {
+    KeyCommand close;
+    close.key = Key::Escape;
+    close.modifiers = 0;
+    close.title = "Close";
+    close.handler = [&controller] { controller.dismiss(true); };
+    controller.addKeyCommand(close);
+}
+
+std::shared_ptr<Button> makeSymbolButton(
+    const std::string &name, double size, const std::string &label, std::function<void()> action
+) {
+    auto button = std::make_shared<Button>(ButtonType::System);
+    button->setImage(symbol(name, size));
+    button->setTintColor(Color::label());
+    button->addInteraction(std::make_shared<ToolTipInteraction>(label));
+    if (action) {
+        button->addAction(
+            [action = std::move(action)](const std::shared_ptr<Control> &) { action(); },
+            ControlEvent::PrimaryActionTriggered
+        );
+    }
+    return button;
+}
+
+namespace {
+// Three side by side at the top, as phones have them, or rows apart from the others.
+std::shared_ptr<Menu> group(std::vector<std::shared_ptr<MenuElement>> elements, bool sideBySide = false) {
+    auto menu = Menu::create({}, nullptr, {}, MenuOptions::DisplayInline, std::move(elements));
+    if (sideBySide) {
+        menu->setPreferredElementSize(MenuElementSize::Medium);
+    }
+    return menu;
+}
+
+std::shared_ptr<Action> shareAction(const Item &item, std::weak_ptr<View> source) {
+    return Action::create("Share", symbol("square.and.arrow.up"), {}, [item, source](Action &) {
+        if (const auto view = source.lock()) {
+            share(item, *view);
+        }
+    });
+}
+
+} // namespace
+
+const char *kindName(MusicKind kind) {
+    switch (kind) {
+        case MusicKindTrack:
+            return "Song";
+        case MusicKindEpisode:
+            return "Episode";
+        case MusicKindAlbum:
+            return "Album";
+        case MusicKindArtist:
+            return "Artist";
+        case MusicKindPlaylist:
+            return "Playlist";
+        case MusicKindShow:
+            return "Podcast";
+        default:
+            return "";
+    }
+}
+
+void share(const Item &item, View &source) {
+    // spotify:track:id is at open.spotify.com/track/id.
+    constexpr std::string_view scheme = "spotify:";
+    if (!item.address.starts_with(scheme)) {
+        return;
+    }
+    auto path = item.address.substr(scheme.size());
+    std::ranges::replace(path, ':', '/');
+    const auto offer = [item, url = "https://open.spotify.com/" + path,
+                        weak = std::weak_ptr(source.shared_from_this())](std::shared_ptr<const Image> image) {
+        if (const auto view = std::static_pointer_cast<View>(weak.lock())) {
+            const auto text = item.subtitle.empty() ? item.name : item.name + " — " + item.subtitle;
+            ActivityViewController::presentFromView(
+                std::make_shared<ActivityViewController>(std::vector{SharedItem{text, url, std::move(image)}}), *view
+            );
+        }
+    };
+    item.cover.empty() ? offer(nullptr) : Engine::shared().picture(smallCover(item.cover), offer);
+}
+
+std::shared_ptr<Menu> songMenu(
+    const Item &item,
+    std::weak_ptr<View> source,
+    std::function<void(const Item &)> open,
+    std::optional<size_t> upcoming
+) {
+    const auto perform = [address = item.address](MusicAction action, double number = 0) {
+        return [=](Action &) { Engine::shared().perform(action, number, address); };
+    };
+    const bool song = item.kind == MusicKindTrack;
+    std::vector<std::shared_ptr<MenuElement>> first;
+    if (item.address != Engine::shared().state().address) {
+        first.push_back(Action::create("Play", symbol("play.fill"), {}, [item, upcoming](Action &) {
+            upcoming ? Engine::shared().perform(MusicActionSkipTo, double(*upcoming))
+                     : Engine::shared().play(item.address);
+        }));
+    }
+    if (song) {
+        const bool favorite = Engine::shared().isFavorite(item);
+        first.push_back(Action::create(
+            favorite ? "Undo Favorite" : "Favorite", symbol(favorite ? "star.fill" : "star"), {},
+            [item, favorite](Action &) { Engine::shared().setFavorite(item, !favorite); }
+        ));
+    }
+    first.push_back(shareAction(item, source));
+    std::vector<std::shared_ptr<MenuElement>> groups{group(std::move(first), true)};
+
+    if (song && !Engine::shared().playlists().empty()) {
+        std::vector<std::shared_ptr<MenuElement>> lists;
+        for (const auto &playlist : Engine::shared().playlists()) {
+            lists.push_back(Action::create(
+                playlist.name, symbol("music.note.list"), {},
+                [text = playlist.address + "\n" + item.address](Action &) {
+                    Engine::shared().perform(MusicActionAddToPlaylist, 0, text);
+                }
+            ));
+        }
+        groups.push_back(
+            group({Menu::create("Add to Playlist", symbol("text.badge.plus"), {}, MenuOptions::None, std::move(lists))})
+        );
+    }
+
+    std::vector<std::shared_ptr<MenuElement>> later;
+    if (upcoming) {
+        auto remove = Action::create("Remove from Queue", symbol("trash"), {}, [upcoming](Action &) {
+            Engine::shared().perform(MusicActionRemoveUpcoming, double(*upcoming));
+        });
+        remove->setAttributes(MenuElementAttributes::Destructive);
+        later.push_back(std::move(remove));
+    } else if (item.address != Engine::shared().state().address) {
+        later.push_back(Action::create(
+            "Play Next", symbol("text.line.first.and.arrowtriangle.forward"), {}, perform(MusicActionPlayNext)
+        ));
+        later.push_back(Action::create(
+            "Add to Queue", symbol("text.line.last.and.arrowtriangle.forward"), {}, perform(MusicActionEnqueue)
+        ));
+    }
+    const auto go = [&](const char *title, const char *image, const std::string &address, const std::string &name) {
+        auto action = Action::create(title, symbol(image), {}, [open, address, name](Action &) {
+            Item page;
+            page.address = address;
+            page.name = name;
+            page.kind = MusicKindAlbum;
+            open(page);
+        });
+        action->setSubtitle(name);
+        return action;
+    };
+    if (song && open) {
+        auto station = go("Create Station", "dot.radiowaves.left.and.right", "radio:" + item.address, item.name + " Radio");
+        station->setSubtitle({});
+        later.push_back(std::move(station));
+    }
+    if (!later.empty()) {
+        groups.push_back(group(std::move(later)));
+    }
+
+    std::vector<std::shared_ptr<MenuElement>> places;
+    if (open && !item.albumAddress.empty()) {
+        places.push_back(go("Go to Album", "rectangle.stack", item.albumAddress, item.detail));
+    }
+    if (open && !item.artistAddress.empty()) {
+        // The address is of the first one.
+        places.push_back(
+            go("Go to Artist", "music.mic", item.artistAddress, item.subtitle.substr(0, item.subtitle.find(',')))
+        );
+    }
+    if (!places.empty()) {
+        groups.push_back(group(std::move(places)));
+    }
+    return Menu::create(std::move(groups));
+}
+
+std::shared_ptr<Menu> pageMenu(const Item &item, std::weak_ptr<View> source) {
+    const auto play = [&](const char *title, const char *image, bool shuffled) {
+        return Action::create(title, symbol(image), {}, [address = item.address, shuffled](Action &) {
+            Engine::shared().play(address, {}, shuffled);
+        });
+    };
+    std::vector<std::shared_ptr<MenuElement>> first{play("Play", "play.fill", false), play("Shuffle", "shuffle", true)};
+    if (item.address.starts_with("spotify:")) {
+        first.push_back(shareAction(item, source));
+    }
+    std::vector<std::shared_ptr<MenuElement>> groups{group(std::move(first), true)};
+    if (item.address.starts_with("spotify:") && Engine::shared().state().signedIn) {
+        groups.push_back(group({Action::create("Add to Library", symbol("plus.circle"), {}, [item](Action &) {
+            Engine::shared().perform(MusicActionSave, 1, item.address);
+        })}));
+    }
+    return Menu::create(std::move(groups));
+}
+
+// MARK: SongPreview
+
+namespace {
+class SongPreview final : public View {
+    public:
+    void configure(const Item &item) {
+        setBackgroundColor(Color::secondarySystemBackground());
+        layer()->setCornerRadius(30);
+        layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+        cover_ = makeCover(10);
+        cover_->setURL(smallCover(item.cover));
+        title_ = makeLabel(17, FontWeight::Semibold);
+        title_->setNumberOfLines(2);
+        title_->setText(item.name);
+        artist_ = makeLabel(16, FontWeight::Regular, Color::secondaryLabel());
+        artist_->setText(item.subtitle);
+        album_ = makeLabel(13, FontWeight::Regular, Color::secondaryLabel());
+        album_->setText(item.detail);
+        arrow_ = std::make_shared<ImageView>(symbol("chevron.forward", 17));
+        arrow_->setTintColor(Color::tertiaryLabel());
+        arrow_->setContentGravity(lightmorph::ContentGravity::Center);
+        arrow_->setHidden(item.albumAddress.empty());
+        const std::vector<std::shared_ptr<View>> views{cover_, title_, artist_, album_, arrow_};
+        for (const auto &view : views) {
+            addSubview(view);
+        }
+        setBounds({0, 0, 320, 115});
+    }
+
+    protected:
+    void layoutSubviews() override {
+        constexpr double inset = 14.5;
+        const auto size = bounds().size;
+        const double side = size.height - 2 * inset;
+        cover_->setFrame({inset, inset, side, side});
+        const double left = side + 2 * inset;
+        const double width = size.width - left - 40;
+        const double title = std::min(44.0, title_->sizeThatFits({width, 100}).height);
+        const double album = album_->text().empty() ? 0 : 18;
+        double top = (size.height - title - 21 - album) / 2;
+        title_->setFrame({left, top, width, title});
+        artist_->setFrame({left, top += title, width, 21});
+        album_->setFrame({left, top + 21, width, album});
+        arrow_->setFrame({size.width - 34, 0, 20, size.height});
+    }
+
+    private:
+    std::shared_ptr<AsyncImageView> cover_;
+    std::shared_ptr<Label> title_;
+    std::shared_ptr<Label> artist_;
+    std::shared_ptr<Label> album_;
+    std::shared_ptr<ImageView> arrow_;
+};
+} // namespace
+
+std::shared_ptr<View> makeSongPreview(const Item &item) {
+    auto view = std::make_shared<SongPreview>();
+    view->configure(item);
+    return view;
+}
+
+// MARK: Backdrop
+
+std::shared_ptr<Backdrop> Backdrop::create(BlurEffectStyle style) {
+    auto view = std::make_shared<Backdrop>();
+    view->setClipsToBounds(true);
+    view->setUserInteractionEnabled(false);
+    view->picture_ = AsyncImageView::create();
+    view->picture_->setPlaceholder(nullptr);
+    view->addSubview(view->picture_);
+    view->blur_ = std::make_shared<VisualEffectView>(BlurEffect::effectWithStyle(style));
+    view->addSubview(view->blur_);
+    return view;
+}
+
+void Backdrop::setURL(const std::string &url) {
+    picture_->setURL(smallCover(url));
+}
+
+void Backdrop::layoutSubviews() {
+    const auto size = bounds().size;
+    // The picture goes on past the edges, so that they are not lighter.
+    picture_->setFrame({-40, -40, size.width + 80, size.height + 80});
+    blur_->setFrame({0, 0, size.width, size.height});
+}
+
+// MARK: CoverCell
+
+void CoverCell::configure(const Item &item) {
+    if (!cover_) {
+        cover_ = makeCover(10);
+        title_ = makeLabel(15, FontWeight::Regular);
+        subtitle_ = makeLabel(14, FontWeight::Regular, Color::secondaryLabel());
+        const std::vector<std::shared_ptr<View>> views{cover_, title_, subtitle_};
+        for (const auto &view : views) {
+            contentView()->addSubview(view);
+        }
+    }
+    round_ = item.kind == MusicKindArtist;
+    cover_->setURL(smallCover(item.cover));
+    title_->setText(item.name);
+    subtitle_->setText(item.subtitle);
+    const auto alignment = round_ ? TextAlignment::Center : TextAlignment::Natural;
+    title_->setTextAlignment(alignment);
+    subtitle_->setTextAlignment(alignment);
+    setNeedsLayout();
+}
+
+void CoverCell::setHighlighted(bool highlighted) {
+    CollectionViewCell::setHighlighted(highlighted);
+    if (cover_) {
+        cover_->setAlpha(highlighted ? pressedAlpha : 1);
+    }
+}
+
+void CoverCell::layoutSubviews() {
+    CollectionViewCell::layoutSubviews();
+    if (!cover_) {
+        return;
+    }
+    const auto size = contentView()->bounds().size;
+    cover_->setFrame({0, 0, size.width, size.width});
+    cover_->layer()->setCornerRadius(round_ ? size.width / 2 : 10);
+    title_->setFrame({0, size.width + 6, size.width, 20});
+    subtitle_->setFrame({0, size.width + 26, size.width, 18});
+}
+
+// MARK: FeatureCell
+
+void FeatureCell::configure(const Item &item) {
+    if (!cover_) {
+        cover_ = makeCover(12);
+        contentView()->addSubview(cover_);
+        shade_ = makeShade();
+        cover_->addSubview(shade_);
+        subtitle_ = makeLabel(13, FontWeight::Regular, Color::white().withAlphaComponent(0.8f));
+        subtitle_->setNumberOfLines(3);
+        contentView()->addSubview(subtitle_);
+        title_ = makeLabel(16, FontWeight::Semibold, Color::white());
+        contentView()->addSubview(title_);
+    }
+    cover_->setURL(item.cover);
+    title_->setText(item.name);
+    subtitle_->setText(item.subtitle);
+    setNeedsLayout();
+}
+
+void FeatureCell::setHighlighted(bool highlighted) {
+    CollectionViewCell::setHighlighted(highlighted);
+    if (cover_) {
+        cover_->setAlpha(highlighted ? pressedAlpha : 1);
+    }
+}
+
+void FeatureCell::layoutSubviews() {
+    CollectionViewCell::layoutSubviews();
+    if (!cover_) {
+        return;
+    }
+    const auto size = contentView()->bounds().size;
+    cover_->setFrame({0, 0, size.width, size.height});
+    shade_->setFrame({0, size.height * 0.4, size.width, size.height * 0.6});
+    const double width = size.width - 32;
+    const double words = subtitle_->text().empty() ? 0 : std::min(54.0, subtitle_->sizeThatFits({width, 100}).height);
+    subtitle_->setFrame({16, size.height - 16 - words, width, words});
+    title_->setFrame({16, size.height - 16 - words - 23, width, 22});
+}
+
+// MARK: CategoryCell
+
+void CategoryCell::configure(const Item &item) {
+    if (!tile_) {
+        tile_ = std::make_shared<View>();
+        tile_->setClipsToBounds(true);
+        tile_->layer()->setCornerRadius(12);
+        tile_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+        contentView()->addSubview(tile_);
+        cover_ = AsyncImageView::create();
+        cover_->setPlaceholder(nullptr);
+        cover_->setUserInteractionEnabled(false);
+        tile_->addSubview(cover_);
+        shade_ = makeShade();
+        tile_->addSubview(shade_);
+        title_ = makeLabel(15, FontWeight::Semibold, Color::white());
+        contentView()->addSubview(title_);
+    }
+    const auto part = [&](int shift) { return float((item.color >> shift) & 0xff) / 255; };
+    tile_->setBackgroundColor(Color(part(16), part(8), part(0)));
+    cover_->setURL(item.cover);
+    title_->setText(item.name);
+}
+
+void CategoryCell::setHighlighted(bool highlighted) {
+    CollectionViewCell::setHighlighted(highlighted);
+    if (tile_) {
+        tile_->setAlpha(highlighted ? pressedAlpha : 1);
+    }
+}
+
+void CategoryCell::layoutSubviews() {
+    CollectionViewCell::layoutSubviews();
+    if (!tile_) {
+        return;
+    }
+    const auto size = contentView()->bounds().size;
+    tile_->setFrame({0, 0, size.width, size.height});
+    cover_->setFrame({0, 0, size.width, size.height});
+    shade_->setFrame({0, size.height / 2, size.width, size.height / 2});
+    title_->setFrame({12, size.height - 32, size.width - 24, 22});
+}
+
+// MARK: SongCell
+
+void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> menu) {
+    if (!cover_) {
+        cover_ = makeCover(6);
+        number_ = makeLabel(16, FontWeight::Regular, Color::secondaryLabel());
+        number_->setTextAlignment(TextAlignment::Center);
+        title_ = makeLabel(16, FontWeight::Regular);
+        subtitle_ = makeLabel(13, FontWeight::Regular, Color::secondaryLabel());
+        playing_ = std::make_shared<ImageView>(symbol("speaker.wave.3.fill", 15));
+        playing_->setTintColor(accentColor());
+        playing_->setContentGravity(lightmorph::ContentGravity::Center);
+        more_ = makeSymbolButton("ellipsis", 17, "More", {});
+        more_->setShowsMenuAsPrimaryAction(true);
+        const auto mark = [](const char *name) {
+            auto view = std::make_shared<ImageView>(symbol(name, 15));
+            view->setTintColor(Color::tertiaryLabel());
+            view->setContentGravity(lightmorph::ContentGravity::Center);
+            return view;
+        };
+        arrow_ = mark("chevron.forward");
+        handle_ = mark("line.3.horizontal");
+        handle_->setUserInteractionEnabled(true);
+        drag_ = std::make_shared<PanGestureRecognizer>();
+        // Before the list scrolls.
+        drag_->setHysteresis(0);
+        drag_->addTarget(std::static_pointer_cast<SongCell>(shared_from_this()), &SongCell::handleDrag);
+        handle_->addGestureRecognizer(drag_);
+        separator_ = std::make_shared<View>();
+        separator_->setBackgroundColor(Color::separator());
+        const std::vector<std::shared_ptr<View>> views{
+            cover_, number_, title_, subtitle_, playing_, more_, arrow_, handle_, separator_
+        };
+        for (const auto &view : views) {
+            contentView()->addSubview(view);
+        }
+        auto selected = std::make_shared<View>();
+        selected->setBackgroundColor(Color::quaternarySystemFill());
+        selected->layer()->setCornerRadius(10);
+        setSelectedBackgroundView(selected);
+    }
+    address_ = item.address;
+    numbered_ = number > 0;
+    cover_->setHidden(numbered_);
+    if (numbered_) {
+        number_->setText(std::to_string(number));
+    } else {
+        cover_->setURL(smallCover(item.cover));
+    }
+    round_ = item.kind == MusicKindArtist;
+    title_->setText(item.name);
+    subtitle_->setText(item.subtitle);
+    more_->setHidden(!menu);
+    arrow_->setHidden(item.isSong());
+    more_->setMenu(std::move(menu));
+    setDragHandler({});
+    contentView()->setAlpha(item.enabled || !item.isSong() ? 1 : 0.4);
+    updatePlaying();
+    setNeedsLayout();
+}
+
+void SongCell::setDragHandler(std::function<void(PanGestureRecognizer &)> handler) {
+    dragged_ = std::move(handler);
+    handle_->setHidden(!dragged_);
+    if (dragged_) {
+        more_->setHidden(true);
+    }
+}
+
+void SongCell::handleDrag(PanGestureRecognizer &gesture) {
+    if (dragged_) {
+        dragged_(gesture);
+    }
+}
+
+void SongCell::updatePlaying() {
+    if (!title_) {
+        return;
+    }
+    const bool playing = !address_.empty() && Engine::shared().state().address == address_;
+    title_->setTextColor(playing ? accentColor() : Color::label());
+    playing_->setHidden(!playing || !numbered_);
+    number_->setHidden(playing || !numbered_);
+}
+
+void SongCell::layoutSubviews() {
+    CollectionViewCell::layoutSubviews();
+    if (!cover_) {
+        return;
+    }
+    const auto size = contentView()->bounds().size;
+    const double picture = size.height >= mixedHeight ? 52 : 46;
+    const double text = numbered_ ? 30 : picture + 12;
+    const double middle = (size.height - picture) / 2;
+    cover_->setFrame({0, middle, picture, picture});
+    cover_->layer()->setCornerRadius(round_ ? picture / 2 : 6);
+    number_->setFrame({-4, middle, 30, picture});
+    playing_->setFrame({-4, middle, 30, picture});
+    const double width = std::max(0.0, size.width - text - 40);
+    const bool one = subtitle_->text().empty();
+    title_->setFrame({text, one ? middle : size.height / 2 - 20, width, one ? picture : 21});
+    subtitle_->setFrame({text, size.height / 2 + 2, width, 17});
+    // Its dots end where the line below does.
+    more_->setFrame({size.width - 31, middle, 44, picture});
+    arrow_->setFrame({size.width - 20, middle, 20, picture});
+    handle_->setFrame({size.width - 31, middle, 44, picture});
+    const double line = 1 / std::max(1.0, traitCollection().displayScale);
+    separator_->setFrame({text, size.height - line, size.width - text, line});
+}
+
+// MARK: HeaderCell
+
+namespace {
+constexpr double headerButton = 46;
+constexpr double headerPlay = 150;
+constexpr double headerSpacing = 14;
+constexpr double headerBelow = 8;
+
+std::shared_ptr<Label> makeHeaderTitle() {
+    auto title = makeLabel(22, FontWeight::Bold);
+    title->setNumberOfLines(2);
+    return title;
+}
+
+double titleHeight(const Label &title, double width) {
+    return std::min(84.0, title.sizeThatFits({width, 200}).height);
+}
+
+std::shared_ptr<Button> makeHeaderButton(const std::string &label) {
+    auto button = std::make_shared<Button>();
+    button->addInteraction(std::make_shared<ToolTipInteraction>(label));
+    return button;
+}
+} // namespace
+
+void HeaderCell::configure(
+    const Page &page, const std::string &address, double beside, std::function<void(bool)> save
+) {
+    if (!title_) {
+        title_ = makeHeaderTitle();
+        subtitle_ = makeLabel(20, FontWeight::Regular);
+        detail_ = makeLabel(13, FontWeight::Medium);
+        play_ = makeHeaderButton("Play");
+        shuffle_ = makeHeaderButton("Shuffle");
+        saveButton_ = makeHeaderButton("Add to Library");
+        const std::vector<std::shared_ptr<View>> views{title_, subtitle_, detail_, play_, shuffle_, saveButton_};
+        for (const auto &view : views) {
+            contentView()->addSubview(view);
+        }
+        // The buttons go with the cell.
+        for (const bool shuffled : {false, true}) {
+            (shuffled ? shuffle_ : play_)
+                ->addAction(
+                    [this, shuffled](const std::shared_ptr<Control> &) {
+                        Engine::shared().play(address_, {}, shuffled);
+                    },
+                    ControlEvent::PrimaryActionTriggered
+                );
+        }
+        saveButton_->addAction(
+            [this](const std::shared_ptr<Control> &) {
+                saved_ = !saved_;
+                updateButtons();
+                save_(saved_);
+            },
+            ControlEvent::PrimaryActionTriggered
+        );
+    }
+    address_ = address;
+    save_ = std::move(save);
+    saved_ = page.saved;
+    hasCover_ = !page.cover.empty();
+    title_->setText(page.title);
+    subtitle_->setText(page.subtitle);
+    detail_->setText(page.detail);
+    for (const auto &label : {title_, subtitle_, detail_}) {
+        label->setHidden(!hasCover_);
+    }
+    updateButtons();
+    setBeside(beside);
+}
+
+void HeaderCell::setBeside(double beside) {
+    beside_ = beside;
+    title_->setFont(Font::systemFont(beside > 0 ? 34 : 22, FontWeight::Bold));
+    for (const auto &label : {title_, subtitle_, detail_}) {
+        label->setTextAlignment(beside > 0 ? TextAlignment::Natural : TextAlignment::Center);
+    }
+    setNeedsLayout();
+}
+
+void HeaderCell::setShades(const Shades &shades) {
+    shades_ = shades;
+    updateButtons();
+}
+
+void HeaderCell::updateButtons() {
+    const Color front = shades_ ? shades_->front : Color::label();
+    title_->setTextColor(front);
+    subtitle_->setTextColor(front.withAlphaComponent(0.9f));
+    detail_->setTextColor(front.withAlphaComponent(0.65f));
+    const auto circle = [&](const std::shared_ptr<Button> &button, const char *image) {
+        auto configuration = ButtonConfiguration::glass();
+        configuration.image = symbol(image, 18);
+        configuration.foregroundColor = front;
+        configuration.contentInsets = {};
+        button->setConfiguration(configuration);
+    };
+    circle(shuffle_, "shuffle");
+    circle(saveButton_, saved_ ? "checkmark" : "plus");
+    saveButton_->setHidden(!save_);
+    ButtonConfiguration configuration;
+    configuration.style = ButtonConfiguration::Style::Filled;
+    configuration.cornerRadius = ButtonConfiguration::capsule;
+    configuration.image = symbol("play.fill", 16);
+    configuration.imagePadding = 6;
+    configuration.title = "Play";
+    configuration.titleFont = Font::systemFont(17, FontWeight::Semibold);
+    configuration.contentInsets = {};
+    configuration.foregroundColor = shades_ ? shades_->back : Color::systemBackground();
+    configuration.backgroundColor = front;
+    play_->setConfiguration(configuration);
+}
+
+double HeaderCell::heightFor(const Page &page, double width, double beside, double room) {
+    if (page.cover.empty()) {
+        return headerButton + 20;
+    }
+    if (beside > 0) {
+        return room;
+    }
+    const auto title = makeHeaderTitle();
+    title->setText(page.title);
+    return room + titleHeight(*title, width) + (page.subtitle.empty() ? 0 : 27) + (page.detail.empty() ? 0 : 22) +
+           headerSpacing + headerButton + headerBelow;
+}
+
+void HeaderCell::layoutSubviews() {
+    CollectionViewCell::layoutSubviews();
+    if (!title_) {
+        return;
+    }
+    const auto size = contentView()->bounds().size;
+    const bool middle = hasCover_ && beside_ <= 0;
+    const double left = hasCover_ ? beside_ : 0;
+    const double width = std::max(0.0, size.width - left);
+    const double subtitle = subtitle_->text().empty() ? 0 : 27;
+    const double detail = detail_->text().empty() ? 0 : 22;
+    // Up from the buttons: the picture takes what is left.
+    const double buttons = hasCover_ ? size.height - headerBelow - headerButton : 0;
+    const double words = buttons - (middle ? headerSpacing : 20);
+    if (hasCover_) {
+        const double title = titleHeight(*title_, width);
+        detail_->setFrame({left, words - 18, width, 18});
+        subtitle_->setFrame({left, words - detail - 26, width, 25});
+        title_->setFrame({left, words - detail - subtitle - title, width, title});
+    }
+    // The play is in the middle, with a save or without it.
+    double x = middle ? (size.width - headerPlay) / 2 - headerSpacing - headerButton : left;
+    shuffle_->setFrame({x, buttons, headerButton, headerButton});
+    x += headerButton + headerSpacing;
+    play_->setFrame({x, buttons, headerPlay, headerButton});
+    saveButton_->setFrame({x + headerPlay + headerSpacing, buttons, headerButton, headerButton});
+}
+
+// MARK: SectionHeader
+
+void SectionHeader::configure(
+    const std::string &title,
+    std::function<void()> open,
+    const std::string &actionTitle,
+    std::function<void()> action,
+    bool quiet
+) {
+    if (!button_) {
+        button_ = std::make_shared<Button>();
+        button_->setContentHorizontalAlignment(ButtonHorizontalAlignment::Leading);
+        button_->addAction(
+            [this](const std::shared_ptr<Control> &) { open_(); }, ControlEvent::PrimaryActionTriggered
+        );
+        addSubview(button_);
+        actionButton_ = std::make_shared<Button>(ButtonType::System);
+        actionButton_->addAction(
+            [this](const std::shared_ptr<Control> &) { action_(); }, ControlEvent::PrimaryActionTriggered
+        );
+        addSubview(actionButton_);
+    }
+    action_ = std::move(action);
+    actionButton_->setTitle(actionTitle);
+    actionButton_->setTintColor(quiet ? Color::secondaryLabel() : accentColor());
+    actionButton_->setHidden(!action_);
+    open_ = std::move(open);
+    ButtonConfiguration configuration;
+    configuration.title = title;
+    configuration.titleFont = Font::systemFont(quiet ? 17 : 22, quiet ? FontWeight::Semibold : FontWeight::Bold);
+    configuration.foregroundColor = Color::label();
+    configuration.contentInsets = {};
+    configuration.imagePlacement = ButtonImagePlacement::Trailing;
+    configuration.imagePadding = 6;
+    if (open_) {
+        configuration.image = symbol("chevron.forward", 15, ImageSymbolWeight::Bold)
+                                  ->withTintColor(Color::secondaryLabel());
+    }
+    button_->setConfiguration(configuration);
+    button_->setUserInteractionEnabled(bool(open_));
+}
+
+void SectionHeader::layoutSubviews() {
+    CollectionReusableView::layoutSubviews();
+    if (button_) {
+        const auto size = bounds().size;
+        const double width = std::min(size.width, button_->sizeThatFits(size).width);
+        button_->setFrame({0, 4, width, size.height - 8});
+        const double action = actionButton_->sizeThatFits(size).width;
+        actionButton_->setFrame({size.width - action, 4, action, size.height - 8});
+    }
+}
+
+// MARK: SectionFooter
+
+void SectionFooter::configure(const Section &section) {
+    if (!label_) {
+        label_ = makeLabel(15, FontWeight::Regular, Color::secondaryLabel());
+        addSubview(label_);
+    }
+    uint64_t milliseconds = 0;
+    for (const auto &item : section.items) {
+        milliseconds += item.milliseconds;
+    }
+    const auto counted = [](uint64_t count, const std::string &one) {
+        return std::to_string(count) + " " + one + (count == 1 ? "" : "s");
+    };
+    const auto minutes = std::max<uint64_t>(1, milliseconds / 60'000);
+    const bool song = section.items.front().kind == MusicKindTrack;
+    label_->setText(
+        counted(section.items.size(), song ? "song" : "episode") + ", " +
+        (minutes >= 60 ? counted(minutes / 60, "hour") + (minutes % 60 ? " " + counted(minutes % 60, "minute") : "")
+                       : counted(minutes, "minute"))
+    );
+}
+
+void SectionFooter::layoutSubviews() {
+    CollectionReusableView::layoutSubviews();
+    if (label_) {
+        label_->setFrame({0, 12, bounds().size.width, 20});
+    }
+}
+
+} // namespace music

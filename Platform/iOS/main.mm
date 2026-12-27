@@ -1,0 +1,115 @@
+#import "MorphglassHostView.h"
+#import "Phone.h"
+#include "App.h"
+#include "Engine.h"
+
+namespace {
+
+UIViewController *front() {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) {
+            continue;
+        }
+        UIViewController *controller = ((UIWindowScene *)scene).windows.firstObject.rootViewController;
+        while (controller.presentedViewController) {
+            controller = controller.presentedViewController;
+        }
+        if (controller) {
+            return controller;
+        }
+    }
+    return nil;
+}
+
+// Why it did not start, or nothing.
+std::string start() {
+    NSURL *folder = [NSFileManager.defaultManager URLForDirectory:NSApplicationSupportDirectory
+                                                         inDomain:NSUserDomainMask
+                                                appropriateForURL:nil
+                                                           create:YES
+                                                            error:nil];
+    music::Engine::Options options;
+    options.dataDirectory = folder.path.UTF8String ?: "";
+    options.deviceName = UIDevice.currentDevice.name.UTF8String;
+    options.language = "en";
+    options.timeZone = NSTimeZone.localTimeZone.name.UTF8String;
+    options.dispatch = [](std::function<void()> work) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+          work();
+        });
+    };
+    options.load = phoneLoad;
+    options.order = phoneOrder;
+    options.signIn = [] { phoneSignIn(front()); };
+    return music::Engine::shared().start(std::move(options));
+}
+
+} // namespace
+
+@interface MusicViewController : UIViewController
+@end
+
+@implementation MusicViewController
+
+- (void)loadView {
+    // The scene can come back, and the engine is one.
+    static const std::string failure = start();
+    if (failure.empty()) {
+        self.view = [[MorphglassHostView alloc] initWithFrame:UIScreen.mainScreen.bounds
+                                           rootViewController:music::makeApp()];
+        return;
+    }
+    UILabel *label = [UILabel new];
+    label.backgroundColor = UIColor.systemBackgroundColor;
+    label.textAlignment = NSTextAlignmentCenter;
+    label.numberOfLines = 0;
+    label.text = [@"Music cannot start: " stringByAppendingString:@(failure.c_str())];
+    self.view = label;
+}
+
+- (MorphglassHostView *)host {
+    return [self.view isKindOfClass:MorphglassHostView.class] ? (MorphglassHostView *)self.view : nil;
+}
+
+- (UIStatusBarStyle)preferredStatusBarStyle {
+    return self.host.preferredStatusBarStyle;
+}
+
+- (BOOL)prefersHomeIndicatorAutoHidden {
+    return self.host.prefersHomeIndicatorAutoHidden;
+}
+
+@end
+
+@interface MusicSceneDelegate : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic, strong) UIWindow *window;
+@end
+
+@implementation MusicSceneDelegate
+
+- (void)scene:(UIScene *)scene
+    willConnectToSession:(UISceneSession *)session
+                 options:(UISceneConnectionOptions *)options {
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    self.window.rootViewController = [MusicViewController new];
+    [self.window makeKeyAndVisible];
+}
+
+@end
+
+@interface MusicAppDelegate : UIResponder <UIApplicationDelegate>
+@end
+
+@implementation MusicAppDelegate
+
+- (void)applicationWillTerminate:(UIApplication *)application {
+    music::Engine::shared().stop();
+}
+
+@end
+
+int main(int argc, char *argv[]) {
+    @autoreleasepool {
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass(MusicAppDelegate.class));
+    }
+}

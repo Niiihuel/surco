@@ -1,0 +1,309 @@
+#include "Artwork.h"
+#include "Cells.h"
+#include "Scene/ImageContent.h"
+#include <algorithm>
+#include <cmath>
+
+using namespace morphglass;
+
+namespace music {
+namespace {
+// How far before its end a picture of this side begins to take the color, and to blur.
+double reachOf(double side) {
+    return std::clamp(side * 0.385, 170.0, 300.0);
+}
+
+double blurReachOf(double side) {
+    return reachOf(side) * 0.59;
+}
+
+// How far after its end the color is all that it will be.
+constexpr double beyond = 110;
+
+Color fromHSL(double hue, double saturation, double lightness) {
+    const auto channel = [&](double offset) {
+        const double k = std::fmod(offset + hue * 12, 12);
+        const double a = saturation * std::min(lightness, 1 - lightness);
+        return float(lightness - a * std::max(-1.0, std::min({k - 3, 9 - k, 1.0})));
+    };
+    return {channel(0), channel(8), channel(4)};
+}
+
+double luminance(const Color &color) {
+    const auto parts = color.components();
+    const auto linear = [](double value) {
+        return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * linear(parts.red) + 0.7152 * linear(parts.green) + 0.0722 * linear(parts.blue);
+}
+
+Color byStyle(Color light, Color dark) {
+    return Color::dynamic([light, dark](const TraitCollection &traits) {
+        return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? dark : light;
+    });
+}
+} // namespace
+
+Shades shadesOf(std::span<const uint8_t> pixels) {
+    double sums[3] = {};
+    for (size_t i = 0; i + 3 < pixels.size(); i += 4) {
+        for (size_t channel = 0; channel < 3; ++channel) {
+            sums[channel] += pixels[i + 2 - channel];
+        }
+    }
+    const double count = std::max(1.0, double(pixels.size() / 4)) * 255;
+    const double r = sums[0] / count;
+    const double g = sums[1] / count;
+    const double b = sums[2] / count;
+    const double most = std::max({r, g, b});
+    const double range = most - std::min({r, g, b});
+    const double lightness = most - range / 2;
+    const double saturation = range > 0 ? range / (1 - std::abs(2 * lightness - 1)) : 0;
+    double hue = 0;
+    if (range > 0) {
+        hue = most == r ? std::fmod((g - b) / range + 6, 6) : most == g ? (b - r) / range + 2 : (r - g) / range + 4;
+        hue /= 6;
+    }
+    // Dark enough for white words, whatever the hue.
+    double depth = std::clamp(lightness * (0.45 + 0.25 * saturation), 0.08, 0.26);
+    while (luminance(fromHSL(hue, saturation, depth)) > 0.075) {
+        depth *= 0.95;
+    }
+    const double tint = std::clamp((saturation - 0.2) * 2.5, 0.0, 1.0);
+    return {
+        byStyle(fromHSL(hue, saturation * 0.7, 0.9), fromHSL(hue, saturation, depth)),
+        byStyle(fromHSL(hue, saturation, 0.12), fromHSL(hue, 1, 1 - 0.07 * tint)),
+    };
+}
+
+std::vector<uint8_t> meltedPicture(std::span<const uint8_t> cover, size_t width, size_t height) {
+    const size_t stride = width * 4;
+    if (width == 0 || cover.size() != stride * width || height < width || height > 2 * width) {
+        return {};
+    }
+    // Its mirror image follows it.
+    std::vector<uint8_t> result(stride * height);
+    for (size_t y = 0; y < height; ++y) {
+        const auto row = cover.subspan((y < width ? y : 2 * width - 1 - y) * stride, stride);
+        std::copy(row.begin(), row.end(), result.begin() + std::ptrdiff_t(y * stride));
+    }
+    // The measures of the player of a phone, whose picture is this wide.
+    constexpr double phone = 495;
+    const double scale = double(width) / phone;
+    // All of the blur is there where the mirror image begins, or it would show.
+    const double end = double(width);
+    const double reach = reachOf(phone) * scale;
+    const double blur = blurReachOf(phone) * scale;
+    // Three times the mean of what is around is as good as a Gaussian.
+    const auto radius = std::ptrdiff_t(18 * scale);
+    const auto first = size_t(end - blur);
+    auto blurred = result;
+    const auto smooth = [&](size_t start, size_t count, size_t step) {
+        std::vector<uint8_t> line(count);
+        for (int pass = 0; pass < 3; ++pass) {
+            for (size_t i = 0; i < count; ++i) {
+                line[i] = blurred[start + i * step];
+            }
+            const auto at = [&](std::ptrdiff_t i) {
+                return int(line[size_t(std::clamp<std::ptrdiff_t>(i, 0, std::ptrdiff_t(count) - 1))]);
+            };
+            int sum = 0;
+            for (std::ptrdiff_t i = -radius; i <= radius; ++i) {
+                sum += at(i);
+            }
+            for (size_t i = 0; i < count; ++i) {
+                blurred[start + i * step] = uint8_t(sum / (2 * radius + 1));
+                sum += at(std::ptrdiff_t(i) + radius + 1) - at(std::ptrdiff_t(i) - radius);
+            }
+        }
+    };
+    for (size_t channel = 0; channel < 3; ++channel) {
+        for (size_t y = first; y < height; ++y) {
+            smooth(y * stride + channel, width, 4);
+        }
+        for (size_t x = 0; x < width; ++x) {
+            smooth(first * stride + x * 4 + channel, height - first, stride);
+        }
+    }
+    TraitCollection dark;
+    dark.userInterfaceStyle = UserInterfaceStyle::Dark;
+    const auto back = shadesOf(cover.subspan(width * 5 / 8 * stride)).back.components(dark);
+    const double color[] = {back.blue * 255, back.green * 255, back.red * 255};
+    for (size_t y = size_t(end - reach); y < height; ++y) {
+        const double soft = std::clamp((double(y) - (end - blur)) / blur, 0.0, 1.0);
+        const double t = std::clamp((double(y) - (end - reach)) / (reach + beyond * scale), 0.0, 1.0);
+        const double shade = 0.85 * t * t * (3 - 2 * t);
+        for (size_t i = y * stride; i < (y + 1) * stride; ++i) {
+            if (i % 4 < 3) {
+                const double picture = result[i] + (blurred[i] - result[i]) * soft * (2 - soft);
+                result[i] = uint8_t(std::lround(picture + (color[i % 4] - picture) * shade));
+            }
+        }
+    }
+    return result;
+}
+
+std::shared_ptr<Artwork> Artwork::create() {
+    auto view = std::make_shared<Artwork>();
+    view->setUserInteractionEnabled(false);
+    view->setClipsToBounds(true);
+    view->picture_ = std::make_shared<ImageView>();
+    view->picture_->layer()->setContentGravity(lightmorph::ContentGravity::ResizeAspectFill);
+    view->picture_->setClipsToBounds(true);
+    view->extension_ = BackgroundExtensionView::create(view->picture_);
+    view->extension_->setAutomaticallyPlacesContentView(false);
+    view->stage_ = std::make_shared<View>();
+    view->stage_->setClipsToBounds(true);
+    view->stage_->addSubview(view->extension_);
+    view->mask_->setColors({{0, 0, 0, 0}, {0, 0, 0, 0.25}, {0, 0, 0, 1}, {0, 0, 0, 1}});
+    view->mask_->setCompositesInParent(false);
+    view->sidesMask_->setStartPoint({0, 0.5});
+    view->sidesMask_->setEndPoint({1, 0.5});
+    view->mask_->addSublayer(view->sidesMask_);
+    view->stage_->layer()->addSublayer(view->mask_);
+    view->blur_->setRadius(18);
+    view->blur_->setMask(view->mask_);
+    view->blur_->setNormalizesEdges(true);
+    view->stage_->layer()->setFilters({view->blur_});
+    view->addSubview(view->stage_);
+    view->shade_ = GradientView::create(Gradient::linear({{Color::clear(), 0}, {Color::clear(), 1}}));
+    view->addSubview(view->shade_);
+    view->sides_ = GradientView::create(Gradient::linear({{Color::clear(), 0}, {Color::clear(), 1}}));
+    view->addSubview(view->sides_);
+    return view;
+}
+
+void Artwork::setURL(const std::string &url) {
+    if (url == url_) {
+        return;
+    }
+    url_ = url;
+    if (url.empty()) {
+        take(nullptr);
+        return;
+    }
+    const auto weak = std::weak_ptr(std::static_pointer_cast<Artwork>(shared_from_this()));
+    const auto large = side_ * traitCollection().displayScale > 640 ? largeCover(url) : url;
+    Engine::shared().picture(large, [weak, url, large](std::shared_ptr<const Image> image) {
+        const auto view = weak.lock();
+        if (!view || view->url_ != url) {
+            return;
+        }
+        if (image || large == url) {
+            view->take(image);
+            return;
+        }
+        // Not every cover has a larger copy.
+        Engine::shared().picture(url, [weak, url](std::shared_ptr<const Image> image) {
+            if (const auto view = weak.lock(); view && view->url_ == url) {
+                view->take(image);
+            }
+        });
+    });
+}
+
+void Artwork::take(const std::shared_ptr<const Image> &image) {
+    Shades shades{Color::systemBackground(), Color::label()};
+    std::vector<uint8_t> pixels;
+    const auto size = image ? image->pixelSize() : lightmorph::Size{};
+    const auto width = size_t(size.width);
+    const auto height = size_t(size.height);
+    if (width * height > 0 && image->source()->rasterize(width, height, size, pixels) &&
+        pixels.size() == width * height * 4) {
+        // Its lower part, which is what goes on below.
+        shades = shadesOf(std::span<const uint8_t>(pixels).subspan(height * 5 / 8 * width * 4));
+    }
+    picture_->setImage(image);
+    back_ = shades.back;
+    updateShade();
+    if (shadesChanged_) {
+        shadesChanged_(shades);
+    }
+}
+
+void Artwork::setMetrics(double left, double side, double end, double depth) {
+    left_ = left;
+    side_ = side;
+    end_ = end;
+    depth_ = depth;
+    setNeedsLayout();
+}
+
+void Artwork::layoutSubviews() {
+    View::layoutSubviews();
+    const auto size = bounds().size;
+    if (size.width <= 0 || size.height <= 0) {
+        return;
+    }
+    for (const std::shared_ptr<View> &view :
+         std::initializer_list<std::shared_ptr<View>>{stage_, extension_, shade_, sides_}) {
+        view->setFrame({0, 0, size.width, size.height});
+    }
+    picture_->setFrame({left_, 0, side_, side_});
+    for (const auto &layer : {mask_, sidesMask_}) {
+        layer->setBounds({0, 0, size.width, size.height});
+        layer->setPosition({size.width / 2, size.height / 2});
+    }
+    const double blur = blurReachOf(side_);
+    const double begin = std::max(0.0, end_ - blur) / size.height;
+    const double end = std::min(1.0, end_ / size.height);
+    mask_->setLocations(std::vector<double>{begin, begin + (end - begin) * 0.5, end, 1});
+    // Whole at each side that has something beyond it.
+    const double right = left_ + side_;
+    const float before = left_ > 0 ? 1 : 0;
+    const float after = right < size.width ? 1 : 0;
+    sidesMask_->setColors(
+        {{0, 0, 0, before}, {0, 0, 0, before * 0.25f}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, after * 0.25f},
+         {0, 0, 0, after}}
+    );
+    std::vector<double> places{left_, left_ + blur / 2, left_ + blur, right - blur, right - blur / 2, right};
+    for (auto &place : places) {
+        place = std::clamp(place / size.width, 0.0, 1.0);
+    }
+    sidesMask_->setLocations(places);
+    updateShade();
+}
+
+void Artwork::updateShade() {
+    const auto size = bounds().size;
+    if (size.width <= 0 || size.height <= 0) {
+        return;
+    }
+    // Without a line where it begins or ends.
+    constexpr int steps = 8;
+    const auto shade = [this](double t) { return back_.withAlphaComponent(float(depth_ * t * t * (3 - 2 * t))); };
+    const double reach = reachOf(side_);
+    const double begin = std::max(0.0, end_ - reach);
+    const double span = std::max(1.0, std::min(size.height, end_ + beyond) - begin);
+    Gradient::Stops stops{{shade(0), 0}};
+    for (int i = 0; i <= steps; ++i) {
+        const double t = double(i) / steps;
+        stops.push_back({shade(t), std::min(1.0, (begin + span * t) / size.height)});
+    }
+    shade_->setGradient(Gradient::linear(std::move(stops)));
+
+    const double right = left_ + side_;
+    Gradient::Stops across;
+    const auto add = [&](double t, double x) {
+        across.push_back({shade(t), std::clamp(x / size.width, 0.0, 1.0)});
+    };
+    // Only the color, before the mirror images end.
+    const Color all = back_.withAlphaComponent(left_ > 0 ? 1 : 0);
+    across.push_back({all, 0});
+    across.push_back({all, std::clamp((left_ - side_ * 0.9) / size.width, 0.0, 1.0)});
+    for (int i = steps; i >= 0; --i) {
+        const double t = double(i) / steps;
+        add(left_ > 0 ? t : 0, left_ + reach - (reach + beyond) * t);
+    }
+    for (int i = 0; i <= steps; ++i) {
+        const double t = double(i) / steps;
+        add(right < size.width ? t : 0, right - reach + (reach + beyond) * t);
+    }
+    across.push_back(
+        {back_.withAlphaComponent(right < size.width ? 1 : 0),
+         std::clamp((right + side_ * 0.9) / size.width, 0.0, 1.0)}
+    );
+    sides_->setGradient(Gradient::linear(std::move(across), {0, 0.5}, {1, 0.5}));
+}
+
+} // namespace music

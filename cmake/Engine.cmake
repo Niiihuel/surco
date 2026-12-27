@@ -1,0 +1,37 @@
+# Builds the engine. Cargo knows by itself what changed.
+if(ANDROID)
+    # The C in the engine's crates is compiled by the NDK too.
+    string(REPLACE "arm64-v8a" "aarch64" musicArchitecture "${ANDROID_ABI}")
+    set(MUSIC_ENGINE_TARGET ${musicArchitecture}-linux-android)
+    set(musicTools "${ANDROID_TOOLCHAIN_ROOT}/bin")
+    string(REPLACE "-" "_" musicSuffix ${MUSIC_ENGINE_TARGET})
+    set(MUSIC_ENGINE_CARGO ${CMAKE_COMMAND} -E env
+        "CC_${musicSuffix}=${musicTools}/${MUSIC_ENGINE_TARGET}${ANDROID_PLATFORM_LEVEL}-clang"
+        "AR_${musicSuffix}=${musicTools}/llvm-ar" cargo)
+elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+    set(MUSIC_ENGINE_TARGET aarch64-apple-ios)
+    if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
+        set(MUSIC_ENGINE_TARGET aarch64-apple-ios-sim)
+    endif()
+    set(MUSIC_ENGINE_CARGO ${CMAKE_COMMAND} -E env "IPHONEOS_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}" cargo)
+endif()
+set(MUSIC_ENGINE_TARGET "" CACHE STRING "Rust target of the engine; the host's when empty")
+set(MUSIC_ENGINE_CARGO cargo CACHE STRING "Cargo, with what goes before its arguments")
+set(musicEngineDirectory "${CMAKE_CURRENT_BINARY_DIR}/Engine")
+set(musicEngineArguments build --release --lib --target-dir "${musicEngineDirectory}")
+if(MUSIC_ENGINE_TARGET)
+    list(APPEND musicEngineArguments --target ${MUSIC_ENGINE_TARGET})
+endif()
+set(musicEngineLibrary "${musicEngineDirectory}/${MUSIC_ENGINE_TARGET}/release/${CMAKE_STATIC_LIBRARY_PREFIX}music_engine${CMAKE_STATIC_LIBRARY_SUFFIX}")
+add_custom_target(MusicEngineBuild
+    COMMAND ${MUSIC_ENGINE_CARGO} ${musicEngineArguments}
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/Engine"
+    BYPRODUCTS "${musicEngineLibrary}"
+    USES_TERMINAL VERBATIM)
+add_dependencies(MusicEngine MusicEngineBuild)
+target_link_libraries(MusicEngine INTERFACE "${musicEngineLibrary}")
+if(WIN32)
+    target_link_libraries(MusicEngine INTERFACE ws2_32 crypt32 bcrypt ntdll userenv advapi32 secur32 ncrypt)
+elseif(APPLE)
+    target_link_libraries(MusicEngine INTERFACE "-framework Security" "-framework CoreFoundation" "-framework SystemConfiguration" iconv)
+endif()

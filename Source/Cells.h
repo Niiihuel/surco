@@ -1,0 +1,237 @@
+#pragma once
+
+#include "Artwork.h"
+#include "Engine.h"
+#include "Morphglass/Controllers/ViewController.h"
+#include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
+#include "Morphglass/Menus/Menu/Menu.h"
+#include "Morphglass/Views/AsyncImageView/AsyncImageView.h"
+#include "Morphglass/Views/Button/Button.h"
+#include "Morphglass/Views/CollectionView/CollectionView.h"
+#include "Morphglass/Views/GradientView/GradientView.h"
+#include "Morphglass/Views/ImageView/ImageView.h"
+#include "Morphglass/Views/Label/Label.h"
+#include "Morphglass/VisualEffects/BlurEffect.h"
+#include <optional>
+
+namespace music {
+
+morphglass::Color accentColor();
+
+// One of Morphglass's symbols, or of those in Resources.
+std::shared_ptr<const morphglass::Image> symbol(
+    const std::string &name,
+    double size = 17,
+    morphglass::ImageSymbolWeight weight = morphglass::ImageSymbolWeight::Regular
+);
+
+std::shared_ptr<morphglass::Label>
+makeLabel(double size, morphglass::FontWeight weight, morphglass::Color color = morphglass::Color::label());
+
+// A picture with rounded corners, and a note while there is none.
+std::shared_ptr<morphglass::AsyncImageView> makeCover(double radius);
+
+// Such as 3:07.
+std::string timeText(uint64_t milliseconds);
+
+// The address of a smaller copy of a picture, for where the whole one is too much.
+std::string smallCover(std::string url);
+
+// That of the largest one, for where it goes from edge to edge.
+std::string largeCover(std::string url);
+
+// Escape takes away what was presented.
+void closeWithEscape(morphglass::ViewController &controller);
+
+// A button with only a symbol, whose label a pointer over it shows.
+std::shared_ptr<morphglass::Button> makeSymbolButton(
+    const std::string &name, double size, const std::string &label, std::function<void()> action
+);
+
+// What can be done with a song. `source` is what a share comes from, and `upcoming` the song's place among those
+// that follow, if it is shown there.
+std::shared_ptr<morphglass::Menu> songMenu(
+    const Item &item,
+    std::weak_ptr<morphglass::View> source,
+    std::function<void(const Item &)> open,
+    std::optional<size_t> upcoming = std::nullopt
+);
+
+// What can be done with an album, a playlist, an artist or a podcast.
+std::shared_ptr<morphglass::Menu> pageMenu(const Item &item, std::weak_ptr<morphglass::View> source);
+
+// What an item is, in a word.
+const char *kindName(MusicKind kind);
+
+// Offers the address of the item in Spotify.
+void share(const Item &item, morphglass::View &source);
+
+// The card of a song over its menu, when it is held.
+std::shared_ptr<morphglass::View> makeSongPreview(const Item &item);
+
+// A picture so blurred that only its colors are left, behind a page.
+class Backdrop final : public morphglass::View {
+    public:
+    static std::shared_ptr<Backdrop> create(morphglass::BlurEffectStyle style);
+    void setURL(const std::string &url);
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::shared_ptr<morphglass::AsyncImageView> picture_;
+    std::shared_ptr<morphglass::View> blur_;
+};
+
+// The picture over the name, in a shelf or a grid.
+class CoverCell final : public morphglass::CollectionViewCell {
+    public:
+    void configure(const Item &item);
+    void setHighlighted(bool highlighted) override;
+    // Below the picture.
+    static constexpr double textHeight = 46;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::shared_ptr<morphglass::AsyncImageView> cover_;
+    std::shared_ptr<morphglass::Label> title_;
+    std::shared_ptr<morphglass::Label> subtitle_;
+    bool round_ = false;
+};
+
+// A large picture with the name over it.
+class FeatureCell final : public morphglass::CollectionViewCell {
+    public:
+    void configure(const Item &item);
+    void setHighlighted(bool highlighted) override;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::shared_ptr<morphglass::AsyncImageView> cover_;
+    std::shared_ptr<morphglass::GradientView> shade_;
+    std::shared_ptr<morphglass::Label> title_;
+    std::shared_ptr<morphglass::Label> subtitle_;
+};
+
+class CategoryCell final : public morphglass::CollectionViewCell {
+    public:
+    void configure(const Item &item);
+    void setHighlighted(bool highlighted) override;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::shared_ptr<morphglass::View> tile_;
+    std::shared_ptr<morphglass::AsyncImageView> cover_;
+    std::shared_ptr<morphglass::GradientView> shade_;
+    std::shared_ptr<morphglass::Label> title_;
+};
+
+class SongCell final : public morphglass::CollectionViewCell {
+    public:
+    // With its number in place of the picture, if it has one. What is not a song opens, and has no menu.
+    void configure(const Item &item, size_t number, std::shared_ptr<morphglass::Menu> menu);
+    // A handle in place of the menu, that moves it. Null for none.
+    void setDragHandler(std::function<void(morphglass::PanGestureRecognizer &)> handler);
+    void updatePlaying();
+    static constexpr double height = 56;
+    static constexpr double numberedHeight = 50;
+    // Of those that are not all songs, which say what they are.
+    static constexpr double mixedHeight = 70;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::string address_;
+    bool numbered_ = false;
+    std::shared_ptr<morphglass::AsyncImageView> cover_;
+    std::shared_ptr<morphglass::Label> number_;
+    std::shared_ptr<morphglass::Label> title_;
+    std::shared_ptr<morphglass::Label> subtitle_;
+    std::shared_ptr<morphglass::ImageView> playing_;
+    std::shared_ptr<morphglass::Button> more_;
+    std::shared_ptr<morphglass::ImageView> arrow_;
+    std::shared_ptr<morphglass::ImageView> handle_;
+    std::shared_ptr<morphglass::PanGestureRecognizer> drag_;
+    std::function<void(morphglass::PanGestureRecognizer &)> dragged_;
+    std::shared_ptr<morphglass::View> separator_;
+    bool round_ = false;
+
+    void handleDrag(morphglass::PanGestureRecognizer &gesture);
+};
+
+// What a page is about, and the buttons that play it.
+class HeaderCell final : public morphglass::CollectionViewCell {
+    public:
+    // The picture is behind the page. All is beside it, from there on, or with 0 in the middle below it. `save` is
+    // told whether to keep it in the library. Null where it cannot be.
+    void configure(const Page &page, const std::string &address, double beside, std::function<void(bool)> save);
+    void setBeside(double beside);
+    // The colors of the picture that is behind.
+    void setShades(const Shades &shades);
+    // `room` is what the picture takes of it.
+    static double heightFor(const Page &page, double width, double beside, double room);
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    void updateButtons();
+
+    std::string address_;
+    std::optional<Shades> shades_;
+    bool hasCover_ = false;
+    double beside_ = 0;
+    bool saved_ = false;
+    std::function<void(bool)> save_;
+    std::shared_ptr<morphglass::Label> title_;
+    std::shared_ptr<morphglass::Label> subtitle_;
+    std::shared_ptr<morphglass::Label> detail_;
+    std::shared_ptr<morphglass::Button> play_;
+    std::shared_ptr<morphglass::Button> shuffle_;
+    std::shared_ptr<morphglass::Button> saveButton_;
+};
+
+// The name of a section, which opens all of it, and something to do with it at the other end.
+class SectionHeader final : public morphglass::CollectionReusableView {
+    public:
+    void configure(
+        const std::string &title,
+        std::function<void()> open,
+        const std::string &actionTitle = {},
+        std::function<void()> action = {},
+        // Over a picture, where it is not a title of the page.
+        bool quiet = false
+    );
+    static constexpr double height = 44;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::shared_ptr<morphglass::Button> button_;
+    std::shared_ptr<morphglass::Button> actionButton_;
+    std::function<void()> open_;
+    std::function<void()> action_;
+};
+
+// How many songs a page has, and how long they last, below them.
+class SectionFooter final : public morphglass::CollectionReusableView {
+    public:
+    void configure(const Section &section);
+    static constexpr double height = 40;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::shared_ptr<morphglass::Label> label_;
+};
+
+} // namespace music

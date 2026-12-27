@@ -1,0 +1,192 @@
+// The engine for the interface, written in Rust (Engine/src). What a callback gets lives until it returns.
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct Music Music;
+
+typedef enum {
+    MusicKindTrack,
+    MusicKindEpisode,
+    MusicKindAlbum,
+    MusicKindArtist,
+    MusicKindPlaylist,
+    MusicKindShow,
+    MusicKindOther,
+    MusicKindCategory,
+    MusicKindDevice,
+    MusicKindLine
+} MusicKind;
+
+typedef enum {
+    MusicLookShelf,
+    MusicLookTiles,
+    MusicLookFeature,
+    MusicLookSongs,
+    MusicLookGrid,
+    MusicLookCategories
+} MusicLook;
+
+typedef struct {
+    // What opens or plays it.
+    const char *address;
+    const char *name;
+    const char *subtitle;
+    const char *cover;
+    // Of a song, the name of its album, and the addresses of its album and its artist. Of a line of the lyrics,
+    // when each of its words is sung, if it is known: its start and its end, and its bytes, "100 350 5 350 …". A
+    // line without a name is a rest.
+    const char *detail;
+    const char *albumAddress;
+    const char *artistAddress;
+    uint32_t kind;
+    // 0xRRGGBB, of a category.
+    uint32_t color;
+    // Of a line of the lyrics, when it begins.
+    uint64_t milliseconds;
+    // Of a song, whether it can play. Of a device, whether it is the one that sounds. Of a playlist, whether
+    // songs can be added to it.
+    bool enabled;
+    bool favorite;
+} MusicItem;
+
+typedef struct {
+    const char *title;
+    uint32_t look;
+    const MusicItem *items;
+    size_t count;
+} MusicSection;
+
+typedef struct {
+    // Empty unless it failed.
+    const char *error;
+    const char *title;
+    const char *subtitle;
+    const char *detail;
+    const char *cover;
+    const MusicSection *sections;
+    size_t count;
+    // Whether what it is about is in the library.
+    bool saved;
+} MusicPage;
+
+typedef struct {
+    // Empty while nothing plays.
+    const char *address;
+    const char *title;
+    const char *artist;
+    const char *cover;
+    const char *error;
+    // The other device that sounds, if one does.
+    const char *device;
+    uint64_t position;
+    uint64_t duration;
+    // Changes with what follows.
+    uint64_t queue;
+    // Of its album and its artist, where they are known.
+    const char *album;
+    const char *albumAddress;
+    const char *artistAddress;
+    float volume;
+    bool playing;
+    bool buffering;
+    bool shuffle;
+    bool repeat;
+    // Whether similar songs follow the last one.
+    bool autoplay;
+    bool favorite;
+    bool signedIn;
+    // Whether this device can sound.
+    bool plays;
+} MusicState;
+
+// A song for the player of a phone. Without it the engine plays through Chromium.
+typedef struct {
+    int64_t song;
+    // To follow the one that plays, and not now.
+    bool next;
+    bool play;
+    uint64_t position;
+    const char *url;
+    const char *licenseUrl;
+    // Names and values, one in each line.
+    const char *licenseHeaders;
+    // The HLS list that Apple's player opens.
+    const char *playlist;
+    const char *title;
+    const char *artist;
+    const char *album;
+    const char *cover;
+} MusicSong;
+
+typedef struct {
+    const char *dataDirectory;
+    const char *deviceName;
+    const char *language;
+    const char *timeZone;
+    // Goes with every callback. They come from any thread.
+    void *context;
+    void (*page)(void *context, uint64_t request, const MusicPage *page);
+    // Without bytes when it failed.
+    void (*picture)(void *context, uint64_t request, const uint8_t *bytes, size_t length);
+    void (*state)(void *context, const MusicState *state);
+    // Null both where the engine plays by itself.
+    void (*load)(void *context, const MusicSong *song);
+    // 0 lets go of the song that follows, 1 plays, 2 pauses, 3 goes to a millisecond and 4 sets the volume,
+    // in thousandths.
+    void (*order)(void *context, int32_t what, int64_t number);
+} MusicConfiguration;
+
+typedef enum {
+    MusicActionToggle,
+    MusicActionNext,
+    MusicActionPrevious,
+    // To a millisecond.
+    MusicActionSeek,
+    // From 0 to 1.
+    MusicActionVolume,
+    MusicActionShuffle,
+    MusicActionRepeat,
+    // The number is whether it is one.
+    MusicActionFavorite,
+    // To a place of what follows.
+    MusicActionSkipTo,
+    MusicActionPlayNext,
+    MusicActionEnqueue,
+    MusicActionDevice,
+    // With the cookies of Spotify's page, or without them in a window of the browser.
+    MusicActionSignIn,
+    MusicActionSignOut,
+    // Puts an album, a playlist, an artist or a podcast in the library, or with 0 takes it out.
+    MusicActionSave,
+    // The text is the playlist and the song, each in a line.
+    MusicActionAddToPlaylist,
+    // From the place that the number says to the one that the text does.
+    MusicActionMoveUpcoming,
+    MusicActionRemoveUpcoming,
+    MusicActionClearUpcoming,
+    MusicActionAutoplay
+} MusicAction;
+
+// Null when it cannot start, for the reason that `failed` gets.
+Music *musicOpen(const MusicConfiguration *configuration, void (*failed)(void *context, const char *reason));
+void musicClose(Music *music);
+// The page at an address: home, new, browse, radio, library, library:albums, liked, recent, queue, devices,
+// search:words, find:words in the library, lyrics:song, or one that an item has.
+void musicPage(Music *music, uint64_t request, const char *address);
+void musicPicture(Music *music, uint64_t request, const char *url);
+// Plays a page that was read or not, from one of its songs, from the first one or in any order.
+void musicPlay(Music *music, const char *address, const char *song, bool shuffled);
+void musicPerform(Music *music, uint32_t action, double number, const char *text);
+// What the player of a phone says of a song: 0 it waits, 1 it is ready and lasts `number`, 2 plays, 3 paused,
+// 4 is at `number`, 5 followed the one before, 6 ended, 7 failed, 8 next and 9 previous were pressed.
+void musicHeard(Music *music, int64_t song, int32_t what, int64_t number, const char *text);
+
+#ifdef __cplusplus
+}
+#endif

@@ -1,0 +1,92 @@
+# Builds the app for macOS and iOS with the engine that makes everything up, uses it and keeps pictures of it.
+name: Apple
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'Platform/Android/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: .build/macos
+          key: macos-${{ github.sha }}
+          restore-keys: macos-
+      - run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Build and open
+        run: Platform/Apple.sh --demo
+      - name: Use it
+        run: |
+          swiftc -O .github/press.swift -o press && mkdir shots && sleep 8
+          see() { sleep "$2"; screencapture -x "shots/$1.png"; }
+          touch_at() { ./press Music 1244 760 "$@"; }
+          see 1-home 0
+          touch_at 860 260; see 2-album 4
+          touch_at 730 360; see 3-playing 3
+          touch_at 740 722; see 4-player 5
+          touch_at 503 716; see 5-airplay 3
+          pgrep -x Music
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: macos
+          path: |
+            shots
+            ~/Library/Logs/DiagnosticReports/Music*
+
+  ios:
+    name: iOS
+    # iOS 27 is on this one.
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: .build/simulator
+          key: ios-${{ github.sha }}
+          restore-keys: ios-
+      - run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
+      - name: Build and open
+        run: |
+          # Without the drawing of a phone around it, the window is its screen.
+          defaults write com.apple.iphonesimulator ShowChrome -bool false
+          xcrun simctl boot 'iPhone 17' && open -a Simulator
+          Platform/Apple.sh --simulator --demo
+      - name: Use it
+        run: |
+          swiftc -O .github/press.swift -o press && mkdir shots && sleep 10
+          see() { sleep "$2"; xcrun simctl io booted screenshot "shots/$1.png"; }
+          touch_at() { ./press Simulator 402 874 "$@"; }
+          keys() { osascript -e 'tell application "Simulator" to activate' -e "tell application \"System Events\" to $1"; }
+          see 1-home 0
+          touch_at 100 330; see 2-album 4
+          touch_at 207 558; see 3-playing 4
+          touch_at 130 765; see 4-player 5
+          touch_at 201 830; see 5-airplay 3
+          keys 'keystroke "h" using {command down, shift down}'; see 6-island 4
+          keys 'keystroke "l" using command down'; see 7-locked 5
+          screencapture -x shots/screen.png
+          xcrun simctl spawn booted log show --last 5m --style compact --predicate 'process == "Music"' > shots/log.txt || true
+          xcrun simctl spawn booted launchctl list | grep niiihuel.music
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ios
+          path: |
+            shots
+            ~/Library/Logs/DiagnosticReports/Music*

@@ -1,0 +1,106 @@
+cmake_minimum_required(VERSION 3.22)
+project(Music VERSION 0.1.0 LANGUAGES CXX)
+
+# Morphglass from a checkout beside this one, or else from GitHub.
+set(MUSIC_MORPHGLASS "${CMAKE_CURRENT_SOURCE_DIR}/../UIKit-components" CACHE PATH "Checkout of Morphglass")
+if(APPLE)
+    enable_language(OBJCXX)
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        set(MORPHGLASS_BUILD_UIKIT ON)
+    endif()
+elseif(NOT ANDROID)
+    set(MORPHGLASS_BUILD_SDL ON)
+endif()
+set(MORPHGLASS_BUILD_TESTS OFF)
+set(MORPHGLASS_SYMBOL_SCAN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+if(EXISTS "${MUSIC_MORPHGLASS}/CMakeLists.txt")
+    add_subdirectory("${MUSIC_MORPHGLASS}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/morphglass-build" EXCLUDE_FROM_ALL)
+else()
+    include(FetchContent)
+    FetchContent_Declare(morphglass GIT_REPOSITORY https://github.com/Niiihuel/Morphglass.git GIT_TAG main)
+    FetchContent_MakeAvailable(morphglass)
+    set(MUSIC_MORPHGLASS "${morphglass_SOURCE_DIR}")
+endif()
+
+# The engine, in Rust. The demo has another one in its place and does without it.
+option(MUSIC_DEMO "Use the engine that makes everything up" OFF)
+add_library(MusicEngine INTERFACE)
+target_include_directories(MusicEngine INTERFACE Engine/include)
+if(NOT MUSIC_DEMO)
+    include(cmake/Engine.cmake)
+endif()
+
+# The symbols that Morphglass lacks (Resources/symbols.py), in the program itself.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(musicResources "${CMAKE_CURRENT_BINARY_DIR}/MusicResources.cpp")
+file(GLOB musicSymbols CONFIGURE_DEPENDS Resources/Symbols/*.json)
+add_custom_command(OUTPUT "${musicResources}"
+    COMMAND "${Python3_EXECUTABLE}" "${MUSIC_MORPHGLASS}/script/resources/build_resources.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Resources/System.json" --symbols "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Symbols"
+        --symbol musicResourceArchive --embed "${musicResources}"
+    DEPENDS Resources/System.json ${musicSymbols}
+    VERBATIM)
+
+add_library(MusicApp OBJECT
+    Source/Engine.cpp
+    Source/Artwork.cpp
+    Source/Cells.cpp
+    Source/LyricsView.cpp
+    Source/PageController.cpp
+    Source/PlayerController.cpp
+    Source/Transport.cpp
+    Source/App.cpp
+    "${musicResources}")
+target_include_directories(MusicApp PUBLIC Source)
+target_link_libraries(MusicApp PUBLIC Morphglass::Morphglass MusicEngine)
+set_target_properties(MusicApp PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+
+set(musicDemo $<$<BOOL:${MUSIC_DEMO}>:${CMAKE_CURRENT_SOURCE_DIR}/Tests/DemoEngine.cpp>)
+
+if(APPLE)
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        add_executable(Music MACOSX_BUNDLE Platform/iOS/main.mm Platform/iOS/Sound.mm Platform/iOS/Film.mm
+            Platform/iOS/SignIn.mm ${musicDemo})
+        target_link_libraries(Music PRIVATE MusicApp Morphglass::UIKit "-framework UIKit" "-framework AVFoundation"
+            "-framework CoreMedia" "-framework CoreVideo" "-framework MediaPlayer" "-framework WebKit")
+        set_target_properties(Music PROPERTIES
+            MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Platform/iOS/Info.plist"
+            XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER io.github.niiihuel.music
+            XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
+    else()
+        add_executable(Music MACOSX_BUNDLE Platform/macOS/main.mm ${musicDemo})
+        target_link_libraries(Music PRIVATE MusicApp Morphglass::AppKit "-framework AppKit")
+    endif()
+    set_target_properties(Music PROPERTIES OBJCXX_STANDARD 20 MACOSX_BUNDLE_GUI_IDENTIFIER io.github.niiihuel.music
+        MACOSX_BUNDLE_BUNDLE_NAME Music MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
+    target_compile_options(Music PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    morphglass_add_system_resources(Music)
+    # What draws, which goes with the resources.
+    get_directory_property(musicShaders DIRECTORY "${MUSIC_MORPHGLASS}" DEFINITION MORPHGLASS_SHADER_LIBRARY)
+    add_dependencies(Music MorphglassShaders)
+    target_sources(Music PRIVATE "${musicShaders}")
+    set_source_files_properties("${musicShaders}" PROPERTIES GENERATED TRUE MACOSX_PACKAGE_LOCATION Resources)
+elseif(NOT ANDROID)
+    find_package(SDL3 REQUIRED CONFIG)
+    add_executable(Music Platform/Desktop/main.cpp)
+    target_link_libraries(Music PRIVATE MusicApp Morphglass::SDL SDL3::SDL3)
+    morphglass_add_system_resources(Music)
+
+    # The interface with an engine that makes everything up: no network, account or sound.
+    add_executable(MusicDemo EXCLUDE_FROM_ALL Platform/Desktop/main.cpp Tests/DemoEngine.cpp)
+    target_link_libraries(MusicDemo PRIVATE MusicApp Morphglass::SDL SDL3::SDL3)
+    morphglass_add_system_resources(MusicDemo)
+
+    enable_testing()
+    add_executable(MusicTests EXCLUDE_FROM_ALL Tests/ArtworkTests.cpp Tests/DemoEngine.cpp)
+    target_link_libraries(MusicTests PRIVATE MusicApp Morphglass::SDL SDL3::SDL3)
+    add_test(NAME MusicTests COMMAND MusicTests)
+endif()
+
+if(ANDROID)
+    add_library(MusicAndroid SHARED Platform/Android/MusicAndroid.cpp ${musicDemo})
+    target_include_directories(MusicAndroid PRIVATE "${MUSIC_MORPHGLASS}")
+    target_link_libraries(MusicAndroid PRIVATE MusicApp Morphglass::Android)
+    # Only what Java calls is seen from outside, and what is not used goes away. Android 15 has pages of 16 KB.
+    target_link_options(MusicAndroid PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,--gc-sections" "-Wl,-z,max-page-size=16384")
+endif()

@@ -1,0 +1,181 @@
+//! The types of `include/MusicEngine.h`.
+
+use std::ffi::{CStr, CString, c_char, c_void};
+
+use crate::page::Page;
+
+/// What a callback points to, until it returns.
+#[derive(Default)]
+pub struct Texts(Vec<CString>);
+
+impl Texts {
+    pub fn keep(&mut self, text: &str) -> *const c_char {
+        let text = CString::new(text.replace('\0', "")).unwrap_or_default();
+        let at = text.as_ptr();
+        self.0.push(text);
+        at
+    }
+}
+
+/// Empty for null.
+///
+/// # Safety
+///
+/// Otherwise `text` ends in a zero and lives until this returns.
+pub unsafe fn text(text: *const c_char) -> String {
+    if text.is_null() { String::new() } else { unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned() }
+}
+
+#[repr(C)]
+pub struct FfiItem {
+    address: *const c_char,
+    name: *const c_char,
+    subtitle: *const c_char,
+    cover: *const c_char,
+    detail: *const c_char,
+    album_address: *const c_char,
+    artist_address: *const c_char,
+    kind: u32,
+    color: u32,
+    milliseconds: u64,
+    enabled: bool,
+    favorite: bool,
+}
+
+#[repr(C)]
+pub struct FfiSection {
+    title: *const c_char,
+    look: u32,
+    items: *const FfiItem,
+    count: usize,
+}
+
+#[repr(C)]
+pub struct FfiPage {
+    error: *const c_char,
+    title: *const c_char,
+    subtitle: *const c_char,
+    detail: *const c_char,
+    cover: *const c_char,
+    sections: *const FfiSection,
+    count: usize,
+    saved: bool,
+}
+
+#[repr(C)]
+pub struct State {
+    pub address: *const c_char,
+    pub title: *const c_char,
+    pub artist: *const c_char,
+    pub cover: *const c_char,
+    pub error: *const c_char,
+    pub device: *const c_char,
+    pub position: u64,
+    pub duration: u64,
+    pub queue: u64,
+    pub album: *const c_char,
+    pub album_address: *const c_char,
+    pub artist_address: *const c_char,
+    pub volume: f32,
+    pub playing: bool,
+    pub buffering: bool,
+    pub shuffle: bool,
+    pub repeat: bool,
+    pub autoplay: bool,
+    pub favorite: bool,
+    pub signed_in: bool,
+    pub plays: bool,
+}
+
+#[repr(C)]
+pub struct Song {
+    pub song: i64,
+    pub next: bool,
+    pub play: bool,
+    pub position: u64,
+    pub url: *const c_char,
+    pub license_url: *const c_char,
+    pub license_headers: *const c_char,
+    pub playlist: *const c_char,
+    pub title: *const c_char,
+    pub artist: *const c_char,
+    pub album: *const c_char,
+    pub cover: *const c_char,
+}
+
+#[repr(C)]
+pub struct Configuration {
+    pub data_directory: *const c_char,
+    pub device_name: *const c_char,
+    pub language: *const c_char,
+    pub time_zone: *const c_char,
+    pub context: *mut c_void,
+    pub page: extern "C" fn(*mut c_void, u64, *const FfiPage),
+    pub picture: extern "C" fn(*mut c_void, u64, *const u8, usize),
+    pub state: extern "C" fn(*mut c_void, *const State),
+    pub load: Option<crate::sound::Load>,
+    pub order: Option<crate::sound::Order>,
+}
+
+/// The callbacks, for any thread.
+#[derive(Clone, Copy)]
+pub struct Host {
+    pub context: *mut c_void,
+    pub page: extern "C" fn(*mut c_void, u64, *const FfiPage),
+    pub picture: extern "C" fn(*mut c_void, u64, *const u8, usize),
+    pub state: extern "C" fn(*mut c_void, *const State),
+}
+
+// SAFETY: the header says that they come from any thread, and `context` is only for them.
+unsafe impl Send for Host {}
+unsafe impl Sync for Host {}
+
+impl Host {
+    pub fn show(&self, request: u64, page: &Page, error: &str) {
+        let mut texts = Texts::default();
+        let mut rows = Vec::new();
+        for part in &page.parts {
+            rows.push(
+                part.rows
+                    .iter()
+                    .map(|row| FfiItem {
+                        address: texts.keep(&row.address),
+                        name: texts.keep(&row.name),
+                        subtitle: texts.keep(&row.subtitle),
+                        cover: texts.keep(row.cover.as_deref().unwrap_or_default()),
+                        detail: texts.keep(&row.detail),
+                        album_address: texts.keep(&row.album),
+                        artist_address: texts.keep(&row.artist),
+                        kind: row.kind as u32,
+                        color: row.color,
+                        milliseconds: row.milliseconds,
+                        enabled: row.enabled,
+                        favorite: row.favorite,
+                    })
+                    .collect::<Vec<_>>(),
+            );
+        }
+        let sections: Vec<_> = page
+            .parts
+            .iter()
+            .zip(&rows)
+            .map(|(part, rows)| FfiSection {
+                title: texts.keep(&part.title),
+                look: part.shape as u32,
+                items: rows.as_ptr(),
+                count: rows.len(),
+            })
+            .collect();
+        let shown = FfiPage {
+            error: texts.keep(error),
+            title: texts.keep(&page.title),
+            subtitle: texts.keep(&page.subtitle),
+            detail: texts.keep(&page.detail),
+            cover: texts.keep(page.cover.as_deref().unwrap_or_default()),
+            sections: sections.as_ptr(),
+            count: sections.len(),
+            saved: page.saved,
+        };
+        (self.page)(self.context, request, &raw const shown);
+    }
+}

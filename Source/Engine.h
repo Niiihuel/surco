@@ -1,0 +1,173 @@
+#pragma once
+
+#include "Morphglass/Images/Image.h"
+#include "MusicEngine.h"
+#include <chrono>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace music {
+
+// The engine's, and those that only the interface makes.
+enum class Look { Shelf, Tiles, Feature, Songs, Grid, Categories, Links, Header, Mixed };
+
+struct Item {
+    std::string address;
+    std::string name;
+    std::string subtitle;
+    // Of a link, the name of its symbol.
+    std::string cover;
+    // Of a song, the name of its album, and the addresses of its album and its artist.
+    std::string detail;
+    std::string albumAddress;
+    std::string artistAddress;
+    MusicKind kind = MusicKindOther;
+    uint32_t color = 0;
+    uint64_t milliseconds = 0;
+    bool enabled = true;
+    bool favorite = false;
+
+    bool isSong() const {
+        return kind == MusicKindTrack || kind == MusicKindEpisode;
+    }
+};
+
+struct Section {
+    std::string title;
+    Look look = Look::Shelf;
+    std::vector<Item> items;
+};
+
+struct Page {
+    std::string error;
+    std::string title;
+    std::string subtitle;
+    std::string detail;
+    std::string cover;
+    std::vector<Section> sections;
+    bool saved = false;
+};
+
+struct State {
+    // Empty while nothing plays.
+    std::string address;
+    std::string title;
+    std::string artist;
+    std::string cover;
+    std::string error;
+    std::string device;
+    uint64_t position = 0;
+    uint64_t duration = 0;
+    // Changes with what follows.
+    uint64_t queue = 0;
+    std::string album;
+    std::string albumAddress;
+    std::string artistAddress;
+    double volume = 1;
+    bool playing = false;
+    bool buffering = false;
+    bool shuffle = false;
+    bool repeat = false;
+    bool autoplay = false;
+    bool favorite = false;
+    bool signedIn = false;
+    bool plays = false;
+
+    // What plays, as a page would have it.
+    Item song() const;
+};
+
+// The Rust engine on the thread of the interface, which every function here belongs to.
+class Engine {
+    public:
+    struct Options {
+        std::string dataDirectory;
+        std::string deviceName;
+        std::string language;
+        std::string timeZone;
+        // Runs it later on the thread of the interface. Called from any thread.
+        std::function<void(std::function<void()>)> dispatch;
+        // The player of a phone. Without it the engine plays by itself.
+        void (*load)(void *context, const MusicSong *song) = nullptr;
+        void (*order)(void *context, int32_t what, int64_t number) = nullptr;
+        // Shows Spotify's page, whose cookies go to MusicActionSignIn. Without it the engine opens a browser.
+        std::function<void()> signIn;
+        // The full-screen player came or went. A phone can have it over its lock screen.
+        std::function<void(bool shown)> playerShown;
+    };
+
+    static Engine &shared();
+
+    // Why it did not start, or nothing.
+    std::string start(Options options);
+    void stop();
+
+    void page(const std::string &address, std::function<void(Page)> completion);
+    // Null when it failed.
+    void picture(const std::string &url, std::function<void(std::shared_ptr<const morphglass::Image>)> completion);
+    // Plays an address from one of its songs, or from the first one.
+    void play(const std::string &address, const std::string &song = {}, bool shuffled = false);
+    void perform(MusicAction action, double number = 0, const std::string &text = {});
+    void signIn();
+    void setPlayerShown(bool shown) {
+        if (options_.playerShown) {
+            options_.playerShown(shown);
+        }
+    }
+
+    bool isFavorite(const Item &song) const;
+    void setFavorite(const Item &song, bool favorite);
+
+    // The playlists that songs can be added to.
+    const std::vector<Item> &playlists() const {
+        return playlists_;
+    }
+    void setPlaylists(std::vector<Item> playlists) {
+        playlists_ = std::move(playlists);
+    }
+
+    // What was opened from a search, the last first. It outlives the app.
+    const std::vector<Item> &searches() const {
+        return searches_;
+    }
+    void rememberSearch(const Item &item);
+    void forgetSearches();
+
+    // From any thread: what musicHeard says.
+    void heard(int64_t song, int32_t what, int64_t number, const char *text);
+
+    const State &state() const {
+        return state_;
+    }
+    // In milliseconds, now.
+    uint64_t position() const;
+    // Calls `changed` with each new state while `owner` lives.
+    void observe(const std::shared_ptr<void> &owner, std::function<void()> changed);
+
+    private:
+    Engine() = default;
+    void take(State state);
+    void readSearches();
+    void writeSearches() const;
+
+    Options options_;
+    Music *music_ = nullptr;
+    State state_;
+    std::chrono::steady_clock::time_point stateTime_;
+    uint64_t requests_ = 0;
+    // Those changed here, which the pages that were read before do not know.
+    std::unordered_map<std::string, bool> favorites_;
+    std::vector<Item> playlists_;
+    std::vector<Item> searches_;
+    std::unordered_map<uint64_t, std::function<void(Page)>> pages_;
+    std::unordered_map<uint64_t, std::string> pictures_;
+    std::unordered_map<std::string, std::vector<std::function<void(std::shared_ptr<const morphglass::Image>)>>>
+        waiting_;
+    std::unordered_map<std::string, std::shared_ptr<const morphglass::Image>> images_;
+    std::vector<std::pair<std::weak_ptr<void>, std::function<void()>>> observers_;
+};
+
+} // namespace music

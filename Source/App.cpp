@@ -1,0 +1,321 @@
+#include "App.h"
+#include "Morphglass/Controllers/AlertController/AlertController.h"
+#include "Morphglass/Controllers/NavigationController/NavigationController.h"
+#include "Morphglass/Controllers/Presentation/SheetPresentationController.h"
+#include "Morphglass/Controllers/RoutePickerController/RoutePickerController.h"
+#include "Morphglass/Controllers/TabBarController/TabBarController.h"
+#include "PageController.h"
+#include "PlayerController.h"
+#include "Transport.h"
+
+using namespace morphglass;
+
+namespace music {
+namespace {
+
+struct Place {
+    const char *address;
+    const char *name;
+    // In the sidebar and among the library's links; the bar has the filled one, if there is one.
+    const char *symbol;
+    const char *filled;
+};
+
+constexpr Place home{"home", "Home", "house", "house.fill"};
+constexpr Place fresh{"new", "New", "square.grid.2x2", "square.grid.2x2.fill"};
+constexpr Place radio{"radio", "Radio", "dot.radiowaves.left.and.right", nullptr};
+constexpr Place recent{"library", "Recently Added", "clock", nullptr};
+constexpr Place artists{"library:artists", "Artists", "music.mic", nullptr};
+constexpr Place albums{"library:albums", "Albums", "rectangle.stack", nullptr};
+constexpr Place songs{"liked", "Songs", "music.note", nullptr};
+constexpr Place podcasts{"library:podcasts", "Podcasts", "mic", nullptr};
+constexpr Place playlists{"library:playlists", "Playlists", "music.note.list", nullptr};
+constexpr Place history{"recent", "Recently Played", "clock", nullptr};
+
+// What the kinds of devices look like.
+std::string deviceSymbol(std::string kind) {
+    std::ranges::transform(kind, kind.begin(), [](unsigned char letter) { return std::tolower(letter); });
+    if (kind.find("phone") != std::string::npos || kind.find("tablet") != std::string::npos) {
+        return "iphone";
+    }
+    if (kind.find("computer") != std::string::npos) {
+        return "dock.rectangle";
+    }
+    if (kind.find("tv") != std::string::npos || kind.find("cast") != std::string::npos) {
+        return "airplay.video";
+    }
+    return "speaker.wave.3.fill";
+}
+
+class App final : public TabBarController, public TabBarControllerDelegate {
+    protected:
+    void viewDidLoad() override {
+        TabBarController::viewDidLoad();
+        view()->setBackgroundColor(Color::systemBackground());
+        view()->setTintColor(accentColor());
+        const auto weak = std::weak_ptr(self());
+        home_ = tab(home);
+        new_ = tab(fresh);
+        radio_ = tab(radio);
+        recent_ = std::make_shared<Tab>(recent.name, symbol(recent.symbol), recent.address, [](Tab &) {
+            std::vector<Item> links;
+            for (const auto &place : {playlists, artists, albums, songs, podcasts, history}) {
+                Item link;
+                link.address = place.address;
+                link.name = place.name;
+                link.cover = place.symbol;
+                link.kind = MusicKindPlaylist;
+                links.push_back(link);
+            }
+            return makeNavigation(PageController::create(recent.address, "Library", links));
+        });
+        library_ = std::make_shared<TabGroup>(
+            "Library",
+            symbol("rectangle.stack.fill"),
+            "group:library",
+            std::vector{recent_, tab(artists), tab(albums), tab(songs), tab(podcasts), tab(history)}
+        );
+        search_ = std::make_shared<SearchTab>([](Tab &) { return makeNavigation(PageController::createSearch()); });
+        setMode(TabBarControllerMode::TabSidebar);
+        setDelegate(self());
+        setTabBarMinimizeBehavior(TabBarMinimizeBehavior::OnScrollDown);
+        setPlaylists({});
+        setSelectedTab(home_);
+
+        Transport::Handlers handlers;
+        handlers.openPlayer = [weak](PlayerMode mode) { weak.lock()->openPlayer(mode); };
+        handlers.openRoutes = [weak](const std::shared_ptr<View> &source) { weak.lock()->openRoutes(source); };
+        handlers.open = [weak](const Item &item) { weak.lock()->open(item); };
+        transport_ = Transport::create(handlers);
+        setBottomAccessory(std::make_shared<TabAccessory>(transport_));
+
+        KeyCommand space;
+        space.key = Key::Space;
+        space.modifiers = 0;
+        space.title = "Play or Pause";
+        space.handler = [] { Engine::shared().perform(MusicActionToggle); };
+        addKeyCommand(space);
+
+        Engine::shared().observe(self(), [weak] { weak.lock()->stateChanged(); });
+        stateChanged();
+        adapt();
+    }
+
+    void traitCollectionDidChange(const TraitCollection &previous) override {
+        TabBarController::traitCollectionDidChange(previous);
+        if (home_ && previous.horizontalSizeClass != traitCollection().horizontalSizeClass) {
+            adapt();
+        }
+    }
+
+    // shortcut: Morphglass centers the accessory in the window, under the sidebar; remove this once it centers
+    // it in what the sidebar leaves.
+    void viewWillLayoutSubviews() override {
+        const auto placeTransport = [this] {
+            const auto page = selectedViewController();
+            if (!transport_ || !page || traitCollection().horizontalSizeClass != UserInterfaceSizeClass::Regular) {
+                return;
+            }
+            const auto safe = page->view()->safeAreaInsets();
+            const double room = view()->bounds().size.width - safe.left - safe.right;
+            transport_->setRoom(room - 2 * transportMargin);
+            const auto glass = transport_->superview()->superview();
+            glass->setCenter({safe.left + room / 2, glass->center().y});
+        };
+        placeTransport();
+        TabBarController::viewWillLayoutSubviews();
+        placeTransport();
+    }
+
+    void didSelectTab(TabBarController &, const std::shared_ptr<Tab> &, const std::shared_ptr<Tab> &) override {
+        view()->setNeedsLayout();
+    }
+
+    void sidebarVisibilityDidChange(TabBarController &) override {
+        view()->setNeedsLayout();
+    }
+
+    private:
+    static constexpr double transportMargin = 20;
+
+    std::shared_ptr<App> self() {
+        return std::static_pointer_cast<App>(shared_from_this());
+    }
+
+    static std::shared_ptr<Tab> tab(const Place &place) {
+        return std::make_shared<Tab>(
+            place.name, symbol(place.symbol), place.address, [name = std::string(place.name)](Tab &tab) {
+                return makeNavigation(PageController::create(tab.identifier(), name));
+            }
+        );
+    }
+
+    // The bar has filled symbols, and no room for the playlists, which are among the library's links.
+    void adapt() {
+        const bool compact = traitCollection().horizontalSizeClass != UserInterfaceSizeClass::Regular;
+        home_->setImage(symbol(compact ? home.filled : home.symbol));
+        new_->setImage(symbol(compact ? fresh.filled : fresh.symbol));
+        playlists_->setHidden(compact);
+    }
+
+    void setPlaylists(const std::vector<Item> &items) {
+        std::vector<std::shared_ptr<Tab>> children{std::make_shared<Tab>(
+            "All Playlists", symbol("square.grid.2x2"), playlists.address, [](Tab &tab) {
+                return makeNavigation(PageController::create(tab.identifier(), "Playlists"));
+            }
+        )};
+        for (const auto &item : items) {
+            children.push_back(std::make_shared<Tab>(
+                item.name, symbol(playlists.symbol), item.address, [name = item.name](Tab &tab) {
+                    return makeNavigation(PageController::create(tab.identifier(), name));
+                }
+            ));
+        }
+        playlists_ = std::make_shared<TabGroup>("Playlists", symbol(playlists.symbol), "group:playlists", children);
+        playlists_->setHidden(traitCollection().horizontalSizeClass != UserInterfaceSizeClass::Regular);
+        setTabs({search_, home_, new_, radio_, library_, playlists_});
+    }
+
+    void stateChanged() {
+        const auto &state = Engine::shared().state();
+        if (state.signedIn != signedIn_) {
+            signedIn_ = state.signedIn;
+            if (!signedIn_) {
+                Engine::shared().setPlaylists({});
+                setPlaylists({});
+            } else {
+                Engine::shared().page(playlists.address, [weak = std::weak_ptr(self())](Page page) {
+                    const auto app = weak.lock();
+                    if (app && app->signedIn_ && !page.sections.empty()) {
+                        auto items = page.sections[0].items;
+                        app->setPlaylists(items);
+                        std::erase_if(items, [](const Item &item) { return !item.enabled; });
+                        Engine::shared().setPlaylists(std::move(items));
+                    }
+                });
+            }
+        }
+        if (state.error != error_) {
+            error_ = state.error;
+            if (!error_.empty()) {
+                showError();
+            }
+        }
+    }
+
+    // What is over everything else.
+    std::shared_ptr<ViewController> front() {
+        std::shared_ptr<ViewController> controller = self();
+        while (const auto next = controller->presentedViewController()) {
+            controller = next;
+        }
+        return controller;
+    }
+
+    void showError() {
+        const auto alert = AlertController::create(signedIn_ ? "Cannot Play" : "Your Account", error_);
+        if (!signedIn_) {
+            const auto signIn = AlertAction::create("Sign In", AlertAction::Style::Default, [](AlertAction &) {
+                Engine::shared().signIn();
+            });
+            alert->addAction(AlertAction::create("Not Now", AlertAction::Style::Cancel));
+            alert->addAction(signIn);
+            alert->setPreferredAction(signIn);
+        } else {
+            alert->addAction(AlertAction::create("OK", AlertAction::Style::Default));
+        }
+        front()->present(alert);
+    }
+
+    void open(const Item &item) {
+        if (const auto navigation = std::dynamic_pointer_cast<NavigationController>(selectedViewController())) {
+            navigation->pushViewController(PageController::create(item.address, item.name));
+        }
+    }
+
+    void openPlayer(PlayerMode mode) {
+        if (Engine::shared().state().address.empty()) {
+            return;
+        }
+        const auto weak = std::weak_ptr(self());
+        present(PlayerController::create(
+            mode,
+            [weak]() -> std::shared_ptr<View> {
+                const auto app = weak.lock();
+                return app ? app->transport_->zoomSource() : nullptr;
+            },
+            [weak](const std::shared_ptr<View> &source) { weak.lock()->openRoutes(source); },
+            [weak](const Item &item) {
+                const auto app = weak.lock();
+                app->dismiss();
+                app->open(item);
+            }
+        ));
+    }
+
+    void openRoutes(const std::shared_ptr<View> &source) {
+        Engine::shared().page("devices", [weak = std::weak_ptr(self()), source](Page page) {
+            const auto app = weak.lock();
+            if (!app || page.sections.empty()) {
+                return;
+            }
+            const auto &state = Engine::shared().state();
+            std::vector<AudioRoute> routes;
+            std::vector<std::string> devices;
+            size_t selected = 0;
+            for (const auto &item : page.sections[0].items) {
+                if (item.enabled) {
+                    selected = routes.size();
+                }
+                routes.push_back({item.name, symbol(deviceSymbol(item.subtitle), 20), std::nullopt, state.volume});
+                devices.push_back(item.address);
+            }
+            const auto picker = RoutePickerController::create(routes, selected);
+            picker->setSourceView(source);
+            closeWithEscape(*picker);
+            picker->setPlaying(state.playing);
+            picker->setSelectionHandler([devices](size_t index) {
+                Engine::shared().perform(MusicActionDevice, 0, devices[index]);
+            });
+            picker->setVolumeHandler([](size_t, double volume) {
+                Engine::shared().perform(MusicActionVolume, volume);
+            });
+            const auto show = [app, picker, title = state.title, artist = state.artist](
+                                  std::shared_ptr<const Image> image
+                              ) {
+                picker->setNowPlaying(std::move(image), title.empty() ? "Not Playing" : title, artist);
+                Engine::shared().observe(picker, [raw = picker.get()] {
+                    raw->setPlaying(Engine::shared().state().playing);
+                });
+                const auto front = app->front();
+                // Over the player, whose picture is dark.
+                if (front != app) {
+                    picker->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
+                }
+                front->present(picker);
+            };
+            state.cover.empty() ? show(nullptr) : Engine::shared().picture(state.cover, show);
+        });
+    }
+
+    std::shared_ptr<Tab> home_;
+    std::shared_ptr<Tab> new_;
+    std::shared_ptr<Tab> radio_;
+    std::shared_ptr<Tab> recent_;
+    std::shared_ptr<TabGroup> library_;
+    std::shared_ptr<TabGroup> playlists_;
+    std::shared_ptr<SearchTab> search_;
+    std::shared_ptr<Transport> transport_;
+    std::string error_;
+    bool signedIn_ = false;
+};
+} // namespace
+
+std::shared_ptr<ViewController> makeApp() {
+    AsyncImageView::setLoader([](const std::string &url, AsyncImageView::Completion completion) {
+        Engine::shared().picture(url, std::move(completion));
+    });
+    return std::make_shared<App>();
+}
+
+} // namespace music

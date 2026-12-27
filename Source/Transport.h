@@ -1,0 +1,54 @@
+#pragma once
+
+#include "Cells.h"
+#include "PlayerController.h"
+
+namespace music {
+
+// The player in the glass capsule at the bottom: the song and two buttons beside a phone's tabs, and every
+// control where there is room.
+class Transport final : public morphglass::View {
+    public:
+    struct Handlers {
+        std::function<void(PlayerMode)> openPlayer;
+        // From the button.
+        std::function<void(const std::shared_ptr<morphglass::View> &)> openRoutes;
+        std::function<void(const Item &)> open;
+    };
+    static std::shared_ptr<Transport> create(Handlers handlers);
+
+    // The widest it can be.
+    // What the player grows from: all of it, or only the picture where there is much beside it.
+    std::shared_ptr<morphglass::View> zoomSource();
+    void setRoom(double room) {
+        room_ = room;
+    }
+
+    lightmorph::Size sizeThatFits(lightmorph::Size size) const override;
+
+    protected:
+    void layoutSubviews() override;
+    void traitCollectionDidChange(const morphglass::TraitCollection &previous) override;
+
+    private:
+    void install();
+    void update();
+
+    Handlers handlers_;
+    double room_ = 0;
+    std::shared_ptr<morphglass::Control> song_;
+    std::shared_ptr<morphglass::AsyncImageView> cover_;
+    std::shared_ptr<morphglass::Label> title_;
+    std::shared_ptr<morphglass::Label> artist_;
+    std::shared_ptr<morphglass::Button> shuffle_;
+    std::shared_ptr<morphglass::Button> backward_;
+    std::shared_ptr<morphglass::Button> play_;
+    std::shared_ptr<morphglass::Button> forward_;
+    std::shared_ptr<morphglass::Button> repeat_;
+    std::shared_ptr<morphglass::Button> more_;
+    std::shared_ptr<morphglass::Button> lyrics_;
+    std::shared_ptr<morphglass::Button> queue_;
+    std::shared_ptr<morphglass::Button> volume_;
+};
+
+} // namespace music

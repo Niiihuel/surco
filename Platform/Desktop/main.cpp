@@ -1,0 +1,83 @@
+#include "App.h"
+#include "Engine.h"
+#include "MorphglassSDLHost.h"
+#include <SDL3/SDL.h>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <memory>
+#include <string_view>
+
+namespace {
+
+std::string timeZone() {
+    try {
+        return std::string(std::chrono::current_zone()->name());
+    } catch (const std::exception &) {
+        return "UTC";
+    }
+}
+
+// MUSIC_SIZE=402x874 opens the window as large as a phone.
+lightmorph::Size windowSize() {
+    lightmorph::Size size{1244, 760};
+    if (const char *text = std::getenv("MUSIC_SIZE")) {
+        double width = 0;
+        double height = 0;
+        if (std::sscanf(text, "%lfx%lf", &width, &height) == 2 && width >= 320 && height >= 320) {
+            size = {width, height};
+        }
+    }
+    return size;
+}
+
+void dispatch(std::function<void()> work) {
+    auto *moved = new std::function<void()>(std::move(work));
+    const auto run = [](void *data) {
+        const std::unique_ptr<std::function<void()>> held(static_cast<std::function<void()> *>(data));
+        (*held)();
+    };
+    if (!SDL_RunOnMainThread(run, moved, false)) {
+        delete moved;
+    }
+}
+
+} // namespace
+
+int main() {
+    music::Engine::Options options;
+    // MUSIC_DATA keeps the session somewhere else.
+    if (const char *data = std::getenv("MUSIC_DATA")) {
+        options.dataDirectory = data;
+    } else if (char *path = SDL_GetPrefPath("Morphglass", "Music")) {
+        options.dataDirectory = path;
+        SDL_free(path);
+    }
+    options.deviceName = "Morphglass Music";
+    options.language = "en";
+    options.timeZone = timeZone();
+    options.dispatch = dispatch;
+
+    // The window first: what the engine says goes through SDL's loop.
+    morphglass::SDLHost::Options window;
+    window.title = "Music";
+    window.size = windowSize();
+    // The buttons at the top touch neither the title bar nor the edge of the sidebar, which begins at 10.
+    window.safeAreaInsets = {20, 0, 0, 0};
+    // MUSIC_APPEARANCE=light or dark, instead of the system's.
+    if (const char *appearance = std::getenv("MUSIC_APPEARANCE")) {
+        window.appearanceOverride = std::string_view(appearance) == "dark" ? morphglass::UserInterfaceStyle::Dark
+                                                                           : morphglass::UserInterfaceStyle::Light;
+    }
+    std::string failure;
+    const auto host = morphglass::SDLHost::create(window, [&] {
+        failure = music::Engine::shared().start(options);
+        return failure.empty() ? music::makeApp() : std::make_shared<morphglass::ViewController>();
+    });
+    if (!host || !failure.empty()) {
+        std::fprintf(stderr, "Music cannot start: %s\n", failure.c_str());
+        return 1;
+    }
+    host->run();
+    music::Engine::shared().stop();
+}

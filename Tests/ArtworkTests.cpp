@@ -1,0 +1,53 @@
+#include "Artwork.h"
+#include <array>
+#include <cmath>
+#include <algorithm>
+#include <cstdio>
+#include <vector>
+
+// What is written over the color of a picture can be read, whatever the picture and the appearance.
+int main() {
+    const auto luminance = [](const lightmorph::Color &color) {
+        const auto linear = [](double value) {
+            return value <= 0.04045 ? value / 12.92 : std::pow((value + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * linear(color.red) + 0.7152 * linear(color.green) + 0.0722 * linear(color.blue);
+    };
+    int failures = 0;
+    for (int pixel = 0; pixel < 9 * 9 * 9; ++pixel) {
+        const auto part = [](int step) { return uint8_t(step * 255 / 8); };
+        const std::array<uint8_t, 4> bytes{part(pixel % 9), part(pixel / 9 % 9), part(pixel / 81), 255};
+        const auto shades = music::shadesOf(bytes);
+        for (const auto style : {morphglass::UserInterfaceStyle::Light, morphglass::UserInterfaceStyle::Dark}) {
+            morphglass::TraitCollection traits;
+            traits.userInterfaceStyle = style;
+            const double back = luminance(shades.back.components(traits));
+            const double front = luminance(shades.front.components(traits));
+            const double contrast = (std::max(back, front) + 0.05) / (std::min(back, front) + 0.05);
+            if (!(contrast >= 7)) {
+                std::printf("%d %d %d: %.2f\n", bytes[2], bytes[1], bytes[0], contrast);
+                ++failures;
+            }
+        }
+    }
+
+    // The picture of a lock screen begins as the cover and ends in its color.
+    constexpr size_t width = 60;
+    std::vector<uint8_t> cover;
+    for (size_t i = 0; i < width * width; ++i) {
+        cover.insert(cover.end(), {20, uint8_t(i / width * 4), 230, 255});
+    }
+    const auto picture = music::meltedPicture(cover, width, 80);
+    const bool whole = picture.size() == width * 80 * 4;
+    if (!whole || !std::equal(cover.begin(), cover.begin() + width * 4 * 20, picture.begin())) {
+        std::puts("the picture does not begin as its cover");
+        ++failures;
+    }
+    // Red over the rest, and dark enough for white words.
+    const uint8_t *last = whole ? &picture[picture.size() - 4] : cover.data();
+    if (last[2] < last[1] || last[2] < last[0] || last[2] > 170 || last[3] != 255) {
+        std::printf("it ends in %d %d %d\n", last[2], last[1], last[0]);
+        ++failures;
+    }
+    return failures > 0;
+}
