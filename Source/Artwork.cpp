@@ -1,5 +1,7 @@
 #include "Artwork.h"
 #include "Cells.h"
+#include "Scene/BlurFilter.h"
+#include "Scene/ColorMatrixFilter.h"
 #include "Scene/ImageContent.h"
 #include <algorithm>
 #include <cmath>
@@ -19,6 +21,19 @@ double blurReachOf(double side) {
 
 // How far after its end the color is all that it will be.
 constexpr double beyond = 110;
+
+// What a video becomes behind the words. White, at this light, still leaves them more than four times as bright.
+constexpr float glowLight = 0.38f;
+constexpr float glowSaturation = 1.5f;
+constexpr double glowBlur = 48;
+
+std::shared_ptr<lightmorph::Filter> glowColors() {
+    lightmorph::ColorMatrix light;
+    light.m11 = light.m22 = light.m33 = glowLight;
+    auto filter = std::make_shared<lightmorph::ColorMatrixFilter>();
+    filter->setColorMatrix(concat(lightmorph::ColorMatrix::saturation(glowSaturation), light));
+    return filter;
+}
 
 Color fromHSL(double hue, double saturation, double lightness) {
     const auto channel = [&](double offset) {
@@ -340,14 +355,21 @@ void Artwork::setFilm(const std::string &file) {
     if (const auto old = std::exchange(film_, nullptr)) {
         old->player()->pause();
         showsFilm_ = false;
+        const auto glow = std::exchange(glow_, nullptr);
         View::animate(
             0.4,
             [&] {
                 old->setAlpha(0);
+                glow->setAlpha(0);
+                shade_->setAlpha(1);
+                sides_->setAlpha(1);
                 setNeedsLayout();
                 layoutIfNeeded();
             },
-            [old](bool) { old->removeFromSuperview(); }
+            [old, glow](bool) {
+                old->removeFromSuperview();
+                glow->removeFromSuperview();
+            }
         );
     }
     if (file.empty()) {
@@ -362,6 +384,21 @@ void Artwork::setFilm(const std::string &file) {
     film_->setAccessibilityElementsHidden(true);
     film_->setAlpha(0);
     picture_->addSubview(film_);
+    glow_ = std::make_shared<ImageView>();
+    glow_->layer()->setContentGravity(lightmorph::ContentGravity::ResizeAspectFill);
+    glow_->setClipsToBounds(true);
+    glow_->setAlpha(0);
+    const auto blur = std::make_shared<lightmorph::BlurFilter>();
+    blur->setRadius(glowBlur);
+    blur->setHardEdges(true);
+    glow_->layer()->setFilters({blur, glowColors()});
+    glowMask_ = std::make_shared<lightmorph::GradientLayer>();
+    glowSidesMask_ = std::make_shared<lightmorph::GradientLayer>();
+    glowSidesMask_->setStartPoint({0, 0.5});
+    glowSidesMask_->setEndPoint({1, 0.5});
+    glowMask_->addSublayer(glowSidesMask_);
+    glow_->layer()->setMask(glowMask_);
+    addSubview(glow_);
     setNeedsLayout();
     if (filmPlays_) {
         player->play();
@@ -390,10 +427,15 @@ bool Artwork::advanceAnimations(double timestamp) {
         setFilm({});
         return true;
     }
-    if (!showsFilm_ && player->frame()) {
+    const auto frame = player->frame();
+    glow_->setImage(frame);
+    if (!showsFilm_ && frame) {
         showsFilm_ = true;
         View::animate(0.4, [this] {
             film_->setAlpha(1);
+            glow_->setAlpha(1);
+            shade_->setAlpha(0);
+            sides_->setAlpha(0);
             setNeedsLayout();
             layoutIfNeeded();
         });
@@ -431,6 +473,11 @@ void Artwork::layoutSubviews() {
         // All of its width is in sight.
         const double hidden = std::max(0.0, -left_);
         film_->setFrame({hidden, 0, std::min(side_ - hidden, size.width), height});
+        glow_->setFrame({0, 0, size.width, size.height});
+        for (const auto &layer : {glowMask_, glowSidesMask_}) {
+            layer->setBounds({0, 0, size.width, size.height});
+            layer->setPosition({size.width / 2, size.height / 2});
+        }
     }
     for (const auto &layer : {mask_, sidesMask_}) {
         layer->setBounds({0, 0, size.width, size.height});
@@ -474,6 +521,32 @@ void Artwork::updateShade() {
         const double t = double(i) / steps;
         stops.push_back({shade(t), std::min(1.0, (begin + span * t) / size.height)});
     }
+    // The video's own color is whole where the fixed one lets some of what is under it be seen.
+    const auto cut = [this](const std::shared_ptr<lightmorph::GradientLayer> &mask, const Gradient::Stops &stops) {
+        std::vector<lightmorph::Color> colors;
+        std::vector<double> places;
+        for (const auto &stop : stops) {
+            colors.push_back({0, 0, 0, std::min(1.0f, float(stop.color.components().alpha / depth_))});
+            places.push_back(stop.location);
+        }
+        mask->setColors(std::move(colors));
+        mask->setLocations(std::move(places));
+    };
+    if (glow_) {
+        auto melted = stops;
+#if defined(__linux__) && !defined(__ANDROID__)
+        // A desktop can stretch the first row of a window over its title bar: without the lines of the video.
+        constexpr double top = 84;
+        if (begin > top) {
+            melted.erase(melted.begin());
+            for (int i = 0; i <= steps; ++i) {
+                const double t = double(i) / steps;
+                melted.insert(melted.begin(), {shade(t), top * (1 - t) / size.height});
+            }
+        }
+#endif
+        cut(glowMask_, melted);
+    }
     shade_->setGradient(Gradient::linear(std::move(stops)));
 
     const double right = left_ + side_;
@@ -497,6 +570,9 @@ void Artwork::updateShade() {
         {back_.withAlphaComponent(right < size.width ? 1 : 0),
          std::clamp((right + side_ * 0.9) / size.width, 0.0, 1.0)}
     );
+    if (glow_) {
+        cut(glowSidesMask_, across);
+    }
     sides_->setGradient(Gradient::linear(std::move(across), {0, 0.5}, {1, 0.5}));
 }
 

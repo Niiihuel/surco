@@ -48,7 +48,7 @@ class Backdrop final : public morphglass::View {
 };
 
 // A picture that goes on below itself, and at its sides where they are not those of the view, more and more
-// blurred, until only its color is left.
+// blurred, until only its color is left. The color of a video is that of each moment of it, and of each place.
 class Artwork final : public morphglass::View {
     public:
     static std::shared_ptr<Artwork> create();
@@ -93,6 +93,10 @@ class Artwork final : public morphglass::View {
     std::shared_ptr<morphglass::BackgroundExtensionView> extension_;
     std::shared_ptr<morphglass::GradientView> shade_;
     std::shared_ptr<morphglass::GradientView> sides_;
+    // The video again, so dark and blurred that words can be over it, and where of it there is some.
+    std::shared_ptr<morphglass::ImageView> glow_;
+    std::shared_ptr<lightmorph::GradientLayer> glowMask_;
+    std::shared_ptr<lightmorph::GradientLayer> glowSidesMask_;
     std::shared_ptr<lightmorph::GradientLayer> mask_ = std::make_shared<lightmorph::GradientLayer>();
     std::shared_ptr<lightmorph::GradientLayer> sidesMask_ = std::make_shared<lightmorph::GradientLayer>();
     std::shared_ptr<lightmorph::VariableBlurFilter> blur_ = std::make_shared<lightmorph::VariableBlurFilter>();
