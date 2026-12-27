@@ -1,0 +1,77 @@
+#include "Engine.h"
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+#include <vector>
+
+// With the demo's engine: what is done shows at once, and goes back if it was not done.
+int testEngine() {
+    std::vector<std::function<void()>> works;
+    const auto finish = [&] {
+        while (!works.empty()) {
+            const auto now = std::exchange(works, {});
+            std::ranges::for_each(now, [](const auto &work) { work(); });
+        }
+    };
+    auto &engine = music::Engine::shared();
+    music::Engine::Options options;
+    options.dispatch = [&](std::function<void()> work) { works.push_back(std::move(work)); };
+    int failures = 0;
+    const auto check = [&](bool right, const char *what) {
+        if (!right) {
+            std::puts(what);
+            ++failures;
+        }
+    };
+    check(engine.start(options).empty(), "the engine does not start");
+    finish();
+
+    std::string failure;
+    std::string made;
+    const music::Engine::Done done = [&](const std::string &error, const std::string &answer) {
+        failure = error;
+        made = answer;
+    };
+    const auto song = [](const char *address) {
+        music::Item item;
+        item.address = address;
+        item.kind = MusicKindTrack;
+        return item;
+    };
+    engine.setFavorite(song("demo:track:1"), true, done);
+    check(engine.isFavorite(song("demo:track:1")), "a favorite does not show at once");
+    finish();
+    check(failure.empty() && engine.isFavorite(song("demo:track:1")), "a favorite does not stay");
+    engine.setFavorite(song("demo:track:10"), true, done);
+    finish();
+    check(!failure.empty() && !engine.isFavorite(song("demo:track:10")), "a favorite that failed stays");
+
+    music::Page page;
+    const auto read = [&](const std::string &address) {
+        engine.page(address, [&](music::Page next) { page = std::move(next); });
+        finish();
+    };
+    engine.perform(MusicActionCreatePlaylist, 1, "Road Trip\nFor the car", done);
+    finish();
+    const auto playlist = made;
+    read("library:playlists");
+    engine.setPlaylists(page.sections.at(0).items);
+    check(!playlist.empty() && engine.isOwn(playlist), "a new playlist is not one's own");
+    check(!engine.isOwn("spotify:playlist:2"), "the playlist of another is one's own");
+    engine.perform(MusicActionAddToPlaylist, 0, playlist + "\ndemo:track:3", done);
+    finish();
+    read(playlist);
+    check(
+        made == "1" && page.description == "For the car" && page.sections.size() == 1 &&
+            page.sections[0].items[0].address == "demo:track:3",
+        "a song was not added to the playlist"
+    );
+    engine.perform(MusicActionDeletePlaylist, 0, playlist, done);
+    engine.changed(playlist, true);
+    finish();
+    read("library:playlists");
+    engine.setPlaylists(page.sections.at(0).items);
+    check(engine.change().gone && !engine.isOwn(playlist), "a playlist that was deleted is still there");
+    engine.stop();
+    return failures;
+}

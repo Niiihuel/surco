@@ -3,8 +3,8 @@
 #include "Artwork.h"
 
 // Three wide and four tall, which is what the system asks for.
-static constexpr size_t wide = 720;
-static constexpr size_t tall = 960;
+static constexpr size_t filmWidth = 720;
+static constexpr size_t filmHeight = 960;
 
 // A file nobody has yet. Those of the last time the app ran are of no use, so they go first.
 static NSURL *freshFile() {
@@ -26,7 +26,7 @@ static NSURL *freshFile() {
 static CGContextRef contextOver(void *pixels, size_t height, size_t stride) {
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(
-        pixels, wide, height, 8, stride, space,
+        pixels, filmWidth, height, 8, stride, space,
         (CGBitmapInfo)kCGBitmapByteOrder32Little | (CGBitmapInfo)kCGImageAlphaPremultipliedFirst
     );
     CGColorSpaceRelease(space);
@@ -40,15 +40,15 @@ static void hold(const std::vector<uint8_t> &picture, void (^done)(NSURL *)) {
     AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo
                                                                    outputSettings:@{
                                                                        AVVideoCodecKey : AVVideoCodecTypeH264,
-                                                                       AVVideoWidthKey : @(wide),
-                                                                       AVVideoHeightKey : @(tall),
+                                                                       AVVideoWidthKey : @(filmWidth),
+                                                                       AVVideoHeightKey : @(filmHeight),
                                                                    }];
     AVAssetWriterInputPixelBufferAdaptor *frames = [AVAssetWriterInputPixelBufferAdaptor
         assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input
                                    sourcePixelBufferAttributes:@{
                                        (id)kCVPixelBufferPixelFormatTypeKey : @(kCVPixelFormatType_32BGRA),
-                                       (id)kCVPixelBufferWidthKey : @(wide),
-                                       (id)kCVPixelBufferHeightKey : @(tall),
+                                       (id)kCVPixelBufferWidthKey : @(filmWidth),
+                                       (id)kCVPixelBufferHeightKey : @(filmHeight),
                                    }];
     CVPixelBufferRef pixels = NULL;
     if (writer && [writer canAddInput:input]) {
@@ -65,8 +65,8 @@ static void hold(const std::vector<uint8_t> &picture, void (^done)(NSURL *)) {
     }
     CVPixelBufferLockBaseAddress(pixels, 0);
     auto *rows = static_cast<uint8_t *>(CVPixelBufferGetBaseAddress(pixels));
-    for (size_t y = 0; y < tall; ++y) {
-        std::copy_n(picture.data() + y * wide * 4, wide * 4, rows + y * CVPixelBufferGetBytesPerRow(pixels));
+    for (size_t y = 0; y < filmHeight; ++y) {
+        std::copy_n(picture.data() + y * filmWidth * 4, filmWidth * 4, rows + y * CVPixelBufferGetBytesPerRow(pixels));
     }
     CVPixelBufferUnlockBaseAddress(pixels, 0);
     __block int64_t at = 0;
@@ -94,13 +94,13 @@ static void hold(const std::vector<uint8_t> &picture, void (^done)(NSURL *)) {
 
 void phoneFilm(UIImage *cover, void (^done)(NSURL *, UIImage *)) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-      std::vector<uint8_t> pixels(wide * wide * 4);
-      CGContextRef context = contextOver(pixels.data(), wide, wide * 4);
+      std::vector<uint8_t> pixels(filmWidth * filmWidth * 4);
+      CGContextRef context = contextOver(pixels.data(), filmWidth, filmWidth * 4);
       CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
-      CGContextDrawImage(context, CGRectMake(0, 0, wide, wide), cover.CGImage);
+      CGContextDrawImage(context, CGRectMake(0, 0, filmWidth, filmWidth), cover.CGImage);
       CGContextRelease(context);
-      auto melted = music::meltedPicture(pixels, wide, tall);
-      context = contextOver(melted.data(), tall, wide * 4);
+      auto melted = music::meltedPicture(pixels, filmWidth, filmHeight);
+      context = contextOver(melted.data(), filmHeight, filmWidth * 4);
       CGImageRef image = CGBitmapContextCreateImage(context);
       CGContextRelease(context);
       UIImage *picture = [UIImage imageWithCGImage:image];

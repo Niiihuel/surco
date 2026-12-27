@@ -32,6 +32,13 @@ jobs:
       - name: Use it
         run: |
           swiftc -O .github/press.swift -o press && mkdir shots && sleep 8
+          pgrep -x Music || {
+            # Why it is not there.
+            .build/macos/Music.app/Contents/MacOS/Music > shots/macos.log 2>&1 & sleep 20
+            cp ~/Library/Logs/DiagnosticReports/Music* shots/ || true
+            head -c 12000 shots/macos.log shots/Music* || true
+            exit 1
+          }
           see() { sleep "$2"; screencapture -x "shots/$1.png"; }
           touch_at() { ./press Music 1244 760 "$@"; }
           see 1-home 0
@@ -47,6 +54,26 @@ jobs:
           path: |
             shots
             ~/Library/Logs/DiagnosticReports/Music*
+
+  engine:
+    name: Engine
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            .build/engine
+          key: engine-${{ hashFiles('Engine/Cargo.lock') }}
+      - run: rustup update stable && rustup default stable && rustup target add aarch64-apple-ios
+      - name: Test
+        run: |
+          export CARGO_TARGET_DIR="$PWD/.build/engine"
+          cd Engine && cargo test --locked && cargo test -p stopify-engine --locked
+      - name: Build for an iPhone
+        run: cd Engine && cargo build --release --lib --locked --target aarch64-apple-ios --target-dir ../.build/engine
 
   ios:
     name: iOS

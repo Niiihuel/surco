@@ -61,6 +61,7 @@ pub struct Page {
     pub title: String,
     pub subtitle: String,
     pub detail: String,
+    pub description: String,
     pub cover: Option<String>,
     pub saved: bool,
     pub parts: Vec<Part>,

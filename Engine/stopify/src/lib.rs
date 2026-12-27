@@ -1,0 +1,388 @@
+//! Stopify's engine, the same on Android, iOS, Linux, macOS and Windows.
+//!
+//! It signs in, reads the catalog and the library, speaks Spotify Connect, keeps the queue and
+//! downloads. It never decrypts audio: a [`player::AudioOutput`] of each platform gets the address
+//! of the encrypted file and plays it with that system's own DRM module. On computers that is
+//! [`chromium::Chromium`].
+//!
+//! Every method must be called inside a Tokio runtime.
+
+mod catalog;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub mod chromium;
+pub mod connect;
+pub mod downloads;
+mod hashes;
+mod library;
+pub mod media;
+pub mod models;
+mod parse;
+pub mod player;
+mod queue;
+mod session;
+mod store;
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use reqwest::{RequestBuilder, Response, StatusCode};
+use serde_json::{Value, json};
+
+use session::Session;
+
+/// Spotify answers its web player, and nothing else, on these addresses.
+const BROWSER: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36";
+const APP_VERSION: &str = "1.3.6.121.g2b2ea800fe12";
+const ORIGIN: &str = "https://open.spotify.com";
+const QUERY_URL: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
+/// Hashes are looked up again in the player's code at most this often.
+const REDISCOVER_EVERY: Duration = Duration::from_secs(600);
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+#[derive(Debug)]
+pub enum Error {
+    /// The session is missing, expired or refused: ask the user to sign in.
+    Auth(String),
+    /// Spotify answered with an error.
+    Http { status: u16, body: String },
+    /// No answer.
+    Network(String),
+    /// The answer is not what this version understands.
+    Data(String),
+    /// The disk.
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Auth(text) | Self::Network(text) | Self::Data(text) => f.write_str(text),
+            Self::Http { status, body } => write!(f, "HTTP {status}: {body}"),
+            Self::Io(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<reqwest::Error> for Error {
+    fn from(error: reqwest::Error) -> Self {
+        // Addresses can carry a token.
+        let error = error.without_url();
+        match error.status() {
+            Some(status) => Self::Http { status: status.as_u16(), body: String::new() },
+            None if error.is_decode() => Self::Data(error.to_string()),
+            None => Self::Network(error.to_string()),
+        }
+    }
+}
+
+impl From<serde_json::Error> for Error {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Data(error.to_string())
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+pub struct Config {
+    /// The app's private folder: the state file and the downloads go in it.
+    pub data_dir: PathBuf,
+    /// The name other devices show in their Connect menu.
+    pub device_name: String,
+    /// Spotify's labels and shelves come in this language, such as `es`.
+    pub language: String,
+    /// IANA name, such as `America/Argentina/Buenos_Aires`: home greets by it.
+    pub time_zone: String,
+    /// Whether this app has an audio output. Without one it only controls the other devices, and
+    /// they do not list it.
+    pub plays: bool,
+}
+
+pub struct Engine {
+    config: Config,
+    http: reqwest::Client,
+    store: store::Store,
+    session: tokio::sync::Mutex<Option<Session>>,
+    /// Spotify refused the saved login the last time it was asked.
+    ended: AtomicBool,
+    hashes: tokio::sync::RwLock<HashMap<&'static str, String>>,
+    /// When the hashes were last looked up again; held while they are, so callers queue behind it.
+    rediscovered: tokio::sync::Mutex<Option<Instant>>,
+    lyrics: Mutex<HashMap<String, Arc<models::Lyrics>>>,
+    canvases: Mutex<HashMap<String, Option<String>>>,
+    connect: connect::State,
+}
+
+/// Checks certificates as the system does.
+#[cfg(not(target_os = "android"))]
+fn tls() -> Result<rustls::ClientConfig> {
+    use rustls_platform_verifier::ConfigVerifierExt as _;
+    rustls::ClientConfig::with_platform_verifier().map_err(|error| Error::Network(error.to_string()))
+}
+
+/// Checks certificates against the authorities of the system. Android's own check downloads the list of
+/// all that an authority revoked, ten megabytes for Spotify's, before the first answer.
+#[cfg(target_os = "android")]
+fn tls() -> Result<rustls::ClientConfig> {
+    use rustls::pki_types::{CertificateDer, pem::PemObject as _};
+    let mut roots = rustls::RootCertStore::empty();
+    // Updated apart from the system since Android 14.
+    for folder in ["/apex/com.android.conscrypt/cacerts", "/system/etc/security/cacerts"] {
+        let files = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        roots.add_parsable_certificates(files.filter_map(|file| CertificateDer::from_pem_file(file.path()).ok()));
+        if !roots.is_empty() {
+            break;
+        }
+    }
+    if roots.is_empty() {
+        return Err(Error::Network("this phone has no certificate authorities".into()));
+    }
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = rustls::ClientConfig::builder_with_provider(provider).with_safe_default_protocol_versions();
+    Ok(builder.map_err(|error| Error::Network(error.to_string()))?.with_root_certificates(roots).with_no_client_auth())
+}
+
+impl Engine {
+    /// Reads the saved state. Nothing is sent until the first request.
+    pub fn new(config: Config) -> Result<Arc<Self>> {
+        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(20));
+        #[cfg(target_os = "android")]
+        let http = http.tls_backend_preconfigured(tls()?);
+        let http = http.build()?;
+        let store = store::Store::open(&config.data_dir)?;
+        let session = store.read(|saved| saved.session.clone());
+        Ok(Arc::new(Self {
+            config,
+            http,
+            store,
+            session: tokio::sync::Mutex::new(session),
+            ended: AtomicBool::new(false),
+            hashes: tokio::sync::RwLock::new(hashes::DEFAULT.into_iter().map(|(name, hash)| (name, hash.to_owned())).collect()),
+            rediscovered: tokio::sync::Mutex::new(None),
+            lyrics: Mutex::default(),
+            canvases: Mutex::default(),
+            connect: connect::State::default(),
+        }))
+    }
+
+    /// Signs in with the cookies of a browser session: a `Cookie` header, a `cookies.txt` export
+    /// or the bare `sp_dc` value. Nothing changes when Spotify refuses them.
+    pub async fn sign_in(&self, cookies: &str) -> Result<()> {
+        let mut cookies = session::parse_cookies(cookies).ok_or_else(|| Error::Auth("no sp_dc cookie in that text".into()))?;
+        let mut slot = self.session.lock().await;
+        let fresh = session::create(&self.http, &mut cookies, &self.device_id()).await?;
+        self.disconnect();
+        self.store.update(|saved| {
+            saved.cookies = cookies;
+            saved.session = Some(fresh.clone());
+        })?;
+        *slot = Some(fresh);
+        drop(slot);
+        self.ended.store(false, Ordering::Relaxed);
+        // After a login that ended, somebody else may come in: what the other one had here goes.
+        if let Some(before) = self.store.read(|saved| saved.profile.clone())
+            && self.profile().await.is_ok_and(|now| now.id != before.id)
+        {
+            self.store.update(|saved| (saved.favorites, saved.history) = Default::default())?;
+        }
+        Ok(())
+    }
+
+    /// Takes the tokens a web view saw open.spotify.com use, for when Spotify refuses the direct way.
+    pub async fn set_tokens(&self, access: &str, client: &str, expires_ms: u64) -> Result<()> {
+        let session = Session { access: access.to_owned(), client: client.to_owned(), expires_ms, anonymous: false };
+        let mut slot = self.session.lock().await;
+        self.store.update(|saved| saved.session = Some(session.clone()))?;
+        *slot = Some(session);
+        self.ended.store(false, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub fn signed_in(&self) -> bool {
+        self.store.read(|saved| !saved.cookies.is_empty() || saved.session.as_ref().is_some_and(|session| !session.anonymous))
+    }
+
+    /// Whether Spotify refused the saved login the last time: only signing in again helps.
+    pub fn login_ended(&self) -> bool {
+        self.ended.load(Ordering::Relaxed)
+    }
+
+    /// Forgets the account and everything of it but the downloads.
+    pub async fn sign_out(&self) -> Result<()> {
+        self.disconnect();
+        let mut slot = self.session.lock().await;
+        self.store.update(|saved| *saved = store::Saved { device_id: std::mem::take(&mut saved.device_id), ..Default::default() })?;
+        *slot = None;
+        self.ended.store(false, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// This app among the devices of the account.
+    pub fn device_id(&self) -> String {
+        self.store.read(|saved| saved.device_id.clone())
+    }
+
+    /// The session in use, or a new one when there is none or it is about to end.
+    async fn session(&self) -> Result<Session> {
+        let mut slot = self.session.lock().await;
+        if let Some(current) = slot.as_ref().filter(|current| current.fresh()) {
+            return Ok(current.clone());
+        }
+        let mut cookies = self.store.read(|saved| saved.cookies.clone());
+        // Tokens a web view gave have no cookies to renew them: only the app can bring new ones.
+        if cookies.is_empty() && slot.as_ref().is_some_and(|old| !old.anonymous) {
+            return Err(Error::Auth("the session ended; bring new tokens".into()));
+        }
+        let fresh = session::create(&self.http, &mut cookies, &self.device_id()).await;
+        self.ended.store(!cookies.is_empty() && matches!(fresh, Err(Error::Auth(_))), Ordering::Relaxed);
+        let fresh = fresh?;
+        self.store.update(|saved| (saved.cookies, saved.session) = (cookies, Some(fresh.clone())))?;
+        *slot = Some(fresh.clone());
+        Ok(fresh)
+    }
+
+    /// Ends `refused`, unless someone already replaced it.
+    async fn expire(&self, refused: &Session) {
+        if let Some(current) = self.session.lock().await.as_mut().filter(|current| current.access == refused.access) {
+            current.expires_ms = 0;
+        }
+    }
+
+    fn sign(&self, request: RequestBuilder, session: &Session) -> RequestBuilder {
+        request
+            .bearer_auth(&session.access)
+            .header("client-token", &session.client)
+            .header("app-platform", "WebPlayer")
+            .header("spotify-app-version", APP_VERSION)
+            .header("Accept-Language", &self.config.language)
+            .header("User-Agent", BROWSER)
+            .header("Origin", ORIGIN)
+            .header("Referer", "https://open.spotify.com/")
+    }
+
+    /// Sends a request as the web player does. A refused session is replaced once.
+    async fn send(&self, build: impl Fn(&reqwest::Client) -> RequestBuilder) -> Result<Response> {
+        let mut again = true;
+        loop {
+            let session = self.session().await?;
+            let response = self.sign(build(&self.http), &session).send().await?;
+            let status = response.status();
+            if status == StatusCode::UNAUTHORIZED && again {
+                self.expire(&session).await;
+                again = false;
+                continue;
+            }
+            if !status.is_success() {
+                let body = response.text().await.unwrap_or_default();
+                return Err(Error::Http { status: status.as_u16(), body: body.chars().take(300).collect() });
+            }
+            return Ok(response);
+        }
+    }
+
+    /// One GraphQL operation. When Spotify no longer knows it by its hash, the hashes are looked
+    /// up again and it is sent once more.
+    async fn query(&self, operation: &'static str, variables: Value) -> Result<Value> {
+        let mut again = true;
+        loop {
+            let hash = self.hashes.read().await[operation].clone();
+            let body = json!({ "operationName": operation, "variables": variables,
+                "extensions": { "persistedQuery": { "version": 1, "sha256Hash": hash } } });
+            let text = match self.send(|http| http.post(QUERY_URL).header("Accept", "application/json").json(&body)).await {
+                Ok(response) => response.text().await?,
+                Err(Error::Http { status, body }) if again && (status == 412 || stale_hash(&body)) => {
+                    again = false;
+                    self.rediscover().await?;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
+            if stale_hash(&text) && again {
+                again = false;
+                self.rediscover().await?;
+                continue;
+            }
+            let value: Value = serde_json::from_str(&text)?;
+            if value["data"].is_null() {
+                let reason = value["errors"][0]["message"].as_str().unwrap_or("no data");
+                return Err(Error::Data(format!("{operation}: {reason}")));
+            }
+            return Ok(value);
+        }
+    }
+
+    /// A change to the account. A GraphQL error next to the data means it was not made.
+    async fn mutate(&self, operation: &'static str, variables: Value) -> Result<()> {
+        let value = self.query(operation, variables).await?;
+        match value["errors"][0]["message"].as_str() {
+            Some(reason) => Err(Error::Data(format!("{operation}: {reason}"))),
+            None => Ok(()),
+        }
+    }
+
+    /// Looks the operations' hashes up again in the web player's own code. Callers queue behind
+    /// the one doing it, and it runs at most once per interval.
+    async fn rediscover(&self) -> Result<()> {
+        let mut last = self.rediscovered.lock().await;
+        if last.is_some_and(|at| at.elapsed() < REDISCOVER_EVERY) {
+            return Ok(());
+        }
+        let page = self.page("https://open.spotify.com/").await?;
+        let main = self.page(&hashes::build(&page).ok_or_else(|| Error::Data("Spotify's web player not found".into()))?).await?;
+        let mut code = vec![main];
+        for url in hashes::chunks(&code[0]) {
+            // A chunk that cannot be read leaves its operations as they were.
+            if let Ok(text) = self.page(&url).await {
+                code.push(text);
+            }
+        }
+        let mut map = self.hashes.write().await;
+        for (operation, _) in hashes::DEFAULT {
+            if let Some(hash) = code.iter().find_map(|text| hashes::find(text, operation)) {
+                map.insert(operation, hash);
+            }
+        }
+        *last = Some(Instant::now());
+        Ok(())
+    }
+
+    /// The bytes of a cover or an avatar.
+    pub async fn picture(&self, url: &str) -> Result<Vec<u8>> {
+        const MOST: usize = 8 << 20;
+        let mut answer = self.http.get(url).send().await?.error_for_status()?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = answer.chunk().await? {
+            if bytes.len() + chunk.len() > MOST {
+                return Err(Error::Data("the picture is too large".into()));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
+
+    async fn page(&self, url: &str) -> Result<String> {
+        Ok(self.http.get(url).header("User-Agent", BROWSER).send().await?.error_for_status()?.text().await?)
+    }
+}
+
+fn stale_hash(text: &str) -> bool {
+    ["Invalid query hash", "PersistedQueryNotFound", "GRAPHQL_UNKNOWN_OPERATION_NAME"].iter().any(|sign| text.contains(sign))
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64)
+}
+
+/// 32 hex digits, for the ids Spotify wants on each command.
+fn random_id() -> String {
+    format!("{:032x}", fastrand::u128(..))
+}

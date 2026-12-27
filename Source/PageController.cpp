@@ -1,4 +1,6 @@
 #include "PageController.h"
+#include "Actions.h"
+#include "App.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Application/WindowScene.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
@@ -22,6 +24,9 @@ namespace {
 constexpr double margin = 20;
 // The results of a search that has no words yet.
 constexpr const char *searches = "searches";
+constexpr const char *searchesTitle = "Recently Searched";
+constexpr const char *playlists = "library:playlists";
+constexpr const char *card = "card";
 // How long the field rests before it searches.
 constexpr double typingDelay = 0.3;
 
@@ -33,6 +38,19 @@ bool needsAccount(const std::string &address) {
 bool hasHeader(const std::string &address) {
     return address == "liked" || address.starts_with("radio:") ||
            (address.starts_with("spotify:") && !address.starts_with("spotify:page:"));
+}
+
+bool contains(std::string text, std::string words) {
+    for (auto *each : {&text, &words}) {
+        std::ranges::transform(*each, each->begin(), [](unsigned char letter) { return std::tolower(letter); });
+    }
+    return text.find(words) != std::string::npos;
+}
+
+// What it is, before whose it is.
+Item withKind(Item item) {
+    item.subtitle = kindName(item.kind) + (item.subtitle.empty() ? "" : " · " + item.subtitle);
+    return item;
 }
 
 std::shared_ptr<BarButtonItem> accountItem() {
@@ -72,6 +90,13 @@ std::shared_ptr<PageController> PageController::createSearch() {
     return controller;
 }
 
+std::shared_ptr<PageController> PageController::createPicker(std::string address, std::string title, Chosen chosen) {
+    auto controller = create(address, std::move(title));
+    controller->base_ = std::move(address);
+    controller->chosen_ = std::move(chosen);
+    return controller;
+}
+
 std::shared_ptr<ViewController> makeNavigation(const std::shared_ptr<PageController> &page) {
     auto navigation = std::make_shared<NavigationController>();
     navigation->navigationBar()->setPrefersLargeTitles(true);
@@ -99,6 +124,7 @@ void PageController::viewDidLoad() {
         },
         configuration
     );
+    layout->registerDecorationViewClass<Card>(card);
     collection_ = std::make_shared<CollectionView>(layout);
     // What fades under the bar takes this color, for the title there to be read over covers.
     collection_->setBackgroundColor(hasHeader(address_) || address_ == "queue" ? Color::clear() : Color::systemBackground());
@@ -110,6 +136,7 @@ void PageController::viewDidLoad() {
     collection_->registerCellClass<CategoryCell>("category");
     collection_->registerCellClass<SongCell>("song");
     collection_->registerCellClass<HeaderCell>("header");
+    collection_->registerCellClass<AddCell>("add");
     collection_->registerCellClass<CollectionViewListCell>("link");
     collection_->registerSupplementaryViewClass<SectionHeader>(CollectionElementKindSectionHeader, "title");
     collection_->registerSupplementaryViewClass<SectionFooter>(CollectionElementKindSectionFooter, "footer");
@@ -140,7 +167,6 @@ void PageController::viewDidLoad() {
         const auto search = SearchController::create(results_);
         search->searchBar()->setPlaceholder("Artists, Songs, Podcasts, and More");
         search->searchBar()->setScopeButtonTitles({"Spotify", "Your Library"});
-        search->setShowsSearchResultsController(true);
         search->setSearchResultsUpdater(self());
         search->setDelegate(self());
         navigationItem()->setSearchController(search);
@@ -150,12 +176,22 @@ void PageController::viewDidLoad() {
             }
         });
     }
+    if (chosen_) {
+        const auto search = SearchController::create();
+        search->searchBar()->setPlaceholder(address_ == playlists ? "Find in Playlists" : "Artists, Songs, and More");
+        search->setSearchResultsUpdater(self());
+        navigationItem()->setSearchController(search);
+        navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::Stacked);
+    }
     if (hasHeader(address_) && address_ != "liked") {
         // The name is beside the picture.
         navigationItem()->setLargeTitleDisplayMode(LargeTitleDisplayMode::Never);
         navigationItem()->setTitle({});
     }
     signedIn_ = Engine::shared().state().signedIn;
+    own_ = Engine::shared().isOwn(address_);
+    change_ = Engine::shared().change().count;
+    found_ = Engine::shared().searches();
     Engine::shared().observe(self(), [weak] {
         if (const auto controller = weak.lock()) {
             controller->stateChanged();
@@ -171,10 +207,18 @@ void PageController::viewDidLoad() {
 void PageController::viewWillAppear(bool animated) {
     ViewController::viewWillAppear(animated);
     const auto navigation = navigationController();
-    if (navigation && navigation->viewControllers().front() == shared_from_this()) {
+    std::vector<std::shared_ptr<BarButtonItem>> items;
+    if (!chosen_ && navigation && navigation->viewControllers().front() == shared_from_this()) {
         // Its name in the row of the account.
         navigationItem()->setLargeTitleDisplayMode(LargeTitleDisplayMode::Inline);
-        navigationItem()->setRightBarButtonItem(accountItem());
+        items.push_back(accountItem());
+    }
+    if (!chosen_ && address_ == playlists && signedIn_) {
+        items.push_back(std::make_shared<BarButtonItem>("New Playlist", [] { makePlaylist(); }));
+        items.back()->setImage(symbol("plus", 18));
+    }
+    if (!items.empty()) {
+        navigationItem()->setRightBarButtonItems(std::move(items));
     }
     updateItems();
 }
@@ -184,20 +228,25 @@ void PageController::updateItems() {
         navigationItem()->setPreferredSearchBarPlacement(
             isCompact() ? SearchBarPlacement::Stacked : SearchBarPlacement::Automatic
         );
+        // The categories stay until there is something in place of them.
+        navigationItem()->searchController()->setShowsSearchResultsController(isCompact() && !found_.empty());
     }
-    if (!hasHeader(address_) || page_.sections.empty()) {
+    if (!hasHeader(address_) || (page_.sections.empty() && !(own_ && loaded_))) {
         return;
     }
     auto more = std::make_shared<BarButtonItem>("More");
     more->setImage(symbol("ellipsis", 18));
-    more->setMenu(pageMenu(subject(), view()));
+    more->setMenu(pageMenu(subject(), view(), more));
     std::vector items{more};
     if (address_.starts_with("spotify:")) {
-        auto send = std::make_shared<BarButtonItem>("Share", [weak = std::weak_ptr(self())] {
-            if (const auto controller = weak.lock()) {
-                share(controller->subject(), *controller->view());
+        auto send = std::make_shared<BarButtonItem>("Share");
+        send->setPrimaryAction(Action::create("Share", [weak = std::weak_ptr(self()), button = std::weak_ptr(send)](Action &) {
+            const auto controller = weak.lock();
+            const auto item = button.lock();
+            if (controller && item) {
+                share(controller->subject(), item->view() ? item->view() : controller->view());
             }
-        });
+        }));
         send->setImage(symbol("square.and.arrow.up", 18));
         items.push_back(std::move(send));
     }
@@ -210,7 +259,11 @@ Item PageController::subject() const {
     item.name = page_.title.empty() ? std::string(title()) : page_.title;
     item.subtitle = page_.subtitle;
     item.cover = page_.cover;
-    item.kind = MusicKindAlbum;
+    const auto is = [&](const char *kind) { return address_.find(kind) != std::string::npos; };
+    item.kind = is(":artist:")     ? MusicKindArtist
+                : is(":show:")     ? MusicKindShow
+                : is(":playlist:") ? MusicKindPlaylist
+                                   : MusicKindAlbum;
     return item;
 }
 
@@ -221,8 +274,8 @@ bool PageController::hasPicture() const {
 void PageController::updatePicture() {
     artwork_->setHidden(!hasPicture());
     collection_->setBackgroundColor(hasPicture() ? Color::clear() : Color::systemBackground());
+    placeArtwork();
     if (hasPicture()) {
-        placeArtwork();
         artwork_->setURL(page_.cover);
     } else {
         view()->setBackgroundColor(Color::systemBackground());
@@ -249,10 +302,13 @@ PageController::Hero PageController::hero() const {
 
 void PageController::placeArtwork() {
     const double width = view()->bounds().size.width;
-    if (!artwork_ || artwork_->isHidden() || width <= 0) {
+    if (!artwork_ || width <= 0) {
         return;
     }
-    const auto place = hero();
+    auto place = hero();
+    if (!hasPicture() && place.beside > 0) {
+        place.beside = HeaderCell::tileSide + margin;
+    }
     const double height = place.end + 110;
     const double moved = collection_->contentOffset().y + collection_->adjustedContentInset().top_;
     const double scale = 1 + std::max(0.0, -moved) / place.end;
@@ -317,16 +373,50 @@ void PageController::load() {
         setContentUnavailableConfiguration(std::make_shared<ContentUnavailableConfiguration>(empty));
         return;
     }
-    if (page_.sections.empty()) {
-        setContentUnavailableConfiguration(
-            std::make_shared<ContentUnavailableConfiguration>(ContentUnavailableConfiguration::loading())
-        );
+    if (page_.sections.empty() && !loaded_) {
+        showLoading();
     }
     Engine::shared().page(address_, [weak = std::weak_ptr(self()), request = ++request_](Page page) {
         if (const auto controller = weak.lock(); controller && controller->request_ == request) {
             controller->show(std::move(page));
         }
     });
+}
+
+void PageController::showLoading() {
+    page_ = {};
+    rebuild();
+    setContentUnavailableConfiguration(
+        std::make_shared<ContentUnavailableConfiguration>(ContentUnavailableConfiguration::loading())
+    );
+}
+
+void PageController::suggest() {
+    if (!own_) {
+        return;
+    }
+    Engine::shared().page("suggested:" + address_, [weak = std::weak_ptr(self())](Page page) {
+        const auto controller = weak.lock();
+        // The playlist is as good without them.
+        if (controller && !page.sections.empty()) {
+            controller->suggested_ = std::move(page.sections[0].items);
+            controller->rebuild();
+        }
+    });
+}
+
+void PageController::add(const Item &song) {
+    if (!added_.insert(song.address).second) {
+        return;
+    }
+    collection_->reloadData();
+    const auto answer = [weak = std::weak_ptr(self()), address = song.address](bool done) {
+        if (const auto controller = weak.lock(); controller && !done) {
+            controller->added_.erase(address);
+            controller->collection_->reloadData();
+        }
+    };
+    chosen_ ? chosen_(song, answer) : addToPlaylist(song, subject(), answer);
 }
 
 void PageController::show(Page page) {
@@ -343,6 +433,23 @@ void PageController::show(Page page) {
         return;
     }
     page_ = std::move(page);
+    if (address_ == "liked") {
+        // The bar has its name.
+        page_.title.clear();
+    }
+    if (chosen_) {
+        // Only what can be chosen, together.
+        Section all{address_ == "recent" ? "Recently Played" : "", Look::Songs, {}};
+        for (const auto &section : page_.sections) {
+            std::ranges::copy_if(section.items, std::back_inserter(all.items), [&](const Item &item) {
+                return base_ == playlists ? item.enabled : item.isSong();
+            });
+        }
+        if (base_ == playlists) {
+            all.look = Look::Mixed;
+        }
+        page_.sections = {std::move(all)};
+    }
     if (address_ == "queue" && !page_.sections.empty()) {
         page_.sections[0].title = "Playing Next";
     }
@@ -354,17 +461,9 @@ void PageController::show(Page page) {
         updatePicture();
     }
     updateItems();
-    setContentUnavailableConfiguration(nullptr);
     rebuild();
-    if (sections_.empty()) {
-        const bool found = address_.starts_with("search:") || address_.starts_with("find:");
-        ContentUnavailableConfiguration empty =
-            found ? ContentUnavailableConfiguration::search(address_.substr(address_.find(':') + 1))
-                  : ContentUnavailableConfiguration::empty();
-        if (!found) {
-            empty.text = address_ == "queue" ? "The Queue Is Empty" : "Nothing Here Yet";
-        }
-        setContentUnavailableConfiguration(std::make_shared<ContentUnavailableConfiguration>(empty));
+    if (first) {
+        suggest();
     }
 }
 
@@ -373,7 +472,7 @@ void PageController::showSearches() {
     page_ = {};
     setContentUnavailableConfiguration(nullptr);
     if (const auto &items = Engine::shared().searches(); !items.empty()) {
-        page_.sections.push_back({"Recently Searched", Look::Mixed, items});
+        page_.sections.push_back({searchesTitle, Look::Mixed, items});
     }
     rebuild();
 }
@@ -397,11 +496,42 @@ void PageController::rebuild() {
     if (!links_.empty() && isCompact()) {
         sections_.push_back({{}, Look::Links, links_});
     }
-    if (hasHeader(address_) && !page_.sections.empty()) {
+    if (results_ && !isCompact() && !found_.empty()) {
+        sections_.push_back({searchesTitle, Look::Shelf, found_});
+    }
+    const bool changes = own_ && loaded_;
+    if (hasHeader(address_) && (changes || !page_.sections.empty())) {
         sections_.push_back({{}, Look::Header, {Item{}}});
     }
-    std::ranges::copy(page_.sections, std::back_inserter(sections_));
+    if (changes && !isOnDesktop()) {
+        // A computer adds from the menu of what is added, as Apple Music does there.
+        Item add;
+        add.name = "Add Music";
+        sections_.push_back({{}, Look::Add, {std::move(add)}});
+    }
+    for (Section section : page_.sections) {
+        std::erase_if(section.items, [&](const Item &item) { return !contains(item.name, filter_); });
+        if (!section.items.empty()) {
+            sections_.push_back(std::move(section));
+        }
+    }
+    if (changes && !suggested_.empty()) {
+        sections_.push_back({"Suggested Songs", Look::Suggested, suggested_});
+    }
     collection_->reloadData();
+    if (!loaded_ || address_ == searches || !sections_.empty()) {
+        setContentUnavailableConfiguration(nullptr);
+        return;
+    }
+    const bool found = address_.starts_with("search:") || address_.starts_with("find:");
+    ContentUnavailableConfiguration empty =
+        found || !filter_.empty()
+            ? ContentUnavailableConfiguration::search(found ? address_.substr(address_.find(':') + 1) : filter_)
+            : ContentUnavailableConfiguration::empty();
+    if (!found && filter_.empty()) {
+        empty.text = address_ == "queue" ? "The Queue Is Empty" : "Nothing Here Yet";
+    }
+    setContentUnavailableConfiguration(std::make_shared<ContentUnavailableConfiguration>(empty));
 }
 
 void PageController::stateChanged() {
@@ -413,17 +543,48 @@ void PageController::stateChanged() {
         }
         viewWillAppear(false);
     }
-    if (state.address != playing_) {
-        playing_ = state.address;
-        for (const auto &cell : collection_->visibleCells()) {
-            if (const auto song = std::dynamic_pointer_cast<SongCell>(cell)) {
-                song->updatePlaying();
-            }
+    for (const auto &cell : collection_->visibleCells()) {
+        if (const auto song = std::dynamic_pointer_cast<SongCell>(cell)) {
+            song->updateState();
         }
     }
+    if (results_ && !std::ranges::equal(found_, Engine::shared().searches(), {}, &Item::address, &Item::address)) {
+        found_ = Engine::shared().searches();
+        updateItems();
+        rebuild();
+    }
+    libraryChanged();
     if (address_ == "queue" && state.queue != queue_) {
         queue_ = state.queue;
         load();
+    }
+}
+
+void PageController::libraryChanged() {
+    if (const bool own = Engine::shared().isOwn(address_); own != own_) {
+        own_ = own;
+        if (loaded_) {
+            updateItems();
+            rebuild();
+            suggest();
+        }
+    }
+    const auto &change = Engine::shared().change();
+    if (std::exchange(change_, change.count) == change.count) {
+        return;
+    }
+    const bool library = address_.starts_with("library") && change.address != "liked";
+    if (change.address != address_ && !library) {
+        return;
+    }
+    if (!change.gone || library) {
+        load();
+        return;
+    }
+    // Under the sidebar its tab goes too.
+    const auto navigation = navigationController();
+    if (navigation && navigation->viewControllers().size() > 1 && navigation->viewControllers().back() == self()) {
+        navigation->popViewController();
     }
 }
 
@@ -479,7 +640,7 @@ PageController::cellForItemAtIndexPath(CollectionView &view, const IndexPath &pa
                 save = [weak = std::weak_ptr(self())](bool saved) {
                     if (const auto controller = weak.lock()) {
                         controller->page_.saved = saved;
-                        Engine::shared().perform(MusicActionSave, saved, controller->address_);
+                        setSaved(controller->subject(), saved);
                     }
                 };
             }
@@ -489,20 +650,41 @@ PageController::cellForItemAtIndexPath(CollectionView &view, const IndexPath &pa
             }
             return cell;
         }
+        case Look::Add: {
+            auto cell = view.dequeueReusableCell<AddCell>("add", path);
+            cell->configure(item);
+            return cell;
+        }
         case Look::Mixed:
+        case Look::Suggested:
         case Look::Songs: {
             auto cell = view.dequeueReusableCell<SongCell>("song", path);
             const bool numbered = address_.find(":album:") != std::string::npos;
+            const bool adds = section.look == Look::Suggested || chosen_;
             Item shown = item;
             if (section.look == Look::Mixed) {
-                shown.subtitle = kindName(item.kind) + (item.subtitle.empty() ? "" : " · " + item.subtitle);
+                shown = withKind(item);
             } else if (numbered && item.subtitle == page_.subtitle) {
                 // An album says once whose it is.
                 shown.subtitle.clear();
             }
             cell->configure(
-                shown, numbered ? path.item + 1 : 0, item.isSong() ? songMenu(item, cell, opening()) : nullptr
+                shown, numbered ? path.item + 1 : 0,
+                item.isSong() && !adds
+                    ? songMenu(item, cell, opening(), std::nullopt, own_ ? address_ : std::string())
+                    : nullptr
             );
+            if (adds) {
+                std::function<void()> press;
+                if (item.isSong()) {
+                    press = [weak = std::weak_ptr(self()), item] {
+                        if (const auto controller = weak.lock()) {
+                            controller->add(item);
+                        }
+                    };
+                }
+                cell->setAdder(std::move(press), added_.contains(item.address));
+            }
             if (address_ == "queue") {
                 cell->setDragHandler([weak = std::weak_ptr(self())](PanGestureRecognizer &gesture) {
                     if (const auto controller = weak.lock()) {
@@ -524,7 +706,7 @@ PageController::cellForItemAtIndexPath(CollectionView &view, const IndexPath &pa
         }
         default: {
             auto cell = view.dequeueReusableCell<CoverCell>("cover", path);
-            cell->configure(item);
+            cell->configure(results_ ? withKind(item) : item);
             return cell;
         }
     }
@@ -554,11 +736,17 @@ std::shared_ptr<CollectionReusableView> PageController::viewForSupplementaryElem
             }
         };
     }
-    if (address_ == searches) {
+    if (section.title == searchesTitle) {
         header->configure(section.title, {}, "Clear", [weak = std::weak_ptr(self())] {
             Engine::shared().forgetSearches();
-            if (const auto controller = weak.lock()) {
+            if (const auto controller = weak.lock(); controller && controller->address_ == searches) {
                 controller->load();
+            }
+        });
+    } else if (section.look == Look::Suggested) {
+        header->configure(section.title, {}, "Refresh", [weak = std::weak_ptr(self())] {
+            if (const auto controller = weak.lock()) {
+                controller->suggest();
             }
         });
     } else if (address_ == "queue") {
@@ -624,7 +812,15 @@ void PageController::didSelectItemAtIndexPath(CollectionView &view, const IndexP
         Engine::shared().perform(MusicActionSkipTo, double(path.item));
         return;
     }
+    if (section.look == Look::Add) {
+        chooseSongs(subject());
+        return;
+    }
     const Item item = section.items[path.item];
+    if (chosen_) {
+        item.isSong() ? add(item) : chosen_(item, [](bool) {});
+        return;
+    }
     if (opener_ && address_ != "queue") {
         // Of a search.
         Engine::shared().rememberSearch(item);
@@ -640,7 +836,8 @@ std::shared_ptr<ContextMenuConfiguration> PageController::contextMenuConfigurati
     }
     const auto &section = sections_[paths[0].section];
     const auto &item = section.items[paths[0].item];
-    if (section.look == Look::Header || section.look == Look::Links || section.look == Look::Categories) {
+    if (chosen_ || section.look == Look::Header || section.look == Look::Links || section.look == Look::Add ||
+        section.look == Look::Categories) {
         return nullptr;
     }
     const std::weak_ptr<View> source = collection_->cellForItemAtIndexPath(paths[0]);
@@ -655,7 +852,10 @@ std::shared_ptr<ContextMenuConfiguration> PageController::contextMenuConfigurati
     const auto upcoming = address_ == "queue" ? std::optional(paths[0].item) : std::nullopt;
     return ContextMenuConfiguration::create(
         {}, [item] { return makeSongPreview(item); },
-        [item, source, upcoming, open = opening()](const auto &) { return songMenu(item, source, open, upcoming); }
+        [item, source, upcoming, open = opening(),
+         playlist = own_ && section.look == Look::Songs ? address_ : std::string()](const auto &) {
+            return songMenu(item, source, open, upcoming, playlist);
+        }
     );
 }
 
@@ -695,15 +895,27 @@ void PageController::updateSearchResults(SearchController &search) {
     }
     const std::string text(search.searchBar()->text());
     const bool library = search.searchBar()->selectedScopeButtonIndex() == 1;
-    const std::string address = text.empty() ? searches : (library ? "find:" : "search:") + text;
-    if (results_->address_ == address) {
-        if (text.empty()) {
-            // It may have one more.
-            results_->load();
+    if (base_ == playlists) {
+        if (std::exchange(filter_, text) != text && loaded_) {
+            rebuild();
         }
         return;
     }
-    typing_ = Timer::create(typingDelay, false, [weak = std::weak_ptr(results_), address](Timer &) {
+    const auto page = results_ ? results_ : self();
+    const std::string address =
+        text.empty() ? (results_ ? searches : base_) : (library ? "find:" : "search:") + text;
+    if (page->address_ == address) {
+        if (text.empty() && results_) {
+            // It may have one more.
+            page->load();
+        }
+        return;
+    }
+    if (page->address_ == searches) {
+        // What was searched before is not what is being searched.
+        page->showLoading();
+    }
+    typing_ = Timer::create(typingDelay, false, [weak = std::weak_ptr(page), address](Timer &) {
         if (const auto results = weak.lock()) {
             results->address_ = address;
             results->load();
@@ -763,6 +975,16 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
             result = one(Dimension::fractionalWidth(1), numbered ? SongCell::numberedHeight : SongCell::height);
             break;
         }
+        case Look::Add:
+            result = one(Dimension::fractionalWidth(1), SongCell::height);
+            break;
+        case Look::Suggested: {
+            result = one(Dimension::fractionalWidth(1), SongCell::height);
+            const auto ground = CollectionLayoutDecorationItem::background(card);
+            ground->setContentInsets({-6, margin - 14, -8, margin - 14});
+            result->setDecorationItems({ground});
+            break;
+        }
         case Look::Mixed:
             result = one(Dimension::fractionalWidth(1), SongCell::mixedHeight);
             break;
@@ -800,7 +1022,7 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
     if (!section.title.empty()) {
         add(SectionHeader::height, CollectionElementKindSectionHeader, RectAlignment::Top);
     }
-    if (section.look == Look::Songs && section.title.empty() && (hasHeader(address_) || address_ == "recent")) {
+    if (section.look == Look::Songs && section.title.empty() && !chosen_ && (hasHeader(address_) || address_ == "recent")) {
         add(SectionFooter::height, CollectionElementKindSectionFooter, RectAlignment::Bottom);
     }
     result->setBoundarySupplementaryItems(std::move(around));

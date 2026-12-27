@@ -1,6 +1,7 @@
 package io.github.niiihuel.music;
 
 import android.content.Context;
+import android.content.Intent;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -111,6 +112,13 @@ final class Native {
     private static void signIn() {
         MAIN.post(() -> {
             if (activity != null) activity.signIn();
+        });
+    }
+
+    private static void share(byte[] text) {
+        final Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text(text));
+        MAIN.post(() -> {
+            if (activity != null) activity.startActivity(Intent.createChooser(send, null));
         });
     }
 }

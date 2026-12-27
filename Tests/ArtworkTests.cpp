@@ -5,6 +5,9 @@
 #include <cstdio>
 #include <vector>
 
+// Counts what is wrong with the favorites and the playlists.
+int testEngine();
+
 // What is written over the color of a picture can be read, whatever the picture and the appearance.
 int main() {
     const auto luminance = [](const lightmorph::Color &color) {
@@ -49,5 +52,5 @@ int main() {
         std::printf("it ends in %d %d %d\n", last[2], last[1], last[0]);
         ++failures;
     }
-    return failures > 0;
+    return failures + testEngine() > 0;
 }

@@ -12,7 +12,7 @@
 namespace music {
 
 // The engine's, and those that only the interface makes.
-enum class Look { Shelf, Tiles, Feature, Songs, Grid, Categories, Links, Header, Mixed };
+enum class Look { Shelf, Tiles, Feature, Songs, Grid, Categories, Links, Header, Mixed, Add, Suggested };
 
 struct Item {
     std::string address;
@@ -46,6 +46,7 @@ struct Page {
     std::string title;
     std::string subtitle;
     std::string detail;
+    std::string description;
     std::string cover;
     std::vector<Section> sections;
     bool saved = false;
@@ -97,6 +98,8 @@ class Engine {
         std::function<void()> signIn;
         // The full-screen player came or went. A phone can have it over its lock screen.
         std::function<void(bool shown)> playerShown;
+        // Offers a text to the other apps, as the system does. Not every one has a way.
+        std::function<void(const std::string &text)> share;
     };
 
     static Engine &shared();
@@ -111,7 +114,18 @@ class Engine {
     // Plays an address from one of its songs, or from the first one.
     void play(const std::string &address, const std::string &song = {}, bool shuffled = false);
     void perform(MusicAction action, double number = 0, const std::string &text = {});
-    void signIn();
+    // Gets why it was not done, or nothing, and what it made.
+    using Done = std::function<void(const std::string &error, const std::string &answer)>;
+    void perform(MusicAction action, double number, const std::string &text, Done done);
+    // With the cookies of Spotify's page, or without them where that page is still to show.
+    void signIn(const std::string &cookies = {});
+    // Shows that somebody is signing in, with the cookies or, without them, in a window of the browser.
+    void setSigningIn(std::function<void(const std::string &cookies)> handler) {
+        signingIn_ = std::move(handler);
+    }
+    const std::function<void(const std::string &text)> &systemShare() const {
+        return options_.share;
+    }
     void setPlayerShown(bool shown) {
         if (options_.playerShown) {
             options_.playerShown(shown);
@@ -119,15 +133,25 @@ class Engine {
     }
 
     bool isFavorite(const Item &song) const;
-    void setFavorite(const Item &song, bool favorite);
+    // It shows at once, and goes back if it was not done.
+    void setFavorite(const Item &song, bool favorite, Done done = {});
 
-    // The playlists that songs can be added to.
+    // The playlists of the library, and those that songs can be added to, which are enabled.
     const std::vector<Item> &playlists() const {
         return playlists_;
     }
-    void setPlaylists(std::vector<Item> playlists) {
-        playlists_ = std::move(playlists);
+    void setPlaylists(std::vector<Item> playlists);
+    bool isOwn(const std::string &playlist) const;
+    // Something of the library is not as it was read. What is gone has no page any more.
+    struct Change {
+        unsigned count = 0;
+        std::string address;
+        bool gone = false;
+    };
+    const Change &change() const {
+        return change_;
     }
+    void changed(const std::string &address, bool gone = false);
 
     // What was opened from a search, the last first. It outlives the app.
     const std::vector<Item> &searches() const {
@@ -150,6 +174,7 @@ class Engine {
     private:
     Engine() = default;
     void take(State state);
+    void notify();
     void readSearches();
     void writeSearches() const;
 
@@ -161,6 +186,9 @@ class Engine {
     // Those changed here, which the pages that were read before do not know.
     std::unordered_map<std::string, bool> favorites_;
     std::vector<Item> playlists_;
+    Change change_;
+    std::function<void(const std::string &)> signingIn_;
+    std::unordered_map<uint64_t, Done> done_;
     std::vector<Item> searches_;
     std::unordered_map<uint64_t, std::function<void(Page)>> pages_;
     std::unordered_map<uint64_t, std::string> pictures_;

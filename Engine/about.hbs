@@ -1,0 +1,15 @@
+# Licenses of the engine's crates
+
+The packages of crates.io that an app built with the engine has inside, as `Cargo.lock` pins them.
+{{#each licenses}}
+
+## {{{name}}}
+
+{{#each used_by}}
+- {{crate.name}} {{crate.version}}{{#if crate.repository}} ({{crate.repository}}){{/if}}
+{{/each}}
+
+```text
+{{{text}}}
+```
+{{/each}}

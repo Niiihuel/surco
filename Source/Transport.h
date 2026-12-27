@@ -17,9 +17,9 @@ class Transport final : public morphglass::View {
     };
     static std::shared_ptr<Transport> create(Handlers handlers);
 
-    // The widest it can be.
     // What the player grows from: all of it, or only the picture where there is much beside it.
     std::shared_ptr<morphglass::View> zoomSource();
+    // The widest it can be.
     void setRoom(double room) {
         room_ = room;
     }

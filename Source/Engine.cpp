@@ -12,7 +12,7 @@ constexpr size_t mostImages = 400;
 constexpr size_t mostSearches = 30;
 
 Page copy(const MusicPage &page) {
-    Page result{page.error, page.title, page.subtitle, page.detail, page.cover, {}, page.saved};
+    Page result{page.error, page.title, page.subtitle, page.detail, page.description, page.cover, {}, page.saved};
     for (size_t i = 0; i < page.count; ++i) {
         const auto &from = page.sections[i];
         Section section{from.title, static_cast<Look>(from.look), {}};
@@ -108,6 +108,14 @@ std::string Engine::start(Options options) {
             }
         });
     };
+    configuration.done = [](void *context, uint64_t request, const char *error, const char *answer) {
+        const auto self = static_cast<Engine *>(context);
+        self->options_.dispatch([self, request, error = std::string(error), answer = std::string(answer)] {
+            if (const auto found = self->done_.extract(request)) {
+                found.mapped()(error, answer);
+            }
+        });
+    };
     configuration.state = [](void *context, const MusicState *state) {
         const auto self = static_cast<Engine *>(context);
         self->options_.dispatch([self, state = copy(*state)]() mutable { self->take(std::move(state)); });
@@ -152,24 +160,54 @@ void Engine::play(const std::string &address, const std::string &song, bool shuf
 }
 
 void Engine::perform(MusicAction action, double number, const std::string &text) {
-    musicPerform(music_, action, number, text.c_str());
+    musicPerform(music_, 0, action, number, text.c_str());
 }
 
-void Engine::signIn() {
-    options_.signIn ? options_.signIn() : perform(MusicActionSignIn);
+void Engine::perform(MusicAction action, double number, const std::string &text, Done done) {
+    done_[++requests_] = std::move(done);
+    musicPerform(music_, requests_, action, number, text.c_str());
+}
+
+void Engine::signIn(const std::string &cookies) {
+    cookies.empty() && options_.signIn ? options_.signIn() : signingIn_(cookies);
 }
 
 bool Engine::isFavorite(const Item &song) const {
-    if (song.address == state_.address) {
-        return state_.favorite;
+    if (const auto changed = favorites_.find(song.address); changed != favorites_.end()) {
+        return changed->second;
     }
-    const auto changed = favorites_.find(song.address);
-    return changed == favorites_.end() ? song.favorite : changed->second;
+    return song.address == state_.address ? state_.favorite : song.favorite;
 }
 
-void Engine::setFavorite(const Item &song, bool favorite) {
+void Engine::setFavorite(const Item &song, bool favorite, Done done) {
     favorites_[song.address] = favorite;
-    perform(MusicActionFavorite, favorite, song.address);
+    notify();
+    perform(
+        MusicActionFavorite, favorite, song.address,
+        [this, address = song.address, favorite, done = std::move(done)](const std::string &error, const auto &answer) {
+            if (!error.empty()) {
+                favorites_[address] = !favorite;
+                notify();
+            }
+            if (done) {
+                done(error, answer);
+            }
+        }
+    );
+}
+
+bool Engine::isOwn(const std::string &playlist) const {
+    return std::ranges::any_of(playlists_, [&](const Item &item) { return item.enabled && item.address == playlist; });
+}
+
+void Engine::setPlaylists(std::vector<Item> playlists) {
+    playlists_ = std::move(playlists);
+    notify();
+}
+
+void Engine::changed(const std::string &address, bool gone) {
+    change_ = {change_.count + 1, address, gone};
+    notify();
 }
 
 // MARK: Searches
@@ -183,11 +221,13 @@ void Engine::rememberSearch(const Item &item) {
     searches_.insert(searches_.begin(), item);
     searches_.resize(std::min(searches_.size(), mostSearches));
     writeSearches();
+    notify();
 }
 
 void Engine::forgetSearches() {
     searches_.clear();
     writeSearches();
+    notify();
 }
 
 void Engine::readSearches() {
@@ -244,12 +284,18 @@ void Engine::observe(const std::shared_ptr<void> &owner, std::function<void()> c
 }
 
 void Engine::take(State state) {
-    if (state.signedIn != state_.signedIn || (!state.error.empty() && state.error != state_.error)) {
-        // Another account, or one of them may not have been done.
+    if (state.signedIn != state_.signedIn) {
         favorites_.clear();
+    } else if (state.address == state_.address && state.favorite != state_.favorite) {
+        // On another device too.
+        favorites_[state.address] = state.favorite;
     }
     state_ = std::move(state);
     stateTime_ = std::chrono::steady_clock::now();
+    notify();
+}
+
+void Engine::notify() {
     std::erase_if(observers_, [](const auto &observer) { return observer.first.expired(); });
     // One of them may add another.
     const auto observers = observers_;

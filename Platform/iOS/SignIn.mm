@@ -7,7 +7,7 @@
 @end
 
 static NSString *const page = @"https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
-static __weak SignInPage *open;
+static __weak SignInPage *shownPage;
 
 @implementation SignInPage {
     WKWebView *_web;
@@ -67,7 +67,7 @@ static __weak SignInPage *open;
 
 - (void)signInWith:(NSString *)cookies {
     if (!_over) {
-        music::Engine::shared().perform(MusicActionSignIn, 0, cookies.UTF8String);
+        music::Engine::shared().signIn(cookies.UTF8String);
         [self close];
     }
 }
@@ -89,11 +89,11 @@ static __weak SignInPage *open;
 @end
 
 void phoneSignIn(UIViewController *front) {
-    if (open || !front) {
+    if (shownPage || !front) {
         return;
     }
     SignInPage *made = [SignInPage new];
-    open = made;
+    shownPage = made;
     UINavigationController *over = [[UINavigationController alloc] initWithRootViewController:made];
     over.presentationController.delegate = made;
     [front presentViewController:over animated:YES completion:nil];

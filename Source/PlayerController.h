@@ -83,6 +83,9 @@ class PlayerController final : public morphglass::ViewController {
     std::shared_ptr<morphglass::Label> title_;
     std::shared_ptr<morphglass::Label> artist_;
     std::shared_ptr<morphglass::Button> favorite_;
+    // What it shows, and of which song.
+    bool favoriteShown_ = false;
+    std::string favoriteOf_;
     std::shared_ptr<morphglass::Button> more_;
     std::shared_ptr<morphglass::Slider> timeline_;
     std::shared_ptr<morphglass::Label> elapsed_;

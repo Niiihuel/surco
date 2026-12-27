@@ -1,5 +1,6 @@
 #include "Cells.h"
-#include "Morphglass/Controllers/ActivityViewController/ActivityViewController.h"
+#include "Actions.h"
+#include "App.h"
 #include "Morphglass/Interactions/ToolTipInteraction/ToolTipInteraction.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Resources/ResourceBundle.h"
@@ -161,10 +162,31 @@ std::shared_ptr<Menu> group(std::vector<std::shared_ptr<MenuElement>> elements, 
 
 std::shared_ptr<Action> shareAction(const Item &item, std::weak_ptr<View> source) {
     return Action::create("Share", symbol("square.and.arrow.up"), {}, [item, source](Action &) {
-        if (const auto view = source.lock()) {
-            share(item, *view);
-        }
+        share(item, source);
     });
+}
+
+// A computer has the playlists in the menu, and the others in a sheet.
+std::shared_ptr<MenuElement> addToPlaylistElement(const Item &item) {
+    const auto image = symbol("text.badge.plus");
+    if (!isOnDesktop()) {
+        return Action::create("Add to Playlist…", image, {}, [item](Action &) { choosePlaylist(item); });
+    }
+    std::vector<std::shared_ptr<MenuElement>> lists;
+    for (const auto &playlist : Engine::shared().playlists()) {
+        if (playlist.enabled && playlist.address != item.address) {
+            lists.push_back(Action::create(playlist.name, symbol("music.note.list"), {}, [item, playlist](Action &) {
+                addToPlaylist(item, playlist);
+            }));
+        }
+    }
+    std::vector<std::shared_ptr<MenuElement>> groups{
+        group({Action::create("New Playlist…", symbol("plus"), {}, [item](Action &) { makePlaylist(item); })})
+    };
+    if (!lists.empty()) {
+        groups.push_back(group(std::move(lists)));
+    }
+    return Menu::create("Add to Playlist", image, {}, MenuOptions::None, std::move(groups));
 }
 
 } // namespace
@@ -188,35 +210,13 @@ const char *kindName(MusicKind kind) {
     }
 }
 
-void share(const Item &item, View &source) {
-    // spotify:track:id is at open.spotify.com/track/id.
-    constexpr std::string_view scheme = "spotify:";
-    if (!item.address.starts_with(scheme)) {
-        return;
-    }
-    auto path = item.address.substr(scheme.size());
-    std::ranges::replace(path, ':', '/');
-    const auto offer = [item, url = "https://open.spotify.com/" + path,
-                        weak = std::weak_ptr(source.shared_from_this())](std::shared_ptr<const Image> image) {
-        if (const auto view = std::static_pointer_cast<View>(weak.lock())) {
-            const auto text = item.subtitle.empty() ? item.name : item.name + " — " + item.subtitle;
-            ActivityViewController::presentFromView(
-                std::make_shared<ActivityViewController>(std::vector{SharedItem{text, url, std::move(image)}}), *view
-            );
-        }
-    };
-    item.cover.empty() ? offer(nullptr) : Engine::shared().picture(smallCover(item.cover), offer);
-}
-
 std::shared_ptr<Menu> songMenu(
     const Item &item,
     std::weak_ptr<View> source,
     std::function<void(const Item &)> open,
-    std::optional<size_t> upcoming
+    std::optional<size_t> upcoming,
+    const std::string &playlist
 ) {
-    const auto perform = [address = item.address](MusicAction action, double number = 0) {
-        return [=](Action &) { Engine::shared().perform(action, number, address); };
-    };
     const bool song = item.kind == MusicKindTrack;
     std::vector<std::shared_ptr<MenuElement>> first;
     if (item.address != Engine::shared().state().address) {
@@ -229,25 +229,14 @@ std::shared_ptr<Menu> songMenu(
         const bool favorite = Engine::shared().isFavorite(item);
         first.push_back(Action::create(
             favorite ? "Undo Favorite" : "Favorite", symbol(favorite ? "star.fill" : "star"), {},
-            [item, favorite](Action &) { Engine::shared().setFavorite(item, !favorite); }
+            [item, favorite](Action &) { setFavorite(item, !favorite); }
         ));
     }
     first.push_back(shareAction(item, source));
     std::vector<std::shared_ptr<MenuElement>> groups{group(std::move(first), true)};
 
-    if (song && !Engine::shared().playlists().empty()) {
-        std::vector<std::shared_ptr<MenuElement>> lists;
-        for (const auto &playlist : Engine::shared().playlists()) {
-            lists.push_back(Action::create(
-                playlist.name, symbol("music.note.list"), {},
-                [text = playlist.address + "\n" + item.address](Action &) {
-                    Engine::shared().perform(MusicActionAddToPlaylist, 0, text);
-                }
-            ));
-        }
-        groups.push_back(
-            group({Menu::create("Add to Playlist", symbol("text.badge.plus"), {}, MenuOptions::None, std::move(lists))})
-        );
+    if (item.isSong() && Engine::shared().state().signedIn) {
+        groups.push_back(group({addToPlaylistElement(item)}));
     }
 
     std::vector<std::shared_ptr<MenuElement>> later;
@@ -259,10 +248,10 @@ std::shared_ptr<Menu> songMenu(
         later.push_back(std::move(remove));
     } else if (item.address != Engine::shared().state().address) {
         later.push_back(Action::create(
-            "Play Next", symbol("text.line.first.and.arrowtriangle.forward"), {}, perform(MusicActionPlayNext)
+            "Play Next", symbol("text.line.first.and.arrowtriangle.forward"), {}, [item](Action &) { playNext(item); }
         ));
         later.push_back(Action::create(
-            "Add to Queue", symbol("text.line.last.and.arrowtriangle.forward"), {}, perform(MusicActionEnqueue)
+            "Add to Queue", symbol("text.line.last.and.arrowtriangle.forward"), {}, [item](Action &) { enqueue(item); }
         ));
     }
     const auto go = [&](const char *title, const char *image, const std::string &address, const std::string &name) {
@@ -298,10 +287,18 @@ std::shared_ptr<Menu> songMenu(
     if (!places.empty()) {
         groups.push_back(group(std::move(places)));
     }
+    if (!playlist.empty()) {
+        auto remove = Action::create("Remove from Playlist", symbol("trash"), {}, [item, playlist](Action &) {
+            removeFromPlaylist(item, playlist);
+        });
+        remove->setAttributes(MenuElementAttributes::Destructive);
+        groups.push_back(group({std::move(remove)}));
+    }
     return Menu::create(std::move(groups));
 }
 
-std::shared_ptr<Menu> pageMenu(const Item &item, std::weak_ptr<View> source) {
+std::shared_ptr<Menu>
+pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonItem> button) {
     const auto play = [&](const char *title, const char *image, bool shuffled) {
         return Action::create(title, symbol(image), {}, [address = item.address, shuffled](Action &) {
             Engine::shared().play(address, {}, shuffled);
@@ -312,10 +309,34 @@ std::shared_ptr<Menu> pageMenu(const Item &item, std::weak_ptr<View> source) {
         first.push_back(shareAction(item, source));
     }
     std::vector<std::shared_ptr<MenuElement>> groups{group(std::move(first), true)};
-    if (item.address.starts_with("spotify:") && Engine::shared().state().signedIn) {
-        groups.push_back(group({Action::create("Add to Library", symbol("plus.circle"), {}, [item](Action &) {
-            Engine::shared().perform(MusicActionSave, 1, item.address);
-        })}));
+    if (!item.address.starts_with("spotify:") || !Engine::shared().state().signedIn) {
+        return Menu::create(std::move(groups));
+    }
+    const bool own = Engine::shared().isOwn(item.address);
+    std::vector<std::shared_ptr<MenuElement>> library;
+    if (!own) {
+        library.push_back(Action::create("Add to Library", symbol("plus.circle"), {}, [item](Action &) {
+            setSaved(item, true);
+        }));
+    }
+    if (item.kind == MusicKindAlbum || item.kind == MusicKindPlaylist) {
+        library.push_back(addToPlaylistElement(item));
+    }
+    if (!library.empty()) {
+        groups.push_back(group(std::move(library)));
+    }
+    if (own) {
+        groups.push_back(group({
+            Action::create("Edit", symbol("pencil"), {}, [item](Action &) { editPlaylist(item); }),
+            Action::create("Invite Others", symbol("person.crop.circle.badge.plus"), {}, [item, source](Action &) {
+                invite(item, source);
+            }),
+        }));
+        auto remove = Action::create("Delete from Library", symbol("trash"), {}, [item, source, button](Action &) {
+            deletePlaylist(item, source, button);
+        });
+        remove->setAttributes(MenuElementAttributes::Destructive);
+        groups.push_back(group({std::move(remove)}));
     }
     return Menu::create(std::move(groups));
 }
@@ -545,6 +566,19 @@ void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> 
         playing_->setContentGravity(lightmorph::ContentGravity::Center);
         more_ = makeSymbolButton("ellipsis", 17, "More", {});
         more_->setShowsMenuAsPrimaryAction(true);
+        more_->addAction(
+            [this](const std::shared_ptr<Control> &) {
+                if (add_) {
+                    // It may be shown again meanwhile.
+                    const auto add = add_;
+                    add();
+                }
+            },
+            ControlEvent::PrimaryActionTriggered
+        );
+        star_ = std::make_shared<ImageView>(symbol("star.fill", 9));
+        star_->setTintColor(Color::secondaryLabel());
+        star_->setContentGravity(lightmorph::ContentGravity::Center);
         const auto mark = [](const char *name) {
             auto view = std::make_shared<ImageView>(symbol(name, 15));
             view->setTintColor(Color::tertiaryLabel());
@@ -562,7 +596,7 @@ void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> 
         separator_ = std::make_shared<View>();
         separator_->setBackgroundColor(Color::separator());
         const std::vector<std::shared_ptr<View>> views{
-            cover_, number_, title_, subtitle_, playing_, more_, arrow_, handle_, separator_
+            cover_, number_, title_, subtitle_, playing_, more_, arrow_, handle_, separator_, star_
         };
         for (const auto &view : views) {
             contentView()->addSubview(view);
@@ -572,7 +606,7 @@ void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> 
         selected->layer()->setCornerRadius(10);
         setSelectedBackgroundView(selected);
     }
-    address_ = item.address;
+    item_ = item;
     numbered_ = number > 0;
     cover_->setHidden(numbered_);
     if (numbered_) {
@@ -585,11 +619,24 @@ void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> 
     subtitle_->setText(item.subtitle);
     more_->setHidden(!menu);
     arrow_->setHidden(item.isSong());
+    more_->setImage(symbol("ellipsis", 17));
     more_->setMenu(std::move(menu));
+    setToolTip(more_, "More");
+    add_ = {};
     setDragHandler({});
     contentView()->setAlpha(item.enabled || !item.isSong() ? 1 : 0.4);
-    updatePlaying();
+    updateState();
     setNeedsLayout();
+}
+
+void SongCell::setAdder(std::function<void()> add, bool added) {
+    more_->setMenu(nullptr);
+    more_->setHidden(!add);
+    more_->setImage(symbol(added ? "checkmark" : "plus.circle", added ? 17 : 20));
+    more_->setUserInteractionEnabled(!added);
+    setToolTip(more_, added ? "Added" : "Add");
+    arrow_->setHidden(true);
+    add_ = std::move(add);
 }
 
 void SongCell::setDragHandler(std::function<void(PanGestureRecognizer &)> handler) {
@@ -606,11 +653,12 @@ void SongCell::handleDrag(PanGestureRecognizer &gesture) {
     }
 }
 
-void SongCell::updatePlaying() {
+void SongCell::updateState() {
     if (!title_) {
         return;
     }
-    const bool playing = !address_.empty() && Engine::shared().state().address == address_;
+    star_->setHidden(!item_.isSong() || !Engine::shared().isFavorite(item_));
+    const bool playing = !item_.address.empty() && Engine::shared().state().address == item_.address;
     title_->setTextColor(playing ? accentColor() : Color::label());
     playing_->setHidden(!playing || !numbered_);
     number_->setHidden(playing || !numbered_);
@@ -637,6 +685,8 @@ void SongCell::layoutSubviews() {
     more_->setFrame({size.width - 31, middle, 44, picture});
     arrow_->setFrame({size.width - 20, middle, 20, picture});
     handle_->setFrame({size.width - 31, middle, 44, picture});
+    // In the margin, as the rows of the others begin at the same place.
+    star_->setFrame({-15, middle, 12, picture});
     const double line = 1 / std::max(1.0, traitCollection().displayScale);
     separator_->setFrame({text, size.height - line, size.width - text, line});
 }
@@ -699,15 +749,29 @@ void HeaderCell::configure(
             ControlEvent::PrimaryActionTriggered
         );
     }
+    if (!tile_) {
+        tile_ = std::make_shared<View>();
+        tile_->setBackgroundColor(Color::secondarySystemFill());
+        tile_->layer()->setCornerRadius(10);
+        tile_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+        mark_ = std::make_shared<ImageView>(symbol("music.note.list", 92));
+        mark_->setTintColor(Color::tertiaryLabel());
+        mark_->setContentGravity(lightmorph::ContentGravity::Center);
+        tile_->addSubview(mark_);
+        contentView()->addSubview(tile_);
+    }
     address_ = address;
     save_ = std::move(save);
     saved_ = page.saved;
     hasCover_ = !page.cover.empty();
+    plays_ = !page.sections.empty();
+    tile_->setHidden(hasCover_ || page.title.empty());
     title_->setText(page.title);
     subtitle_->setText(page.subtitle);
-    detail_->setText(page.detail);
+    // How many songs there are is below them too.
+    detail_->setText(page.description.empty() ? page.detail : page.description);
     for (const auto &label : {title_, subtitle_, detail_}) {
-        label->setHidden(!hasCover_);
+        label->setHidden(!hasCover_ && tile_->isHidden());
     }
     updateButtons();
     setBeside(beside);
@@ -742,6 +806,8 @@ void HeaderCell::updateButtons() {
     circle(shuffle_, "shuffle");
     circle(saveButton_, saved_ ? "checkmark" : "plus");
     saveButton_->setHidden(!save_);
+    play_->setHidden(!plays_);
+    shuffle_->setHidden(!plays_);
     ButtonConfiguration configuration;
     configuration.style = ButtonConfiguration::Style::Filled;
     configuration.cornerRadius = ButtonConfiguration::capsule;
@@ -756,8 +822,11 @@ void HeaderCell::updateButtons() {
 }
 
 double HeaderCell::heightFor(const Page &page, double width, double beside, double room) {
-    if (page.cover.empty()) {
+    if (page.cover.empty() && page.title.empty()) {
         return headerButton + 20;
+    }
+    if (page.cover.empty()) {
+        room = tileSide + (beside > 0 ? 20 : 28);
     }
     if (beside > 0) {
         return room;
@@ -765,7 +834,7 @@ double HeaderCell::heightFor(const Page &page, double width, double beside, doub
     const auto title = makeHeaderTitle();
     title->setText(page.title);
     return room + titleHeight(*title, width) + (page.subtitle.empty() ? 0 : 27) + (page.detail.empty() ? 0 : 22) +
-           headerSpacing + headerButton + headerBelow;
+           (page.sections.empty() ? 0 : headerSpacing + headerButton) + headerBelow;
 }
 
 void HeaderCell::layoutSubviews() {
@@ -774,19 +843,22 @@ void HeaderCell::layoutSubviews() {
         return;
     }
     const auto size = contentView()->bounds().size;
-    const bool middle = hasCover_ && beside_ <= 0;
-    const double left = hasCover_ ? beside_ : 0;
+    const bool words = !title_->isHidden();
+    const bool middle = words && beside_ <= 0;
+    const double left = words ? beside_ : 0;
+    tile_->setFrame({middle ? (size.width - tileSide) / 2 : 0, 8, tileSide, tileSide});
+    mark_->setFrame({0, 0, tileSide, tileSide});
     const double width = std::max(0.0, size.width - left);
     const double subtitle = subtitle_->text().empty() ? 0 : 27;
     const double detail = detail_->text().empty() ? 0 : 22;
     // Up from the buttons: the picture takes what is left.
-    const double buttons = hasCover_ ? size.height - headerBelow - headerButton : 0;
-    const double words = buttons - (middle ? headerSpacing : 20);
-    if (hasCover_) {
+    const double buttons = words ? size.height - headerBelow - headerButton : 0;
+    const double bottom = plays_ ? buttons - (middle ? headerSpacing : 20) : size.height - headerBelow;
+    if (words) {
         const double title = titleHeight(*title_, width);
-        detail_->setFrame({left, words - 18, width, 18});
-        subtitle_->setFrame({left, words - detail - 26, width, 25});
-        title_->setFrame({left, words - detail - subtitle - title, width, title});
+        detail_->setFrame({left, bottom - 18, width, 18});
+        subtitle_->setFrame({left, bottom - detail - 26, width, 25});
+        title_->setFrame({left, bottom - detail - subtitle - title, width, title});
     }
     // The play is in the middle, with a save or without it.
     double x = middle ? (size.width - headerPlay) / 2 - headerSpacing - headerButton : left;
@@ -794,6 +866,50 @@ void HeaderCell::layoutSubviews() {
     x += headerButton + headerSpacing;
     play_->setFrame({x, buttons, headerPlay, headerButton});
     saveButton_->setFrame({x + headerPlay + headerSpacing, buttons, headerButton, headerButton});
+}
+
+// MARK: AddCell
+
+void AddCell::configure(const Item &item) {
+    if (!tile_) {
+        tile_ = std::make_shared<View>();
+        tile_->setBackgroundColor(Color::secondarySystemFill());
+        tile_->layer()->setCornerRadius(6);
+        mark_ = std::make_shared<ImageView>(symbol("plus", 18));
+        mark_->setTintColor(accentColor());
+        mark_->setContentGravity(lightmorph::ContentGravity::Center);
+        title_ = makeLabel(17, FontWeight::Regular);
+        const std::vector<std::shared_ptr<View>> views{tile_, mark_, title_};
+        for (const auto &view : views) {
+            contentView()->addSubview(view);
+        }
+    }
+    title_->setText(item.name);
+}
+
+void AddCell::setHighlighted(bool highlighted) {
+    CollectionViewCell::setHighlighted(highlighted);
+    contentView()->setAlpha(highlighted ? pressedAlpha : 1);
+}
+
+void AddCell::layoutSubviews() {
+    CollectionViewCell::layoutSubviews();
+    if (tile_) {
+        const auto size = contentView()->bounds().size;
+        for (const auto &view : std::vector<std::shared_ptr<View>>{tile_, mark_}) {
+            view->setFrame({0, (size.height - 46) / 2, 46, 46});
+        }
+        title_->setFrame({58, 0, size.width - 58, size.height});
+    }
+}
+
+// MARK: Card
+
+void Card::layoutSubviews() {
+    CollectionReusableView::layoutSubviews();
+    setBackgroundColor(Color::secondarySystemFill().withAlphaComponent(0.1f));
+    layer()->setCornerRadius(16);
+    layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
 }
 
 // MARK: SectionHeader
@@ -836,6 +952,7 @@ void SectionHeader::configure(
     }
     button_->setConfiguration(configuration);
     button_->setUserInteractionEnabled(bool(open_));
+    setNeedsLayout();
 }
 
 void SectionHeader::layoutSubviews() {

@@ -1,4 +1,5 @@
 #include "PlayerController.h"
+#include "Actions.h"
 #include "Morphglass/Interactions/ToolTipInteraction/ToolTipInteraction.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
@@ -123,8 +124,8 @@ void PlayerController::viewDidLoad() {
 
     const auto perform = [](MusicAction action) { return [action] { Engine::shared().perform(action); }; };
     favorite_ = makeSymbolButton("star", 20, "Favorite", [] {
-        const auto &state = Engine::shared().state();
-        Engine::shared().perform(MusicActionFavorite, !state.favorite, state.address);
+        const auto song = Engine::shared().state().song();
+        setFavorite(song, !Engine::shared().isFavorite(song));
     });
     more_ = makeSymbolButton("ellipsis", 20, "More", {});
     more_->setShowsMenuAsPrimaryAction(true);
@@ -289,8 +290,16 @@ void PlayerController::updateColors() {
         button->setTintColor(front);
     }
     routes_->setTintColor(front.withAlphaComponent(0.7f));
-    favorite_->setImage(symbol(state.favorite ? "star.fill" : "star", 20));
-    setToolTip(favorite_, state.favorite ? "Undo Favorite" : "Favorite");
+    const bool favorite = !state.address.empty() && Engine::shared().isFavorite(state.song());
+    if (favorite && !favoriteShown_ && favoriteOf_ == state.address) {
+        // It was just pressed, here or somewhere else.
+        favorite_->imageView()->addSymbolEffect(SymbolEffect::bounce());
+    }
+    favoriteShown_ = favorite;
+    favoriteOf_ = state.address;
+    favorite_->setImage(symbol(favorite ? "star.fill" : "star", 20));
+    favorite_->setSelected(favorite);
+    setToolTip(favorite_, favorite ? "Undo Favorite" : "Favorite");
     favorite_->setTintColor(front);
     more_->setTintColor(front);
     setChosen(shuffle_, "shuffle", state.shuffle, true, shades_);

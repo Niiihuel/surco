@@ -1,11 +1,13 @@
 #include "App.h"
-#include "Morphglass/Controllers/AlertController/AlertController.h"
+#include "Actions.h"
+#include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Controllers/Presentation/SheetPresentationController.h"
 #include "Morphglass/Controllers/RoutePickerController/RoutePickerController.h"
 #include "Morphglass/Controllers/TabBarController/TabBarController.h"
 #include "PageController.h"
 #include "PlayerController.h"
+#include "SignInController.h"
 #include "Transport.h"
 
 using namespace morphglass;
@@ -52,7 +54,6 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     void viewDidLoad() override {
         TabBarController::viewDidLoad();
         view()->setBackgroundColor(Color::systemBackground());
-        view()->setTintColor(accentColor());
         const auto weak = std::weak_ptr(self());
         home_ = tab(home);
         new_ = tab(fresh);
@@ -96,9 +97,21 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         space.handler = [] { Engine::shared().perform(MusicActionToggle); };
         addKeyCommand(space);
 
+        shell().front = [weak] { return weak.lock()->front(); };
+        shell().open = [weak](const Item &item) { weak.lock()->openFromAnywhere(item); };
+        shell().transport = [weak] { return weak.lock()->transportPoint(); };
+        Engine::shared().setSigningIn([weak](const std::string &cookies) {
+            weak.lock()->front()->present(SignInController::create(cookies));
+        });
         Engine::shared().observe(self(), [weak] { weak.lock()->stateChanged(); });
         stateChanged();
         adapt();
+    }
+
+    void viewWillAppear(bool animated) override {
+        TabBarController::viewWillAppear(animated);
+        // What it presents too.
+        view()->window()->setTintColor(accentColor());
     }
 
     void traitCollectionDidChange(const TraitCollection &previous) override {
@@ -159,17 +172,37 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     }
 
     void setPlaylists(const std::vector<Item> &items) {
-        std::vector<std::shared_ptr<Tab>> children{std::make_shared<Tab>(
-            "All Playlists", symbol("square.grid.2x2"), playlists.address, [](Tab &tab) {
-                return makeNavigation(PageController::create(tab.identifier(), "Playlists"));
-            }
-        )};
+        // Those that stay keep where they were.
+        const auto before = playlists_ ? playlists_->children() : std::vector<std::shared_ptr<Tab>>();
+        std::vector<std::shared_ptr<Tab>> children{
+            before.empty() ? std::make_shared<Tab>(
+                                 "All Playlists", symbol("square.grid.2x2"), playlists.address,
+                                 [](Tab &tab) {
+                                     return makeNavigation(PageController::create(tab.identifier(), "Playlists"));
+                                 }
+                             )
+                           : before.front()
+        };
         for (const auto &item : items) {
+            if (const auto same = std::ranges::find(before, item.address, &Tab::identifier); same != before.end()) {
+                (*same)->setTitle(item.name);
+                children.push_back(*same);
+                continue;
+            }
             children.push_back(std::make_shared<Tab>(
                 item.name, symbol(playlists.symbol), item.address, [name = item.name](Tab &tab) {
                     return makeNavigation(PageController::create(tab.identifier(), name));
                 }
             ));
+        }
+        if (playlists_ && children == before) {
+            return;
+        }
+        const auto has = [selected = selectedTab()](const auto &tabs) {
+            return std::ranges::find(tabs, selected) != tabs.end();
+        };
+        if (has(before) && !has(children)) {
+            setSelectedTab(children.front());
         }
         playlists_ = std::make_shared<TabGroup>("Playlists", symbol(playlists.symbol), "group:playlists", children);
         playlists_->setHidden(traitCollection().horizontalSizeClass != UserInterfaceSizeClass::Regular);
@@ -181,26 +214,36 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         if (state.signedIn != signedIn_) {
             signedIn_ = state.signedIn;
             if (!signedIn_) {
-                Engine::shared().setPlaylists({});
                 setPlaylists({});
+                Engine::shared().setPlaylists({});
             } else {
-                Engine::shared().page(playlists.address, [weak = std::weak_ptr(self())](Page page) {
-                    const auto app = weak.lock();
-                    if (app && app->signedIn_ && !page.sections.empty()) {
-                        auto items = page.sections[0].items;
-                        app->setPlaylists(items);
-                        std::erase_if(items, [](const Item &item) { return !item.enabled; });
-                        Engine::shared().setPlaylists(std::move(items));
-                    }
-                });
+                readPlaylists();
+            }
+        }
+        if (const auto &change = Engine::shared().change(); change.count != change_) {
+            change_ = change.count;
+            if (change.address != "liked") {
+                setPlaylists(Engine::shared().playlists());
+                readPlaylists();
             }
         }
         if (state.error != error_) {
             error_ = state.error;
             if (!error_.empty()) {
-                showError();
+                showProblem("Cannot Play", error_);
             }
         }
+    }
+
+    void readPlaylists() {
+        Engine::shared().page(playlists.address, [weak = std::weak_ptr(self())](Page page) {
+            const auto app = weak.lock();
+            if (app && app->signedIn_ && page.error.empty()) {
+                auto items = page.sections.empty() ? std::vector<Item>() : std::move(page.sections[0].items);
+                app->setPlaylists(items);
+                Engine::shared().setPlaylists(std::move(items));
+            }
+        });
     }
 
     // What is over everything else.
@@ -212,19 +255,21 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         return controller;
     }
 
-    void showError() {
-        const auto alert = AlertController::create(signedIn_ ? "Cannot Play" : "Your Account", error_);
-        if (!signedIn_) {
-            const auto signIn = AlertAction::create("Sign In", AlertAction::Style::Default, [](AlertAction &) {
-                Engine::shared().signIn();
-            });
-            alert->addAction(AlertAction::create("Not Now", AlertAction::Style::Cancel));
-            alert->addAction(signIn);
-            alert->setPreferredAction(signIn);
-        } else {
-            alert->addAction(AlertAction::create("OK", AlertAction::Style::Default));
+    void openFromAnywhere(const Item &item) {
+        if (presentedViewController()) {
+            dismiss();
         }
-        front()->present(alert);
+        open(item);
+    }
+
+    std::optional<lightmorph::Point> transportPoint() {
+        for (auto next = presentedViewController(); next; next = next->presentedViewController()) {
+            if (std::dynamic_pointer_cast<PlayerController>(next)) {
+                return std::nullopt;
+            }
+        }
+        const auto size = transport_->bounds().size;
+        return transport_->convertPointToView({size.width / 2, 0}, view());
     }
 
     void open(const Item &item) {
@@ -246,9 +291,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             },
             [weak](const std::shared_ptr<View> &source) { weak.lock()->openRoutes(source); },
             [weak](const Item &item) {
-                const auto app = weak.lock();
-                app->dismiss();
-                app->open(item);
+                weak.lock()->openFromAnywhere(item);
             }
         ));
     }
@@ -319,8 +362,18 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     std::shared_ptr<Transport> transport_;
     std::string error_;
     bool signedIn_ = false;
+    unsigned change_ = 0;
 };
 } // namespace
+
+Shell &shell() {
+    static Shell shell;
+    return shell;
+}
+
+bool isOnDesktop() {
+    return shell().front()->traitCollection().userInterfaceIdiom == UserInterfaceIdiom::Mac;
+}
 
 std::shared_ptr<ViewController> makeApp() {
     AsyncImageView::setLoader([](const std::string &url, AsyncImageView::Completion completion) {

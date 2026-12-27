@@ -27,6 +27,7 @@ struct Phone {
     jmethodID load = nullptr;
     jmethodID order = nullptr;
     jmethodID signIn = nullptr;
+    jmethodID share = nullptr;
     jmethodID playerShown = nullptr;
 };
 Phone phone;
@@ -136,8 +137,11 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     phone.load = env->GetStaticMethodID(phone.native, "load", "(JZ[[BJZ)V");
     phone.order = env->GetStaticMethodID(phone.native, "order", "(IJ)V");
     phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "()V");
+    phone.share = env->GetStaticMethodID(phone.native, "share", "([B)V");
     phone.playerShown = env->GetStaticMethodID(phone.native, "playerShown", "(Z)V");
-    return phone.run && phone.load && phone.order && phone.signIn && phone.playerShown ? JNI_VERSION_1_6 : JNI_ERR;
+    return phone.run && phone.load && phone.order && phone.signIn && phone.share && phone.playerShown
+               ? JNI_VERSION_1_6
+               : JNI_ERR;
 }
 
 MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArray name, jbyteArray zone) {
@@ -153,6 +157,14 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArra
         if (const auto env = currentJNIEnv()) {
             env->CallStaticVoidMethod(phone.native, phone.signIn);
             clearJNIException(env);
+        }
+    };
+    options.share = [](const std::string &shared) {
+        if (const auto env = currentJNIEnv()) {
+            const auto text = bytes(env, shared);
+            env->CallStaticVoidMethod(phone.native, phone.share, text);
+            clearJNIException(env);
+            env->DeleteLocalRef(text);
         }
     };
     options.playerShown = [](bool shown) {
@@ -174,7 +186,7 @@ MUSIC_NATIVE(void, heard)(JNIEnv *env, jclass, jlong song, jint what, jlong numb
 }
 
 MUSIC_NATIVE(void, signedIn)(JNIEnv *env, jclass, jbyteArray cookies) {
-    music::Engine::shared().perform(MusicActionSignIn, 0, text(env, cookies));
+    music::Engine::shared().signIn(text(env, cookies));
 }
 
 MUSIC_NATIVE(jlong, open)(JNIEnv *env, jclass, jobject view, jbyteArray cache) {

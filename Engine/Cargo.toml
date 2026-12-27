@@ -4,13 +4,14 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
 publish = false
+license = "MIT"
 description = "Stopify's engine for the app's C++, through include/MusicEngine.h"
 
 [lib]
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-stopify-engine = { path = "../../Stopify/engine" }
+stopify-engine = { path = "stopify" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 

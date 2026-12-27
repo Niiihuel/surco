@@ -26,6 +26,12 @@ import_phosphor.SYMBOLS = {
     "repeat": ("repeat", False, 1),
     "repeat.1": ("repeat-once", False, 1),
     "shuffle": ("shuffle", False, 1),
+    "person.crop.circle.badge.plus": ("user-plus", False, 1),
+    # The marks of where something is shared.
+    "whatsapp": ("whatsapp-logo", False, 1),
+    "telegram": ("telegram-logo", False, 1),
+    "x.logo": ("x-logo", False, 1),
+    "facebook": ("facebook-logo", False, 1),
 }
 import_phosphor.FILLED = {}
 (HERE / "System.json").write_text('{"images": [], "symbols": []}\n')

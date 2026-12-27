@@ -68,6 +68,8 @@ typedef struct {
     const char *title;
     const char *subtitle;
     const char *detail;
+    // What the owner of a playlist says of it.
+    const char *description;
     const char *cover;
     const MusicSection *sections;
     size_t count;
@@ -134,6 +136,8 @@ typedef struct {
     void (*page)(void *context, uint64_t request, const MusicPage *page);
     // Without bytes when it failed.
     void (*picture)(void *context, uint64_t request, const uint8_t *bytes, size_t length);
+    // An action with a request ended. The error is empty unless it failed, and the answer is what it made.
+    void (*done)(void *context, uint64_t request, const char *error, const char *answer);
     void (*state)(void *context, const MusicState *state);
     // Null both where the engine plays by itself.
     void (*load)(void *context, const MusicSong *song);
@@ -159,30 +163,43 @@ typedef enum {
     MusicActionPlayNext,
     MusicActionEnqueue,
     MusicActionDevice,
-    // With the cookies of Spotify's page, or without them in a window of the browser.
+    // With the cookies of Spotify's page, or without them in a window of the browser. Answers with who signed in.
     MusicActionSignIn,
     MusicActionSignOut,
     // Puts an album, a playlist, an artist or a podcast in the library, or with 0 takes it out.
     MusicActionSave,
-    // The text is the playlist and the song, each in a line.
+    // The text is the playlist and the song, or something with songs, each in a line. Answers with how many.
     MusicActionAddToPlaylist,
     // From the place that the number says to the one that the text does.
     MusicActionMoveUpcoming,
     MusicActionRemoveUpcoming,
     MusicActionClearUpcoming,
-    MusicActionAutoplay
+    MusicActionAutoplay,
+    // Closes the window of the browser.
+    MusicActionCancelSignIn,
+    // The number is whether anybody can find it, and the text its name and its description, each in a line. Answers
+    // with its address.
+    MusicActionCreatePlaylist,
+    // The text is its address, its name and its description, each in a line.
+    MusicActionEditPlaylist,
+    MusicActionDeletePlaylist,
+    // The text is the playlist and the song, each in a line.
+    MusicActionRemoveFromPlaylist,
+    // Answers with a link for others to add songs to a playlist.
+    MusicActionInvite
 } MusicAction;
 
 // Null when it cannot start, for the reason that `failed` gets.
 Music *musicOpen(const MusicConfiguration *configuration, void (*failed)(void *context, const char *reason));
 void musicClose(Music *music);
 // The page at an address: home, new, browse, radio, library, library:albums, liked, recent, queue, devices,
-// search:words, find:words in the library, lyrics:song, or one that an item has.
+// search:words, find:words in the library, lyrics:song, suggested:playlist, or one that an item has.
 void musicPage(Music *music, uint64_t request, const char *address);
 void musicPicture(Music *music, uint64_t request, const char *url);
 // Plays a page that was read or not, from one of its songs, from the first one or in any order.
 void musicPlay(Music *music, const char *address, const char *song, bool shuffled);
-void musicPerform(Music *music, uint32_t action, double number, const char *text);
+// With a request `done` tells how it went, and without one, 0, the state has the error.
+void musicPerform(Music *music, uint64_t request, uint32_t action, double number, const char *text);
 // What the player of a phone says of a song: 0 it waits, 1 it is ready and lasts `number`, 2 plays, 3 paused,
 // 4 is at `number`, 5 followed the one before, 6 ended, 7 failed, 8 next and 9 previous were pressed.
 void musicHeard(Music *music, int64_t song, int32_t what, int64_t number, const char *text);

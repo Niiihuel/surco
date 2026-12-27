@@ -20,7 +20,7 @@ use stopify_engine::models::{Kind, Track};
 use stopify_engine::player::{AudioEvent, Player};
 use stopify_engine::{Config, Engine, Error, Result};
 use tokio::runtime::Runtime;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 
 use ffi::{Configuration, Host, State, Texts, text};
 use page::{Page, Part, Row, Shape, What};
@@ -49,6 +49,8 @@ struct Inner {
     pages: Mutex<HashMap<String, Vec<Track>>>,
     /// Why the last thing that was asked for was not done.
     failure: watch::Sender<String>,
+    /// Nobody waits any more for whoever was signing in.
+    unwanted: Notify,
 }
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -112,6 +114,7 @@ impl Inner {
                 self.signed_in()?;
                 engine.sync_history().await.map(Page::songs)
             }
+            "suggested" => engine.suggestions(rest).await.map(Page::songs),
             "search" => engine.search(rest, None).await.map(Page::found),
             "find" => {
                 self.signed_in()?;
@@ -187,6 +190,7 @@ impl Inner {
             title: list.name,
             subtitle: list.owner,
             detail: format!("{count} {}", if count == 1 { "song" } else { "songs" }),
+            description: list.description.unwrap_or_default(),
             cover: list.cover_url,
             ..Page::songs(list.tracks)
         }
@@ -257,7 +261,39 @@ impl Inner {
         tracks.into_iter().next().ok_or_else(|| Error::Data("no such song".into()))
     }
 
-    async fn perform(&self, action: u32, number: f64, text: String) -> Result<()> {
+    /// What to add to a playlist: a song, or all of what an address has.
+    async fn songs_of(&self, address: &str) -> Result<Vec<String>> {
+        if address.contains(":track:") || address.contains(":episode:") {
+            return Ok(vec![address.to_owned()]);
+        }
+        let tracks = self.read(address).await?.tracks;
+        if tracks.is_empty() { Err(Error::Data("There is nothing to add".into())) } else { Ok(tracks.into_iter().map(|track| track.uri).collect()) }
+    }
+
+    /// Whoever signed in, by name.
+    async fn sign_in(&self, cookies: &str) -> Result<String> {
+        if cookies.is_empty() {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            tokio::select! {
+                result = chromium::sign_in(&self.engine) => result?,
+                () = self.unwanted.notified() => return Err(Error::Auth("nobody signed in".into())),
+            }
+        } else {
+            self.engine.sign_in(cookies).await?;
+        }
+        lock(&self.pages).clear();
+        self.publish();
+        // The account is there already: that other devices cannot be reached is told on its own.
+        self.failed(self.engine.go_online().await);
+        Ok(self.engine.profile().await.map(|profile| profile.name).unwrap_or_default())
+    }
+
+    /// Gives what the action made, if it made something.
+    async fn perform(&self, action: u32, number: f64, text: String) -> Result<String> {
+        let parts = |count| {
+            let parts: Vec<_> = text.splitn(count, '\n').collect();
+            if parts.len() == count { Ok(parts) } else { Err(Error::Data("no such playlist".into())) }
+        };
         let player = &self.player;
         let on = number != 0.0;
         match action {
@@ -278,17 +314,7 @@ impl Inner {
             9 => player.play_next(self.song(&text).await?),
             10 => player.enqueue(self.song(&text).await?),
             11 => player.play_on(&text).await?,
-            12 => {
-                if text.is_empty() {
-                    #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                    chromium::sign_in(&self.engine).await?;
-                } else {
-                    self.engine.sign_in(&text).await?;
-                }
-                lock(&self.pages).clear();
-                self.publish();
-                self.engine.go_online().await?;
-            }
+            12 => return self.sign_in(&text).await,
             13 => {
                 player.pause();
                 self.engine.sign_out().await?;
@@ -297,9 +323,11 @@ impl Inner {
             }
             14 => self.engine.save(&text, on).await?,
             15 => {
-                let (playlist, song) = text.split_once('\n').ok_or_else(|| Error::Data("no such playlist".into()))?;
-                self.engine.add_to_playlist(playlist, &[song.to_owned()]).await?;
-                lock(&self.pages).remove(playlist);
+                let parts = parts(2)?;
+                let songs = self.songs_of(parts[1]).await?;
+                self.engine.add_to_playlist(parts[0], &songs).await?;
+                lock(&self.pages).remove(parts[0]);
+                return Ok(songs.len().to_string());
             }
             16 => player.move_upcoming(number as usize, text.parse().unwrap_or(usize::MAX)),
             17 => player.remove_upcoming(number as usize),
@@ -308,9 +336,28 @@ impl Inner {
                 (0..count).for_each(|_| player.remove_upcoming(0));
             }
             19 => player.set_autoplay(on),
+            20 => self.unwanted.notify_waiters(),
+            21 => {
+                let parts = parts(2)?;
+                return self.engine.create_playlist(parts[0], parts[1], on).await;
+            }
+            22 => {
+                let parts = parts(3)?;
+                self.engine.rename_playlist(parts[0], parts[1], parts[2]).await?;
+            }
+            23 => {
+                self.engine.delete_playlist(&text).await?;
+                lock(&self.pages).remove(&text);
+            }
+            24 => {
+                let parts = parts(2)?;
+                self.engine.remove_from_playlist(parts[0], parts[1]).await?;
+                lock(&self.pages).remove(parts[0]);
+            }
+            25 => return self.engine.invite(&text).await,
             _ => {}
         }
-        Ok(())
+        Ok(String::new())
     }
 
     /// Tells the interface what plays, here or on another device.
@@ -453,10 +500,11 @@ fn open(configuration: &Configuration) -> Result<Music> {
         context,
         page: configuration.page,
         picture: configuration.picture,
+        done: configuration.done,
         state: configuration.state,
     };
     let (pages, failure) = (Mutex::default(), watch::Sender::default());
-    let inner = Arc::new(Inner { engine, player, host, phone, events, plays, pages, failure });
+    let inner = Arc::new(Inner { engine, player, host, phone, events, plays, pages, failure, unwanted: Notify::new() });
     tokio::spawn(inner.clone().watch());
     if inner.engine.signed_in() {
         let inner = inner.clone();
@@ -542,12 +590,22 @@ pub unsafe extern "C" fn musicPlay(music: *const Music, address: *const c_char, 
 ///
 /// `music` came from [`musicOpen`], and the text is null or ends in a zero.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn musicPerform(music: *const Music, action: u32, number: f64, words: *const c_char) {
+pub unsafe extern "C" fn musicPerform(
+    music: *const Music,
+    request: u64,
+    action: u32,
+    number: f64,
+    words: *const c_char,
+) {
     let (music, words) = unsafe { (&*music, text(words)) };
     let inner = music.inner.clone();
     music.runtime.spawn(async move {
         let result = inner.perform(action, number, words).await;
-        inner.failed(result);
+        if request == 0 {
+            inner.failed(result.map(drop));
+        } else {
+            inner.host.finish(request, result.map_err(|error| error.to_string()));
+        }
     });
 }
 

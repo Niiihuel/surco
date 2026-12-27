@@ -56,6 +56,7 @@ pub struct FfiPage {
     title: *const c_char,
     subtitle: *const c_char,
     detail: *const c_char,
+    description: *const c_char,
     cover: *const c_char,
     sections: *const FfiSection,
     count: usize,
@@ -112,6 +113,7 @@ pub struct Configuration {
     pub context: *mut c_void,
     pub page: extern "C" fn(*mut c_void, u64, *const FfiPage),
     pub picture: extern "C" fn(*mut c_void, u64, *const u8, usize),
+    pub done: extern "C" fn(*mut c_void, u64, *const c_char, *const c_char),
     pub state: extern "C" fn(*mut c_void, *const State),
     pub load: Option<crate::sound::Load>,
     pub order: Option<crate::sound::Order>,
@@ -123,6 +125,7 @@ pub struct Host {
     pub context: *mut c_void,
     pub page: extern "C" fn(*mut c_void, u64, *const FfiPage),
     pub picture: extern "C" fn(*mut c_void, u64, *const u8, usize),
+    pub done: extern "C" fn(*mut c_void, u64, *const c_char, *const c_char),
     pub state: extern "C" fn(*mut c_void, *const State),
 }
 
@@ -131,6 +134,15 @@ unsafe impl Send for Host {}
 unsafe impl Sync for Host {}
 
 impl Host {
+    pub fn finish(&self, request: u64, result: Result<String, String>) {
+        let mut texts = Texts::default();
+        let (error, answer) = match &result {
+            Ok(answer) => ("", answer.as_str()),
+            Err(error) => (error.as_str(), ""),
+        };
+        (self.done)(self.context, request, texts.keep(error), texts.keep(answer));
+    }
+
     pub fn show(&self, request: u64, page: &Page, error: &str) {
         let mut texts = Texts::default();
         let mut rows = Vec::new();
@@ -171,6 +183,7 @@ impl Host {
             title: texts.keep(&page.title),
             subtitle: texts.keep(&page.subtitle),
             detail: texts.keep(&page.detail),
+            description: texts.keep(&page.description),
             cover: texts.keep(page.cover.as_deref().unwrap_or_default()),
             sections: sections.as_ptr(),
             count: sections.len(),

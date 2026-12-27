@@ -45,6 +45,10 @@ add_library(MusicApp OBJECT
     Source/Engine.cpp
     Source/Artwork.cpp
     Source/Cells.cpp
+    Source/Notice.cpp
+    Source/Actions.cpp
+    Source/PlaylistEditor.cpp
+    Source/SignInController.cpp
     Source/LyricsView.cpp
     Source/PageController.cpp
     Source/PlayerController.cpp
@@ -92,7 +96,7 @@ elseif(NOT ANDROID)
     morphglass_add_system_resources(MusicDemo)
 
     enable_testing()
-    add_executable(MusicTests EXCLUDE_FROM_ALL Tests/ArtworkTests.cpp Tests/DemoEngine.cpp)
+    add_executable(MusicTests EXCLUDE_FROM_ALL Tests/ArtworkTests.cpp Tests/EngineTests.cpp Tests/DemoEngine.cpp)
     target_link_libraries(MusicTests PRIVATE MusicApp Morphglass::SDL SDL3::SDL3)
     add_test(NAME MusicTests COMMAND MusicTests)
 endif()

@@ -1,16 +1,21 @@
 {
   "images": [],
   "symbols": [
+    "facebook",
     "infinity",
     "music.mic",
     "music.note",
+    "person.crop.circle.badge.plus",
     "plus.circle",
     "quote.bubble",
     "repeat",
     "repeat.1",
     "shuffle",
+    "telegram",
     "text.badge.plus",
     "text.line.first.and.arrowtriangle.forward",
-    "text.line.last.and.arrowtriangle.forward"
+    "text.line.last.and.arrowtriangle.forward",
+    "whatsapp",
+    "x.logo"
   ]
 }

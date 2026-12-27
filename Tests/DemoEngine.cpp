@@ -1,14 +1,17 @@
 // MusicEngine.h without Rust, a network or an account: made-up songs that play in silence. For trying the
 // interface, and what it does with each state.
 #include "MusicEngine.h"
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <fstream>
 #include <iterator>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -41,6 +44,32 @@ const std::vector<Song> &songs() {
     }();
     return result;
 }
+
+struct Playlist {
+    std::string address;
+    std::string name;
+    std::string description;
+    std::vector<size_t> songs;
+    // Of whoever uses the demo.
+    bool own = true;
+};
+
+// The lines of a text, of which the last one has the rest.
+std::vector<std::string> lines(const std::string &text, size_t count) {
+    std::vector<std::string> parts;
+    size_t from = 0;
+    while (parts.size() + 1 < count) {
+        const size_t end = text.find('\n', from);
+        if (end == std::string::npos) {
+            break;
+        }
+        parts.push_back(text.substr(from, end - from));
+        from = end + 1;
+    }
+    parts.push_back(text.substr(from));
+    parts.resize(count);
+    return parts;
+}
 } // namespace
 
 struct Music {
@@ -52,8 +81,52 @@ struct Music {
     bool shuffle = false;
     bool repeat = false;
     bool autoplay = true;
-    bool favorite = false;
-    bool signedIn = true;
+    std::vector<bool> favorites = std::vector<bool>(std::size(names));
+    // MUSIC_SIGNED_OUT begins without an account, and the first time nobody signs in.
+    bool signedIn = !std::getenv("MUSIC_SIGNED_OUT");
+    bool refuses = !signedIn;
+    // Whoever signs in takes a while.
+    std::jthread signing;
+    std::recursive_mutex busy;
+    unsigned made = 0;
+    std::vector<Playlist> playlists{
+        {"spotify:playlist:0", "Late Night Drive", "For the road.", {0, 3, 5, 6, 9}},
+        {"spotify:playlist:1", "Kitchen", "", {1, 2, 4}},
+        {"spotify:playlist:2", "Paper Lanterns Radio", "", {2, 7, 8, 10, 11}, false},
+        {"spotify:playlist:3", "An Empty One", "", {}},
+    };
+
+    Playlist *playlist(const std::string &address) {
+        for (auto &list : playlists) {
+            if (list.address == address) {
+                return &list;
+            }
+        }
+        return nullptr;
+    }
+
+    void finish(uint64_t request, const std::string &failure, const std::string &answer) const {
+        if (request) {
+            configuration.done(configuration.context, request, failure.c_str(), answer.c_str());
+        }
+    }
+
+    void signIn(uint64_t request, bool waits) {
+        signing = std::jthread([this, request, waits](const std::stop_token &stop) {
+            for (int i = 0; i < (waits ? 30 : 10) && !stop.stop_requested(); ++i) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            }
+            const std::scoped_lock lock(busy);
+            if (stop.stop_requested() || refuses) {
+                refuses = false;
+                finish(request, "the window closed before anybody signed in", "");
+                return;
+            }
+            signedIn = true;
+            publish();
+            finish(request, "", "Mira");
+        });
+    }
     float volume = 0.6f;
     uint64_t position = 0;
     Clock::time_point since = Clock::now();
@@ -76,7 +149,6 @@ struct Music {
         for (size_t i = 1; i < 9; ++i) {
             next.push_back((now + i) % songs().size());
         }
-        favorite = false;
         set(0, true);
         sound();
         publish();
@@ -138,7 +210,7 @@ struct Music {
         const MusicState state{
             song.address.c_str(), song.name.c_str(), song.artist.c_str(), song.cover.c_str(), error.c_str(), "",
             at(), song.length, queue(), "Paper Lanterns", "spotify:album:2", "spotify:artist:0", volume, playing,
-            false, shuffle, repeat, autoplay, favorite, signedIn, true,
+            false, shuffle, repeat, autoplay, now < songs().size() && favorites[now], signedIn, true,
         };
         configuration.state(configuration.context, &state);
     }
@@ -155,6 +227,33 @@ struct Builder {
         return texts.emplace_back(std::move(text)).c_str();
     }
 
+    void add(const char *title, const std::vector<size_t> &list, const Music &music) {
+        if (list.empty()) {
+            return;
+        }
+        auto &rows = items.emplace_back();
+        for (const size_t i : list) {
+            const auto &song = songs()[i];
+            rows.push_back(
+                {song.address.c_str(), song.name.c_str(), song.artist.c_str(), song.cover.c_str(), "Paper Lanterns",
+                 "spotify:album:2", "spotify:artist:0", MusicKindTrack, 0, song.length, i % 11 != 10, music.favorites[i]}
+            );
+        }
+        sections.push_back({title, MusicLookSongs, rows.data(), rows.size()});
+    }
+
+    void add(const std::vector<Playlist> &playlists) {
+        auto &rows = items.emplace_back();
+        for (const auto &list : playlists) {
+            rows.push_back(
+                {list.address.c_str(), list.name.c_str(), list.own ? "Mira" : "Spotify",
+                 list.songs.empty() ? "" : songs()[list.songs[0]].cover.c_str(), "", "", "", MusicKindPlaylist, 0, 0,
+                 list.own, false}
+            );
+        }
+        sections.push_back({"", MusicLookGrid, rows.data(), rows.size()});
+    }
+
     void add(const char *title, MusicLook look, MusicKind kind, const char *address, size_t first, size_t count) {
         auto &list = items.emplace_back();
         for (size_t i = first; i < first + count; ++i) {
@@ -165,7 +264,7 @@ struct Builder {
                 {plays ? song.address.c_str() : keep(address + std::to_string(i)),
                  artist ? artists[i % 4] : song.name.c_str(), artist ? "" : song.artist.c_str(), song.cover.c_str(),
                  plays ? "Paper Lanterns" : "", plays ? "spotify:album:2" : "", plays ? "spotify:artist:0" : "",
-                 uint32_t(kind), uint32_t(0x2040a0 * (i + 3) & 0xffffff), song.length, i % 11 != 10, i == 1}
+                 uint32_t(kind), uint32_t(0x2040a0 * (i + 3) & 0xffffff), song.length, i % 11 != 10, false}
             );
         }
         sections.push_back({title, uint32_t(look), list.data(), list.size()});
@@ -246,6 +345,7 @@ void musicPage(Music *music, uint64_t request, const char *text) {
     const char *title = "";
     const char *subtitle = "";
     const char *detail = "";
+    const char *description = "";
     const char *cover = "";
     if (address == "home") {
         page.add("Top Picks for You", MusicLookShelf, MusicKindPlaylist, "spotify:playlist:", 0, 6);
@@ -254,12 +354,39 @@ void musicPage(Music *music, uint64_t request, const char *text) {
     } else if (address == "browse") {
         page.add("Browse Categories", MusicLookCategories, MusicKindCategory, "spotify:page:", 0, 16);
     } else if (address == "library:playlists") {
-        page.add("", MusicLookGrid, MusicKindPlaylist, "spotify:playlist:", 2, 5);
+        page.add(music->playlists);
+    } else if (const auto *list = music->playlist(address)) {
+        title = list->name.c_str();
+        subtitle = list->own ? "Mira" : "Spotify";
+        detail = page.keep(std::to_string(list->songs.size()) + (list->songs.size() == 1 ? " song" : " songs"));
+        description = list->description.c_str();
+        cover = list->songs.empty() ? "" : songs()[list->songs[0]].cover.c_str();
+        page.add("", list->songs, *music);
+    } else if (address.starts_with("suggested:")) {
+        // Others each time.
+        const auto *own = music->playlist(address.substr(10));
+        std::vector<size_t> others;
+        for (size_t i = 0; i < songs().size() && others.size() < 4; ++i) {
+            const size_t song = (i + music->made) % songs().size();
+            if (own && std::ranges::find(own->songs, song) == own->songs.end()) {
+                others.push_back(song);
+            }
+        }
+        music->made += 4;
+        page.add("", others, *music);
     } else if (address == "library" || address == "library:albums" || address == "library:podcasts") {
         page.add(address == "library" ? "Recently Added" : "", MusicLookGrid, MusicKindAlbum, "spotify:album:", 0, 12);
     } else if (address == "library:artists") {
         page.add("", MusicLookGrid, MusicKindArtist, "spotify:artist:", 0, 4);
-    } else if (address == "liked" || address == "recent") {
+    } else if (address == "liked") {
+        std::vector<size_t> liked;
+        for (size_t i = 0; i < songs().size(); ++i) {
+            if (music->favorites[i]) {
+                liked.push_back(i);
+            }
+        }
+        page.add("", liked, *music);
+    } else if (address == "recent") {
         page.add("", MusicLookSongs, MusicKindTrack, "", 0, songs().size());
     } else if (address == "queue") {
         for (const size_t index : music->next) {
@@ -328,7 +455,7 @@ void musicPage(Music *music, uint64_t request, const char *text) {
         cover = "demo:cover:2";
         page.add("", MusicLookSongs, MusicKindTrack, "", 0, songs().size());
     }
-    const MusicPage shown{error, title, subtitle, detail, cover, page.sections.data(), page.sections.size(), false};
+    const MusicPage shown{error, title, subtitle, detail, description, cover, page.sections.data(), page.sections.size(), false};
     music->configuration.page(music->configuration.context, request, &shown);
 }
 
@@ -355,7 +482,10 @@ void musicPlay(Music *music, const char *, const char *song, bool shuffled) {
     music->start(index);
 }
 
-void musicPerform(Music *music, uint32_t action, double number, const char *text) {
+void musicPerform(Music *music, uint64_t request, uint32_t action, double number, const char *text) {
+    const std::scoped_lock lock(music->busy);
+    const auto song = [](const std::string &address) { return std::stoul(address.substr(11)); };
+    std::string answer;
     auto &next = music->next;
     const auto at = next.begin() + std::ptrdiff_t(std::min(size_t(number), next.size()));
     const bool any = music->now != SIZE_MAX;
@@ -373,7 +503,49 @@ void musicPerform(Music *music, uint32_t action, double number, const char *text
         case MusicActionVolume: music->volume = float(number); break;
         case MusicActionShuffle: music->shuffle = number != 0; break;
         case MusicActionRepeat: music->repeat = number != 0; break;
-        case MusicActionFavorite: music->favorite = number != 0; break;
+        case MusicActionFavorite:
+            // One that is not to be had.
+            if (song(text) == 10) {
+                music->finish(request, "this song is not available where you are", "");
+                return;
+            }
+            music->favorites[song(text)] = number != 0;
+            break;
+        case MusicActionAddToPlaylist: {
+            const auto parts = lines(text, 2);
+            auto &own = music->playlist(parts[0])->songs;
+            if (parts[1].starts_with("demo:track:")) {
+                own.push_back(song(parts[1]));
+                answer = "1";
+            } else {
+                own.insert(own.end(), {0, 1, 2, 3});
+                answer = "4";
+            }
+            break;
+        }
+        case MusicActionRemoveFromPlaylist: {
+            const auto parts = lines(text, 2);
+            std::erase(music->playlist(parts[0])->songs, song(parts[1]));
+            break;
+        }
+        case MusicActionCreatePlaylist: {
+            const auto parts = lines(text, 2);
+            answer = "spotify:playlist:" + std::to_string(100 + music->playlists.size());
+            music->playlists.insert(music->playlists.begin(), {answer, parts[0], parts[1], {}});
+            break;
+        }
+        case MusicActionEditPlaylist: {
+            const auto parts = lines(text, 3);
+            auto &list = *music->playlist(parts[0]);
+            list.name = parts[1];
+            list.description = parts[2];
+            break;
+        }
+        case MusicActionDeletePlaylist:
+            std::erase_if(music->playlists, [&](const Playlist &list) { return list.address == text; });
+            break;
+        case MusicActionInvite: answer = "https://open.spotify.com/playlist/demo?pt=0123456789"; break;
+        case MusicActionCancelSignIn: music->signing.request_stop(); return;
         case MusicActionSkipTo: music->start(next.at(size_t(number))); return;
         case MusicActionPlayNext: next.insert(next.begin(), std::stoul(std::string(text).substr(11))); break;
         case MusicActionEnqueue: next.push_back(std::stoul(std::string(text).substr(11))); break;
@@ -387,11 +559,12 @@ void musicPerform(Music *music, uint32_t action, double number, const char *text
             break;
         }
         case MusicActionDevice: music->error = "The device does not answer"; break;
-        case MusicActionSignIn: music->signedIn = true; break;
+        case MusicActionSignIn: music->signIn(request, !*text); return;
         case MusicActionSignOut: music->signedIn = false; break;
         default: break;
     }
     music->publish();
+    music->finish(request, "", answer);
 }
 
 // The buttons of the system.
@@ -400,7 +573,7 @@ void musicHeard(Music *music, int64_t, int32_t what, int64_t, const char *) {
         music->set(music->at(), what == 2);
         music->publish();
     } else if (what == 8 || what == 9) {
-        musicPerform(music, what == 8 ? MusicActionNext : MusicActionPrevious, 0, "");
+        musicPerform(music, 0, what == 8 ? MusicActionNext : MusicActionPrevious, 0, "");
     }
 }
 }

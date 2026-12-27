@@ -5,6 +5,7 @@
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Views/CollectionViewCompositionalLayout/CollectionViewCompositionalLayout.h"
+#include <set>
 
 namespace music {
 
@@ -22,6 +23,10 @@ class PageController final : public morphglass::ViewController,
     static std::shared_ptr<PageController> create(Section section);
     // Finds what the field says over the categories.
     static std::shared_ptr<PageController> createSearch();
+    // Hears whether what was chosen was done.
+    using Chosen = std::function<void(const Item &item, std::function<void(bool done)> answer)>;
+    // Its songs, or the playlists that songs can be added to, for `chosen` to get those that are pressed.
+    static std::shared_ptr<PageController> createPicker(std::string address, std::string title, Chosen chosen);
 
     // Goes to what the item is, or plays it.
     void open(const Item &item);
@@ -78,6 +83,13 @@ class PageController final : public morphglass::ViewController,
     void rebuild();
     void showFailure(const std::string &reason);
     void showSearches();
+    // Until what the page has now comes.
+    void showLoading();
+    // Songs that would go well in the playlist.
+    void suggest();
+    // Puts the song in the playlist, or gives it to whom it is chosen for.
+    void add(const Item &song);
+    void libraryChanged();
     void placeTransport();
     void updateItems();
     void moveUpcoming(morphglass::PanGestureRecognizer &gesture);
@@ -94,7 +106,7 @@ class PageController final : public morphglass::ViewController,
     Hero hero() const;
     // Whether it can be kept in the library.
     bool canSave() const {
-        return address_.starts_with("spotify:") && signedIn_;
+        return address_.starts_with("spotify:") && signedIn_ && !own_;
     }
     void updatePicture();
     // With the content, and larger while it is pulled down.
@@ -122,13 +134,24 @@ class PageController final : public morphglass::ViewController,
     // What the card over the menu opens.
     Item previewed_;
     std::shared_ptr<PageController> results_;
+    // What was found before, as it shows over the categories where there is room.
+    std::vector<Item> found_;
+    Chosen chosen_;
+    // Of a picker: what it has while nothing is searched, and the words that its playlists have.
+    std::string base_;
+    std::string filter_;
+    // The songs that were added here.
+    std::set<std::string> added_;
+    std::vector<Item> suggested_;
     std::shared_ptr<morphglass::Timer> typing_;
     // Tells an answer that came late from the one it waits for.
     unsigned request_ = 0;
     bool loaded_ = false;
     bool signedIn_ = false;
-    std::string playing_;
+    // A playlist that can be changed.
+    bool own_ = false;
     uint64_t queue_ = 0;
+    unsigned change_ = 0;
 };
 
 // The navigation of a tab, which begins with the page.

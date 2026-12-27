@@ -41,6 +41,17 @@ std::string start() {
     options.load = phoneLoad;
     options.order = phoneOrder;
     options.signIn = [] { phoneSignIn(front()); };
+    options.share = [](const std::string &text) {
+        UIViewController *over = front();
+        UIActivityViewController *sheet =
+            [[UIActivityViewController alloc] initWithActivityItems:@[ @(text.c_str()) ?: @"" ] applicationActivities:nil];
+        // An iPad shows it as a popover, which comes out of somewhere.
+        sheet.popoverPresentationController.sourceView = over.view;
+        sheet.popoverPresentationController.sourceRect =
+            CGRectMake(CGRectGetMidX(over.view.bounds), CGRectGetMidY(over.view.bounds), 1, 1);
+        sheet.popoverPresentationController.permittedArrowDirections = 0;
+        [over presentViewController:sheet animated:YES completion:nil];
+    };
     return music::Engine::shared().start(std::move(options));
 }
 

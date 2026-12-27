@@ -6,6 +6,7 @@
 #include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
 #include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Views/AsyncImageView/AsyncImageView.h"
+#include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/CollectionView/CollectionView.h"
 #include "Morphglass/Views/GradientView/GradientView.h"
@@ -43,9 +44,9 @@ std::string largeCover(std::string url);
 // Escape takes away what was presented.
 void closeWithEscape(morphglass::ViewController &controller);
 
-// A button with only a symbol, whose label a pointer over it shows.
 // Changes what a button of makeSymbolButton says, on hover and to who cannot see it.
 void setToolTip(const std::shared_ptr<morphglass::Button> &button, const std::string &label);
+// A button with only a symbol, whose label a pointer over it shows.
 std::shared_ptr<morphglass::Button> makeSymbolButton(
     const std::string &name, double size, const std::string &label, std::function<void()> action
 );
@@ -56,17 +57,18 @@ std::shared_ptr<morphglass::Menu> songMenu(
     const Item &item,
     std::weak_ptr<morphglass::View> source,
     std::function<void(const Item &)> open,
-    std::optional<size_t> upcoming = std::nullopt
+    std::optional<size_t> upcoming = std::nullopt,
+    // One's own that the song is shown in.
+    const std::string &playlist = {}
 );
 
-// What can be done with an album, a playlist, an artist or a podcast.
-std::shared_ptr<morphglass::Menu> pageMenu(const Item &item, std::weak_ptr<morphglass::View> source);
+// What can be done with an album, a playlist, an artist or a podcast, from the button of a bar if there is one.
+std::shared_ptr<morphglass::Menu> pageMenu(
+    const Item &item, std::weak_ptr<morphglass::View> source, std::weak_ptr<morphglass::BarButtonItem> button = {}
+);
 
 // What an item is, in a word.
 const char *kindName(MusicKind kind);
-
-// Offers the address of the item in Spotify.
-void share(const Item &item, morphglass::View &source);
 
 // The card of a song over its menu, when it is held.
 std::shared_ptr<morphglass::View> makeSongPreview(const Item &item);
@@ -140,7 +142,10 @@ class SongCell final : public morphglass::CollectionViewCell {
     void configure(const Item &item, size_t number, std::shared_ptr<morphglass::Menu> menu);
     // A handle in place of the menu, that moves it. Null for none.
     void setDragHandler(std::function<void(morphglass::PanGestureRecognizer &)> handler);
-    void updatePlaying();
+    // A button that adds it in place of the menu, or a mark once it was. Null for neither.
+    void setAdder(std::function<void()> add, bool added);
+    // Whether it plays and is a favorite.
+    void updateState();
     static constexpr double height = 56;
     static constexpr double numberedHeight = 50;
     // Of those that are not all songs, which say what they are.
@@ -150,7 +155,9 @@ class SongCell final : public morphglass::CollectionViewCell {
     void layoutSubviews() override;
 
     private:
-    std::string address_;
+    Item item_;
+    std::function<void()> add_;
+    std::shared_ptr<morphglass::ImageView> star_;
     bool numbered_ = false;
     std::shared_ptr<morphglass::AsyncImageView> cover_;
     std::shared_ptr<morphglass::Label> number_;
@@ -177,6 +184,8 @@ class HeaderCell final : public morphglass::CollectionViewCell {
     void setBeside(double beside);
     // The colors of the picture that is behind.
     void setShades(const Shades &shades);
+    // Of what is in place of the picture that a playlist does not have yet.
+    static constexpr double tileSide = 220;
     // `room` is what the picture takes of it.
     static double heightFor(const Page &page, double width, double beside, double room);
 
@@ -189,6 +198,10 @@ class HeaderCell final : public morphglass::CollectionViewCell {
     std::string address_;
     std::optional<Shades> shades_;
     bool hasCover_ = false;
+    // In place of the picture that a playlist does not have yet.
+    std::shared_ptr<morphglass::View> tile_;
+    std::shared_ptr<morphglass::ImageView> mark_;
+    bool plays_ = true;
     double beside_ = 0;
     bool saved_ = false;
     std::function<void(bool)> save_;
@@ -198,6 +211,27 @@ class HeaderCell final : public morphglass::CollectionViewCell {
     std::shared_ptr<morphglass::Button> play_;
     std::shared_ptr<morphglass::Button> shuffle_;
     std::shared_ptr<morphglass::Button> saveButton_;
+};
+
+// Adds songs to a playlist.
+class AddCell final : public morphglass::CollectionViewCell {
+    public:
+    void configure(const Item &item);
+    void setHighlighted(bool highlighted) override;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::shared_ptr<morphglass::View> tile_;
+    std::shared_ptr<morphglass::ImageView> mark_;
+    std::shared_ptr<morphglass::Label> title_;
+};
+
+// Behind the songs that would go well in a playlist.
+class Card final : public morphglass::CollectionReusableView {
+    protected:
+    void layoutSubviews() override;
 };
 
 // The name of a section, which opens all of it, and something to do with it at the other end.
