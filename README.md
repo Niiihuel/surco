@@ -45,6 +45,16 @@ The covers and the photos of these pictures belong to their owners.
 This is Surco written again from nothing, and it counts its versions from 0.0.1. The one before it, up to 1.2.0, was
 another app, and its library does not come over to this one.
 
+## Download
+
+[The last version](https://github.com/Niiihuel/surco/releases/latest) is there for each system:
+
+- **Linux** (x86-64): unpack it and open `surco`. It takes a system as new as Arch, with SDL 3.4 and FFmpeg 9.
+- **macOS** (Apple silicon): Apple has not notarized it, so the first time it is allowed in System Settings, Privacy &
+  Security.
+- **Android** 8 or later (64 bits): open the APK on the phone and allow it to be installed.
+- **iPhone and iPad**: in TestFlight, for its testers only for now.
+
 ## Build
 
 Morphglass comes from a checkout beside this one (`../UIKit-components`, or where `MORPHGLASS` says), or else from
