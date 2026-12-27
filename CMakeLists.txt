@@ -79,6 +79,7 @@ set(musicDemo $<$<BOOL:${MUSIC_DEMO}>:${CMAKE_CURRENT_SOURCE_DIR}/Tests/DemoEngi
 
 if(APPLE)
     if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        set(MUSIC_BUILD 1 CACHE STRING "Which build of this version it is, for TestFlight")
         add_executable(Music MACOSX_BUNDLE Platform/iOS/main.mm Platform/iOS/Sound.mm Platform/iOS/Film.mm
             Platform/iOS/SignIn.mm ${musicDemo})
         target_link_libraries(Music PRIVATE MusicApp Morphglass::UIKit "-framework UIKit" "-framework AVFoundation"
@@ -86,7 +87,16 @@ if(APPLE)
         set_target_properties(Music PROPERTIES
             MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Platform/iOS/Info.plist"
             XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER io.github.niiihuel.surco
+            MACOSX_BUNDLE_BUNDLE_VERSION "${MUSIC_BUILD}"
+            XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon
             XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
+        set(musicPhoneResources Platform/iOS/PrivacyInfo.xcprivacy)
+        # Only Xcode turns it into the icon.
+        if(CMAKE_GENERATOR STREQUAL "Xcode")
+            list(APPEND musicPhoneResources Platform/iOS/Assets.xcassets)
+        endif()
+        target_sources(Music PRIVATE ${musicPhoneResources})
+        set_source_files_properties(${musicPhoneResources} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     else()
         add_executable(Music MACOSX_BUNDLE Platform/macOS/main.mm ${musicDemo})
         target_link_libraries(Music PRIVATE MusicApp Morphglass::AppKit "-framework AppKit")
