@@ -7,7 +7,8 @@ A music player for Linux, macOS, Android, iPhone and iPad, made with
 system only has a small host in `Platform`. Windows waits for the kit's text and pictures there.
 
 - Covers that melt into their own color, in the pages, in the player and on the lock screen.
-- Lyrics that follow the voice, word by word.
+- Lyrics that follow the voice, word by word, with their translation where Spotify has one.
+- The video of a song behind its player, where it has one. Not on Android yet.
 - The queue, the devices of the account, the library and the search.
 - Playlists to make, edit, fill with suggestions, share and delete.
 - Settings, and an update to the next version from the app itself on Linux and macOS.
@@ -20,7 +21,8 @@ another app, in Rust: it needed no account, and its library does not come over t
 ## Build
 
 Morphglass comes from a checkout beside this one (`../UIKit-components`, or where `MORPHGLASS` says), or else from
-GitHub. It takes CMake, Ninja, Python and a C++20 compiler.
+GitHub. It takes CMake, Ninja, Python and a C++20 compiler. On Linux it also takes SDL 3.4 and FFmpeg 7.1 or later,
+which the built app needs too, of the same major version.
 
 The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github.com/myself-tsuki/Stopify)'s that is in
 `Engine/stopify`. The demo does without it, with songs, covers and words that are made up: no network, account or sound.

@@ -4,6 +4,7 @@
 #include "Morphglass/Views/BackgroundExtensionView/BackgroundExtensionView.h"
 #include "Morphglass/Views/GradientView/GradientView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
+#include "Morphglass/Views/PlayerView/PlayerView.h"
 #include "Scene/GradientLayer.h"
 #include "Scene/VariableBlurFilter.h"
 #include <functional>
@@ -56,14 +57,21 @@ class Artwork final : public morphglass::View {
     void setShadesHandler(std::function<void(const Shades &)> handler) {
         shadesChanged_ = std::move(handler);
     }
+    // A video that goes over the picture, without sound and again and again. An empty one takes it away.
+    void setFilm(const std::string &file);
+    void setFilmPlays(bool plays);
     // Where the picture begins and its side, at the top; where nothing of it can be told any more, and how much of
-    // the color is over it there.
-    void setMetrics(double left, double side, double end, double depth);
+    // the color is over it there. A video, which is tall, can have its own end.
+    void setMetrics(double left, double side, double end, double depth, double filmEnd = 0);
 
     protected:
     void layoutSubviews() override;
+    bool advanceAnimations(double timestamp) override;
 
     private:
+    double end() const {
+        return showsFilm_ && filmEnd_ > 0 ? filmEnd_ : end_;
+    }
     void take(const std::shared_ptr<const morphglass::Image> &image);
     void updateShade();
 
@@ -72,6 +80,12 @@ class Artwork final : public morphglass::View {
     double side_ = 0;
     double end_ = 0;
     double depth_ = 1;
+    double filmEnd_ = 0;
+    std::string filmFile_;
+    bool filmPlays_ = false;
+    // From its first picture.
+    bool showsFilm_ = false;
+    std::shared_ptr<morphglass::PlayerView> film_;
     morphglass::Color back_ = morphglass::Color::systemBackground();
     std::function<void(const Shades &)> shadesChanged_;
     std::shared_ptr<morphglass::View> stage_;

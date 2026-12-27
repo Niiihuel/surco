@@ -3,6 +3,7 @@
 #include "Engine.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Views/ScrollView/ScrollView.h"
+#include <algorithm>
 #include <optional>
 
 namespace music {
@@ -21,10 +22,13 @@ class LyricsView final : public morphglass::ScrollView {
     void show(const Page &page);
     // Why there are none.
     void showMessage(const std::string &message);
-    // Where the line that is sung goes, as a part of the height. It takes effect with the width.
-    void setAnchor(double part) {
-        part_ = part;
+    // Where the line that is sung goes, from the top. It takes effect with the next line.
+    void setAnchor(double anchor) {
+        anchor_ = std::max(76.0, anchor);
     }
+    // Whether any of the lines has a translation, and whether they show, each under its line.
+    bool isTranslated() const;
+    void setTranslates(bool translates);
     // Whether it goes with the song, frame by frame.
     void setActive(bool active);
 
@@ -37,7 +41,6 @@ class LyricsView final : public morphglass::ScrollView {
     void add(std::shared_ptr<LyricLine> line);
     // Where every line goes, and how far the content is, for the line that is sung.
     double place();
-    double anchor() const;
     void follow(size_t line);
     void tapped(morphglass::TapGestureRecognizer &gesture);
 
@@ -49,7 +52,8 @@ class LyricsView final : public morphglass::ScrollView {
     bool synced_ = false;
     size_t current_ = SIZE_MAX;
     double width_ = 0;
-    double part_ = 0.17;
+    double anchor_ = 76;
+    bool translates_ = false;
     // Of the lines, which are larger in a wide window.
     double scale_ = 1;
     std::optional<double> timestamp_;

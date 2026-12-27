@@ -332,11 +332,86 @@ void Artwork::take(const std::shared_ptr<const Image> &image) {
     }
 }
 
-void Artwork::setMetrics(double left, double side, double end, double depth) {
+void Artwork::setFilm(const std::string &file) {
+    if (file == filmFile_) {
+        return;
+    }
+    filmFile_ = file;
+    if (const auto old = std::exchange(film_, nullptr)) {
+        old->player()->pause();
+        showsFilm_ = false;
+        View::animate(
+            0.4,
+            [&] {
+                old->setAlpha(0);
+                setNeedsLayout();
+                layoutIfNeeded();
+            },
+            [old](bool) { old->removeFromSuperview(); }
+        );
+    }
+    if (file.empty()) {
+        return;
+    }
+    const auto player = MediaPlayer::open(file);
+    player->setMuted(true);
+    film_ = PlayerView::create(player);
+    film_->setControlsStyle(PlayerControlsStyle::None);
+    film_->setAllowsFullScreen(false);
+    film_->setFillsBounds(true, false);
+    film_->setAccessibilityElementsHidden(true);
+    film_->setAlpha(0);
+    picture_->addSubview(film_);
+    setNeedsLayout();
+    if (filmPlays_) {
+        player->play();
+    }
+    setNeedsAnimationUpdate();
+}
+
+void Artwork::setFilmPlays(bool plays) {
+    if (filmPlays_ == plays) {
+        return;
+    }
+    filmPlays_ = plays;
+    if (film_) {
+        plays ? film_->player()->play() : film_->player()->pause();
+        setNeedsAnimationUpdate();
+    }
+}
+
+bool Artwork::advanceAnimations(double timestamp) {
+    const bool pending = View::advanceAnimations(timestamp);
+    if (!film_ || !window()) {
+        return pending;
+    }
+    const auto &player = film_->player();
+    if (!player->error().empty()) {
+        setFilm({});
+        return true;
+    }
+    if (!showsFilm_ && player->frame()) {
+        showsFilm_ = true;
+        View::animate(0.4, [this] {
+            film_->setAlpha(1);
+            setNeedsLayout();
+            layoutIfNeeded();
+        });
+    }
+    if (filmPlays_ && !player->isPlaying()) {
+        // It ended.
+        player->seek(0);
+        player->play();
+    }
+    return pending || filmPlays_;
+}
+
+void Artwork::setMetrics(double left, double side, double end, double depth, double filmEnd) {
     left_ = left;
     side_ = side;
     end_ = end;
     depth_ = depth;
+    filmEnd_ = filmEnd;
     setNeedsLayout();
 }
 
@@ -350,14 +425,20 @@ void Artwork::layoutSubviews() {
          std::initializer_list<std::shared_ptr<View>>{stage_, extension_, shade_, sides_}) {
         view->setFrame({0, 0, size.width, size.height});
     }
-    picture_->setFrame({left_, 0, side_, side_});
+    const double height = showsFilm_ ? std::min(size.height, std::max(side_, this->end())) : side_;
+    picture_->setFrame({left_, 0, side_, height});
+    if (film_) {
+        // All of its width is in sight.
+        const double hidden = std::max(0.0, -left_);
+        film_->setFrame({hidden, 0, std::min(side_ - hidden, size.width), height});
+    }
     for (const auto &layer : {mask_, sidesMask_}) {
         layer->setBounds({0, 0, size.width, size.height});
         layer->setPosition({size.width / 2, size.height / 2});
     }
     const double blur = blurReachOf(side_);
-    const double begin = std::max(0.0, end_ - blur) / size.height;
-    const double end = std::min(1.0, end_ / size.height);
+    const double begin = std::max(0.0, this->end() - blur) / size.height;
+    const double end = std::min(1.0, this->end() / size.height);
     mask_->setLocations(std::vector<double>{begin, begin + (end - begin) * 0.5, end, 1});
     // Whole at each side that has something beyond it.
     const double right = left_ + side_;
@@ -384,8 +465,10 @@ void Artwork::updateShade() {
     constexpr int steps = 8;
     const auto shade = [this](double t) { return back_.withAlphaComponent(float(depth_ * t * t * (3 - 2 * t))); };
     const double reach = reachOf(side_);
-    const double begin = std::max(0.0, end_ - reach);
-    const double span = std::max(1.0, std::min(size.height, end_ + beyond) - begin);
+    const double begin = std::max(0.0, end() - reach);
+    // One that ends out of sight has nothing to melt into.
+    const double last = end() > size.height ? end() + beyond : std::min(size.height, end() + beyond);
+    const double span = std::max(1.0, last - begin);
     Gradient::Stops stops{{shade(0), 0}};
     for (int i = 0; i <= steps; ++i) {
         const double t = double(i) / steps;

@@ -1,5 +1,6 @@
 #include "PlayerController.h"
 #include "Actions.h"
+#include "App.h"
 #include "Morphglass/Interactions/ToolTipInteraction/ToolTipInteraction.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
@@ -24,6 +25,34 @@ void setChosen(const std::shared_ptr<Button> &button, const char *name, bool cho
     }
     button->setConfiguration(configuration);
     button->setSelected(chosen);
+}
+
+// Measured on a recording of an iPhone: how long the controls stay over the words, and how far down they go.
+constexpr double patience = 4;
+constexpr double awayDistance = 70;
+
+// What leaves goes at once and a bit down, and what comes rises to its place after it.
+void turn(const std::shared_ptr<View> &view, bool shows, bool animated) {
+    view->setUserInteractionEnabled(shows);
+    const auto below = lightmorph::Transform3D::translation(0, 14, 0);
+    const auto changes = [&] {
+        view->setAlpha(shows ? 1 : 0);
+        view->setTransform(shows ? lightmorph::Transform3D{} : below);
+    };
+    if (!animated) {
+        changes();
+        return;
+    }
+    if (shows) {
+        View::performWithoutAnimation([&] { view->setTransform(below); });
+    }
+    View::animate(shows ? 0.3 : 0.15, shows ? 0.15 : 0, {}, changes);
+}
+
+// Not its frame, which its transform is part of.
+void put(const std::shared_ptr<View> &view, const lightmorph::Rect &place) {
+    view->setBounds({0, 0, place.size.width, place.size.height});
+    view->setCenter({place.origin.x + place.size.width / 2, place.origin.y + place.size.height / 2});
 }
 } // namespace
 
@@ -78,12 +107,16 @@ void PlayerController::viewDidLoad() {
         Gradient::linear({{Color::clear(), 0}, {Color::black(), 0.12}, {Color::black(), 0.8}, {Color::clear(), 1}})
     );
     lyricsFrame_->setMask(lyricsMask_);
+    lyricsFrame_->setAlpha(0);
+    lyricsFrame_->setUserInteractionEnabled(false);
     view()->addSubview(lyricsFrame_);
     queue_ = PageController::create("queue", "Playing Next");
     queue_->setOpener(open_);
     addChild(queue_);
     view()->addSubview(queue_->view());
     queue_->view()->setBackgroundColor(Color::clear());
+    queue_->view()->setAlpha(0);
+    queue_->view()->setUserInteractionEnabled(false);
     queue_->didMoveToParent(std::static_pointer_cast<ViewController>(shared_from_this()));
 
     cover_ = makeCover(12);
@@ -140,13 +173,22 @@ void PlayerController::viewDidLoad() {
     queueButton_ = makeSymbolButton("list.bullet", 20, "Playing Next", toggle(PlayerMode::Queue));
     routes_ = makeSymbolButton("airplay.audio", 20, "AirPlay", [this] { openRoutes_(routes_); });
 
+    translate_ = makeSymbolButton("translate", 16, "Translation", {});
+    translate_->setShowsMenuAsPrimaryAction(true);
+
     const std::vector<std::shared_ptr<View>> views{
         cover_,   title_,    artist_, favorite_, more_,   timeline_,     elapsed_, remaining_,   shuffle_, repeat_,
         autoplay_, backward_, play_,  forward_,  volume_, lyricsButton_, routes_,  queueButton_,
+        translate_,
     };
     for (const auto &item : views) {
         view()->addSubview(item);
     }
+    for (const auto &button : {shuffle_, repeat_, autoplay_}) {
+        button->setAlpha(0);
+        button->setUserInteractionEnabled(false);
+    }
+    cover_->setAlpha(0);
     grabber_ = std::make_shared<Control>();
     grabber_->addInteraction(std::make_shared<ToolTipInteraction>("Close"));
     grabber_->addAction([this](const std::shared_ptr<Control> &) { dismiss(true); }, ControlEvent::TouchUpInside);
@@ -163,6 +205,12 @@ void PlayerController::viewDidLoad() {
     glass.contentInsets = {};
     close_->setConfiguration(glass);
     view()->addSubview(close_);
+    const auto touch = std::make_shared<LongPressGestureRecognizer>(0);
+    touch->setCancelsPointersInView(false);
+    touch->setSimultaneousRecognition([](const auto &) { return true; });
+    touch->addTarget(std::static_pointer_cast<PlayerController>(shared_from_this()), &PlayerController::touched);
+    view()->addGestureRecognizer(touch);
+    updateTranslation();
     Engine::shared().observe(shared_from_this(), [this] { stateChanged(); });
     stateChanged();
     setMode(mode_, false);
@@ -173,6 +221,8 @@ void PlayerController::viewDidAppear(bool animated) {
     if (view()->window() && !std::exchange(appeared_, true)) {
         Engine::shared().setPlayerShown(true);
         updateClock();
+        updateFilm();
+        updateRest();
     }
 }
 
@@ -181,6 +231,8 @@ void PlayerController::viewWillDisappear(bool animated) {
     if (std::exchange(appeared_, false)) {
         Engine::shared().setPlayerShown(false);
         updateClock();
+        updateFilm();
+        updateRest();
     }
 }
 
@@ -206,20 +258,146 @@ void PlayerController::setMode(PlayerMode mode, bool animated) {
     const bool lyrics = shown() == PlayerMode::Lyrics;
     const bool queue = shown() == PlayerMode::Queue;
     lyrics_->setActive(lyrics);
-    const auto changes = [this, lyrics, queue] {
-        lyricsFrame_->setAlpha(lyrics ? 1 : 0);
-        queue_->view()->setAlpha(queue ? 1 : 0);
-        for (const auto &button : {shuffle_, repeat_, autoplay_}) {
-            button->setAlpha(queue ? 1 : 0);
-        }
-        place();
-    };
-    for (const auto &button : {shuffle_, repeat_, autoplay_}) {
-        button->setUserInteractionEnabled(queue);
+    away_ = false;
+    // Only what changes, or an animation on its way would begin again.
+    if (std::exchange(lyricsShown_, lyrics) != lyrics) {
+        turn(lyricsFrame_, lyrics, animated);
     }
-    lyricsFrame_->setUserInteractionEnabled(lyrics);
-    queue_->view()->setUserInteractionEnabled(queue);
-    animated ? void(View::animateSpring(0.45, 0.1, 0, 0, {}, changes)) : changes();
+    if (std::exchange(queueShown_, queue) != queue) {
+        for (const auto &view :
+             std::initializer_list<std::shared_ptr<View>>{queue_->view(), shuffle_, repeat_, autoplay_}) {
+            turn(view, queue, animated);
+        }
+    }
+    const bool whole = isWhole();
+    if (std::exchange(whole_, whole) != whole) {
+        // The cover is there before it flies to its place beside the name, and until the large one is.
+        View::animate(animated ? whole ? 0.2 : 0.12 : 0, animated && whole ? 0.2 : 0, {}, [&] {
+            cover_->setAlpha(whole ? 0 : 1);
+        });
+        View::animate(animated ? 0.3 : 0, [&] { artwork_->setAlpha(whole ? 1 : 0); });
+        if (animated) {
+            moveName(whole);
+        }
+    }
+    animated ? void(View::animateSpring(0.45, 0.1, 0, 0, {}, [this] { place(); })) : place();
+    updateFilm();
+    updateRest();
+}
+
+void PlayerController::moveName(bool down) {
+    if (std::exchange(nameMoves_, true)) {
+        return;
+    }
+    const auto weak = std::weak_ptr(std::static_pointer_cast<PlayerController>(shared_from_this()));
+    View::animate(
+        0.12,
+        [&] {
+            for (const auto &label : {title_, artist_}) {
+                label->setAlpha(0);
+                label->setTransform(lightmorph::Transform3D::translation(0, down ? 24 : -24, 0));
+            }
+        },
+        [weak](bool) {
+            const auto controller = weak.lock();
+            if (!controller) {
+                return;
+            }
+            controller->nameMoves_ = false;
+            View::performWithoutAnimation([&] {
+                controller->title_->setTransform({});
+                controller->artist_->setTransform({});
+                controller->placeName();
+            });
+            View::animate(0.25, [&] {
+                controller->title_->setAlpha(1);
+                controller->artist_->setAlpha(1);
+            });
+        }
+    );
+}
+
+void PlayerController::placeName() {
+    if (!nameMoves_) {
+        title_->setFrame(titlePlace_);
+        artist_->setFrame(artistPlace_);
+    }
+}
+
+void PlayerController::updateFilm() {
+    const auto &state = Engine::shared().state();
+    const bool seen = appeared_ && isWhole();
+    artwork_->setFilmPlays(seen && state.playing);
+    if (filmAddress_ != state.address) {
+        filmAddress_.clear();
+        artwork_->setFilm({});
+    }
+#ifndef __ANDROID__
+    // shortcut: none on Android, where the kit's player would stop the song to have the sound for itself; until a
+    // muted one of Morphglass does not ask for it.
+    if (!seen || state.address.empty() || !filmAddress_.empty()) {
+        return;
+    }
+    filmAddress_ = state.address;
+    const auto weak = std::weak_ptr(std::static_pointer_cast<PlayerController>(shared_from_this()));
+    Engine::shared().page("canvas:" + state.address, [weak, address = state.address](const Page &page) {
+        // Not every song has one.
+        if (const auto controller = weak.lock(); controller && controller->filmAddress_ == address) {
+            controller->artwork_->setFilm(page.detail);
+        }
+    });
+#endif
+}
+
+void PlayerController::updateTranslation() {
+    const bool translates = Engine::shared().settings().translatesLyrics;
+    lyrics_->setTranslates(translates);
+    const auto action = Action::create("Show Translation", symbol("translate"), {}, [this, translates](Action &) {
+        auto settings = Engine::shared().settings();
+        settings.translatesLyrics = !translates;
+        Engine::shared().setSettings(settings);
+        updateTranslation();
+    });
+    action->setState(translates ? MenuElementState::On : MenuElementState::Off);
+    translate_->setMenu(Menu::create({}, nullptr, {}, MenuOptions::None, {action}));
+    updateColors();
+}
+
+void PlayerController::showTranslation() {
+    translate_->setAlpha(shown() == PlayerMode::Lyrics && !away_ && lyrics_->isTranslated() ? 1 : 0);
+}
+
+void PlayerController::updateRest() {
+    const auto window = view()->window();
+    // shortcut: they leave under a screen reader too, until something is touched; when Morphglass tells whether there
+    // is one, keep them.
+    const bool rests = appeared_ && window && mode_ == PlayerMode::Lyrics && !isWide() && !isLow() && !wordless_ &&
+                       Engine::shared().state().playing && !isOnDesktop();
+    if (rest_) {
+        std::exchange(rest_, nullptr)->invalidate();
+    }
+    if (!rests) {
+        setAway(false);
+        return;
+    }
+    rest_ = Timer::create(patience, false, [this](Timer &) {
+        rest_ = nullptr;
+        const bool busy = timeline_->isTracking() || volume_->isTracking() || lyrics_->isDragging() ||
+                          translate_->isMenuPresented() || more_->isMenuPresented() || presentedViewController();
+        busy ? updateRest() : setAway(true);
+    });
+    window->eventDispatcher()->addTimer(rest_);
+}
+
+void PlayerController::touched(LongPressGestureRecognizer &) {
+    setAway(false);
+    updateRest();
+}
+
+void PlayerController::setAway(bool away) {
+    if (std::exchange(away_, away) != away) {
+        View::animateSpring(0.45, 0, 0, 0, {}, [this] { place(); });
+    }
 }
 
 void PlayerController::loadLyrics() {
@@ -241,6 +419,9 @@ void PlayerController::loadLyrics() {
                  : controller->lyrics_->show(page);
         if (std::exchange(controller->wordless_, wordless) != wordless && controller->isWide()) {
             controller->setMode(controller->mode_, true);
+        } else {
+            View::animate(0.3, [&] { controller->showTranslation(); });
+            controller->updateRest();
         }
     });
 }
@@ -250,6 +431,10 @@ void PlayerController::stateChanged() {
     if (state.address != address_) {
         address_ = state.address;
         setMode(mode_, view()->window() != nullptr);
+    }
+    if (std::exchange(played_, state.playing) != state.playing) {
+        updateFilm();
+        updateRest();
     }
     backdrop_->setURL(state.cover);
     artwork_->setURL(state.cover);
@@ -304,6 +489,18 @@ void PlayerController::updateColors() {
     setChosen(autoplay_, "infinity", state.autoplay, true, shades_);
     setChosen(lyricsButton_, "quote.bubble", shown() == PlayerMode::Lyrics, false, shades_);
     setChosen(queueButton_, "list.bullet", shown() == PlayerMode::Queue, false, shades_);
+    const bool translates = Engine::shared().settings().translatesLyrics;
+    auto configuration = translates ? ButtonConfiguration{} : ButtonConfiguration::glass();
+    configuration.cornerRadius = ButtonConfiguration::capsule;
+    configuration.image = symbol("translate", 16);
+    configuration.contentInsets = {};
+    configuration.foregroundColor = translates ? shades_.back : front;
+    if (translates) {
+        configuration.style = ButtonConfiguration::Style::Filled;
+        configuration.backgroundColor = front.withAlphaComponent(0.75f);
+    }
+    translate_->setConfiguration(configuration);
+    translate_->setSelected(translates);
     lyricsButton_->setEnabled(!isWide() || !(wordless_ || address_.empty()));
 }
 
@@ -321,9 +518,9 @@ void PlayerController::updateTime() {
 
 void PlayerController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
-    const bool was = isWide();
+    const auto was = std::pair(isWide(), isWhole());
     size_ = view()->bounds().size;
-    was == isWide() ? place() : setMode(mode_, false);
+    was == std::pair(isWide(), isWhole()) ? place() : setMode(mode_, false);
 }
 
 void PlayerController::placeLow() {
@@ -339,8 +536,9 @@ void PlayerController::placeLow() {
     const double middle = size.height / 2;
     const bool alone = mode_ == PlayerMode::Cover;
     const double name = alone ? middle - 127 : std::max(safe.top, 20.0) + 12;
-    title_->setFrame({begin, name, width - 90, 26});
-    artist_->setFrame({begin, name + 24, width - 90, 25});
+    titlePlace_ = {begin, name, width - 90, 26};
+    artistPlace_ = {begin, name + 24, width - 90, 25};
+    placeName();
     favorite_->setFrame({begin + width - 82, name + 3, 44, 44});
     more_->setFrame({begin + width - 37, name + 3, 44, 44});
     timeline_->setFrame({begin, middle - 63, width, 28});
@@ -357,27 +555,30 @@ void PlayerController::placeLow() {
     put(lyricsButton_, 20 / width, last, 40);
     put(routes_, 0.5, last, 48);
     put(queueButton_, 1 - 20 / width, last, 40);
-    placeWords(begin, width, name + 56, last - 28, name + 60, last - 28);
+    placeWords(begin, width, name + 56, last - 28, (last - 84 - name) * 0.17, name + 60, last - 28);
 }
 
 void PlayerController::placeWords(
-    double begin, double room, double above, double below, double options, double end
+    double begin, double room, double above, double below, double anchor, double options, double end
 ) {
     const lightmorph::Size words{room + 2 * LyricsView::margin, std::max(1.0, below - above)};
-    lyricsFrame_->setFrame({begin - LyricsView::margin, above, words.width, words.height});
+    put(lyricsFrame_, {begin - LyricsView::margin, above, words.width, words.height});
     lyricsMask_->setFrame({0, 0, words.width, words.height});
-    lyrics_->setAnchor(isWide() ? 0.36 : 0.17);
+    lyrics_->setAnchor(anchor);
     lyrics_->setFrame({0, 0, words.width, words.height});
+    constexpr double circle = 34;
+    translate_->setFrame({isWide() ? begin + room - circle : begin, end - circle - (isWide() ? 30 : 0), circle, circle});
+    showTranslation();
     constexpr double spacing = 12;
     constexpr double capsule = 36;
     const double option = (room - 2 * spacing) / 3;
     double x = begin;
     for (const auto &button : {shuffle_, repeat_, autoplay_}) {
-        button->setFrame({x, options, option, capsule});
+        put(button, {x, options, option, capsule});
         x += option + spacing;
     }
     const double list = options + capsule + 8;
-    queue_->view()->setFrame({begin - 20, list, room + 40, std::max(0.0, end - list)});
+    put(queue_->view(), {begin - 20, list, room + 40, std::max(0.0, end - list)});
 }
 
 void PlayerController::place() {
@@ -385,19 +586,20 @@ void PlayerController::place() {
     const auto safe = view()->safeAreaInsets();
     backdrop_->setFrame({0, 0, size.width, size.height});
     const bool wide = isWide();
-    const bool whole = wide || isLow() || mode_ == PlayerMode::Cover;
-    artwork_->setAlpha(whole ? 1 : 0);
-    cover_->setAlpha(whole ? 0 : 1);
+    const bool whole = isWhole();
     grabber_->setHidden(wide);
     close_->setHidden(!wide);
     close_->setFrame({safe.left + 20, std::max(safe.top, 20.0), 46, 46});
     grabber_->setFrame({size.width / 2 - 40, std::max(safe.top - (isLow() ? 26 : 16.5), -6.5), 80, 44});
     // Beside a low picture there is only room for them or for the words.
-    const double controls = isLow() && mode_ != PlayerMode::Cover ? 0 : 1;
+    const double controls = away_ || (isLow() && mode_ != PlayerMode::Cover) ? 0 : 1;
     for (const auto &view : std::initializer_list<std::shared_ptr<View>>{
              timeline_, elapsed_, remaining_, backward_, play_, forward_, volume_
          }) {
         view->setAlpha(controls);
+    }
+    for (const auto &button : {lyricsButton_, routes_, queueButton_}) {
+        button->setAlpha(away_ ? 0 : 1);
     }
     if (isLow()) {
         placeLow();
@@ -409,7 +611,8 @@ void PlayerController::place() {
     const double center = wide ? std::max(width / 2 + 60, size.width * 0.275) : size.width / 2;
     const double left = center - width / 2;
     const double tight = size.height < 780 ? 16 : 0;
-    double y = size.height - std::max(safe.bottom + 10, 44.0);
+    const double away = away_ ? awayDistance : 0;
+    double y = size.height - std::max(safe.bottom + 10, 44.0) + away;
     const auto middle = [&](const std::shared_ptr<Button> &button, double part, double side) {
         button->setFrame({left + width * part - side / 2, y - side / 2, side, side});
     };
@@ -437,30 +640,34 @@ void PlayerController::place() {
     const double top = safe.top + 33;
     const double name = y - 81;
     if (whole) {
-        title_->setFrame({left, name, width - buttons, 26});
-        artist_->setFrame({left, name + 24, width - buttons, 25});
+        titlePlace_ = {left, name, width - buttons, 26};
+        artistPlace_ = {left, name + 24, width - buttons, 25};
         placeButtons(name + 25);
         cover_->setFrame({0, 0, size.width, size.width});
+        cover_->layoutIfNeeded();
         // Without its edges, if it has to be larger to reach the name. A wide window has it whole.
         const double side = wide ? name - 30 : std::clamp(name - 40, size.width, size.width * 1.25);
-        artwork_->setMetrics(center - side / 2, side, name + 10, 0.85);
+        artwork_->setMetrics(center - side / 2, side, name + 10, 0.85, wide ? 0 : name + 50);
         artwork_->setFrame({0, 0, size.width, size.height});
         picture_ = {center - side / 2, 0, side, side};
     } else {
         constexpr double side = 60;
         cover_->setFrame({left, top, side, side});
-        title_->setFrame({left + side + 12, top + 6, width - side - 12 - buttons, 24});
-        artist_->setFrame({left + side + 12, top + 31, width - side - 12 - buttons, 22});
+        cover_->layoutIfNeeded();
+        titlePlace_ = {left + side + 12, top + 6, width - side - 12 - buttons, 24};
+        artistPlace_ = {left + side + 12, top + 31, width - side - 12 - buttons, 22};
         placeButtons(top + side / 2);
         artwork_->setFrame({0, 0, size.width, size.height});
     }
+    placeName();
 
     // Where the words and the queue go.
     const double begin = wide ? std::max(center + width / 2 + 72, size.width * 0.51) : left;
     const double room = wide ? std::min(size.width - begin - 56, 720.0) : width;
     const double above = wide ? std::max(safe.top, 20.0) : top + 66;
-    const double below = wide ? size.height - 20 : y - 10;
-    placeWords(begin, room, above, below, wide ? above + 24 : top + 80, wide ? size.height : y - 24);
+    const double below = wide ? size.height - 20 : away_ ? size.height : y - 10;
+    const double anchor = wide ? (below - above) * 0.36 : (y - away - 10 - above) * 0.17;
+    placeWords(begin, room, above, below, anchor, wide ? above + 24 : top + 80, wide ? size.height : y - 24);
 }
 
 } // namespace music

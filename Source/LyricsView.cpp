@@ -16,6 +16,10 @@ constexpr double lineSize = 34;
 constexpr double lineSpacing = 23;
 constexpr double unsung = 0.38;
 constexpr double dim = 0.24;
+// The translation, below its line, and how much of it shows while the line is sung.
+constexpr double translationSize = 19;
+constexpr double translationSpacing = 8;
+constexpr double translationAlpha = 0.55;
 // How long the light takes to fade ahead of the voice, in points.
 constexpr double edge = 25;
 // How much a word rises while it is sung.
@@ -41,7 +45,10 @@ class LyricLine final : public View {
     public:
     // `times` is what the engine says of its words.
     static std::shared_ptr<LyricLine>
-    create(std::string text, uint64_t start, const std::string &times, double size, double alpha) {
+    create(
+        std::string text, uint64_t start, const std::string &times, double size, double alpha,
+        const std::string &translation = {}
+    ) {
         auto line = std::make_shared<LyricLine>();
         line->start = start;
         line->text_ = std::move(text);
@@ -49,6 +56,13 @@ class LyricLine final : public View {
         line->size_ = size;
         line->font_ = Font::systemFont(size, FontWeight::Bold);
         line->install(times);
+        if (!translation.empty()) {
+            line->translation_ = line->makeLabel();
+            line->translation_->setNumberOfLines(0);
+            line->translation_->setText(translation);
+            line->translation_->setAlpha(0);
+            line->addSubview(line->translation_);
+        }
         return line;
     }
 
@@ -83,6 +97,12 @@ class LyricLine final : public View {
         height_ = std::ceil(layout_->size().height);
         whole_->setFrame({0, 0, width, height_});
         group_->setFrame({0, 0, width, height_});
+        if (translation_) {
+            translation_->setFont(Font::systemFont(translationSize * scale, FontWeight::Semibold));
+            const double height = std::ceil(translation_->sizeThatFits({width, 1e6}).height);
+            translation_->setFrame({0, height_ + translationSpacing, width, height});
+            translationHeight_ = translationSpacing + height;
+        }
         for (auto &word : words_) {
             if (word.view) {
                 word.view->removeFromSuperview();
@@ -97,7 +117,18 @@ class LyricLine final : public View {
 
     // None while a rest is not now.
     double height() const {
-        return isRest() && !current_ ? 0 : height_;
+        return isRest() && !current_ ? 0 : height_ + (translates_ ? translationHeight_ : 0);
+    }
+
+    bool isTranslated() const {
+        return translation_ != nullptr;
+    }
+
+    void setTranslates(bool translates) {
+        translates_ = translates;
+        if (translation_) {
+            View::animate(0.35, [&] { updateTranslation(); });
+        }
     }
 
     void setCurrent(bool current) {
@@ -111,6 +142,7 @@ class LyricLine final : public View {
             if (whole_) {
                 whole_->setAlpha(!current ? alpha_ : parts ? 0 : 1);
             }
+            updateTranslation();
         });
     }
 
@@ -200,6 +232,13 @@ class LyricLine final : public View {
         }
     }
 
+    void updateTranslation() {
+        if (translation_) {
+            // The words of a song without times are whole, and so is what they mean.
+            translation_->setAlpha(!translates_ ? 0 : current_ || alpha_ == 1 ? translationAlpha : alpha_);
+        }
+    }
+
     std::shared_ptr<Label> makeLabel() const {
         auto label = std::make_shared<Label>();
         label->setFont(font_);
@@ -254,11 +293,15 @@ class LyricLine final : public View {
     double size_ = lineSize;
     Font font_ = Font::systemFont(lineSize);
     double alpha_ = 1;
+    // Of the line alone.
     double height_ = 0;
+    double translationHeight_ = 0;
     bool current_ = false;
+    bool translates_ = false;
     std::vector<Word> words_;
     std::shared_ptr<const StringLayout> layout_;
     std::shared_ptr<Label> whole_;
+    std::shared_ptr<Label> translation_;
     // The words, or the dots of a rest.
     std::shared_ptr<View> group_;
     std::array<std::shared_ptr<View>, 3> dots_;
@@ -290,8 +333,9 @@ void LyricsView::show(const Page &page) {
     for (const auto &section : page.sections) {
         for (const auto &item : section.items) {
             auto line = LyricLine::create(
-                item.name, item.milliseconds, item.detail, synced_ ? lineSize : 24, synced_ ? dim : 1
+                item.name, item.milliseconds, item.detail, synced_ ? lineSize : 24, synced_ ? dim : 1, item.subtitle
             );
+            line->setTranslates(translates_);
             if (!lines_.empty() && lines_.back()->isRest()) {
                 lines_.back()->end = line->start;
             }
@@ -323,6 +367,24 @@ void LyricsView::showMessage(const std::string &message) {
     setNeedsLayout();
 }
 
+bool LyricsView::isTranslated() const {
+    return std::ranges::any_of(lines_, &LyricLine::isTranslated);
+}
+
+void LyricsView::setTranslates(bool translates) {
+    if (translates_ == translates) {
+        return;
+    }
+    translates_ = translates;
+    for (const auto &line : lines_) {
+        line->setTranslates(translates);
+    }
+    if (width_ > 0) {
+        // Those that move make room for them, or close it.
+        follow(current_);
+    }
+}
+
 void LyricsView::setActive(bool active) {
     active_ = active;
     timestamp_.reset();
@@ -334,7 +396,7 @@ void LyricsView::setActive(bool active) {
 void LyricsView::layoutSubviews() {
     ScrollView::layoutSubviews();
     const double width = bounds().size.width;
-    if (width != width_ && width > 0) {
+    if (width != width_ && width > 2 * margin) {
         width_ = width;
         scale_ = std::clamp((width - 2 * margin) / 480, 1.0, 1.4);
         for (const auto &line : lines_) {
@@ -347,12 +409,8 @@ void LyricsView::layoutSubviews() {
     }
 }
 
-double LyricsView::anchor() const {
-    return std::max(76.0, bounds().size.height * part_);
-}
-
 double LyricsView::place() {
-    const double anchor = this->anchor();
+    const double anchor = anchor_;
     // Those that do not move begin where the edge ends its fade.
     double top = synced_ ? anchor : std::max(12.0, bounds().size.height * 0.12);
     double offset = 0;

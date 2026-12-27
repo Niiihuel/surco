@@ -20,6 +20,13 @@ Surco is under the MIT License (`LICENSE`). It has or uses the work of others, e
 - **Location:** not in this repository; the build brings it from https://github.com/Niiihuel/Morphglass
 - **License:** MIT License, with its own `THIRD_PARTY_NOTICES.md`
 
+## FFmpeg
+
+- **Location:** not in this repository nor in the packages. On Linux the app is linked to the system's own copy, through
+  Morphglass, to play the video of a song
+- **Upstream:** https://ffmpeg.org
+- **License:** LGPL 2.1 or later, or GPL, as each distribution builds it
+
 ## Phosphor Icons
 
 - **Location:** `Resources/Symbols`, converted by `Resources/symbols.py`, except `quote.bubble`, which joins two of them

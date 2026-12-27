@@ -10,6 +10,8 @@ if(APPLE)
     endif()
 elseif(NOT ANDROID)
     set(MORPHGLASS_BUILD_SDL ON)
+    # The videos behind the songs. The other platforms have a player of their own.
+    set(MORPHGLASS_BUILD_FFMPEG ON)
 endif()
 set(MORPHGLASS_BUILD_TESTS OFF)
 set(MORPHGLASS_SYMBOL_SCAN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Source")
@@ -62,6 +64,11 @@ target_include_directories(MusicApp PUBLIC Source)
 target_link_libraries(MusicApp PUBLIC Morphglass::Morphglass MusicEngine)
 target_compile_definitions(MusicApp PRIVATE MUSIC_VERSION="${PROJECT_VERSION}")
 set_target_properties(MusicApp PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+if(MORPHGLASS_BUILD_FFMPEG)
+    # shortcut: the app does not open where FFmpeg has another major version than the one it was built with; when it
+    # is packaged for more than one distribution, build a small one into it.
+    target_link_libraries(MusicApp PUBLIC Morphglass::FFmpeg)
+endif()
 
 set(musicDemo $<$<BOOL:${MUSIC_DEMO}>:${CMAKE_CURRENT_SOURCE_DIR}/Tests/DemoEngine.cpp>)
 

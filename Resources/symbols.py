@@ -18,6 +18,7 @@ import_phosphor.SYMBOLS = {
     "music.mic": ("microphone-stage", False, 1),
     "quote.bubble": ("chat-centered-text", False, 1),
     "quotes": ("quotes", True, 1),
+    "translate": ("translate", False, 1),
     "infinity": ("infinity", False, 1),
     "plus.circle": ("plus-circle", False, 1),
     "text.badge.plus": ("list-plus", False, 1),

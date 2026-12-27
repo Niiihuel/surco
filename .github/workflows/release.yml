@@ -21,7 +21,7 @@ jobs:
       - name: Install the dependencies
         run: >
           pacman -Syu --noconfirm --needed git cmake ninja clang gcc python pkgconf sdl3 pango shaderc
-          vulkan-headers vulkan-icd-loader at-spi2-core rust
+          vulkan-headers vulkan-icd-loader at-spi2-core rust ffmpeg
       - uses: actions/checkout@v7
       - name: Build
         run: |

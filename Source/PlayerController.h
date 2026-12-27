@@ -4,6 +4,7 @@
 #include "LyricsView.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Events/Timer/Timer.h"
+#include "Morphglass/Gestures/LongPressGestureRecognizer/LongPressGestureRecognizer.h"
 #include "Morphglass/Views/Slider/Slider.h"
 
 namespace music {
@@ -40,17 +41,33 @@ class PlayerController final : public morphglass::ViewController {
     void updateTime();
     void updateClock();
     void loadLyrics();
+    // The video of the song, while its picture is in sight.
+    void updateFilm();
+    void updateTranslation();
+    // Its button, over the words that have one.
+    void showTranslation();
+    // Over the words of a phone the controls leave some time after the last touch, and any other brings them back.
+    void updateRest();
+    void setAway(bool away);
+    void touched(morphglass::LongPressGestureRecognizer &gesture);
     void place();
     // As the player of a phone on its side: the picture at the left, and all the rest beside it.
     void placeLow();
-    // Where the words and the queue go. The buttons over the queue have their own top.
-    void placeWords(double begin, double room, double above, double below, double options, double end);
+    // The name of the song leaves one place and comes to the other, and does not cross the cover on its way.
+    void moveName(bool down);
+    void placeName();
+    // Where the words and the queue go, and the line that is sung. The buttons over the queue have their own top.
+    void placeWords(double begin, double room, double above, double below, double anchor, double options, double end);
     bool isLow() const {
         return size_.height < 560 && size_.width > size_.height;
     }
     // Whether the words and the queue go beside the picture, which makes room for them.
     bool isWide() const {
         return size_.width >= 900 && !isLow();
+    }
+    // Whether the picture is large, and not beside the name.
+    bool isWhole() const {
+        return isWide() || isLow() || mode_ == PlayerMode::Cover;
     }
     // What shows. Beside the picture there is always something: the words or, for a song without them, what follows.
     PlayerMode shown() const {
@@ -72,9 +89,20 @@ class PlayerController final : public morphglass::ViewController {
     std::string lyricsAddress_;
     // Whether the last song that was asked for has no lyrics.
     bool wordless_ = false;
+    std::string filmAddress_;
+    // What was last shown.
+    bool lyricsShown_ = false;
+    bool queueShown_ = false;
+    bool whole_ = true;
+    bool nameMoves_ = false;
+    lightmorph::Rect titlePlace_;
+    lightmorph::Rect artistPlace_;
+    bool away_ = false;
+    std::shared_ptr<morphglass::Timer> rest_;
     // While it is in sight and a song plays.
     std::shared_ptr<morphglass::Timer> clock_;
     bool appeared_ = false;
+    bool played_ = false;
     Shades shades_{morphglass::Color(0.12f, 0.12f, 0.13f), morphglass::Color::white()};
     std::shared_ptr<Backdrop> backdrop_;
     std::shared_ptr<Artwork> artwork_;
@@ -108,6 +136,7 @@ class PlayerController final : public morphglass::ViewController {
     std::shared_ptr<morphglass::View> lyricsFrame_;
     std::shared_ptr<morphglass::GradientView> lyricsMask_;
     std::shared_ptr<LyricsView> lyrics_;
+    std::shared_ptr<morphglass::Button> translate_;
     std::shared_ptr<PageController> queue_;
 };
 
