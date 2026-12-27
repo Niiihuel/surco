@@ -20,7 +20,8 @@ if(EXISTS "${MUSIC_MORPHGLASS}/CMakeLists.txt")
 else()
     include(FetchContent)
     # shortcut: without the patch a page or a row of covers that is at its end can take no touch any more, on screens of
-    # 1.5, 2.625 or 3 pixels a point; remove it here and in Platform/Android/morphglass.sh when Morphglass has it.
+    # 1.5, 2.625 or 3 pixels a point, and the small tab bar opens only at the top, and not on the way up; remove it here
+    # and in Platform/Android/morphglass.sh when Morphglass has both.
     set(musicPatch "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Morphglass.patch")
     # The one that this was tried with, so that a version is always built from the same.
     file(STRINGS cmake/Morphglass.commit musicCommit)
