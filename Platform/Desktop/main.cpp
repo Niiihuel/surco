@@ -68,13 +68,12 @@ int main() {
         SDL_free(path);
     }
     options.deviceName = "Surco";
-    options.language = "en";
     options.timeZone = timeZone();
-    // MUSIC_TRANSLATION=es translates lyrics to it, instead of to the system's language.
-    if (const char *language = std::getenv("MUSIC_TRANSLATION")) {
+    // MUSIC_LANGUAGE=es, instead of the system's.
+    if (const char *language = std::getenv("MUSIC_LANGUAGE")) {
         options.translation = language;
     } else if (SDL_Locale **locales = SDL_GetPreferredLocales(nullptr)) {
-        options.translation = locales[0] ? locales[0]->language : "";
+        options.translation = !locales[0] ? "" : locales[0]->country ? std::string(locales[0]->language) + "-" + locales[0]->country : locales[0]->language;
         SDL_free(locales);
     }
     options.dispatch = dispatch;

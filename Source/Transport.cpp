@@ -2,6 +2,7 @@
 #include "App.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
+#include "Words.h"
 
 using namespace morphglass;
 
@@ -42,19 +43,19 @@ void Transport::install() {
     timeline_->setTransform(lightmorph::Transform3D::scale(1, timelineScale));
     addSubview(timeline_);
 
-    shuffle_ = makeSymbolButton("shuffle", 16, "Shuffle", [] {
+    shuffle_ = makeSymbolButton("shuffle", 16, tr("Shuffle"), [] {
         Engine::shared().perform(MusicActionShuffle, !Engine::shared().state().shuffle);
     });
-    backward_ = makeSymbolButton("backward.fill", 18, "Previous", perform(MusicActionPrevious));
-    play_ = makeSymbolButton("play.fill", 22, "Play", perform(MusicActionToggle));
-    forward_ = makeSymbolButton("forward.fill", 18, "Next", perform(MusicActionNext));
-    repeat_ = makeSymbolButton("repeat", 16, "Repeat", [] {
+    backward_ = makeSymbolButton("backward.fill", 18, tr("Previous"), perform(MusicActionPrevious));
+    play_ = makeSymbolButton("play.fill", 22, tr("Play"), perform(MusicActionToggle));
+    forward_ = makeSymbolButton("forward.fill", 18, tr("Next"), perform(MusicActionNext));
+    repeat_ = makeSymbolButton("repeat", 16, tr("Repeat"), [] {
         Engine::shared().perform(MusicActionRepeat, !Engine::shared().state().repeat);
     });
-    more_ = makeSymbolButton("ellipsis", 17, "More", {});
+    more_ = makeSymbolButton("ellipsis", 17, tr("More"), {});
     more_->setShowsMenuAsPrimaryAction(true);
-    lyrics_ = makeSymbolButton("quote.bubble", 17, "Lyrics", [this] { handlers_.openPlayer(PlayerMode::Lyrics); });
-    queue_ = makeSymbolButton("list.bullet", 17, "Playing Next", [this] { handlers_.openPlayer(PlayerMode::Queue); });
+    lyrics_ = makeSymbolButton("quote.bubble", 17, tr("Lyrics"), [this] { handlers_.openPlayer(PlayerMode::Lyrics); });
+    queue_ = makeSymbolButton("list.bullet", 17, tr("Playing Next"), [this] { handlers_.openPlayer(PlayerMode::Queue); });
     volume_ = makeSymbolButton("airplay.audio", 17, "AirPlay", [this] {
         handlers_.openRoutes(volume_);
     });
@@ -69,10 +70,10 @@ void Transport::update() {
     const auto &state = Engine::shared().state();
     const bool empty = state.address.empty();
     cover_->setURL(smallCover(state.cover));
-    title_->setText(empty ? "Not Playing" : state.title);
+    title_->setText(empty ? tr("Not Playing") : state.title);
     artist_->setText(state.device.empty() ? state.artist : state.artist + " — " + state.device);
     play_->setImage(symbol(state.playing ? "pause.fill" : "play.fill", 22));
-    setToolTip(play_, state.playing ? "Pause" : "Play");
+    setToolTip(play_, state.playing ? tr("Pause") : tr("Play"));
     shuffle_->setTintColor(state.shuffle ? accentColor() : Color::label());
     shuffle_->setSelected(state.shuffle);
     repeat_->setTintColor(state.repeat ? accentColor() : Color::label());

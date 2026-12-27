@@ -5,6 +5,7 @@
 #include "Morphglass/Controllers/AlertController/AlertController.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Controllers/Presentation/PopoverPresentationController.h"
+#include "Words.h"
 
 using namespace morphglass;
 
@@ -29,7 +30,7 @@ std::shared_ptr<PlaylistEditor> PlaylistEditor::self() {
 
 void PlaylistEditor::viewDidLoad() {
     ViewController::viewDidLoad();
-    setTitle(isNew() ? "New Playlist" : "Edit Playlist");
+    setTitle(isNew() ? tr("New Playlist") : tr("Edit Playlist"));
     const auto weak = std::weak_ptr(self());
     close_ = BarButtonItem::systemItem(BarButtonSystemItem::Close, [weak] {
         if (const auto controller = weak.lock()) {
@@ -37,7 +38,7 @@ void PlaylistEditor::viewDidLoad() {
         }
     });
     navigationItem()->setLeftBarButtonItem(close_);
-    done_ = std::make_shared<BarButtonItem>(isNew() ? "Create" : "Save", [weak] {
+    done_ = std::make_shared<BarButtonItem>(isNew() ? tr("Create") : tr("Save"), [weak] {
         if (const auto controller = weak.lock()) {
             controller->save();
         }
@@ -64,7 +65,7 @@ void PlaylistEditor::viewDidLoad() {
         auto configuration = ButtonConfiguration::glass(
             button == doneButton_ ? ButtonConfiguration::Style::ProminentGlass : ButtonConfiguration::Style::Glass
         );
-        configuration.title = button == cancelButton_ ? "Cancel" : isNew() ? "Create" : "Save";
+        configuration.title = button == cancelButton_ ? tr("Cancel") : isNew() ? tr("Create") : tr("Save");
         configuration.titleFont = Font::systemFont(14, FontWeight::Medium);
         button->setConfiguration(configuration);
     }
@@ -101,13 +102,13 @@ void PlaylistEditor::viewDidLoad() {
         view()->addSubview(made);
         return made;
     };
-    name_ = field("Playlist Title", words_.name, 20, FontWeight::Semibold);
+    name_ = field(tr("Playlist Title"), words_.name, 20, FontWeight::Semibold);
     name_->setTextAlignment(TextAlignment::Center);
-    description_ = field("Description", words_.description, 16, FontWeight::Regular);
+    description_ = field(tr("Description"), words_.description, 16, FontWeight::Regular);
     // Without an account it is only on this device.
     const bool asks = isNew() && !Engine::shared().state().youtube;
     label_ = makeLabel(16, FontWeight::Regular);
-    label_->setText("Show on My Profile and in Search");
+    label_->setText(tr("Show on My Profile and in Search"));
     label_->setNumberOfLines(2);
     label_->setHidden(!asks);
     view()->addSubview(label_);
@@ -175,7 +176,7 @@ void PlaylistEditor::save() {
             return;
         }
         controller->update();
-        showProblem("Could Not Save the Playlist", error);
+        showProblem(tr("Could Not Save the Playlist"), error);
     });
 }
 
@@ -185,16 +186,16 @@ void PlaylistEditor::close() {
         return;
     }
     const auto ask =
-        AlertController::create(written().name, "Do you want to discard your changes?", AlertController::Style::ActionSheet);
+        AlertController::create(written().name, tr("Do you want to discard your changes?"), AlertController::Style::ActionSheet);
     ask->addAction(AlertAction::create(
-        "Discard Changes", AlertAction::Style::Destructive,
+        tr("Discard Changes"), AlertAction::Style::Destructive,
         [weak = std::weak_ptr(self())](AlertAction &) {
             if (const auto controller = weak.lock()) {
                 controller->dismiss(true);
             }
         }
     ));
-    ask->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel));
+    ask->addAction(AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel));
     if (const auto popover = ask->popoverPresentationController()) {
         if (isOnDesktop()) {
             popover->setSourceView(cancelButton_);

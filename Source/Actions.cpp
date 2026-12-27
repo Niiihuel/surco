@@ -10,6 +10,7 @@
 #include "Notice.h"
 #include "PageController.h"
 #include "PlaylistEditor.h"
+#include "Words.h"
 #include <algorithm>
 
 using namespace morphglass;
@@ -34,7 +35,7 @@ void perform(
 Item favorites() {
     Item item;
     item.address = "liked";
-    item.name = "Favorite Songs";
+    item.name = tr("Favorite Songs");
     item.kind = MusicKindPlaylist;
     return item;
 }
@@ -103,17 +104,17 @@ void offer(
     };
     Activity copy;
     copy.identifier = "music.share.copy";
-    copy.title = "Copy Link";
+    copy.title = tr("Copy Link");
     copy.image = symbol("link", 28);
     copy.perform = [url, title](const auto &) {
         Pasteboard::general().setString(url);
-        showNotice({"Link Copied", title, {}, "link", nullptr});
+        showNotice({tr("Link Copied"), title, {}, "link", nullptr});
     };
     activities.push_back(std::move(copy));
     if (const auto &system = Engine::shared().systemShare()) {
         Activity more;
         more.identifier = "music.share.more";
-        more.title = "More";
+        more.title = tr("More");
         more.image = symbol("ellipsis", 28);
         more.perform = [system, text = title + "\n" + url](const auto &) { system(text); };
         activities.push_back(std::move(more));
@@ -129,14 +130,14 @@ void offer(
 
 void showProblem(const std::string &title, const std::string &reason) {
     const bool library = Engine::shared().state().library;
-    const auto alert = AlertController::create(library ? title : "Your Account", reason);
+    const auto alert = AlertController::create(library ? title : tr("Your Account"), reason);
     if (library) {
         alert->addAction(AlertAction::create("OK", AlertAction::Style::Default));
     } else {
-        const auto signIn = AlertAction::create("Sign In", AlertAction::Style::Default, [](AlertAction &) {
+        const auto signIn = AlertAction::create(tr("Sign In"), AlertAction::Style::Default, [](AlertAction &) {
             Engine::shared().signIn();
         });
-        alert->addAction(AlertAction::create("Not Now", AlertAction::Style::Cancel));
+        alert->addAction(AlertAction::create(tr("Not Now"), AlertAction::Style::Cancel));
         alert->addAction(signIn);
         alert->setPreferredAction(signIn);
     }
@@ -146,27 +147,27 @@ void showProblem(const std::string &title, const std::string &reason) {
 void setFavorite(const Item &song, bool favorite) {
     Engine::shared().setFavorite(song, favorite, [song, favorite](const std::string &error, const std::string &) {
         if (!error.empty()) {
-            showProblem(favorite ? "Could Not Add to Favorites" : "Could Not Remove from Favorites", error);
+            showProblem(favorite ? tr("Could Not Add to Favorites") : tr("Could Not Remove from Favorites"), error);
             return;
         }
         Engine::shared().changed("liked");
         if (favorite) {
-            showNotice({"Added to", "Favorite Songs", {}, "star.fill", opening(favorites())});
+            showNotice({tr("Added to"), tr("Favorite Songs"), {}, "star.fill", opening(favorites())});
         } else {
-            showNotice({"Removed from Favorites", song.name, {}, "star", nullptr});
+            showNotice({tr("Removed from Favorites"), song.name, {}, "star", nullptr});
         }
     });
 }
 
 void playNext(const Item &song) {
-    perform(MusicActionPlayNext, 0, song.address, "Could Not Add the Song", [song](const auto &) {
-        showNotice({"Playing Next", song.name, song.cover, {}, nullptr});
+    perform(MusicActionPlayNext, 0, song.address, tr("Could Not Add the Song"), [song](const auto &) {
+        showNotice({tr("Playing Next"), song.name, song.cover, {}, nullptr});
     });
 }
 
 void enqueue(const Item &song) {
-    perform(MusicActionEnqueue, 0, song.address, "Could Not Add the Song", [song](const auto &) {
-        showNotice({"Added to Queue", song.name, song.cover, {}, nullptr});
+    perform(MusicActionEnqueue, 0, song.address, tr("Could Not Add the Song"), [song](const auto &) {
+        showNotice({tr("Added to Queue"), song.name, song.cover, {}, nullptr});
     });
 }
 
@@ -176,10 +177,10 @@ void setSaved(const Item &item, bool saved) {
             // Its page says again how it is, also if nothing was done.
             Engine::shared().changed(item.address);
             if (!error.empty()) {
-                showProblem(saved ? "Could Not Add to Library" : "Could Not Remove from Library", error);
+                showProblem(saved ? tr("Could Not Add to Library") : tr("Could Not Remove from Library"), error);
                 return;
             }
-            showNotice({saved ? "Added to Library" : "Removed from Library", item.name, item.cover, {}, nullptr});
+            showNotice({saved ? tr("Added to Library") : tr("Removed from Library"), item.name, item.cover, {}, nullptr});
         }
     );
 }
@@ -197,13 +198,13 @@ void addToPlaylist(const Item &item, const Item &playlist, std::function<void(bo
                 answer(error.empty());
             }
             if (!error.empty()) {
-                showProblem("Could Not Add to the Playlist", error);
+                showProblem(tr("Could Not Add to the Playlist"), error);
                 return;
             }
             Engine::shared().changed(playlist.address);
             if (!answer) {
                 const auto &cover = playlist.cover.empty() ? item.cover : playlist.cover;
-                const auto text = count == "1" ? "1 Song Added" : count + " Songs Added";
+                const auto text = tr(count + (count == "1" ? " Song Added" : " Songs Added"));
                 showNotice({text, playlist.name, cover, {}, opening(playlist)});
             }
         }
@@ -212,19 +213,19 @@ void addToPlaylist(const Item &item, const Item &playlist, std::function<void(bo
 
 void removeFromPlaylist(const Item &song, const std::string &playlist) {
     const auto text = playlist + "\n" + song.address;
-    perform(MusicActionRemoveFromPlaylist, 0, text, "Could Not Remove the Song", [song, playlist](const auto &) {
+    perform(MusicActionRemoveFromPlaylist, 0, text, tr("Could Not Remove the Song"), [song, playlist](const auto &) {
         Engine::shared().changed(playlist);
-        showNotice({"Removed from Playlist", song.name, song.cover, {}, nullptr});
+        showNotice({tr("Removed from Playlist"), song.name, song.cover, {}, nullptr});
     });
 }
 
 void choosePlaylist(const Item &item) {
-    const auto page = PageController::createPicker("library:playlists", "Add to Playlist", [item](const Item &playlist, const auto &) {
+    const auto page = PageController::createPicker("library:playlists", tr("Add to Playlist"), [item](const Item &playlist, const auto &) {
         shell().front()->dismiss(true);
         addToPlaylist(item, playlist);
     });
     page->navigationItem()->setLeftBarButtonItem(closeItem(page));
-    auto fresh = std::make_shared<BarButtonItem>("New Playlist", [item, weak = std::weak_ptr(page)] {
+    auto fresh = std::make_shared<BarButtonItem>(tr("New Playlist"), [item, weak = std::weak_ptr(page)] {
         if (const auto shown = weak.lock()) {
             shown->dismiss(true, [item](bool) { makePlaylist(item); });
         }
@@ -235,7 +236,7 @@ void choosePlaylist(const Item &item) {
 }
 
 void chooseSongs(const Item &playlist) {
-    const auto page = PageController::createPicker("recent", "Add Music", [playlist](const Item &song, const auto &answer) {
+    const auto page = PageController::createPicker("recent", tr("Add Music"), [playlist](const Item &song, const auto &answer) {
         addToPlaylist(song, playlist, answer);
     });
     page->navigationItem()->setRightBarButtonItem(
@@ -279,7 +280,7 @@ void editPlaylist(const Item &playlist) {
     // Not everything that has a menu knows its description.
     Engine::shared().page(playlist.address, [playlist](const Page &page) {
         if (!page.error.empty()) {
-            showProblem("Could Not Open the Playlist", page.error);
+            showProblem(tr("Could Not Open the Playlist"), page.error);
             return;
         }
         const auto save = [address = playlist.address](const auto &words, const PlaylistEditor::Answer &answer) {
@@ -300,18 +301,18 @@ void editPlaylist(const Item &playlist) {
 
 void deletePlaylist(const Item &playlist, std::weak_ptr<View> source, std::weak_ptr<BarButtonItem> button) {
     const auto ask = AlertController::create(
-        playlist.name, "Do you want to delete this playlist from your library?", AlertController::Style::ActionSheet
+        playlist.name, tr("Do you want to delete this playlist from your library?"), AlertController::Style::ActionSheet
     );
-    ask->addAction(AlertAction::create("Delete from Library", AlertAction::Style::Destructive, [playlist](AlertAction &) {
-        perform(MusicActionDeletePlaylist, 0, playlist.address, "Could Not Delete the Playlist", [playlist](const auto &) {
+    ask->addAction(AlertAction::create(tr("Delete from Library"), AlertAction::Style::Destructive, [playlist](AlertAction &) {
+        perform(MusicActionDeletePlaylist, 0, playlist.address, tr("Could Not Delete the Playlist"), [playlist](const auto &) {
             auto playlists = Engine::shared().playlists();
             std::erase_if(playlists, [&](const Item &item) { return item.address == playlist.address; });
             Engine::shared().setPlaylists(std::move(playlists));
             Engine::shared().changed(playlist.address, true);
-            showNotice({"Deleted from Library", playlist.name, playlist.cover, {}, nullptr});
+            showNotice({tr("Deleted from Library"), playlist.name, playlist.cover, {}, nullptr});
         });
     }));
-    ask->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel));
+    ask->addAction(AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel));
     const auto front = shell().front();
     if (const auto popover = ask->popoverPresentationController()) {
         const auto item = button.lock();
@@ -326,8 +327,8 @@ void deletePlaylist(const Item &playlist, std::weak_ptr<View> source, std::weak_
 }
 
 void invite(const Item &playlist, std::weak_ptr<View> source) {
-    perform(MusicActionInvite, 0, playlist.address, "Could Not Make the Invitation", [playlist, source](const auto &link) {
-        offer("Add songs to " + playlist.name, link, nullptr, source);
+    perform(MusicActionInvite, 0, playlist.address, tr("Could Not Make the Invitation"), [playlist, source](const auto &link) {
+        offer(tr("Add songs to ") + playlist.name, link, nullptr, source);
     });
 }
 

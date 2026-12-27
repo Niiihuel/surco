@@ -1,5 +1,6 @@
 #include "Actions.h"
 #include "Engine.h"
+#include "Words.h"
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -110,5 +111,13 @@ int testEngine() {
     );
     engine.stop();
     std::filesystem::remove_all(data);
+    // The words of the app, and those of the engine that count something.
+    music::setLanguage("es-AR");
+    check(music::tr(std::string("Home")) == "Inicio" && music::tr(std::string("1,234 songs")) == "1.234 canciones" &&
+              music::tr(std::string("12 Monkeys")) == "12 Monkeys" && music::radioOf("Ana") == "Radio de Ana",
+          "the words are not in Spanish");
+    music::setLanguage("en-US");
+    check(music::tr(std::string("1,234 songs")) == "1,234 songs" && std::string(music::catalogLanguage()) == "en",
+          "the words are not in English");
     return failures;
 }

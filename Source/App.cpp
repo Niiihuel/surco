@@ -13,6 +13,7 @@
 #include "SignInController.h"
 #include "Transport.h"
 #include "Updates.h"
+#include "Words.h"
 
 using namespace morphglass;
 
@@ -47,26 +48,27 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         home_ = tab(home);
         new_ = tab(fresh);
         radio_ = tab(radio);
-        recent_ = std::make_shared<Tab>(recent.name, symbol(recent.symbol), recent.address, [](Tab &) {
+        recent_ = std::make_shared<Tab>(tr(recent.name), symbol(recent.symbol), recent.address, [](Tab &) {
             std::vector<Item> links;
             for (const auto &place : {playlists, artists, albums, songs, podcasts, history}) {
                 Item link;
                 link.address = place.address;
-                link.name = place.name;
+                link.name = tr(place.name);
                 link.cover = place.symbol;
                 link.kind = MusicKindPlaylist;
                 links.push_back(link);
             }
-            return makeNavigation(PageController::create(recent.address, "Library", links));
+            return makeNavigation(PageController::create(recent.address, tr("Library"), links));
         });
         podcasts_ = tab(podcasts);
         library_ = std::make_shared<TabGroup>(
-            "Library",
+            tr("Library"),
             symbol("rectangle.stack.fill"),
             "group:library",
             std::vector{recent_, tab(artists), tab(albums), tab(songs), podcasts_, tab(history)}
         );
         search_ = std::make_shared<SearchTab>([](Tab &) { return makeNavigation(PageController::createSearch()); });
+        search_->setTitle(tr("Search"));
         setMode(TabBarControllerMode::TabSidebar);
         setDelegate(self());
         setTabBarMinimizeBehavior(TabBarMinimizeBehavior::OnScrollDown);
@@ -83,12 +85,12 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         KeyCommand space;
         space.key = Key::Space;
         space.modifiers = 0;
-        space.title = "Play or Pause";
+        space.title = tr("Play or Pause");
         space.handler = [] { Engine::shared().perform(MusicActionToggle); };
         addKeyCommand(space);
         KeyCommand settings;
         settings.input = ",";
-        settings.title = "Settings…";
+        settings.title = tr("Settings…");
         settings.handler = [] { showSettings(); };
         addKeyCommand(settings);
 
@@ -191,7 +193,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
 
     static std::shared_ptr<Tab> tab(const Place &place) {
         return std::make_shared<Tab>(
-            place.name, symbol(place.symbol), place.address, [name = std::string(place.name)](Tab &tab) {
+            tr(place.name), symbol(place.symbol), place.address, [name = std::string(tr(place.name))](Tab &tab) {
                 return makeNavigation(PageController::create(tab.identifier(), name));
             }
         );
@@ -216,9 +218,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         const auto before = playlists_ ? playlists_->children() : std::vector<std::shared_ptr<Tab>>();
         std::vector<std::shared_ptr<Tab>> children{
             before.empty() ? std::make_shared<Tab>(
-                                 "All Playlists", symbol("square.grid.2x2"), playlists.address,
+                                 tr("All Playlists"), symbol("square.grid.2x2"), playlists.address,
                                  [](Tab &tab) {
-                                     return makeNavigation(PageController::create(tab.identifier(), "Playlists"));
+                                     return makeNavigation(PageController::create(tab.identifier(), tr("Playlists")));
                                  }
                              )
                            : before.front()
@@ -244,7 +246,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         if (has(before) && !has(children)) {
             setSelectedTab(children.front());
         }
-        playlists_ = std::make_shared<TabGroup>("Playlists", symbol(playlists.symbol), "group:playlists", children);
+        playlists_ = std::make_shared<TabGroup>(tr("Playlists"), symbol(playlists.symbol), "group:playlists", children);
         playlists_->setHidden(traitCollection().horizontalSizeClass != UserInterfaceSizeClass::Regular);
         setTabs({search_, home_, new_, radio_, library_, playlists_});
     }
@@ -285,7 +287,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         if (state.error != error_) {
             error_ = state.error;
             if (!error_.empty()) {
-                showProblem("Cannot Play", error_);
+                showProblem(tr("Cannot Play"), error_);
             }
         }
     }
@@ -391,7 +393,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             const auto show = [app, front, picker, title = state.title, artist = state.artist](
                                   std::shared_ptr<const Image> image
                               ) {
-                picker->setNowPlaying(std::move(image), title.empty() ? "Not Playing" : title, artist);
+                picker->setNowPlaying(std::move(image), title.empty() ? tr("Not Playing") : title, artist);
                 Engine::shared().observe(picker, [raw = picker.get()] {
                     const auto &state = Engine::shared().state();
                     raw->setPlaying(state.playing);
@@ -399,7 +401,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
                         return;
                     }
                     // The one that was chosen did not answer: back to the one that sounds.
-                    const auto &name = state.device.empty() ? "This Device" : state.device;
+                    const auto &name = state.device.empty() ? tr("This Device") : state.device;
                     const auto routes = raw->routes();
                     const auto at = std::ranges::find(routes, name, &AudioRoute::name);
                     if (at != routes.end()) {

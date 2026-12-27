@@ -44,7 +44,7 @@ final class SignIn extends LinearLayout {
         LinearLayout top = new LinearLayout(activity);
         top.setGravity(Gravity.CENTER_VERTICAL);
         Button cancel = new Button(activity, null, android.R.attr.borderlessButtonStyle);
-        cancel.setText("Cancel");
+        cancel.setText(android.R.string.cancel);
         cancel.setTextColor(0xFFFF4A5F);
         cancel.setAllCaps(false);
         cancel.setOnClickListener(self -> cancel());

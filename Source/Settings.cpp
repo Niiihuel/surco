@@ -6,6 +6,7 @@
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/Form/Form.h"
 #include "Updates.h"
+#include "Words.h"
 
 using namespace morphglass;
 
@@ -21,7 +22,7 @@ class SettingsController final : public ViewController {
     protected:
     void viewDidLoad() override {
         ViewController::viewDidLoad();
-        setTitle("Settings");
+        setTitle(tr("Settings"));
         const auto weak = std::weak_ptr(self());
         const auto close = [weak] {
             if (const auto controller = weak.lock()) {
@@ -43,12 +44,12 @@ class SettingsController final : public ViewController {
 
         // A computer has no bar, and its button is at the bottom.
         heading_ = makeLabel(17, FontWeight::Semibold);
-        heading_->setText("Settings");
+        heading_->setText(tr("Settings"));
         heading_->setTextAlignment(TextAlignment::Center);
         view()->addSubview(heading_);
         done_ = std::make_shared<Button>();
         auto configuration = ButtonConfiguration::glass(ButtonConfiguration::Style::ProminentGlass);
-        configuration.title = "Done";
+        configuration.title = tr("Done");
         configuration.titleFont = Font::systemFont(14, FontWeight::Medium);
         done_->setConfiguration(configuration);
         done_->setAction([close](const std::shared_ptr<Control> &) { close(); });
@@ -97,29 +98,29 @@ class SettingsController final : public ViewController {
         library_ = Engine::shared().state().library;
         youtube_ = Engine::shared().state().youtube;
         std::vector<FormSection> sections;
-        sections.push_back({"Music", {FormRow::picker("Source", {{"Spotify"}, {"YouTube"}}, youtube_, [](size_t chosen) {
+        sections.push_back({tr("Music"), {FormRow::picker(tr("Source"), {{"Spotify"}, {"YouTube"}}, youtube_, [](size_t chosen) {
             Engine::shared().perform(MusicActionYouTube, double(chosen));
-        })}, youtube_ ? "Without an account: your library is only on this device." : ""});
+        })}, youtube_ ? tr("Without an account: your library is only on this device.") : ""});
         // YouTube takes none. Whoever signed in to Spotify still is when it is chosen again.
         if (!youtube_) {
-            FormSection account{"Account", {}, {}};
+            FormSection account{tr("Account"), {}, {}};
             if (library_) {
                 account.rows.push_back(FormRow::content(account_));
                 account.rows.push_back(
-                    FormRow::button("Sign Out", [] { Engine::shared().perform(MusicActionSignOut); }, true)
+                    FormRow::button(tr("Sign Out"), [] { Engine::shared().perform(MusicActionSignOut); }, true)
                 );
                 readAccount();
             } else {
-                account.rows.push_back(FormRow::button("Sign In…", [] { Engine::shared().signIn(); }));
-                account.footer = "Your library, your playlists and full songs need a Spotify account.";
+                account.rows.push_back(FormRow::button(tr("Sign In…"), [] { Engine::shared().signIn(); }));
+                account.footer = tr("Your library, your playlists and full songs need a Spotify account.");
             }
             sections.push_back(std::move(account));
         }
 
         // A phone looks as its owner told it to.
         if (isOnDesktop()) {
-            sections.push_back({"General", {FormRow::picker(
-                "Appearance", {{"System"}, {"Light"}, {"Dark"}}, size_t(Engine::shared().settings().appearance),
+            sections.push_back({tr("General"), {FormRow::picker(
+                tr("Appearance"), {{tr("System")}, {tr("Light")}, {tr("Dark")}}, size_t(Engine::shared().settings().appearance),
                 [](size_t chosen) {
                     auto settings = Engine::shared().settings();
                     settings.appearance = static_cast<UserInterfaceStyle>(chosen);
@@ -127,12 +128,12 @@ class SettingsController final : public ViewController {
                 }
             )}, {}});
         }
-        sections.push_back({"Playback", {FormRow::toggle("Autoplay", Engine::shared().state().autoplay, [](bool on) {
+        sections.push_back({tr("Playback"), {FormRow::toggle(tr("Autoplay"), Engine::shared().state().autoplay, [](bool on) {
             Engine::shared().perform(MusicActionAutoplay, on);
         })}, {}});
         if (canUpdate()) {
-            sections.push_back({"Updates", {
-                FormRow::toggle("Check Automatically", Engine::shared().settings().checksForUpdates, [](bool on) {
+            sections.push_back({tr("Updates"), {
+                FormRow::toggle(tr("Check Automatically"), Engine::shared().settings().checksForUpdates, [](bool on) {
                     auto settings = Engine::shared().settings();
                     settings.checksForUpdates = on;
                     Engine::shared().setSettings(settings);
@@ -140,10 +141,10 @@ class SettingsController final : public ViewController {
                 FormRow::button(updateTitle(), [] { showUpdate(); }),
             }, {}});
         }
-        sections.push_back({"About", {
-            FormRow::labeled("Version", MUSIC_VERSION),
-            FormRow::link("Source Code", "GitHub", [] { Application::openURL(source); }),
-            FormRow::link("Licenses", {}, [] { Application::openURL(licenses); }),
+        sections.push_back({tr("About"), {
+            FormRow::labeled(tr("Version"), MUSIC_VERSION),
+            FormRow::link(tr("Source Code"), "GitHub", [] { Application::openURL(source); }),
+            FormRow::link(tr("Licenses"), {}, [] { Application::openURL(licenses); }),
         }, {}});
         form_->setSections(std::move(sections));
     }
@@ -151,7 +152,7 @@ class SettingsController final : public ViewController {
     void readAccount() {
         Engine::shared().page("account", [weak = std::weak_ptr(self())](const Page &page) {
             if (const auto controller = weak.lock()) {
-                controller->account_->configure(page.title.empty() ? "Your Account" : page.title, "Spotify");
+                controller->account_->configure(page.title.empty() ? tr("Your Account") : page.title, "Spotify");
                 controller->picture_->setURL(page.cover);
             }
         });

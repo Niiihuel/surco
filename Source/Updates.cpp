@@ -9,6 +9,7 @@
 #include "Morphglass/Views/Form/Form.h"
 #include "Morphglass/Views/ProgressView/ProgressView.h"
 #include "Notice.h"
+#include "Words.h"
 #include <array>
 #include <sstream>
 
@@ -64,28 +65,28 @@ class UpdateController final : public ViewController {
         switch (now.step) {
             case Step::None:
             case Step::Looking:
-                app_->configure("Surco", "Checking for updates…");
-                words = {"", "Cancel"};
+                app_->configure("Surco", tr("Checking for updates…"));
+                words = {"", tr("Cancel")};
                 break;
             case Step::Current:
-                app_->configure("Surco " MUSIC_VERSION, "Surco is up to date.");
-                words = {"Done", ""};
+                app_->configure("Surco " MUSIC_VERSION, tr("Surco is up to date."));
+                words = {tr("Done"), ""};
                 break;
             case Step::Found:
-                app_->configure(name, "You have " MUSIC_VERSION ".");
-                words = {"Update Now", "Later"};
+                app_->configure(name, std::string(tr("You have ")) + MUSIC_VERSION ".");
+                words = {tr("Update Now"), tr("Later")};
                 break;
             case Step::Coming:
-                app_->configure(name, "Downloading. The music goes on, and you can close this.");
-                words = {"", "Close"};
+                app_->configure(name, tr("Downloading. The music goes on, and you can close this."));
+                words = {"", tr("Close")};
                 break;
             case Step::Ready:
-                app_->configure(name, "Ready. The music stops while Surco opens again.");
-                words = {"Restart Now", "Later"};
+                app_->configure(name, tr("Ready. The music stops while Surco opens again."));
+                words = {tr("Restart Now"), tr("Later")};
                 break;
             case Step::Failed:
                 app_->configure(now.version.empty() ? "Surco" : name, now.error);
-                words = {"Try Again", "Close"};
+                words = {tr("Try Again"), tr("Close")};
                 break;
         }
         const bool looks = now.step == Step::Looking || now.step == Step::None;
@@ -95,7 +96,7 @@ class UpdateController final : public ViewController {
             sections[0].rows.push_back(FormRow::content(bar_));
         }
         if (!now.version.empty()) {
-            FormSection fresh{"What’s New", {}, {}};
+            FormSection fresh{tr("What’s New"), {}, {}};
             std::istringstream notes(now.notes);
             for (std::string line; std::getline(notes, line);) {
                 // As plain text: without the marks of its titles and lists.
@@ -108,7 +109,7 @@ class UpdateController final : public ViewController {
                     fresh.rows.push_back(FormRow::content(text));
                 }
             }
-            fresh.rows.push_back(FormRow::link("Read More", "GitHub", [] { Application::openURL(update().page); }));
+            fresh.rows.push_back(FormRow::link(tr("Read More"), "GitHub", [] { Application::openURL(update().page); }));
             sections.push_back(std::move(fresh));
         }
         form_->setSections(std::move(sections));
@@ -138,7 +139,7 @@ class UpdateController final : public ViewController {
         view()->setBackgroundColor(Color::systemGroupedBackground());
         view()->setTintColor(accentColor());
         heading_ = makeLabel(17, FontWeight::Semibold);
-        heading_->setText("Software Update");
+        heading_->setText(tr("Software Update"));
         heading_->setTextAlignment(TextAlignment::Center);
         view()->addSubview(heading_);
         wheel_ = std::make_shared<ActivityIndicatorView>(ActivityIndicatorViewStyle::Medium);
@@ -256,7 +257,7 @@ void look(bool asked) {
             std::getline(lines, now.version);
             std::getline(lines, now.page);
             now.notes.assign(std::istreambuf_iterator<char>(lines), {});
-            arrive(Step::Found, "Update Available");
+            arrive(Step::Found, tr("Update Available"));
         }
     );
 }
@@ -266,7 +267,7 @@ void install() {
     Engine::shared().perform(MusicActionUpdate, 0, {}, [](const std::string &error, const std::string &program) {
         update().error = sentence(error);
         update().program = program;
-        error.empty() ? arrive(Step::Ready, "Restart to Update") : arrive(Step::Failed, "Could Not Update");
+        error.empty() ? arrive(Step::Ready, tr("Restart to Update")) : arrive(Step::Failed, tr("Could Not Update"));
     });
 }
 } // namespace
@@ -280,7 +281,7 @@ bool hasUpdate() {
 }
 
 std::string updateTitle() {
-    return !hasUpdate() ? "Check for Updates…" : "Update to " + update().version + "…";
+    return !hasUpdate() ? tr("Check for Updates…") : tr("Update to ") + update().version + "…";
 }
 
 void showUpdate() {

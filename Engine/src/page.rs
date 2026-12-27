@@ -160,8 +160,9 @@ impl Page {
         });
         let shown = home.sections.iter().flat_map(|section| &section.items).filter(|item| item.kind == Kind::Artist);
         let shown = shown.map(|item| station(&item.uri, &item.name, "Artist", item.cover_url.clone()));
-        // Spotify names each one after its artist or song, in English too.
-        let radios = |section: &&Section| section.items.iter().all(|item| item.name.ends_with("Radio"));
+        // Spotify names each one after its artist or song: "Ana Radio", or "Radio de Ana" in Spanish.
+        let named = |item: &Item| item.name.ends_with("Radio") || item.name.starts_with("Radio ");
+        let radios = |section: &&Section| section.items.iter().all(named);
         let offered = home.sections.iter().filter(|section| !section.items.is_empty()).filter(radios);
         let mut seen = HashSet::new();
         let artists = shown.chain(history.iter().filter_map(by)).filter(|row| seen.insert(row.address.clone()));

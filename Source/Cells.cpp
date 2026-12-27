@@ -5,6 +5,7 @@
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Resources/ResourceBundle.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
+#include "Words.h"
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -222,7 +223,7 @@ void closeWithEscape(ViewController &controller) {
     KeyCommand close;
     close.key = Key::Escape;
     close.modifiers = 0;
-    close.title = "Close";
+    close.title = tr("Close");
     close.handler = [&controller] { controller.dismiss(true); };
     controller.addKeyCommand(close);
 }
@@ -262,7 +263,7 @@ std::shared_ptr<Menu> group(std::vector<std::shared_ptr<MenuElement>> elements, 
 }
 
 std::shared_ptr<Action> shareAction(const Item &item, std::weak_ptr<View> source) {
-    return Action::create("Share", symbol("square.and.arrow.up"), {}, [item, source](Action &) {
+    return Action::create(tr("Share"), symbol("square.and.arrow.up"), {}, [item, source](Action &) {
         share(item, source);
     });
 }
@@ -271,7 +272,7 @@ std::shared_ptr<Action> shareAction(const Item &item, std::weak_ptr<View> source
 std::shared_ptr<MenuElement> addToPlaylistElement(const Item &item) {
     const auto image = symbol("text.badge.plus");
     if (!isOnDesktop()) {
-        return Action::create("Add to Playlist…", image, {}, [item](Action &) { choosePlaylist(item); });
+        return Action::create(tr("Add to Playlist…"), image, {}, [item](Action &) { choosePlaylist(item); });
     }
     std::vector<std::shared_ptr<MenuElement>> lists;
     for (const auto &playlist : Engine::shared().playlists()) {
@@ -282,12 +283,12 @@ std::shared_ptr<MenuElement> addToPlaylistElement(const Item &item) {
         }
     }
     std::vector<std::shared_ptr<MenuElement>> groups{
-        group({Action::create("New Playlist…", symbol("plus"), {}, [item](Action &) { makePlaylist(item); })})
+        group({Action::create(tr("New Playlist…"), symbol("plus"), {}, [item](Action &) { makePlaylist(item); })})
     };
     if (!lists.empty()) {
         groups.push_back(group(std::move(lists)));
     }
-    return Menu::create("Add to Playlist", image, "add-to-playlist", MenuOptions::None, std::move(groups));
+    return Menu::create(tr("Add to Playlist"), image, "add-to-playlist", MenuOptions::None, std::move(groups));
 }
 
 } // namespace
@@ -295,13 +296,13 @@ std::shared_ptr<MenuElement> addToPlaylistElement(const Item &item) {
 const char *kindName(MusicKind kind) {
     switch (kind) {
         case MusicKindTrack:
-            return "Song";
+            return tr("Song");
         case MusicKindEpisode:
-            return "Episode";
+            return tr("Episode");
         case MusicKindAlbum:
-            return "Album";
+            return tr("Album");
         case MusicKindArtist:
-            return "Artist";
+            return tr("Artist");
         case MusicKindPlaylist:
             return "Playlist";
         case MusicKindShow:
@@ -321,7 +322,7 @@ std::shared_ptr<Menu> songMenu(
     const bool song = item.kind == MusicKindTrack;
     std::vector<std::shared_ptr<MenuElement>> first;
     if (item.address != Engine::shared().state().address) {
-        first.push_back(Action::create("Play", symbol("play.fill"), {}, [item, upcoming](Action &) {
+        first.push_back(Action::create(tr("Play"), symbol("play.fill"), {}, [item, upcoming](Action &) {
             upcoming ? Engine::shared().perform(MusicActionSkipTo, double(*upcoming))
                      : Engine::shared().play(item.address);
         }));
@@ -329,7 +330,7 @@ std::shared_ptr<Menu> songMenu(
     if (song) {
         const bool favorite = Engine::shared().isFavorite(item);
         first.push_back(Action::create(
-            favorite ? "Undo Favorite" : "Favorite", symbol(favorite ? "star.fill" : "star"), {},
+            favorite ? tr("Undo Favorite") : tr("Favorite"), symbol(favorite ? "star.fill" : "star"), {},
             [item, favorite](Action &) { setFavorite(item, !favorite); }
         ));
     }
@@ -344,17 +345,17 @@ std::shared_ptr<Menu> songMenu(
 
     std::vector<std::shared_ptr<MenuElement>> later;
     if (upcoming) {
-        auto remove = Action::create("Remove from Queue", symbol("trash"), {}, [upcoming](Action &) {
+        auto remove = Action::create(tr("Remove from Queue"), symbol("trash"), {}, [upcoming](Action &) {
             Engine::shared().perform(MusicActionRemoveUpcoming, double(*upcoming));
         });
         remove->setAttributes(MenuElementAttributes::Destructive);
         later.push_back(std::move(remove));
     } else if (item.address != Engine::shared().state().address) {
         later.push_back(Action::create(
-            "Play Next", symbol("text.line.first.and.arrowtriangle.forward"), {}, [item](Action &) { playNext(item); }
+            tr("Play Next"), symbol("text.line.first.and.arrowtriangle.forward"), {}, [item](Action &) { playNext(item); }
         ));
         later.push_back(Action::create(
-            "Add to Queue", symbol("text.line.last.and.arrowtriangle.forward"), {}, [item](Action &) { enqueue(item); }
+            tr("Add to Queue"), symbol("text.line.last.and.arrowtriangle.forward"), {}, [item](Action &) { enqueue(item); }
         ));
     }
     const auto go = [&](const char *title, const char *image, const std::string &address, const std::string &name) {
@@ -369,7 +370,7 @@ std::shared_ptr<Menu> songMenu(
         return action;
     };
     if (song && open) {
-        auto station = go("Create Station", "dot.radiowaves.left.and.right", "radio:" + item.address, item.name + " Radio");
+        auto station = go(tr("Create Station"), "dot.radiowaves.left.and.right", "radio:" + item.address, radioOf(item.name));
         station->setSubtitle({});
         later.push_back(std::move(station));
     }
@@ -379,19 +380,19 @@ std::shared_ptr<Menu> songMenu(
 
     std::vector<std::shared_ptr<MenuElement>> places;
     if (open && !item.albumAddress.empty()) {
-        places.push_back(go("Go to Album", "rectangle.stack", item.albumAddress, item.detail));
+        places.push_back(go(tr("Go to Album"), "rectangle.stack", item.albumAddress, item.detail));
     }
     if (open && !item.artistAddress.empty()) {
         // The address is of the first one.
         places.push_back(
-            go("Go to Artist", "music.mic", item.artistAddress, item.subtitle.substr(0, item.subtitle.find(',')))
+            go(tr("Go to Artist"), "music.mic", item.artistAddress, item.subtitle.substr(0, item.subtitle.find(',')))
         );
     }
     if (!places.empty()) {
         groups.push_back(group(std::move(places)));
     }
     if (!playlist.empty()) {
-        auto remove = Action::create("Remove from Playlist", symbol("trash"), {}, [item, playlist](Action &) {
+        auto remove = Action::create(tr("Remove from Playlist"), symbol("trash"), {}, [item, playlist](Action &) {
             removeFromPlaylist(item, playlist);
         });
         remove->setAttributes(MenuElementAttributes::Destructive);
@@ -422,7 +423,7 @@ pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonIt
             Engine::shared().play(address, {}, shuffled);
         });
     };
-    std::vector<std::shared_ptr<MenuElement>> first{play("Play", "play.fill", false), play("Shuffle", "shuffle", true)};
+    std::vector<std::shared_ptr<MenuElement>> first{play(tr("Play"), "play.fill", false), play(tr("Shuffle"), "shuffle", true)};
     if (!linkOf(item.address).empty()) {
         first.push_back(shareAction(item, source));
     }
@@ -433,7 +434,7 @@ pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonIt
     const bool own = Engine::shared().isOwn(item.address);
     std::vector<std::shared_ptr<MenuElement>> library;
     if (!own) {
-        library.push_back(Action::create("Add to Library", symbol("plus.circle"), {}, [item](Action &) {
+        library.push_back(Action::create(tr("Add to Library"), symbol("plus.circle"), {}, [item](Action &) {
             setSaved(item, true);
         }));
     }
@@ -445,15 +446,15 @@ pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonIt
     }
     if (own) {
         std::vector<std::shared_ptr<MenuElement>> change{
-            Action::create("Edit", symbol("pencil"), {}, [item](Action &) { editPlaylist(item); })
+            Action::create(tr("Edit"), symbol("pencil"), {}, [item](Action &) { editPlaylist(item); })
         };
         // One of this device is nobody else's.
         if (item.address.starts_with("spotify:")) {
             const auto image = symbol("person.crop.circle.badge.plus");
-            change.push_back(Action::create("Invite Others", image, {}, [item, source](Action &) { invite(item, source); }));
+            change.push_back(Action::create(tr("Invite Others"), image, {}, [item, source](Action &) { invite(item, source); }));
         }
         groups.push_back(group(std::move(change)));
-        auto remove = Action::create("Delete from Library", symbol("trash"), {}, [item, source, button](Action &) {
+        auto remove = Action::create(tr("Delete from Library"), symbol("trash"), {}, [item, source, button](Action &) {
             deletePlaylist(item, source, button);
         });
         remove->setAttributes(MenuElementAttributes::Destructive);
@@ -696,7 +697,7 @@ void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> 
         playing_ = std::make_shared<ImageView>(symbol("speaker.wave.3.fill", 15));
         playing_->setTintColor(accentColor());
         playing_->setContentGravity(lightmorph::ContentGravity::Center);
-        more_ = makeSymbolButton("ellipsis", 17, "More", {});
+        more_ = makeSymbolButton("ellipsis", 17, tr("More"), {});
         more_->setShowsMenuAsPrimaryAction(true);
         more_->addAction(
             [this](const std::shared_ptr<Control> &) {
@@ -753,7 +754,7 @@ void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> 
     arrow_->setHidden(item.isSong());
     more_->setImage(symbol("ellipsis", 17));
     more_->setMenu(std::move(menu));
-    setToolTip(more_, "More");
+    setToolTip(more_, tr("More"));
     add_ = {};
     setDragHandler({});
     contentView()->setAlpha(item.enabled || !item.isSong() ? 1 : 0.4);
@@ -766,7 +767,7 @@ void SongCell::setAdder(std::function<void()> add, bool added) {
     more_->setHidden(!add);
     more_->setImage(symbol(added ? "checkmark" : "plus.circle", added ? 17 : 20));
     more_->setUserInteractionEnabled(!added);
-    setToolTip(more_, added ? "Added" : "Add");
+    setToolTip(more_, added ? tr("Added") : tr("Add"));
     arrow_->setHidden(true);
     add_ = std::move(add);
 }
@@ -855,9 +856,9 @@ void HeaderCell::configure(
         title_ = makeHeaderTitle();
         subtitle_ = makeLabel(20, FontWeight::Regular);
         detail_ = makeLabel(13, FontWeight::Medium);
-        play_ = makeHeaderButton("Play");
-        shuffle_ = makeHeaderButton("Shuffle");
-        saveButton_ = makeHeaderButton("Add to Library");
+        play_ = makeHeaderButton(tr("Play"));
+        shuffle_ = makeHeaderButton(tr("Shuffle"));
+        saveButton_ = makeHeaderButton(tr("Add to Library"));
         const std::vector<std::shared_ptr<View>> views{title_, subtitle_, detail_, play_, shuffle_, saveButton_};
         for (const auto &view : views) {
             contentView()->addSubview(view);
@@ -945,7 +946,7 @@ void HeaderCell::updateButtons() {
     configuration.cornerRadius = ButtonConfiguration::capsule;
     configuration.image = symbol("play.fill", 16);
     configuration.imagePadding = 6;
-    configuration.title = "Play";
+    configuration.title = tr("Play");
     configuration.titleFont = Font::systemFont(17, FontWeight::Semibold);
     configuration.contentInsets = {};
     configuration.foregroundColor = shades_ ? shades_->back : Color::systemBackground();
@@ -1110,7 +1111,7 @@ void SectionFooter::configure(const Section &section) {
         milliseconds += item.milliseconds;
     }
     const auto counted = [](uint64_t count, const std::string &one) {
-        return std::to_string(count) + " " + one + (count == 1 ? "" : "s");
+        return tr(std::to_string(count) + " " + one + (count == 1 ? "" : "s"));
     };
     const auto minutes = std::max<uint64_t>(1, milliseconds / 60'000);
     const bool song = section.items.front().kind == MusicKindTrack;

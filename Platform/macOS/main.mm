@@ -4,6 +4,7 @@
 #include "Engine.h"
 #include "Settings.h"
 #include "Updates.h"
+#include "Words.h"
 
 @interface MusicAppDelegate : NSObject <NSApplicationDelegate>
 @end
@@ -15,14 +16,16 @@
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
+    const std::string language = NSLocale.preferredLanguages.firstObject.UTF8String ?: "";
+    music::setLanguage(language);
     NSMenu *menu = [NSMenu new];
     NSMenuItem *item = [NSMenuItem new];
     item.submenu = [[NSMenu alloc] initWithTitle:@"Surco"];
-    [item.submenu addItemWithTitle:@"Check for Updates…" action:@selector(checkForUpdates:) keyEquivalent:@""];
+    [item.submenu addItemWithTitle:@(music::tr("Check for Updates…")) action:@selector(checkForUpdates:) keyEquivalent:@""];
     [item.submenu addItem:NSMenuItem.separatorItem];
-    [item.submenu addItemWithTitle:@"Settings…" action:@selector(showSettings:) keyEquivalent:@","];
+    [item.submenu addItemWithTitle:@(music::tr("Settings…")) action:@selector(showSettings:) keyEquivalent:@","];
     [item.submenu addItem:NSMenuItem.separatorItem];
-    [item.submenu addItemWithTitle:@"Quit Surco" action:@selector(terminate:) keyEquivalent:@"q"];
+    [item.submenu addItemWithTitle:@(music::tr("Quit Surco")) action:@selector(terminate:) keyEquivalent:@"q"];
     [menu addItem:item];
     NSApp.mainMenu = menu;
 
@@ -39,9 +42,8 @@
     music::Engine::Options options;
     options.dataDirectory = folder.path.UTF8String ?: "";
     options.deviceName = "Surco";
-    options.language = "en";
     options.timeZone = NSTimeZone.localTimeZone.name.UTF8String;
-    options.translation = NSLocale.preferredLanguages.firstObject.UTF8String ?: "";
+    options.translation = language;
     options.dispatch = [](std::function<void()> work) {
         dispatch_async(dispatch_get_main_queue(), ^{
           work();
@@ -60,7 +62,7 @@
     const auto failure = music::Engine::shared().start(std::move(options));
     if (!failure.empty()) {
         NSAlert *alert = [NSAlert new];
-        alert.messageText = @"Surco cannot start";
+        alert.messageText = @(music::tr("Surco cannot start"));
         alert.informativeText = @(failure.c_str()) ?: @"";
         [alert runModal];
         [NSApp terminate:nil];

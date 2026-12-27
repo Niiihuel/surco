@@ -1,9 +1,11 @@
 #include "Engine.h"
+#include "Words.h"
 #include <algorithm>
 #include <array>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 
 namespace music {
 namespace {
@@ -16,10 +18,10 @@ size_t bytesOf(const morphglass::Image &image) {
 constexpr size_t mostSearches = 30;
 
 Page copy(const MusicPage &page) {
-    Page result{page.error, page.title, page.subtitle, page.detail, page.description, page.cover, {}, page.saved};
+    Page result{tr(page.error), page.title, page.subtitle, tr(std::string(page.detail)), page.description, page.cover, {}, page.saved};
     for (size_t i = 0; i < page.count; ++i) {
         const auto &from = page.sections[i];
-        Section section{from.title, static_cast<Look>(from.look), {}};
+        Section section{tr(from.title), static_cast<Look>(from.look), {}};
         section.items.reserve(from.count);
         for (size_t j = 0; j < from.count; ++j) {
             const auto &item = from.items[j];
@@ -37,6 +39,12 @@ Page copy(const MusicPage &page) {
                  item.enabled,
                  item.favorite}
             );
+            // Those that the engine makes are named in English.
+            constexpr std::string_view radio = " Radio";
+            if (auto &made = section.items.back(); made.address.starts_with("radio:") && made.name.ends_with(radio)) {
+                made.name = radioOf(made.name.substr(0, made.name.size() - radio.size()));
+                made.subtitle = tr(made.subtitle);
+            }
         }
         result.sections.push_back(std::move(section));
     }
@@ -45,8 +53,8 @@ Page copy(const MusicPage &page) {
 
 State copy(const MusicState &state) {
     return {
-        state.address,      state.title,         state.artist,  state.cover,    state.error,
-        state.device,       state.position,      state.duration, state.queue,   state.album,
+        state.address,      state.title,         state.artist,  state.cover,    tr(state.error),
+        tr(state.device),       state.position,      state.duration, state.queue,   state.album,
         state.albumAddress, state.artistAddress, state.volume,  state.playing,  state.buffering,
         state.shuffle,      state.repeat,        state.autoplay, state.favorite, state.library,
         state.youtube,      state.plays,         state.update
@@ -76,12 +84,13 @@ Engine &Engine::shared() {
 
 std::string Engine::start(Options options) {
     options_ = std::move(options);
+    setLanguage(options_.translation);
     readSearches();
     readSettings();
     MusicConfiguration configuration{};
     configuration.dataDirectory = options_.dataDirectory.c_str();
     configuration.deviceName = options_.deviceName.c_str();
-    configuration.language = options_.language.c_str();
+    configuration.language = catalogLanguage();
     configuration.timeZone = options_.timeZone.c_str();
     configuration.translation = options_.translation.c_str();
     configuration.context = this;
@@ -113,7 +122,7 @@ std::string Engine::start(Options options) {
     };
     configuration.done = [](void *context, uint64_t request, const char *error, const char *answer) {
         const auto self = static_cast<Engine *>(context);
-        self->options_.dispatch([self, request, error = std::string(error), answer = std::string(answer)] {
+        self->options_.dispatch([self, request, error = std::string(tr(error)), answer = std::string(answer)] {
             if (const auto found = self->done_.extract(request)) {
                 found.mapped()(error, answer);
             }

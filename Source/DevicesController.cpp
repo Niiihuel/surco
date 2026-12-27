@@ -2,6 +2,7 @@
 #include "Cells.h"
 #include "Morphglass/Controllers/Presentation/PopoverPresentationController.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
+#include "Words.h"
 #include <algorithm>
 
 using namespace morphglass;
@@ -126,7 +127,7 @@ void DevicesController::stateChanged() {
         return;
     }
     // The one that was chosen did not answer: back to the one that sounds.
-    const auto &name = state.device.empty() ? "This Device" : state.device;
+    const auto &name = state.device.empty() ? tr("This Device") : state.device;
     if (std::ranges::find(devices_, name, &Item::name) != devices_.end()) {
         for (size_t i = 0; i < rows_.size(); ++i) {
             rows_[i]->setSelected(devices_[i].name == name);

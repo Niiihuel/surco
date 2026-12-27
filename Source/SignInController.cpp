@@ -4,6 +4,7 @@
 #include "Morphglass/Controllers/Presentation/SheetPresentationController.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
+#include "Words.h"
 
 using namespace morphglass;
 
@@ -75,9 +76,9 @@ void SignInController::start() {
     }
     const bool browser = cookies_.empty();
     show(
-        Step::Waiting, browser ? "Sign In to Spotify" : "Signing In…",
-        browser ? "Finish in the window that just opened. This one will tell you when you are in."
-                : "Checking your account. It only takes a moment."
+        Step::Waiting, browser ? tr("Sign In to Spotify") : tr("Signing In…"),
+        browser ? tr("Finish in the window that just opened. This one will tell you when you are in.")
+                : tr("Checking your account. It only takes a moment.")
     );
     Engine::shared().perform(
         MusicActionSignIn, 0, cookies_,
@@ -87,11 +88,11 @@ void SignInController::start() {
                 return;
             }
             if (!error.empty()) {
-                controller->show(Step::Failed, "You Are Not Signed In", sentence(error));
+                controller->show(Step::Failed, tr("You Are Not Signed In"), sentence(error));
                 return;
             }
             controller->show(
-                Step::Done, name.empty() ? "Welcome" : "Welcome, " + name, "You are signed in. Your library is on its way."
+                Step::Done, name.empty() ? tr("Welcome") : tr("Welcome, ") + name, tr("You are signed in. Your library is on its way.")
             );
             if (const auto window = controller->view()->window()) {
                 window->eventDispatcher()->addTimer(Timer::create(greeting, false, [weak](Timer &) {
@@ -124,11 +125,11 @@ void SignInController::show(Step step, const std::string &title, const std::stri
     first_->setHidden(waits);
     second_->setHidden(step == Step::Done);
     auto configuration = ButtonConfiguration::glass(ButtonConfiguration::Style::ProminentGlass);
-    configuration.title = step == Step::Done ? "Done" : "Try Again";
+    configuration.title = step == Step::Done ? tr("Done") : tr("Try Again");
     configuration.titleFont = Font::systemFont(17, FontWeight::Semibold);
     first_->setConfiguration(configuration);
     configuration = ButtonConfiguration::glass();
-    configuration.title = waits ? "Cancel" : "Not Now";
+    configuration.title = waits ? tr("Cancel") : tr("Not Now");
     configuration.titleFont = Font::systemFont(17, FontWeight::Regular);
     second_->setConfiguration(configuration);
     view()->setNeedsLayout();

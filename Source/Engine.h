@@ -108,9 +108,8 @@ class Engine {
     struct Options {
         std::string dataDirectory;
         std::string deviceName;
-        std::string language;
         std::string timeZone;
-        // The language of the system, such as "es-AR", which lyrics are translated to.
+        // The language of the system, such as "es-AR", which the app speaks if it can and lyrics are translated to.
         std::string translation;
         // Runs it later on the thread of the interface. Called from any thread.
         std::function<void(std::function<void()>)> dispatch;

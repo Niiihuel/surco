@@ -65,6 +65,7 @@ add_library(MusicApp OBJECT
     Source/PageController.cpp
     Source/PlayerController.cpp
     Source/Transport.cpp
+    Source/Words.cpp
     Source/App.cpp
     "${musicResources}")
 target_include_directories(MusicApp PUBLIC Source)

@@ -6,6 +6,7 @@
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Notice.h"
 #include "PageController.h"
+#include "Words.h"
 #include <algorithm>
 #include <cstdio>
 
@@ -111,7 +112,7 @@ void PlayerController::viewDidLoad() {
     lyricsFrame_->setAlpha(0);
     lyricsFrame_->setUserInteractionEnabled(false);
     view()->addSubview(lyricsFrame_);
-    queue_ = PageController::create("queue", "Playing Next");
+    queue_ = PageController::create("queue", tr("Playing Next"));
     queue_->setOpener(open_);
     addChild(queue_);
     view()->addSubview(queue_->view());
@@ -144,22 +145,22 @@ void PlayerController::viewDidLoad() {
     );
 
     const auto perform = [](MusicAction action) { return [action] { Engine::shared().perform(action); }; };
-    favorite_ = makeSymbolButton("star", 20, "Favorite", [] {
+    favorite_ = makeSymbolButton("star", 20, tr("Favorite"), [] {
         const auto song = Engine::shared().state().song();
         setFavorite(song, !Engine::shared().isFavorite(song));
     });
-    more_ = makeSymbolButton("ellipsis", 20, "More", {});
+    more_ = makeSymbolButton("ellipsis", 20, tr("More"), {});
     more_->setShowsMenuAsPrimaryAction(true);
-    shuffle_ = makeSymbolButton("shuffle", 18, "Shuffle", [] {
+    shuffle_ = makeSymbolButton("shuffle", 18, tr("Shuffle"), [] {
         Engine::shared().perform(MusicActionShuffle, !Engine::shared().state().shuffle);
     });
-    backward_ = makeSymbolButton("backward.fill", 30, "Previous", perform(MusicActionPrevious));
-    play_ = makeSymbolButton("play.fill", 42, "Play", perform(MusicActionToggle));
-    forward_ = makeSymbolButton("forward.fill", 30, "Next", perform(MusicActionNext));
-    repeat_ = makeSymbolButton("repeat", 18, "Repeat", [] {
+    backward_ = makeSymbolButton("backward.fill", 30, tr("Previous"), perform(MusicActionPrevious));
+    play_ = makeSymbolButton("play.fill", 42, tr("Play"), perform(MusicActionToggle));
+    forward_ = makeSymbolButton("forward.fill", 30, tr("Next"), perform(MusicActionNext));
+    repeat_ = makeSymbolButton("repeat", 18, tr("Repeat"), [] {
         Engine::shared().perform(MusicActionRepeat, !Engine::shared().state().repeat);
     });
-    autoplay_ = makeSymbolButton("infinity", 18, "Similar Songs After the Last One", [] {
+    autoplay_ = makeSymbolButton("infinity", 18, tr("Similar Songs After the Last One"), [] {
         Engine::shared().perform(MusicActionAutoplay, !Engine::shared().state().autoplay);
     });
     const auto toggle = [this](PlayerMode mode) {
@@ -170,11 +171,11 @@ void PlayerController::viewDidLoad() {
             setMode(shown() == mode ? other : mode, true);
         };
     };
-    lyricsButton_ = makeSymbolButton("quote.bubble", 20, "Lyrics", toggle(PlayerMode::Lyrics));
-    queueButton_ = makeSymbolButton("list.bullet", 20, "Playing Next", toggle(PlayerMode::Queue));
+    lyricsButton_ = makeSymbolButton("quote.bubble", 20, tr("Lyrics"), toggle(PlayerMode::Lyrics));
+    queueButton_ = makeSymbolButton("list.bullet", 20, tr("Playing Next"), toggle(PlayerMode::Queue));
     routes_ = makeSymbolButton("airplay.audio", 20, "AirPlay", [this] { openRoutes_(routes_); });
 
-    translate_ = makeSymbolButton("translate", 16, "Translation", {});
+    translate_ = makeSymbolButton("translate", 16, tr("Translation"), {});
     translate_->setShowsMenuAsPrimaryAction(true);
 
     const std::vector<std::shared_ptr<View>> views{
@@ -191,7 +192,7 @@ void PlayerController::viewDidLoad() {
     }
     cover_->setAlpha(0);
     grabber_ = std::make_shared<Control>();
-    grabber_->addInteraction(std::make_shared<ToolTipInteraction>("Close"));
+    grabber_->addInteraction(std::make_shared<ToolTipInteraction>(tr("Close")));
     grabber_->addAction([this](const std::shared_ptr<Control> &) { dismiss(true); }, ControlEvent::TouchUpInside);
     const auto bar = std::make_shared<View>();
     bar->setUserInteractionEnabled(false);
@@ -200,7 +201,7 @@ void PlayerController::viewDidLoad() {
     bar->setBackgroundColor(Color::white().withAlphaComponent(0.4));
     grabber_->addSubview(bar);
     view()->addSubview(grabber_);
-    close_ = makeSymbolButton("chevron.down", 18, "Close", [this] { dismiss(true); });
+    close_ = makeSymbolButton("chevron.down", 18, tr("Close"), [this] { dismiss(true); });
     auto glass = ButtonConfiguration::glass();
     glass.image = symbol("chevron.down", 18);
     glass.contentInsets = {};
@@ -353,7 +354,7 @@ void PlayerController::updateFilm() {
 void PlayerController::updateTranslation() {
     const bool translates = Engine::shared().settings().translatesLyrics;
     lyrics_->setTranslates(translates);
-    const auto action = Action::create("Show Translation", symbol("translate"), {}, [this, translates](Action &) {
+    const auto action = Action::create(tr("Show Translation"), symbol("translate"), {}, [this, translates](Action &) {
         auto settings = Engine::shared().settings();
         settings.translatesLyrics = !translates;
         Engine::shared().setSettings(settings);
@@ -387,7 +388,7 @@ void PlayerController::askTranslation(bool asked) {
             View::animate(0.3, [&] { controller->showTranslation(); });
         }
         if (asked && !controller->lyrics_->isTranslated()) {
-            const auto why = page.error.empty() ? "These Lyrics Are in Your Language" : "Translation Not Available Now";
+            const auto why = page.error.empty() ? tr("These Lyrics Are in Your Language") : tr("Translation Not Available Now");
             showNotice({.text = why, .symbol = "translate"});
         }
     });
@@ -443,7 +444,7 @@ void PlayerController::loadLyrics() {
         }
         const bool wordless = !page.error.empty() || page.sections.empty();
         controller->translatable_ = !wordless && page.description == "translatable";
-        wordless ? controller->lyrics_->showMessage("There are no lyrics for this song.")
+        wordless ? controller->lyrics_->showMessage(tr("There are no lyrics for this song."))
                  : controller->lyrics_->show(page);
         if (std::exchange(controller->wordless_, wordless) != wordless && controller->isWide()) {
             controller->setMode(controller->mode_, true);
@@ -468,13 +469,13 @@ void PlayerController::stateChanged() {
     backdrop_->setURL(state.cover);
     artwork_->setURL(state.cover);
     cover_->setURL(state.cover);
-    title_->setText(state.address.empty() ? "Not Playing" : state.title);
+    title_->setText(state.address.empty() ? tr("Not Playing") : state.title);
     artist_->setText(state.artist);
     favorite_->setEnabled(!state.address.empty());
     more_->setEnabled(!state.address.empty());
     menu_.update(more_, open_);
     play_->setImage(symbol(state.playing ? "pause.fill" : "play.fill", 42));
-    setToolTip(play_, state.playing ? "Pause" : "Play");
+    setToolTip(play_, state.playing ? tr("Pause") : tr("Play"));
     updateColors();
     if (!volume_->isTracking()) {
         volume_->setValue(float(state.volume));
@@ -510,7 +511,7 @@ void PlayerController::updateColors() {
     favoriteOf_ = state.address;
     favorite_->setImage(symbol(favorite ? "star.fill" : "star", 20));
     favorite_->setSelected(favorite);
-    setToolTip(favorite_, favorite ? "Undo Favorite" : "Favorite");
+    setToolTip(favorite_, favorite ? tr("Undo Favorite") : tr("Favorite"));
     favorite_->setTintColor(front);
     more_->setTintColor(front);
     setChosen(shuffle_, "shuffle", state.shuffle, true, shades_);

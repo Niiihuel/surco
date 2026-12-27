@@ -32,7 +32,6 @@ std::string start() {
     // In a folder of its own: Surco 1 had its library in a file of the same name.
     options.dataDirectory = [folder URLByAppendingPathComponent:@"Music"].path.UTF8String ?: "";
     options.deviceName = UIDevice.currentDevice.name.UTF8String;
-    options.language = "en";
     options.timeZone = NSTimeZone.localTimeZone.name.UTF8String;
     options.translation = NSLocale.preferredLanguages.firstObject.UTF8String ?: "";
     options.dispatch = [](std::function<void()> work) {

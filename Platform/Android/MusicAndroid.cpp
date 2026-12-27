@@ -145,7 +145,6 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArra
     music::Engine::Options options;
     options.dataDirectory = text(env, files);
     options.deviceName = text(env, name);
-    options.language = "en";
     options.timeZone = text(env, zone);
     options.translation = text(env, language);
     options.dispatch = dispatch;

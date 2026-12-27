@@ -35,6 +35,7 @@ in `Platform`. Windows waits for the kit's text and pictures there.
   the account.
 - **The controls of each system**: the lock screen, the control panel, the Dynamic Island and the media keys.
 - **Updates** to the next version from the app itself, on Linux and macOS.
+- **English and Spanish**: the one of the system.
 
 ![What is new, on a computer](Documentation/Images/New.webp)
 

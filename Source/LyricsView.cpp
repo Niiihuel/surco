@@ -3,6 +3,7 @@
 #include "Morphglass/Text/StringLayout/StringLayout.h"
 #include "Scene/BlurFilter.h"
 #include "Typeset/TextLayout.h"
+#include "Words.h"
 #include <algorithm>
 #include <cmath>
 #include <sstream>
@@ -353,7 +354,7 @@ void LyricsView::show(const Page &page) {
         }
     }
     if (!page.subtitle.empty()) {
-        add(LyricLine::create("Written by: " + page.subtitle, UINT64_MAX, {}, 17, synced_ ? dim : 0.6));
+        add(LyricLine::create(tr("Written by: ") + page.subtitle, UINT64_MAX, {}, 17, synced_ ? dim : 0.6));
     }
     if (!tap_) {
         tap_ = std::make_shared<TapGestureRecognizer>();

@@ -270,7 +270,9 @@ impl Engine {
         }));
         let mut sections = sections.await;
         sections.retain(|shelf| !shelf.items.is_empty());
-        let songs = sections.iter().position(|shelf| shelf.title == "Top songs");
+        // Its songs are the only shelf that is a list, whatever it is called in the language that was asked for.
+        let songs = every(&page, &["musicShelfRenderer"]).first().map(|shelf| joined(title_of(shelf)));
+        let songs = songs.and_then(|title| sections.iter().position(|shelf| shelf.title == title));
         Ok(Sheet {
             name: joined(&header["title"]),
             detail: joined(&header["monthlyListenerCount"]),
@@ -597,7 +599,9 @@ fn card(card: &Value) -> Option<Item> {
 /// Whose it is or, where that is known, of what year. It begins with what it is, which the app says by itself.
 fn about(line: &Value, kind: Kind) -> String {
     let line = joined(line);
-    let parts = line.split(DOT).filter(|part| !["Album", "Single", "EP", "Playlist"].contains(part));
+    // In the languages of the app.
+    let what = ["Album", "Single", "EP", "Playlist", "Álbum", "Sencillo", "Lista", "Lista de reproducción"];
+    let parts = line.split(DOT).filter(|part| !what.contains(part));
     if kind == Kind::Artist { String::new() } else { parts.take(1).collect() }
 }
 
@@ -650,6 +654,7 @@ mod tests {
             super::card(&json!({ "title": texts(&[("Name", Value::Null)]), "subtitle": texts(&line), "navigationEndpoint": to(page, name) })).map(|item| (item.uri, item.subtitle))
         };
         assert_eq!(card("ALBUM", "MPa", "Single • Ana • 2020"), Some(("youtube:album:MPa".into(), "Ana".into())));
+        assert_eq!(card("ALBUM", "MPa", "Sencillo • Ana • 2020"), Some(("youtube:album:MPa".into(), "Ana".into())));
         assert_eq!(card("PLAYLIST", "VLPL1", "Someone • 54 songs"), Some(("youtube:playlist:PL1".into(), "Someone".into())));
         assert_eq!(card("ARTIST", "UCa", "3M monthly audience"), Some(("youtube:artist:UCa".into(), String::new())));
         assert_eq!(card("USER_CHANNEL", "UCb", "x"), None);

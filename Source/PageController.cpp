@@ -17,6 +17,7 @@
 #include "Morphglass/Views/NavigationItem/NavigationItem.h"
 #include "Morphglass/Controllers/TabBarController/TabBarController.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
+#include "Words.h"
 #include <algorithm>
 #include <cmath>
 
@@ -68,7 +69,7 @@ Item withKind(Item item) {
 
 std::shared_ptr<BarButtonItem> accountItem() {
     // On a phone it is all in the sheet.
-    auto item = std::make_shared<BarButtonItem>("Account", isOnDesktop() ? std::function<void()>() : [] { showSettings(); });
+    auto item = std::make_shared<BarButtonItem>(tr("Account"), isOnDesktop() ? std::function<void()>() : [] { showSettings(); });
     item->setImage(symbol("person.crop.circle.fill", 22)->withTintColor(accentColor()));
     item->setSharesBackground(false);
     if (isOnDesktop()) {
@@ -76,7 +77,7 @@ std::shared_ptr<BarButtonItem> accountItem() {
         item->setMenu(Menu::create({DeferredMenuElement::createUncached([](const auto &show) {
             const bool in = Engine::shared().state().library;
             std::vector<std::shared_ptr<MenuElement>> app{
-                Action::create("Settings…", symbol("gearshape"), {}, [](Action &) { showSettings(); })
+                Action::create(tr("Settings…"), symbol("gearshape"), {}, [](Action &) { showSettings(); })
             };
             if (canUpdate()) {
                 app.push_back(Action::create(updateTitle(), symbol("arrow.clockwise"), {}, [](Action &) { showUpdate(); }));
@@ -87,7 +88,7 @@ std::shared_ptr<BarButtonItem> accountItem() {
             // YouTube takes none.
             if (!Engine::shared().state().youtube) {
                 const auto image = symbol("person.crop.circle");
-                auto account = Action::create(in ? "Sign Out" : "Sign In…", image, {}, [in](Action &) {
+                auto account = Action::create(in ? tr("Sign Out") : tr("Sign In…"), image, {}, [in](Action &) {
                     in ? Engine::shared().perform(MusicActionSignOut) : Engine::shared().signIn();
                 });
                 groups.push_back(Menu::create({}, nullptr, {}, MenuOptions::DisplayInline, {std::move(account)}));
@@ -119,7 +120,7 @@ std::shared_ptr<PageController> PageController::create(Section section) {
 }
 
 std::shared_ptr<PageController> PageController::createSearch() {
-    auto controller = create("browse", "Search");
+    auto controller = create("browse", tr("Search"));
     controller->results_ = create(searches, {});
     return controller;
 }
@@ -169,7 +170,7 @@ void PageController::viewDidLoad() {
     collection_->registerCellClass<FeatureCell>("feature");
     collection_->registerCellClass<CategoryCell>("category");
     collection_->registerCellClass<KindCell>("kind");
-    collection_->registerCellClass<SongCell>("song");
+    collection_->registerCellClass<SongCell>(tr("song"));
     collection_->registerCellClass<HeaderCell>("header");
     collection_->registerCellClass<AddCell>("add");
     collection_->registerCellClass<CollectionViewListCell>("link");
@@ -224,7 +225,7 @@ void PageController::viewDidLoad() {
     }
     if (chosen_) {
         const auto search = SearchController::create();
-        search->searchBar()->setPlaceholder(address_ == playlists ? "Find in Playlists" : "Artists, Songs, and More");
+        search->searchBar()->setPlaceholder(address_ == playlists ? tr("Find in Playlists") : tr("Artists, Songs, and More"));
         search->setSearchResultsUpdater(self());
         navigationItem()->setSearchController(search);
         navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::Stacked);
@@ -258,8 +259,8 @@ void PageController::updateService() {
         return;
     }
     const auto bar = navigationItem()->searchController()->searchBar();
-    bar->setPlaceholder(youtube_ ? "Artists, Songs, and More" : "Artists, Songs, Podcasts, and More");
-    bar->setScopeButtonTitles({youtube_ ? "YouTube" : "Spotify", "Your Library"});
+    bar->setPlaceholder(youtube_ ? tr("Artists, Songs, and More") : tr("Artists, Songs, Podcasts, and More"));
+    bar->setScopeButtonTitles({youtube_ ? "YouTube" : "Spotify", tr("Your Library")});
 }
 
 void PageController::viewWillAppear(bool animated) {
@@ -273,11 +274,11 @@ void PageController::viewWillAppear(bool animated) {
         items.push_back(accountItem());
         if (updates_) {
             // As a Mac does it: a button that waits, and nothing that gets in the way.
-            items.push_back(std::make_shared<BarButtonItem>("Update", showUpdate));
+            items.push_back(std::make_shared<BarButtonItem>(tr("Update"), showUpdate));
         }
     }
     if (!chosen_ && address_ == playlists && library_) {
-        items.push_back(std::make_shared<BarButtonItem>("New Playlist", [] { makePlaylist(); }));
+        items.push_back(std::make_shared<BarButtonItem>(tr("New Playlist"), [] { makePlaylist(); }));
         items.back()->setImage(symbol("plus", 18));
     }
     if (!items.empty()) {
@@ -297,12 +298,12 @@ void PageController::updateItems() {
     if (!hasHeader(address_) || (page_.sections.empty() && !(own_ && loaded_))) {
         return;
     }
-    auto more = std::make_shared<BarButtonItem>("More");
+    auto more = std::make_shared<BarButtonItem>(tr("More"));
     more->setImage(symbol("ellipsis", 18));
     more->setMenu(pageMenu(subject(), view(), more));
     std::vector items{more};
     if (finder_ && traitCollection().userInterfaceIdiom != UserInterfaceIdiom::Phone && !navigationItem()->searchController()) {
-        items.push_back(std::make_shared<BarButtonItem>("Find", [weak = std::weak_ptr(self())] {
+        items.push_back(std::make_shared<BarButtonItem>(tr("Find"), [weak = std::weak_ptr(self())] {
             if (const auto controller = weak.lock()) {
                 controller->showFinder();
             }
@@ -310,8 +311,8 @@ void PageController::updateItems() {
         items.back()->setImage(symbol("line.3.horizontal.decrease", 18));
     }
     if (!linkOf(address_).empty()) {
-        auto send = std::make_shared<BarButtonItem>("Share");
-        send->setPrimaryAction(Action::create("Share", [weak = std::weak_ptr(self()), button = std::weak_ptr(send)](Action &) {
+        auto send = std::make_shared<BarButtonItem>(tr("Share"));
+        send->setPrimaryAction(Action::create(tr("Share"), [weak = std::weak_ptr(self()), button = std::weak_ptr(send)](Action &) {
             const auto controller = weak.lock();
             const auto item = button.lock();
             if (controller && item) {
@@ -561,10 +562,10 @@ void PageController::load() {
         rebuild();
         ContentUnavailableConfiguration empty = ContentUnavailableConfiguration::empty();
         empty.image = symbol("music.note.list", 48);
-        empty.text = "Your Library";
-        empty.secondaryText = "Sign in to see your songs, albums and playlists.";
+        empty.text = tr("Your Library");
+        empty.secondaryText = tr("Sign in to see your songs, albums and playlists.");
         empty.button.configuration = ButtonConfiguration::glass(ButtonConfiguration::Style::ProminentGlass);
-        empty.button.configuration.title = "Sign In";
+        empty.button.configuration.title = tr("Sign In");
         empty.button.action = [] { Engine::shared().signIn(); };
         setContentUnavailableConfiguration(std::make_shared<ContentUnavailableConfiguration>(empty));
         return;
@@ -635,7 +636,7 @@ void PageController::show(Page page) {
     }
     if (chosen_) {
         // Only what can be chosen, together.
-        Section all{address_ == "recent" ? "Recently Played" : "", Look::Songs, {}};
+        Section all{address_ == "recent" ? tr("Recently Played") : "", Look::Songs, {}};
         for (const auto &section : page_.sections) {
             std::ranges::copy_if(section.items, std::back_inserter(all.items), [&](const Item &item) {
                 return base_ == playlists ? item.enabled : item.isSong();
@@ -647,7 +648,7 @@ void PageController::show(Page page) {
         page_.sections = {std::move(all)};
     }
     if (address_ == "queue" && !page_.sections.empty()) {
-        page_.sections[0].title = "Playing Next";
+        page_.sections[0].title = tr("Playing Next");
     }
     // Home begins with large cards, as a shop window.
     if (address_ == "home" && !page_.sections.empty() && page_.sections[0].look == Look::Shelf) {
@@ -669,7 +670,7 @@ void PageController::showSearches() {
     kind_.clear();
     setContentUnavailableConfiguration(nullptr);
     if (const auto &items = Engine::shared().searches(); !items.empty()) {
-        page_.sections.push_back({searchesTitle, Look::Mixed, items});
+        page_.sections.push_back({tr(searchesTitle), Look::Mixed, items});
     }
     rebuild();
 }
@@ -677,9 +678,9 @@ void PageController::showSearches() {
 void PageController::showFailure(const std::string &reason) {
     ContentUnavailableConfiguration failure = ContentUnavailableConfiguration::empty();
     failure.image = symbol("exclamationmark.triangle", 44);
-    failure.text = "Cannot Load This Page";
+    failure.text = tr("Cannot Load This Page");
     failure.secondaryText = reason;
-    failure.button.configuration.title = "Try Again";
+    failure.button.configuration.title = tr("Try Again");
     failure.button.action = [weak = std::weak_ptr(self())] {
         if (const auto controller = weak.lock()) {
             controller->load();
@@ -698,7 +699,7 @@ void PageController::rebuild() {
         sections_.push_back({{}, Look::Links, std::move(links)});
     }
     if (results_ && !isCompact() && !found_.empty()) {
-        sections_.push_back({searchesTitle, Look::Shelf, found_});
+        sections_.push_back({tr(searchesTitle), Look::Shelf, found_});
     }
     const bool changes = own_ && loaded_;
     if (hasHeader(address_) && (changes || !page_.sections.empty())) {
@@ -707,7 +708,7 @@ void PageController::rebuild() {
     if (changes && !isOnDesktop()) {
         // A computer adds from the menu of what is added, as Apple Music does there.
         Item add;
-        add.name = "Add Music";
+        add.name = tr("Add Music");
         sections_.push_back({{}, Look::Add, {std::move(add)}});
     }
     // shortcut: only among what is found first; ask it for the kind once the engine can.
@@ -722,7 +723,7 @@ void PageController::rebuild() {
             kind.enabled = shown;
             kinds.items.push_back(std::move(kind));
         };
-        add("Top Results", !cut);
+        add(tr("Top Results"), !cut);
         for (const auto &section : page_.sections) {
             add(section.title, cut && section.title == kind_);
         }
@@ -744,7 +745,7 @@ void PageController::rebuild() {
         }
     }
     if (changes && !suggested_.empty()) {
-        sections_.push_back({"Suggested Songs", Look::Suggested, suggested_});
+        sections_.push_back({tr("Suggested Songs"), Look::Suggested, suggested_});
     }
     collection_->reloadData();
     if (!loaded_ || address_ == searches || !sections_.empty()) {
@@ -757,7 +758,7 @@ void PageController::rebuild() {
             ? ContentUnavailableConfiguration::search(found ? wordsOf(address_) : filter_)
             : ContentUnavailableConfiguration::empty();
     if (!found && filter_.empty()) {
-        empty.text = address_ == "queue" ? "The Queue Is Empty" : "Nothing Here Yet";
+        empty.text = address_ == "queue" ? tr("The Queue Is Empty") : tr("Nothing Here Yet");
     }
     setContentUnavailableConfiguration(std::make_shared<ContentUnavailableConfiguration>(empty));
 }
@@ -900,7 +901,7 @@ PageController::cellForItemAtIndexPath(CollectionView &view, const IndexPath &pa
         case Look::Mixed:
         case Look::Suggested:
         case Look::Songs: {
-            auto cell = view.dequeueReusableCell<SongCell>("song", path);
+            auto cell = view.dequeueReusableCell<SongCell>(tr("song"), path);
             const bool numbered = address_.find(":album:") != std::string::npos;
             const bool adds = section.look == Look::Suggested || chosen_;
             Item shown = item;
@@ -978,22 +979,22 @@ std::shared_ptr<CollectionReusableView> PageController::viewForSupplementaryElem
             }
         };
     }
-    if (section.title == searchesTitle) {
-        header->configure(section.title, {}, "Clear", [weak = std::weak_ptr(self())] {
+    if (section.title == tr(searchesTitle)) {
+        header->configure(section.title, {}, tr("Clear"), [weak = std::weak_ptr(self())] {
             Engine::shared().forgetSearches();
             if (const auto controller = weak.lock(); controller && controller->address_ == searches) {
                 controller->load();
             }
         });
     } else if (section.look == Look::Suggested) {
-        header->configure(section.title, {}, "Refresh", [weak = std::weak_ptr(self())] {
+        header->configure(section.title, {}, tr("Refresh"), [weak = std::weak_ptr(self())] {
             if (const auto controller = weak.lock()) {
                 controller->suggest();
             }
         });
     } else if (address_ == "queue") {
         header->configure(
-            section.title, {}, "Clear", [] { Engine::shared().perform(MusicActionClearUpcoming); }, true
+            section.title, {}, tr("Clear"), [] { Engine::shared().perform(MusicActionClearUpcoming); }, true
         );
     } else {
         header->configure(section.title, std::move(open));
@@ -1188,13 +1189,13 @@ void PageController::makeFinder() {
         }
     });
     finder_ = SearchController::create(matches_);
-    finder_->searchBar()->setPlaceholder(artist ? "Find in Artist" : address_ == "liked" ? "Find in Songs" : "Find in Playlist");
+    finder_->searchBar()->setPlaceholder(artist ? tr("Find in Artist") : address_ == "liked" ? tr("Find in Songs") : tr("Find in Playlist"));
     finder_->setSearchResultsUpdater(self());
     finder_->setDelegate(self());
     KeyCommand find;
     find.input = "f";
     find.modifiers = KeyCommand::Primary | InputModifier::Option;
-    find.title = "Find in Page";
+    find.title = tr("Find in Page");
     find.handler = [weak] {
         if (const auto controller = weak.lock()) {
             controller->showFinder();
