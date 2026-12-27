@@ -41,11 +41,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: Niiihuel/Morphglass
-          path: .build/Morphglass
-      - run: git -C .build/Morphglass apply "$PWD/cmake/Morphglass.patch"
+      - run: Platform/Android/morphglass.sh .build/Morphglass
       - name: Build
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
@@ -66,8 +62,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .build/macos
-          key: macos-${{ github.sha }}
-          restore-keys: macos-
+          key: macos-${{ hashFiles('cmake/Morphglass.*') }}-${{ github.sha }}
+          restore-keys: macos-${{ hashFiles('cmake/Morphglass.*') }}-
       - run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Build and open
         run: Platform/Apple.sh --demo
@@ -127,8 +123,8 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: .build/simulator
-          key: ios-${{ github.sha }}
-          restore-keys: ios-
+          key: ios-${{ hashFiles('cmake/Morphglass.*') }}-${{ github.sha }}
+          restore-keys: ios-${{ hashFiles('cmake/Morphglass.*') }}-
       - run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Build and open
         run: |

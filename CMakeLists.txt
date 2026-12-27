@@ -20,9 +20,11 @@ if(EXISTS "${MUSIC_MORPHGLASS}/CMakeLists.txt")
 else()
     include(FetchContent)
     # shortcut: without the patch a page or a row of covers that is at its end can take no touch any more, on screens of
-    # 1.5, 2.625 or 3 pixels a point; remove it here and in the workflows when Morphglass has it.
+    # 1.5, 2.625 or 3 pixels a point; remove it here and in Platform/Android/morphglass.sh when Morphglass has it.
     set(musicPatch "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Morphglass.patch")
-    FetchContent_Declare(morphglass GIT_REPOSITORY https://github.com/Niiihuel/Morphglass.git GIT_TAG main
+    # The one that this was tried with, so that a version is always built from the same.
+    file(STRINGS cmake/Morphglass.commit musicCommit)
+    FetchContent_Declare(morphglass GIT_REPOSITORY https://github.com/Niiihuel/Morphglass.git GIT_TAG ${musicCommit}
         PATCH_COMMAND sh -c "git apply --reverse --check '${musicPatch}' 2> /dev/null || git apply '${musicPatch}'")
     FetchContent_MakeAvailable(morphglass)
     set(MUSIC_MORPHGLASS "${morphglass_SOURCE_DIR}")

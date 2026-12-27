@@ -1,8 +1,8 @@
 diff --git a/Source/Views/ScrollView/ScrollView.cpp b/Source/Views/ScrollView/ScrollView.cpp
-index b835a90..5debda9 100644
+index d3c3162..5eb26b4 100644
 --- a/Source/Views/ScrollView/ScrollView.cpp
 +++ b/Source/Views/ScrollView/ScrollView.cpp
-@@ -535,7 +535,8 @@ lightmorph::Point ScrollView::minimumScrollOffset() const {
+@@ -536,7 +536,8 @@ lightmorph::Point ScrollView::minimumScrollOffset() const {
  
  lightmorph::Point ScrollView::maximumScrollOffset() const {
      // Upper scroll bounds: the pixel-rounded end of the content plus revealable padding, clamped so
@@ -12,7 +12,7 @@ index b835a90..5debda9 100644
      const double scale = pixelScale();
      const auto inset = adjustedContentInset();
      const auto reveal = revealableContentPadding();
-@@ -544,10 +545,13 @@ lightmorph::Point ScrollView::maximumScrollOffset() const {
+@@ -545,10 +546,13 @@ lightmorph::Point ScrollView::maximumScrollOffset() const {
      const double minimumX = detail::roundToPixel(-inset.left_, scale) - reveal.left;
      return {
          std::max(

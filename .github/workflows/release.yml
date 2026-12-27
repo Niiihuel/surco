@@ -67,11 +67,7 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/checkout@v7
-        with:
-          repository: Niiihuel/Morphglass
-          path: .build/Morphglass
-      - run: git -C .build/Morphglass apply "$PWD/cmake/Morphglass.patch"
+      - run: Platform/Android/morphglass.sh .build/Morphglass
       - name: Build
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
