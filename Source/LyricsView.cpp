@@ -492,6 +492,10 @@ bool LyricsView::advanceAnimations(double timestamp) {
     if (!active_ || !synced_ || times_.empty() || width_ <= 0 || !std::isfinite(timestamp)) {
         return pending;
     }
+    // More often, the light of a word looks the same and costs twice. The lines that move do it on their own.
+    if (timestamp_ && timestamp > *timestamp_ && timestamp - *timestamp_ < 1.0 / 75) {
+        return true;
+    }
     const double elapsed = timestamp_ ? std::clamp(timestamp - *timestamp_, 0.0, 0.1) : 0;
     timestamp_ = timestamp;
     const bool looked = untouched_ < patience;
