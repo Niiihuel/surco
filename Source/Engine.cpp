@@ -49,7 +49,7 @@ State copy(const MusicState &state) {
         state.device,       state.position,      state.duration, state.queue,   state.album,
         state.albumAddress, state.artistAddress, state.volume,  state.playing,  state.buffering,
         state.shuffle,      state.repeat,        state.autoplay, state.favorite, state.signedIn,
-        state.plays
+        state.plays,        state.update
     };
 }
 } // namespace
@@ -77,6 +77,7 @@ Engine &Engine::shared() {
 std::string Engine::start(Options options) {
     options_ = std::move(options);
     readSearches();
+    readSettings();
     MusicConfiguration configuration{};
     configuration.dataDirectory = options_.dataDirectory.c_str();
     configuration.deviceName = options_.deviceName.c_str();
@@ -127,6 +128,10 @@ std::string Engine::start(Options options) {
     static std::string reason;
     reason.clear();
     music_ = musicOpen(&configuration, [](void *, const char *text) { reason = text; });
+    if (music_ && !settings_.autoplay) {
+        // Which begins on.
+        musicPerform(music_, 0, MusicActionAutoplay, 0, "");
+    }
     return reason;
 }
 
@@ -175,6 +180,12 @@ void Engine::play(const std::string &address, const std::string &song, bool shuf
 }
 
 void Engine::perform(MusicAction action, double number, const std::string &text) {
+    if (action == MusicActionAutoplay) {
+        // Wherever it was changed.
+        auto settings = settings_;
+        settings.autoplay = number != 0;
+        setSettings(settings);
+    }
     musicPerform(music_, 0, action, number, text.c_str());
 }
 
@@ -276,6 +287,35 @@ void Engine::writeSearches() const {
         }
         file << '\n';
     }
+}
+
+// MARK: Settings
+
+// A name and a number in each line.
+void Engine::readSettings() {
+    settings_ = {};
+    std::ifstream file(std::filesystem::path(options_.dataDirectory) / "settings.txt");
+    int number = 0;
+    for (std::string name; file >> name >> number;) {
+        if (name == "appearance" && number >= 0 && number <= int(morphglass::UserInterfaceStyle::Dark)) {
+            settings_.appearance = static_cast<morphglass::UserInterfaceStyle>(number);
+        } else if (name == "autoplay") {
+            settings_.autoplay = number != 0;
+        } else if (name == "updates") {
+            settings_.checksForUpdates = number != 0;
+        }
+    }
+}
+
+void Engine::setSettings(const Settings &settings) {
+    settings_ = settings;
+    std::ofstream file(std::filesystem::path(options_.dataDirectory) / "settings.txt", std::ios::trunc);
+    file << "appearance " << int(settings.appearance) << "\nautoplay " << settings.autoplay << "\nupdates "
+         << settings.checksForUpdates << '\n';
+    if (options_.appearance) {
+        options_.appearance(settings.appearance);
+    }
+    notify();
 }
 
 void Engine::heard(int64_t song, int32_t what, int64_t number, const char *text) {

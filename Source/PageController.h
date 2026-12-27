@@ -63,7 +63,20 @@ class PageController final : public morphglass::ViewController,
     ) override;
 
     void scrollViewDidScroll(morphglass::ScrollView &) override {
+        placeFinder();
         placeArtwork();
+    }
+    void scrollViewWillBeginDragging(morphglass::ScrollView &) override;
+    void scrollViewWillEndDragging(
+        morphglass::ScrollView &, lightmorph::Point velocity, lightmorph::Point &targetContentOffset
+    ) override;
+    void scrollViewDidEndDragging(morphglass::ScrollView &, bool willDecelerate) override {
+        if (!willDecelerate) {
+            hideFinder();
+        }
+    }
+    void scrollViewDidEndDecelerating(morphglass::ScrollView &) override {
+        hideFinder();
     }
 
     // MARK: CollectionViewDragDelegate
@@ -76,6 +89,7 @@ class PageController final : public morphglass::ViewController,
     // MARK: SearchControllerDelegate
     void willPresentSearchController(morphglass::SearchController &search) override;
     void willDismissSearchController(morphglass::SearchController &search) override;
+    void didDismissSearchController(morphglass::SearchController &search) override;
 
     // MARK: SearchResultsUpdating
     void updateSearchResults(morphglass::SearchController &search) override;
@@ -100,6 +114,10 @@ class PageController final : public morphglass::ViewController,
     void add(const Item &song);
     void libraryChanged();
     void placeTransport();
+    // Whether it has what was found for some words.
+    bool isFound() const {
+        return address_.starts_with("search:") || address_.starts_with("find:");
+    }
     void updateItems();
     void moveUpcoming(morphglass::PanGestureRecognizer &gesture);
     // Whether it is about one thing that has a picture.
@@ -118,6 +136,13 @@ class PageController final : public morphglass::ViewController,
         return address_.starts_with("spotify:") && signedIn_ && !own_;
     }
     void updatePicture();
+    // How far the content is from where it rests, with the field over it hidden.
+    double scrolled() const;
+    // The search among the songs of the page. A phone has its field over the content, as far as it is pulled down.
+    void makeFinder();
+    void showFinder();
+    void placeFinder();
+    void hideFinder();
     // With the content, and larger while it is pulled down.
     void placeArtwork();
     // What it is about.
@@ -145,10 +170,19 @@ class PageController final : public morphglass::ViewController,
     std::shared_ptr<PageController> results_;
     // What was found before, as it shows over the categories where there is room.
     std::vector<Item> found_;
+    // Of what the page is about.
+    std::shared_ptr<morphglass::SearchController> finder_;
+    std::shared_ptr<PageController> matches_;
+    // What the field adds to the bar while it is there.
+    double finderHeight_ = 0;
+    // What the songs that are pressed play from, if it is not this page.
+    std::string from_;
     Chosen chosen_;
     // Of a picker: what it has while nothing is searched, and the words that its playlists have.
     std::string base_;
     std::string filter_;
+    // Of what was found, the only kind that shows, or nothing for all of it.
+    std::string kind_;
     // The songs that were added here.
     std::set<std::string> added_;
     std::vector<Item> suggested_;
@@ -157,6 +191,8 @@ class PageController final : public morphglass::ViewController,
     unsigned request_ = 0;
     bool loaded_ = false;
     bool signedIn_ = false;
+    // The button that leads to a later version of the app is there.
+    bool updates_ = false;
     // A playlist that can be changed.
     bool own_ = false;
     uint64_t queue_ = 0;

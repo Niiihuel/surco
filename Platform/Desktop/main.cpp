@@ -42,6 +42,20 @@ void dispatch(std::function<void()> work) {
     }
 }
 
+// Another program, that stays when this one ends.
+void open(const std::string &program) {
+    const char *arguments[] = {program.c_str(), nullptr};
+    const auto properties = SDL_CreateProperties();
+    SDL_SetPointerProperty(properties, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, arguments);
+    SDL_SetBooleanProperty(properties, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
+    if (SDL_Process *process = SDL_CreateProcessWithProperties(properties)) {
+        SDL_DestroyProcess(process);
+    } else {
+        std::fprintf(stderr, "Surco cannot open again: %s\n", SDL_GetError());
+    }
+    SDL_DestroyProperties(properties);
+}
+
 } // namespace
 
 int main() {
@@ -57,6 +71,14 @@ int main() {
     options.language = "en";
     options.timeZone = timeZone();
     options.dispatch = dispatch;
+    std::weak_ptr<morphglass::SDLHost> shown;
+    std::string next;
+    options.restart = [&](const std::string &program) {
+        next = program;
+        if (const auto host = shown.lock()) {
+            host->close();
+        }
+    };
 
     // The window first: what the engine says goes through SDL's loop.
     morphglass::SDLHost::Options window;
@@ -78,6 +100,10 @@ int main() {
         std::fprintf(stderr, "Surco cannot start: %s\n", failure.c_str());
         return 1;
     }
+    shown = host;
     host->run();
     music::Engine::shared().stop();
+    if (!next.empty()) {
+        open(next);
+    }
 }

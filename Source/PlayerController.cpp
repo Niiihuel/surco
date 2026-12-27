@@ -258,7 +258,7 @@ void PlayerController::stateChanged() {
     artist_->setText(state.artist);
     favorite_->setEnabled(!state.address.empty());
     more_->setEnabled(!state.address.empty());
-    more_->setMenu(state.address.empty() ? nullptr : songMenu(state.song(), more_, open_));
+    menu_.update(more_, open_);
     play_->setImage(symbol(state.playing ? "pause.fill" : "play.fill", 42));
     setToolTip(play_, state.playing ? "Pause" : "Play");
     updateColors();

@@ -1,6 +1,7 @@
 #include "Engine.h"
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <utility>
 #include <vector>
 
@@ -16,6 +17,10 @@ int testEngine() {
     auto &engine = music::Engine::shared();
     music::Engine::Options options;
     options.dispatch = [&](std::function<void()> work) { works.push_back(std::move(work)); };
+    const auto data = std::filesystem::temp_directory_path() / "surco-tests";
+    std::filesystem::remove_all(data);
+    std::filesystem::create_directories(data);
+    options.dataDirectory = data.string();
     int failures = 0;
     const auto check = [&](bool right, const char *what) {
         if (!right) {
@@ -72,6 +77,21 @@ int testEngine() {
     read("library:playlists");
     engine.setPlaylists(page.sections.at(0).items);
     check(engine.change().gone && !engine.isOwn(playlist), "a playlist that was deleted is still there");
+    auto settings = engine.settings();
+    check(settings.autoplay && settings.checksForUpdates, "the settings do not begin on");
+    settings.appearance = morphglass::UserInterfaceStyle::Dark;
+    settings.checksForUpdates = false;
+    engine.setSettings(settings);
+    engine.perform(MusicActionAutoplay, 0);
     engine.stop();
+    check(engine.start(options).empty(), "the engine does not start again");
+    finish();
+    check(
+        engine.settings().appearance == morphglass::UserInterfaceStyle::Dark && !engine.settings().checksForUpdates &&
+            !engine.settings().autoplay && !engine.state().autoplay,
+        "the settings are not kept"
+    );
+    engine.stop();
+    std::filesystem::remove_all(data);
     return failures;
 }

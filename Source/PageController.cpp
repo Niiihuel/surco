@@ -1,12 +1,15 @@
 #include "PageController.h"
 #include "Actions.h"
 #include "App.h"
+#include "Settings.h"
+#include "Updates.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Application/WindowScene.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Menus/ContextMenuConfiguration/ContextMenuConfiguration.h"
+#include "Morphglass/Menus/DeferredMenuElement/DeferredMenuElement.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/CollectionViewListCell/CollectionViewListCell.h"
 #include "Morphglass/Views/ContentUnavailable/ContentUnavailableConfiguration.h"
@@ -27,6 +30,8 @@ constexpr const char *searches = "searches";
 constexpr const char *searchesTitle = "Recently Searched";
 constexpr const char *playlists = "library:playlists";
 constexpr const char *card = "card";
+// Of the scopes of the search, under its field at the right.
+constexpr double scopesWidth = 296;
 // How long the field rests before it searches.
 constexpr double typingDelay = 0.3;
 
@@ -47,6 +52,14 @@ bool contains(std::string text, std::string words) {
     return text.find(words) != std::string::npos;
 }
 
+// Whose the results are, after the words of a search.
+constexpr const char *byArtist = " artist:\"";
+
+std::string wordsOf(const std::string &search) {
+    const auto begin = search.find(':') + 1;
+    return search.substr(begin, search.rfind(byArtist) - begin);
+}
+
 // What it is, before whose it is.
 Item withKind(Item item) {
     item.subtitle = kindName(item.kind) + (item.subtitle.empty() ? "" : " · " + item.subtitle);
@@ -54,13 +67,29 @@ Item withKind(Item item) {
 }
 
 std::shared_ptr<BarButtonItem> accountItem() {
-    auto item = std::make_shared<BarButtonItem>("Account");
+    // On a phone it is all in the sheet.
+    auto item = std::make_shared<BarButtonItem>("Account", isOnDesktop() ? std::function<void()>() : [] { showSettings(); });
     item->setImage(symbol("person.crop.circle.fill", 22)->withTintColor(accentColor()));
     item->setSharesBackground(false);
-    const bool in = Engine::shared().state().signedIn;
-    item->setMenu(Menu::create({Action::create(in ? "Sign Out" : "Sign In…", [in](Action &) {
-        in ? Engine::shared().perform(MusicActionSignOut) : Engine::shared().signIn();
-    })}));
+    if (isOnDesktop()) {
+        // As it is when it opens.
+        item->setMenu(Menu::create({DeferredMenuElement::createUncached([](const auto &show) {
+            const bool in = Engine::shared().state().signedIn;
+            std::vector<std::shared_ptr<MenuElement>> app{
+                Action::create("Settings…", symbol("gearshape"), {}, [](Action &) { showSettings(); })
+            };
+            if (canUpdate()) {
+                app.push_back(Action::create(updateTitle(), symbol("arrow.clockwise"), {}, [](Action &) { showUpdate(); }));
+            }
+            auto account = Action::create(in ? "Sign Out" : "Sign In…", symbol("person.crop.circle"), {}, [in](Action &) {
+                in ? Engine::shared().perform(MusicActionSignOut) : Engine::shared().signIn();
+            });
+            show({
+                Menu::create({}, nullptr, {}, MenuOptions::DisplayInline, std::move(app)),
+                Menu::create({}, nullptr, {}, MenuOptions::DisplayInline, {std::move(account)}),
+            });
+        })}));
+    }
     return item;
 }
 } // namespace
@@ -134,6 +163,7 @@ void PageController::viewDidLoad() {
     collection_->registerCellClass<CoverCell>("cover");
     collection_->registerCellClass<FeatureCell>("feature");
     collection_->registerCellClass<CategoryCell>("category");
+    collection_->registerCellClass<KindCell>("kind");
     collection_->registerCellClass<SongCell>("song");
     collection_->registerCellClass<HeaderCell>("header");
     collection_->registerCellClass<AddCell>("add");
@@ -184,6 +214,7 @@ void PageController::viewDidLoad() {
         navigationItem()->setSearchController(search);
         navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::Stacked);
     }
+    makeFinder();
     if (hasHeader(address_) && address_ != "liked") {
         // The name is beside the picture.
         navigationItem()->setLargeTitleDisplayMode(LargeTitleDisplayMode::Never);
@@ -208,11 +239,16 @@ void PageController::viewDidLoad() {
 void PageController::viewWillAppear(bool animated) {
     ViewController::viewWillAppear(animated);
     const auto navigation = navigationController();
+    updates_ = hasUpdate();
     std::vector<std::shared_ptr<BarButtonItem>> items;
     if (!chosen_ && navigation && navigation->viewControllers().front() == shared_from_this()) {
         // Its name in the row of the account.
         navigationItem()->setLargeTitleDisplayMode(LargeTitleDisplayMode::Inline);
         items.push_back(accountItem());
+        if (updates_) {
+            // As a Mac does it: a button that waits, and nothing that gets in the way.
+            items.push_back(std::make_shared<BarButtonItem>("Update", showUpdate));
+        }
     }
     if (!chosen_ && address_ == playlists && signedIn_) {
         items.push_back(std::make_shared<BarButtonItem>("New Playlist", [] { makePlaylist(); }));
@@ -239,6 +275,14 @@ void PageController::updateItems() {
     more->setImage(symbol("ellipsis", 18));
     more->setMenu(pageMenu(subject(), view(), more));
     std::vector items{more};
+    if (finder_ && traitCollection().userInterfaceIdiom != UserInterfaceIdiom::Phone && !navigationItem()->searchController()) {
+        items.push_back(std::make_shared<BarButtonItem>("Find", [weak = std::weak_ptr(self())] {
+            if (const auto controller = weak.lock()) {
+                controller->showFinder();
+            }
+        }));
+        items.back()->setImage(symbol("line.3.horizontal.decrease", 18));
+    }
     if (address_.starts_with("spotify:")) {
         auto send = std::make_shared<BarButtonItem>("Share");
         send->setPrimaryAction(Action::create("Share", [weak = std::weak_ptr(self()), button = std::weak_ptr(send)](Action &) {
@@ -311,7 +355,7 @@ void PageController::placeArtwork() {
         place.beside = HeaderCell::tileSide + margin;
     }
     const double height = place.end + 110;
-    const double moved = collection_->contentOffset().y + collection_->adjustedContentInset().top_;
+    const double moved = scrolled();
     const double scale = 1 + std::max(0.0, -moved) / place.end;
     artwork_->setMetrics(place.left, place.side, place.end, 1);
     artwork_->setBounds({0, 0, width, height});
@@ -471,6 +515,7 @@ void PageController::show(Page page) {
 void PageController::showSearches() {
     ++request_;
     page_ = {};
+    kind_.clear();
     setContentUnavailableConfiguration(nullptr);
     if (const auto &items = Engine::shared().searches(); !items.empty()) {
         page_.sections.push_back({searchesTitle, Look::Mixed, items});
@@ -510,8 +555,35 @@ void PageController::rebuild() {
         add.name = "Add Music";
         sections_.push_back({{}, Look::Add, {std::move(add)}});
     }
+    // shortcut: only among the fifty that Spotify finds first; ask it for the kind once the engine can.
+    const bool cut = !chosen_ && isFound() && std::ranges::any_of(page_.sections, [&](const Section &section) {
+        return section.title == kind_;
+    });
+    if (!chosen_ && isFound() && page_.sections.size() > 1) {
+        Section kinds{{}, Look::Kinds, {}};
+        const auto add = [&](const std::string &name, bool shown) {
+            Item kind;
+            kind.name = name;
+            kind.enabled = shown;
+            kinds.items.push_back(std::move(kind));
+        };
+        add("Top Results", !cut);
+        for (const auto &section : page_.sections) {
+            add(section.title, cut && section.title == kind_);
+        }
+        sections_.push_back(std::move(kinds));
+    }
     for (Section section : page_.sections) {
-        std::erase_if(section.items, [&](const Item &item) { return !contains(item.name, filter_); });
+        if (cut) {
+            if (section.title != kind_) {
+                continue;
+            }
+            section.title.clear();
+            section.look = section.look == Look::Songs ? Look::Songs : Look::Grid;
+        }
+        std::erase_if(section.items, [&](const Item &item) {
+            return !contains(item.name, filter_) && !(item.isSong() && contains(item.subtitle, filter_));
+        });
         if (!section.items.empty()) {
             sections_.push_back(std::move(section));
         }
@@ -524,10 +596,10 @@ void PageController::rebuild() {
         setContentUnavailableConfiguration(nullptr);
         return;
     }
-    const bool found = address_.starts_with("search:") || address_.starts_with("find:");
+    const bool found = isFound();
     ContentUnavailableConfiguration empty =
         found || !filter_.empty()
-            ? ContentUnavailableConfiguration::search(found ? address_.substr(address_.find(':') + 1) : filter_)
+            ? ContentUnavailableConfiguration::search(found ? wordsOf(address_) : filter_)
             : ContentUnavailableConfiguration::empty();
     if (!found && filter_.empty()) {
         empty.text = address_ == "queue" ? "The Queue Is Empty" : "Nothing Here Yet";
@@ -537,6 +609,9 @@ void PageController::rebuild() {
 
 void PageController::stateChanged() {
     const auto &state = Engine::shared().state();
+    if (updates_ != hasUpdate()) {
+        viewWillAppear(false);
+    }
     if (state.signedIn != signedIn_) {
         signedIn_ = state.signedIn;
         if (!address_.empty() && !hasHeader(address_)) {
@@ -596,11 +671,11 @@ void PageController::open(const Item &item) {
     }
     if (item.isSong()) {
         // A page's own songs follow it.
-        const bool own = !address_.empty() && std::ranges::any_of(sections_, [&](const Section &section) {
+        const bool own = !(address_.empty() && from_.empty()) && std::ranges::any_of(sections_, [&](const Section &section) {
             return section.look == Look::Songs &&
                    std::ranges::any_of(section.items, [&](const Item &other) { return other.address == item.address; });
         });
-        own ? Engine::shared().play(address_, item.address) : Engine::shared().play(item.address);
+        own ? Engine::shared().play(from_.empty() ? address_ : from_, item.address) : Engine::shared().play(item.address);
         return;
     }
     const auto navigation = navigationController();
@@ -631,6 +706,11 @@ PageController::cellForItemAtIndexPath(CollectionView &view, const IndexPath &pa
         }
         case Look::Categories: {
             auto cell = view.dequeueReusableCell<CategoryCell>("category", path);
+            cell->configure(item);
+            return cell;
+        }
+        case Look::Kinds: {
+            auto cell = view.dequeueReusableCell<KindCell>("kind", path);
             cell->configure(item);
             return cell;
         }
@@ -818,6 +898,11 @@ void PageController::didSelectItemAtIndexPath(CollectionView &view, const IndexP
         return;
     }
     const Item item = section.items[path.item];
+    if (section.look == Look::Kinds) {
+        kind_ = path.item == 0 ? std::string() : item.name;
+        rebuild();
+        return;
+    }
     if (chosen_) {
         item.isSong() ? add(item) : chosen_(item, [](bool) {});
         return;
@@ -838,7 +923,7 @@ std::shared_ptr<ContextMenuConfiguration> PageController::contextMenuConfigurati
     const auto &section = sections_[paths[0].section];
     const auto &item = section.items[paths[0].item];
     if (chosen_ || section.look == Look::Header || section.look == Look::Links || section.look == Look::Add ||
-        section.look == Look::Categories) {
+        section.look == Look::Categories || section.look == Look::Kinds) {
         return nullptr;
     }
     const std::weak_ptr<View> source = collection_->cellForItemAtIndexPath(paths[0]);
@@ -874,7 +959,7 @@ std::vector<DragItem> PageController::itemsForBeginningDrag(CollectionView &, co
     const auto &section = sections_[path.section];
     // The playlists of the sidebar take them. What waits to play moves by its handle.
     if (isCompact() || chosen_ || address_ == "queue" || section.look == Look::Header || section.look == Look::Links ||
-        section.look == Look::Add || section.look == Look::Categories) {
+        section.look == Look::Add || section.look == Look::Categories || section.look == Look::Kinds) {
         return {};
     }
     const auto &item = section.items[path.item];
@@ -908,13 +993,115 @@ void PageController::placeTransport() {
 }
 
 void PageController::willPresentSearchController(SearchController &search) {
-    search.searchBar()->setShowsScopeBar(isCompact());
+    search.searchBar()->setShowsScopeBar(isCompact() || !search.searchBar()->text().empty());
     placeTransport();
 }
 
 void PageController::willDismissSearchController(SearchController &search) {
     search.searchBar()->setShowsScopeBar(false);
     placeTransport();
+}
+
+void PageController::didDismissSearchController(SearchController &search) {
+    if (&search == finder_.get() && traitCollection().userInterfaceIdiom != UserInterfaceIdiom::Phone) {
+        // The button is there again.
+        navigationItem()->setSearchController(nullptr);
+        updateItems();
+    }
+}
+
+// MARK: Finder
+
+void PageController::makeFinder() {
+    const bool artist = address_.find(":artist:") != std::string::npos;
+    if (chosen_ || !(artist || address_ == "liked" || address_.find(":playlist:") != std::string::npos)) {
+        return;
+    }
+    const auto weak = std::weak_ptr(self());
+    matches_ = create({}, {});
+    matches_->loaded_ = true;
+    matches_->from_ = artist ? "" : address_;
+    matches_->setOpener([weak](const Item &item) {
+        if (const auto controller = weak.lock()) {
+            controller->open(item);
+        }
+    });
+    finder_ = SearchController::create(matches_);
+    finder_->searchBar()->setPlaceholder(artist ? "Find in Artist" : address_ == "liked" ? "Find in Songs" : "Find in Playlist");
+    finder_->setSearchResultsUpdater(self());
+    finder_->setDelegate(self());
+    KeyCommand find;
+    find.input = "f";
+    find.modifiers = KeyCommand::Primary | InputModifier::Option;
+    find.title = "Find in Page";
+    find.handler = [weak] {
+        if (const auto controller = weak.lock()) {
+            controller->showFinder();
+        }
+    };
+    addKeyCommand(find);
+}
+
+void PageController::showFinder() {
+    navigationItem()->setPreferredSearchBarPlacement(
+        isCompact() ? SearchBarPlacement::Stacked : SearchBarPlacement::Automatic
+    );
+    navigationItem()->setSearchController(finder_);
+    updateItems();
+    // Its field has to be there to be written in.
+    navigationController()->view()->layoutIfNeeded();
+    finder_->setActive(true);
+}
+
+double PageController::scrolled() const {
+    return collection_->contentOffset().y + collection_->adjustedContentInset().top_ - finderHeight_;
+}
+
+void PageController::scrollViewWillBeginDragging(ScrollView &) {
+    const bool phone = traitCollection().userInterfaceIdiom == UserInterfaceIdiom::Phone;
+    if (!finder_ || !phone || finderHeight_ > 0 || scrolled() > 1) {
+        return;
+    }
+    const auto offset = collection_->contentOffset();
+    const double top = collection_->adjustedContentInset().top_;
+    navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::Stacked);
+    navigationItem()->setSearchController(finder_);
+    navigationController()->view()->layoutIfNeeded();
+    finderHeight_ = collection_->adjustedContentInset().top_ - top;
+    // The header is as tall as it was.
+    collection_->collectionViewLayout()->invalidateLayout();
+    collection_->layoutIfNeeded();
+    collection_->setContentOffset(offset);
+    placeFinder();
+    placeArtwork();
+}
+
+void PageController::placeFinder() {
+    if (finderHeight_ > 0) {
+        finder_->searchBar()->setAlpha(finder_->isActive() ? 1 : std::clamp(-scrolled() / finderHeight_, 0.0, 1.0));
+    }
+}
+
+// Whole or not at all.
+void PageController::scrollViewWillEndDragging(ScrollView &, lightmorph::Point, lightmorph::Point &target) {
+    const double shown = -collection_->adjustedContentInset().top_;
+    if (finderHeight_ > 0 && target.y > shown && target.y < shown + finderHeight_) {
+        target.y = target.y < shown + finderHeight_ / 2 ? shown : shown + finderHeight_;
+    }
+}
+
+void PageController::hideFinder() {
+    if (finderHeight_ <= 0 || finder_->isActive() || scrolled() < -1) {
+        return;
+    }
+    const auto offset = collection_->contentOffset();
+    finderHeight_ = 0;
+    navigationItem()->setSearchController(nullptr);
+    navigationController()->view()->layoutIfNeeded();
+    collection_->collectionViewLayout()->invalidateLayout();
+    collection_->layoutIfNeeded();
+    collection_->setContentOffset(offset);
+    placeArtwork();
 }
 
 // MARK: SearchResultsUpdating
@@ -925,15 +1112,29 @@ void PageController::updateSearchResults(SearchController &search) {
     }
     const std::string text(search.searchBar()->text());
     const bool library = search.searchBar()->selectedScopeButtonIndex() == 1;
+    if (results_ && !isCompact()) {
+        // At the right, beside the kinds. Before that it would be over the button that clears the searches.
+        search.searchBar()->setShowsScopeBar(!text.empty());
+    }
     if (base_ == playlists) {
         if (std::exchange(filter_, text) != text && loaded_) {
             rebuild();
         }
         return;
     }
-    const auto page = results_ ? results_ : self();
-    const std::string address =
-        text.empty() ? (results_ ? searches : base_) : (library ? "find:" : "search:") + text;
+    if (matches_ && !matches_->from_.empty()) {
+        // The whole playlist is here.
+        matches_->view();
+        matches_->page_.sections = page_.sections;
+        matches_->filter_ = text;
+        matches_->rebuild();
+        return;
+    }
+    const auto page = matches_ ? matches_ : results_ ? results_ : self();
+    std::string address = text.empty() ? (results_ ? searches : base_) : (library ? "find:" : "search:") + text;
+    if (matches_ && !text.empty()) {
+        address += byArtist + page_.title + '"';
+    }
     if (page->address_ == address) {
         if (text.empty() && results_) {
             // It may have one more.
@@ -997,7 +1198,7 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
         case Look::Header:
             result = one(
                 Dimension::fractionalWidth(1),
-                HeaderCell::heightFor(page_, width, beside_, hero().end - collection_->adjustedContentInset().top_)
+                HeaderCell::heightFor(page_, width, beside_, hero().end - collection_->adjustedContentInset().top_ + finderHeight_)
             );
             break;
         case Look::Songs: {
@@ -1018,6 +1219,27 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
         case Look::Mixed:
             result = one(Dimension::fractionalWidth(1), SongCell::mixedHeight);
             break;
+        case Look::Kinds: {
+            std::vector<std::shared_ptr<CollectionLayoutItem>> items;
+            double whole = -8;
+            for (const auto &kind : section.items) {
+                const double wide = KindCell::widthFor(kind.name);
+                items.push_back(
+                    CollectionLayoutItem::make({Dimension::absolute(wide), Dimension::fractionalHeight(1)})
+                );
+                whole += wide + 8;
+            }
+            const auto group = CollectionLayoutGroup::horizontal(
+                {Dimension::absolute(whole), Dimension::absolute(KindCell::height)}, std::move(items)
+            );
+            group->setInterItemSpacing(CollectionLayoutSpacing::fixed(8));
+            result = CollectionLayoutSection::make(group);
+            result->setOrthogonalScrollingBehavior(CollectionLayoutSectionOrthogonalScrollingBehavior::Continuous);
+            // At the left of the scopes of the search, or below them where both do not fit.
+            const bool below = !compact && width - scopesWidth < whole;
+            result->setContentInsets({compact ? 4.0 : below ? 48.0 : 7.0, margin, 0, margin});
+            return result;
+        }
         case Look::Categories:
             result = grid(compact ? 150 : 180, 0.58, 0);
             break;

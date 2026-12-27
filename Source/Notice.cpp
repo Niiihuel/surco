@@ -17,12 +17,12 @@ constexpr double height = 52;
 constexpr double inset = 10;
 constexpr double gap = 16;
 constexpr double widest = 320;
-constexpr double seconds = 3.2;
 
 class NoticeView final : public Control {
     public:
     void configure(const Notice &notice) {
         open_ = notice.open;
+        seconds_ = notice.seconds;
         layer()->setShadowColor(lightmorph::Color{0, 0, 0, 1});
         layer()->setShadowOpacity(0.18f);
         layer()->setShadowRadius(14);
@@ -32,7 +32,9 @@ class NoticeView final : public Control {
         ground_->setContinuousCornerRadius(16);
         ground_->setUserInteractionEnabled(false);
         addSubview(ground_);
-        if (notice.symbol.empty()) {
+        if (notice.picture) {
+            picture_ = notice.picture;
+        } else if (notice.symbol.empty()) {
             const auto cover = makeCover(6);
             cover->setURL(smallCover(notice.cover));
             picture_ = cover;
@@ -84,7 +86,7 @@ class NoticeView final : public Control {
         if (mark_) {
             mark_->addSymbolEffect(SymbolEffect::bounce());
         }
-        timer_ = Timer::create(seconds, false, [weak = weak()](Timer &) {
+        timer_ = Timer::create(seconds_, false, [weak = weak()](Timer &) {
             if (const auto view = weak.lock()) {
                 view->leave();
             }
@@ -139,14 +141,14 @@ class NoticeView final : public Control {
     }
 
     private:
-    static constexpr double side = 34;
+    static constexpr double side = noticeSide;
 
     std::weak_ptr<NoticeView> weak() {
         return std::static_pointer_cast<NoticeView>(shared_from_this());
     }
 
-
     std::function<void()> open_;
+    double seconds_ = 0;
     std::shared_ptr<VisualEffectView> ground_;
     std::shared_ptr<View> picture_;
     std::shared_ptr<ImageView> mark_;
@@ -156,17 +158,21 @@ class NoticeView final : public Control {
     std::shared_ptr<Timer> timer_;
     bool gone_ = false;
 };
+std::weak_ptr<NoticeView> last;
 } // namespace
 
+void hideNotice() {
+    if (const auto view = last.lock()) {
+        view->leave();
+    }
+}
+
 void showNotice(const Notice &notice) {
-    static std::weak_ptr<NoticeView> last;
     const auto window = shell().front()->view()->window();
     if (!window) {
         return;
     }
-    if (const auto before = last.lock()) {
-        before->leave();
-    }
+    hideNotice();
     const auto view = std::make_shared<NoticeView>();
     last = view;
     view->configure(notice);

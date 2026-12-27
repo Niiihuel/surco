@@ -8,8 +8,10 @@
 #include "Morphglass/Controllers/TabBarController/TabBarController.h"
 #include "PageController.h"
 #include "PlayerController.h"
+#include "Settings.h"
 #include "SignInController.h"
 #include "Transport.h"
+#include "Updates.h"
 
 using namespace morphglass;
 
@@ -82,6 +84,11 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         space.title = "Play or Pause";
         space.handler = [] { Engine::shared().perform(MusicActionToggle); };
         addKeyCommand(space);
+        KeyCommand settings;
+        settings.input = ",";
+        settings.title = "Settings…";
+        settings.handler = [] { showSettings(); };
+        addKeyCommand(settings);
 
         shell().front = [weak] { return weak.lock()->front(); };
         shell().open = [weak](const Item &item) { weak.lock()->openFromAnywhere(item); };
@@ -98,6 +105,10 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         TabBarController::viewWillAppear(animated);
         // What it presents too.
         view()->window()->setTintColor(accentColor());
+        updateAppearance();
+        if (!std::exchange(watches_, true)) {
+            watchForUpdates(*view()->window());
+        }
     }
 
     void traitCollectionDidChange(const TraitCollection &previous) override {
@@ -194,6 +205,12 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         home_->setImage(symbol(compact ? home.filled : home.symbol));
         new_->setImage(symbol(compact ? fresh.filled : fresh.symbol));
         playlists_->setHidden(compact);
+        // The window of a computer is not black, as a phone's screen is: only what fills the screen is.
+        TraitCollection ground;
+        if (traitCollection().userInterfaceIdiom == UserInterfaceIdiom::Mac) {
+            ground.userInterfaceLevel = UserInterfaceLevel::Elevated;
+        }
+        setTraitOverrides(ground);
     }
 
     void setPlaylists(const std::vector<Item> &items) {
@@ -234,7 +251,17 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         setTabs({search_, home_, new_, radio_, library_, playlists_});
     }
 
+    // Of what it presents too.
+    void updateAppearance() {
+        const auto window = view()->window();
+        const auto style = Engine::shared().settings().appearance;
+        if (window && window->overrideUserInterfaceStyle() != style) {
+            window->setOverrideUserInterfaceStyle(style);
+        }
+    }
+
     void stateChanged() {
+        updateAppearance();
         const auto &state = Engine::shared().state();
         if (state.signedIn != signedIn_) {
             signedIn_ = state.signedIn;
@@ -396,6 +423,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     std::string error_;
     bool signedIn_ = false;
     unsigned change_ = 0;
+    bool watches_ = false;
 };
 } // namespace
 

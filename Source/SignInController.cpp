@@ -15,15 +15,6 @@ constexpr double tileSide = 84;
 constexpr double buttonHeight = 50;
 // Long enough to be read, before it goes by itself.
 constexpr double greeting = 2.4;
-
-// The engine's reasons begin in lower case.
-std::string sentence(std::string reason) {
-    if (!reason.empty()) {
-        reason[0] = char(std::toupper(static_cast<unsigned char>(reason[0])));
-        reason += reason.back() == '.' ? "" : ".";
-    }
-    return reason;
-}
 } // namespace
 
 std::shared_ptr<SignInController> SignInController::create(std::string cookies) {

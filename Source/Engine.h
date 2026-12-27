@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Morphglass/Images/Image.h"
+#include "Morphglass/Traits/TraitCollection.h"
 #include "MusicEngine.h"
 #include <chrono>
 #include <functional>
@@ -13,7 +14,7 @@
 namespace music {
 
 // The engine's, and those that only the interface makes.
-enum class Look { Shelf, Tiles, Feature, Songs, Grid, Categories, Links, Header, Mixed, Add, Suggested };
+enum class Look { Shelf, Tiles, Feature, Songs, Grid, Categories, Links, Header, Mixed, Add, Suggested, Kinds };
 
 struct Item {
     std::string address;
@@ -77,9 +78,19 @@ struct State {
     bool favorite = false;
     bool signedIn = false;
     bool plays = false;
+    // How much of the version that is downloading is here, from 0 to 1.
+    double update = 0;
 
     // What plays, as a page would have it.
     Item song() const;
+};
+
+// What was chosen for the app. It outlives it.
+struct Settings {
+    // Unspecified is the system's.
+    morphglass::UserInterfaceStyle appearance = morphglass::UserInterfaceStyle::Unspecified;
+    bool autoplay = true;
+    bool checksForUpdates = true;
 };
 
 // The Rust engine on the thread of the interface, which every function here belongs to.
@@ -101,6 +112,10 @@ class Engine {
         std::function<void(bool shown)> playerShown;
         // Offers a text to the other apps, as the system does. Not every one has a way.
         std::function<void(const std::string &text)> share;
+        // Closes the app and opens what is there, a later version of it. A phone has none: its store does that.
+        std::function<void(const std::string &program)> restart;
+        // For what the system draws around the app, such as the title of its window.
+        std::function<void(morphglass::UserInterfaceStyle style)> appearance;
     };
 
     static Engine &shared();
@@ -126,6 +141,12 @@ class Engine {
     }
     const std::function<void(const std::string &text)> &systemShare() const {
         return options_.share;
+    }
+    bool canRestart() const {
+        return bool(options_.restart);
+    }
+    void restart(const std::string &program) {
+        options_.restart(program);
     }
     void setPlayerShown(bool shown) {
         if (options_.playerShown) {
@@ -161,6 +182,13 @@ class Engine {
     void rememberSearch(const Item &item);
     void forgetSearches();
 
+    const Settings &settings() const {
+        return settings_;
+    }
+    void setSettings(const Settings &settings);
+    // Those that observe look again.
+    void notify();
+
     // From any thread: what musicHeard says.
     void heard(int64_t song, int32_t what, int64_t number, const char *text);
 
@@ -175,10 +203,10 @@ class Engine {
     private:
     Engine() = default;
     void take(State state);
-    void notify();
     void keep(const std::string &url, std::shared_ptr<const morphglass::Image> image);
     void readSearches();
     void writeSearches() const;
+    void readSettings();
 
     Options options_;
     Music *music_ = nullptr;
@@ -192,6 +220,7 @@ class Engine {
     std::function<void(const std::string &)> signingIn_;
     std::unordered_map<uint64_t, Done> done_;
     std::vector<Item> searches_;
+    Settings settings_;
     std::unordered_map<uint64_t, std::function<void(Page)>> pages_;
     std::unordered_map<uint64_t, std::string> pictures_;
     std::unordered_map<std::string, std::vector<std::function<void(std::shared_ptr<const morphglass::Image>)>>>

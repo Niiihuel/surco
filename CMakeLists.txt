@@ -49,7 +49,9 @@ add_library(MusicApp OBJECT
     Source/Notice.cpp
     Source/Actions.cpp
     Source/PlaylistEditor.cpp
+    Source/Settings.cpp
     Source/SignInController.cpp
+    Source/Updates.cpp
     Source/LyricsView.cpp
     Source/PageController.cpp
     Source/PlayerController.cpp
@@ -58,6 +60,7 @@ add_library(MusicApp OBJECT
     "${musicResources}")
 target_include_directories(MusicApp PUBLIC Source)
 target_link_libraries(MusicApp PUBLIC Morphglass::Morphglass MusicEngine)
+target_compile_definitions(MusicApp PRIVATE MUSIC_VERSION="${PROJECT_VERSION}")
 set_target_properties(MusicApp PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
 
 set(musicDemo $<$<BOOL:${MUSIC_DEMO}>:${CMAKE_CURRENT_SOURCE_DIR}/Tests/DemoEngine.cpp>)

@@ -1,9 +1,15 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <string>
 
+namespace morphglass {
+class View;
+}
+
 namespace music {
+constexpr double noticeSide = 34;
 
 // What was done, for a moment over everything else: such as "1 Song Added" to a playlist.
 struct Notice {
@@ -14,9 +20,13 @@ struct Notice {
     std::string symbol;
     // Goes to what it is about, when it is pressed. It can be null.
     std::function<void()> open;
+    double seconds = 3.2;
+    // In place of both, as tall as noticeSide.
+    std::shared_ptr<morphglass::View> picture;
 };
 
 // In place of the one before.
 void showNotice(const Notice &notice);
+void hideNotice();
 
 } // namespace music

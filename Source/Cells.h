@@ -46,6 +46,32 @@ std::string largeCover(std::string url);
 // What the kinds of devices look like.
 std::string deviceSymbol(std::string kind);
 
+// A reason of the engine, which begins in lower case.
+std::string sentence(std::string reason);
+
+// What a form is about: its picture, its name and a line about it.
+class LeadRow final : public morphglass::View {
+    public:
+    static constexpr double side = 44;
+
+    // `accessory` goes at the end, if there is one.
+    void create(std::shared_ptr<morphglass::View> picture, std::shared_ptr<morphglass::View> accessory = nullptr);
+    void configure(const std::string &title, const std::string &detail);
+    lightmorph::Size sizeThatFits(lightmorph::Size size) const override;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::shared_ptr<morphglass::View> picture_;
+    std::shared_ptr<morphglass::View> accessory_;
+    std::shared_ptr<morphglass::Label> title_;
+    std::shared_ptr<morphglass::Label> detail_;
+};
+
+// The icon of the app, a square of that side.
+std::shared_ptr<morphglass::View> makeAppIcon(double side);
+
 // Escape takes away what was presented.
 void closeWithEscape(morphglass::ViewController &controller);
 
@@ -66,6 +92,17 @@ std::shared_ptr<morphglass::Menu> songMenu(
     // One's own that the song is shown in.
     const std::string &playlist = {}
 );
+
+// That of what plays, for a button that is there all the time. The engine says each second how far the song is, and
+// a new menu each time would shut the one that somebody has open.
+class PlayingMenu {
+    public:
+    void update(const std::shared_ptr<morphglass::Button> &button, const std::function<void(const Item &)> &open);
+
+    private:
+    // All that the menu depends on.
+    std::string said_;
+};
 
 // What can be done with an album, a playlist, an artist or a podcast, from the button of a bar if there is one.
 std::shared_ptr<morphglass::Menu> pageMenu(
@@ -124,6 +161,21 @@ class CategoryCell final : public morphglass::CollectionViewCell {
     std::shared_ptr<morphglass::View> tile_;
     std::shared_ptr<morphglass::AsyncImageView> cover_;
     std::shared_ptr<morphglass::GradientView> shade_;
+    std::shared_ptr<morphglass::Label> title_;
+};
+
+// One of the kinds that what was found can be cut down to. The enabled one is the one that shows.
+class KindCell final : public morphglass::CollectionViewCell {
+    public:
+    void configure(const Item &item);
+    void setHighlighted(bool highlighted) override;
+    static double widthFor(const std::string &name);
+    static constexpr double height = 32;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
     std::shared_ptr<morphglass::Label> title_;
 };
 

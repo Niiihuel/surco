@@ -52,6 +52,7 @@ class Transport final : public morphglass::View {
     std::shared_ptr<morphglass::Button> forward_;
     std::shared_ptr<morphglass::Button> repeat_;
     std::shared_ptr<morphglass::Button> more_;
+    PlayingMenu menu_;
     std::shared_ptr<morphglass::Button> lyrics_;
     std::shared_ptr<morphglass::Button> queue_;
     std::shared_ptr<morphglass::Button> volume_;

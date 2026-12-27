@@ -10,6 +10,7 @@ system only has a small host in `Platform`. Windows waits for the kit's text and
 - Lyrics that follow the voice, word by word.
 - The queue, the devices of the account, the library and the search.
 - Playlists to make, edit, fill with suggestions, share and delete.
+- Settings, and an update to the next version from the app itself on Linux and macOS.
 - The controls of each system: the lock screen, the control panel, the Dynamic Island and the media keys.
 
 This is Surco written again from nothing, and it counts its versions from 0.0.1. The one before it, up to 1.2.0, was
@@ -45,7 +46,7 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
 ## Tests
 
 `ninja -C .build/linux MusicTests && .build/linux/MusicTests` checks the colors taken from the covers, the picture of
-the lock screen, the favorites and the playlists. `cargo test` in `Engine` and in `Engine/stopify` checks the engine.
+the lock screen, the favorites, the playlists and the settings. `cargo test` in `Engine` and in `Engine/stopify` checks the engine.
 
 ## License
 

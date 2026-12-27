@@ -2,18 +2,26 @@
 #import "MorphglassHostView.h"
 #include "App.h"
 #include "Engine.h"
+#include "Settings.h"
+#include "Updates.h"
 
 @interface MusicAppDelegate : NSObject <NSApplicationDelegate>
 @end
 
 @implementation MusicAppDelegate {
     NSWindow *_window;
+    // What opens once this closes.
+    NSString *_next;
 }
 
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     NSMenu *menu = [NSMenu new];
     NSMenuItem *item = [NSMenuItem new];
     item.submenu = [[NSMenu alloc] initWithTitle:@"Surco"];
+    [item.submenu addItemWithTitle:@"Check for Updates…" action:@selector(checkForUpdates:) keyEquivalent:@""];
+    [item.submenu addItem:NSMenuItem.separatorItem];
+    [item.submenu addItemWithTitle:@"Settings…" action:@selector(showSettings:) keyEquivalent:@","];
+    [item.submenu addItem:NSMenuItem.separatorItem];
     [item.submenu addItemWithTitle:@"Quit Surco" action:@selector(terminate:) keyEquivalent:@"q"];
     [menu addItem:item];
     NSApp.mainMenu = menu;
@@ -37,6 +45,16 @@
         dispatch_async(dispatch_get_main_queue(), ^{
           work();
         });
+    };
+    options.restart = [self](const std::string &program) {
+        _next = @(program.c_str());
+        [NSApp terminate:nil];
+    };
+    options.appearance = [](morphglass::UserInterfaceStyle style) {
+        const BOOL dark = style == morphglass::UserInterfaceStyle::Dark;
+        NSApp.appearance = style == morphglass::UserInterfaceStyle::Unspecified
+                               ? nil
+                               : [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     };
     const auto failure = music::Engine::shared().start(std::move(options));
     if (!failure.empty()) {
@@ -72,6 +90,20 @@
 
 - (void)applicationWillTerminate:(NSNotification *)notification {
     music::Engine::shared().stop();
+    if (_next) {
+        [NSTask launchedTaskWithExecutableURL:[NSURL fileURLWithPath:@"/usr/bin/open"]
+                                    arguments:@[ @"-n", _next ]
+                                        error:nil
+                           terminationHandler:nil];
+    }
+}
+
+- (void)showSettings:(id)sender {
+    music::showSettings();
+}
+
+- (void)checkForUpdates:(id)sender {
+    music::showUpdate();
 }
 
 @end

@@ -146,6 +146,75 @@ std::string deviceSymbol(std::string kind) {
     return "speaker.wave.3.fill";
 }
 
+std::string sentence(std::string reason) {
+    if (!reason.empty()) {
+        reason[0] = char(std::toupper(static_cast<unsigned char>(reason[0])));
+        reason += reason.back() == '.' ? "" : ".";
+    }
+    return reason;
+}
+
+void LeadRow::create(std::shared_ptr<View> picture, std::shared_ptr<View> accessory) {
+    picture_ = std::move(picture);
+    accessory_ = std::move(accessory);
+    title_ = makeLabel(17, FontWeight::Semibold);
+    detail_ = makeLabel(13, FontWeight::Regular, Color::secondaryLabel());
+    detail_->setNumberOfLines(0);
+    addSubview(picture_);
+    addSubview(title_);
+    addSubview(detail_);
+    if (accessory_) {
+        addSubview(accessory_);
+    }
+}
+
+void LeadRow::configure(const std::string &title, const std::string &detail) {
+    title_->setText(title);
+    detail_->setText(detail);
+    setNeedsLayout();
+}
+
+lightmorph::Size LeadRow::sizeThatFits(lightmorph::Size size) const {
+    const double detail = detail_->sizeThatFits({size.width - side - 12, 0}).height;
+    return {size.width, std::max(side, 24 + detail) + 4};
+}
+
+void LeadRow::layoutSubviews() {
+    const auto size = bounds().size;
+    const double left = side + 12;
+    const double detail = detail_->sizeThatFits({size.width - left, 0}).height;
+    const double top = std::max(0.0, (size.height - 24 - detail) / 2);
+    picture_->setFrame({0, (size.height - side) / 2, side, side});
+    title_->setFrame({left, top, size.width - left, 22});
+    detail_->setFrame({left, top + 24, size.width - left, detail});
+    if (accessory_) {
+        const auto fitting = accessory_->sizeThatFits(size);
+        accessory_->setFrame(
+            {size.width - fitting.width, (size.height - fitting.height) / 2, fitting.width, fitting.height}
+        );
+    }
+}
+
+std::shared_ptr<View> makeAppIcon(double side) {
+    const auto icon = std::make_shared<View>();
+    icon->setBackgroundColor(Color(0.07f, 0.07f, 0.07f));
+    icon->layer()->setCornerRadius(side * 0.225);
+    icon->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+    icon->setUserInteractionEnabled(false);
+    // As in Resources/icon.png, which is 512 wide: the middle of each bar, its width and its height.
+    for (const auto [middle, width, height] :
+         {std::array{75., 38., 80.}, {129., 45., 150.}, {190., 50., 224.}, {255., 54., 332.}, {321., 50., 224.},
+          {382., 45., 150.}, {436., 38., 80.}}) {
+        const auto bar = GradientView::create(Gradient::linear(Gradient::evenly({Color(0.98f, 0.98f, 0.98f), Color(0.62f, 0.63f, 0.65f)})));
+        const double part = side / 512;
+        bar->setFrame({(middle - width / 2) * part, (256 - height / 2) * part, width * part, height * part});
+        bar->layer()->setCornerRadius(width * part / 2);
+        bar->setClipsToBounds(true);
+        icon->addSubview(bar);
+    }
+    return icon;
+}
+
 void closeWithEscape(ViewController &controller) {
     KeyCommand close;
     close.key = Key::Escape;
@@ -215,7 +284,7 @@ std::shared_ptr<MenuElement> addToPlaylistElement(const Item &item) {
     if (!lists.empty()) {
         groups.push_back(group(std::move(lists)));
     }
-    return Menu::create("Add to Playlist", image, {}, MenuOptions::None, std::move(groups));
+    return Menu::create("Add to Playlist", image, "add-to-playlist", MenuOptions::None, std::move(groups));
 }
 
 } // namespace
@@ -324,6 +393,21 @@ std::shared_ptr<Menu> songMenu(
         groups.push_back(group({std::move(remove)}));
     }
     return Menu::create(std::move(groups));
+}
+
+void PlayingMenu::update(const std::shared_ptr<Button> &button, const std::function<void(const Item &)> &open) {
+    const auto song = Engine::shared().state().song();
+    std::string said;
+    for (const auto *part : {&song.address, &song.name, &song.subtitle, &song.detail, &song.albumAddress, &song.artistAddress}) {
+        said += *part + '\n';
+    }
+    said += Engine::shared().isFavorite(song) ? '1' : '0';
+    for (const auto &playlist : Engine::shared().playlists()) {
+        said += playlist.enabled ? playlist.address + '\n' + playlist.name + '\n' : "";
+    }
+    if (std::exchange(said_, said) != said) {
+        button->setMenu(song.address.empty() ? nullptr : songMenu(song, button, open));
+    }
 }
 
 std::shared_ptr<Menu>
@@ -554,6 +638,42 @@ void CategoryCell::layoutSubviews() {
     cover_->setFrame({0, 0, size.width, size.height});
     shade_->setFrame({0, size.height / 2, size.width, size.height / 2});
     title_->setFrame({12, size.height - 32, size.width - 24, 22});
+}
+
+// MARK: KindCell
+
+void KindCell::configure(const Item &item) {
+    if (!title_) {
+        title_ = makeLabel(14, FontWeight::Medium);
+        title_->setTextAlignment(TextAlignment::Center);
+        contentView()->layer()->setCornerRadius(height / 2);
+        contentView()->addSubview(title_);
+    }
+    title_->setText(item.name);
+    title_->setTextColor(item.enabled ? Color::white() : Color::label());
+    contentView()->setBackgroundColor(item.enabled ? accentColor() : Color::tertiarySystemFill());
+    setAccessibilityLabel(item.name);
+    setAccessibilityTraits(
+        item.enabled ? AccessibilityTraits::Button | AccessibilityTraits::Selected : AccessibilityTraits::Button
+    );
+}
+
+void KindCell::setHighlighted(bool highlighted) {
+    CollectionViewCell::setHighlighted(highlighted);
+    contentView()->setAlpha(highlighted ? pressedAlpha : 1);
+}
+
+double KindCell::widthFor(const std::string &name) {
+    static const auto label = makeLabel(14, FontWeight::Medium);
+    label->setText(name);
+    return std::ceil(label->sizeThatFits({1000, height}).width) + 28;
+}
+
+void KindCell::layoutSubviews() {
+    CollectionViewCell::layoutSubviews();
+    if (title_) {
+        title_->setFrame(contentView()->bounds());
+    }
 }
 
 // MARK: SongCell

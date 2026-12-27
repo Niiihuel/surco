@@ -95,3 +95,12 @@ async fn categories_and_an_artists_radio() {
     println!("{} {}", radio.name, radio.tracks.len());
     assert!(radio.tracks.len() > 10);
 }
+
+#[tokio::test]
+#[ignore = "network"]
+async fn only_what_an_artist_made() {
+    let engine = engine("artist");
+    let songs = engine.search("love artist:\"The Beatles\"", Some(Kind::Track)).await.unwrap();
+    println!("{:?}", songs.iter().map(|song| (&song.name, &song.track.as_ref().unwrap().artist)).collect::<Vec<_>>());
+    assert!(songs.len() > 3 && songs.iter().all(|song| song.track.as_ref().unwrap().artist.contains("Beatles")));
+}

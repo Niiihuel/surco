@@ -80,7 +80,7 @@ void Transport::update() {
     for (const auto &view : {backward_, play_, forward_, more_, lyrics_, queue_}) {
         view->setEnabled(!empty);
     }
-    more_->setMenu(empty ? nullptr : songMenu(state.song(), more_, handlers_.open));
+    menu_.update(more_, handlers_.open);
     updateTime();
     setNeedsLayout();
 }

@@ -85,6 +85,8 @@ struct Music {
     // MUSIC_SIGNED_OUT begins without an account, and the first time nobody signs in.
     bool signedIn = !std::getenv("MUSIC_SIGNED_OUT");
     bool refuses = !signedIn;
+    float updated = 0;
+    std::jthread updating;
     // Whoever signs in takes a while.
     std::jthread signing;
     std::recursive_mutex busy;
@@ -210,7 +212,7 @@ struct Music {
         const MusicState state{
             song.address.c_str(), song.name.c_str(), song.artist.c_str(), song.cover.c_str(), error.c_str(), "",
             at(), song.length, queue(), "Paper Lanterns", "spotify:album:2", "spotify:artist:0", volume, playing,
-            false, shuffle, repeat, autoplay, now < songs().size() && favorites[now], signedIn, true,
+            false, shuffle, repeat, autoplay, now < songs().size() && favorites[now], signedIn, true, updated,
         };
         configuration.state(configuration.context, &state);
     }
@@ -401,6 +403,9 @@ void musicPage(Music *music, uint64_t request, const char *text) {
             page.items.emplace_back(std::move(all));
             page.sections = {{"", MusicLookSongs, page.items.back().data(), page.items.back().size()}};
         }
+    } else if (address == "account") {
+        title = "Mira Vale";
+        cover = "demo:cover:2";
     } else if (address == "devices") {
         auto &list = page.items.emplace_back();
         list.push_back({"this", "This Device", "computer", "", "", "", "", MusicKindDevice, 0, 0, true, false});
@@ -441,7 +446,14 @@ void musicPage(Music *music, uint64_t request, const char *text) {
         page.add("Songs", MusicLookSongs, MusicKindTrack, "", 0, 2);
     } else if (address.starts_with("search:") || address == "new" || address == "radio" || address.starts_with("spotify:page")) {
         page.add("Songs", MusicLookSongs, MusicKindTrack, "", 0, 5);
+        if (address.starts_with("search:")) {
+            page.add("Artists", MusicLookShelf, MusicKindArtist, "spotify:artist:", 0, 4);
+        }
         page.add("Albums", MusicLookShelf, MusicKindAlbum, "spotify:album:", 3, 8);
+        if (address.starts_with("search:")) {
+            page.add("Playlists", MusicLookShelf, MusicKindPlaylist, "spotify:playlist:", 2, 6);
+            page.add("Podcasts", MusicLookShelf, MusicKindShow, "spotify:show:", 5, 3);
+        }
     } else if (address.find(":artist:") != std::string::npos) {
         title = "Mira Vale";
         detail = "1,234,567 monthly listeners";
@@ -560,6 +572,27 @@ void musicPerform(Music *music, uint64_t request, uint32_t action, double number
         }
         case MusicActionDevice: music->error = "The device does not answer"; break;
         case MusicActionSignIn: music->signIn(request, !*text); return;
+        case MusicActionFindUpdate:
+            // MUSIC_NEW_VERSION=0.0.2 has one.
+            if (const char *version = std::getenv("MUSIC_NEW_VERSION")) {
+                answer = std::string(version) + "\nhttps://github.com/Niiihuel/surco/releases\n"
+                         "Search has a filter for each kind.\n\nMenus stay open while a song plays.\n\n"
+                         "The library says why it could not be read.";
+            }
+            break;
+        case MusicActionUpdate:
+            music->updating = std::jthread([music, request](const std::stop_token &stop) {
+                for (int part = 0; part <= 20 && !stop.stop_requested(); ++part) {
+                    {
+                        const std::scoped_lock lock(music->busy);
+                        music->updated = float(part) / 20;
+                        music->publish();
+                    }
+                    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+                }
+                music->finish(request, "", "/bin/true");
+            });
+            return;
         case MusicActionSignOut: music->signedIn = false; break;
         default: break;
     }

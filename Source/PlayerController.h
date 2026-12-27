@@ -90,6 +90,7 @@ class PlayerController final : public morphglass::ViewController {
     bool favoriteShown_ = false;
     std::string favoriteOf_;
     std::shared_ptr<morphglass::Button> more_;
+    PlayingMenu menu_;
     std::shared_ptr<morphglass::Slider> timeline_;
     std::shared_ptr<morphglass::Label> elapsed_;
     std::shared_ptr<morphglass::Label> remaining_;
