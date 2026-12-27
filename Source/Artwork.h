@@ -33,6 +33,9 @@ std::vector<uint8_t> meltedPicture(std::span<const uint8_t> cover, size_t width,
 constexpr size_t dimmedSide = 64;
 std::vector<uint8_t> dimmedPicture(std::span<const uint8_t> pixels, size_t width);
 
+// How much of the height of a still of a film, in BGRA, each of its black bars is, or zero without them.
+double barsOf(std::span<const uint8_t> pixels, size_t width);
+
 // A picture so blurred that only its colors are left, behind a page.
 class Backdrop final : public morphglass::View {
     public:
@@ -57,8 +60,9 @@ class Artwork final : public morphglass::View {
     void setShadesHandler(std::function<void(const Shades &)> handler) {
         shadesChanged_ = std::move(handler);
     }
-    // A video that goes over the picture, without sound and again and again. An empty one takes it away.
-    void setFilm(const std::string &file);
+    // A video that goes over the picture, without sound and again and again. An empty one takes it away. `still` is
+    // the address of a picture of it, for one that can have black bars.
+    void setFilm(const std::string &file, const std::string &still = {});
     void setFilmPlays(bool plays);
     // Where the picture begins and its side, at the top; where nothing of it can be told any more, and how much of
     // the color is over it there. A video, which is tall, can have its own end.
@@ -83,6 +87,7 @@ class Artwork final : public morphglass::View {
     double filmEnd_ = 0;
     std::string filmFile_;
     bool filmPlays_ = false;
+    double filmBars_ = 0;
     // From its first picture.
     bool showsFilm_ = false;
     std::shared_ptr<morphglass::PlayerView> film_;

@@ -1,3 +1,4 @@
+#include "Actions.h"
 #include "Engine.h"
 #include <algorithm>
 #include <cstdio>
@@ -77,6 +78,21 @@ int testEngine() {
     read("library:playlists");
     engine.setPlaylists(page.sections.at(0).items);
     check(engine.change().gone && !engine.isOwn(playlist), "a playlist that was deleted is still there");
+    engine.rememberSearch(song("youtube:track:1"));
+    const bool hidden = engine.searches().empty();
+    engine.perform(MusicActionYouTube, 1);
+    finish();
+    check(engine.state().youtube && engine.state().library && hidden && engine.searches().size() == 1, "YouTube does not have its own searches");
+    const auto links = [](const char *address, const char *link) { return music::linkOf(address) == link; };
+    check(
+        links("spotify:track:a", "https://open.spotify.com/track/a") &&
+            links("youtube:track:a", "https://music.youtube.com/watch?v=a") &&
+            links("youtube:playlist:PL", "https://music.youtube.com/playlist?list=PL") &&
+            links("youtube:playlist:own-1", "") && links("radio:spotify:track:a", "") && links("liked", ""),
+        "a link does not go where its address says"
+    );
+    engine.perform(MusicActionYouTube, 0);
+    finish();
     auto settings = engine.settings();
     check(settings.autoplay && settings.checksForUpdates, "the settings do not begin on");
     settings.appearance = morphglass::UserInterfaceStyle::Dark;

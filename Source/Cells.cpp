@@ -6,6 +6,7 @@
 #include "Morphglass/Resources/ResourceBundle.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include <algorithm>
+#include <array>
 #include <cstdio>
 #include <span>
 
@@ -114,22 +115,24 @@ std::string timeText(uint64_t milliseconds) {
 }
 
 namespace {
-// Spotify names the copies of a cover by their size. Any other address stays.
-std::string otherCover(std::string url, std::string_view copy) {
-    constexpr std::string_view usual = "/ab67616d0000b273";
-    if (const auto at = url.find(usual); at != std::string::npos) {
-        url.replace(at, usual.size(), copy);
+// Spotify names the copies of a cover, and YouTube says how large it is. Any other address stays.
+std::string otherCover(std::string url, std::string_view copy, std::string_view size) {
+    constexpr std::array usual{std::string_view("/ab67616d0000b273"), std::string_view("=w544-h544-")};
+    for (size_t i = 0; i < usual.size(); ++i) {
+        if (const auto at = url.find(usual[i]); at != std::string::npos) {
+            url.replace(at, usual[i].size(), i == 0 ? copy : size);
+        }
     }
     return url;
 }
 } // namespace
 
 std::string smallCover(std::string url) {
-    return otherCover(std::move(url), "/ab67616d00001e02");
+    return otherCover(std::move(url), "/ab67616d00001e02", "=w300-h300-");
 }
 
 std::string largeCover(std::string url) {
-    return otherCover(std::move(url), "/ab67616d000082c1");
+    return otherCover(std::move(url), "/ab67616d000082c1", "=w1200-h1200-");
 }
 
 std::string deviceSymbol(std::string kind) {
@@ -330,7 +333,9 @@ std::shared_ptr<Menu> songMenu(
             [item, favorite](Action &) { setFavorite(item, !favorite); }
         ));
     }
-    first.push_back(shareAction(item, source));
+    if (!linkOf(item.address).empty()) {
+        first.push_back(shareAction(item, source));
+    }
     std::vector<std::shared_ptr<MenuElement>> groups{group(std::move(first), true)};
 
     if (canAddToPlaylist(item)) {
@@ -418,11 +423,11 @@ pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonIt
         });
     };
     std::vector<std::shared_ptr<MenuElement>> first{play("Play", "play.fill", false), play("Shuffle", "shuffle", true)};
-    if (item.address.starts_with("spotify:")) {
+    if (!linkOf(item.address).empty()) {
         first.push_back(shareAction(item, source));
     }
     std::vector<std::shared_ptr<MenuElement>> groups{group(std::move(first), true)};
-    if (!item.address.starts_with("spotify:") || !Engine::shared().state().signedIn) {
+    if (!isCatalog(item.address) || !Engine::shared().state().library) {
         return Menu::create(std::move(groups));
     }
     const bool own = Engine::shared().isOwn(item.address);
@@ -439,12 +444,15 @@ pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonIt
         groups.push_back(group(std::move(library)));
     }
     if (own) {
-        groups.push_back(group({
-            Action::create("Edit", symbol("pencil"), {}, [item](Action &) { editPlaylist(item); }),
-            Action::create("Invite Others", symbol("person.crop.circle.badge.plus"), {}, [item, source](Action &) {
-                invite(item, source);
-            }),
-        }));
+        std::vector<std::shared_ptr<MenuElement>> change{
+            Action::create("Edit", symbol("pencil"), {}, [item](Action &) { editPlaylist(item); })
+        };
+        // One of this device is nobody else's.
+        if (item.address.starts_with("spotify:")) {
+            const auto image = symbol("person.crop.circle.badge.plus");
+            change.push_back(Action::create("Invite Others", image, {}, [item, source](Action &) { invite(item, source); }));
+        }
+        groups.push_back(group(std::move(change)));
         auto remove = Action::create("Delete from Library", symbol("trash"), {}, [item, source, button](Action &) {
             deletePlaylist(item, source, button);
         });

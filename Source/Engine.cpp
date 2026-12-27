@@ -48,8 +48,8 @@ State copy(const MusicState &state) {
         state.address,      state.title,         state.artist,  state.cover,    state.error,
         state.device,       state.position,      state.duration, state.queue,   state.album,
         state.albumAddress, state.artistAddress, state.volume,  state.playing,  state.buffering,
-        state.shuffle,      state.repeat,        state.autoplay, state.favorite, state.signedIn,
-        state.plays,        state.update
+        state.shuffle,      state.repeat,        state.autoplay, state.favorite, state.library,
+        state.youtube,      state.plays,         state.update
     };
 }
 } // namespace
@@ -243,6 +243,12 @@ void Engine::changed(const std::string &address, bool gone) {
 static constexpr std::array searchParts{&Item::address, &Item::name,         &Item::subtitle,     &Item::cover,
                                         &Item::detail,  &Item::albumAddress, &Item::artistAddress};
 
+std::vector<Item> Engine::searches() const {
+    auto found = searches_;
+    std::erase_if(found, [&](const Item &item) { return item.address.starts_with("youtube:") != state_.youtube; });
+    return found;
+}
+
 void Engine::rememberSearch(const Item &item) {
     std::erase_if(searches_, [&](const Item &other) { return other.address == item.address; });
     searches_.insert(searches_.begin(), item);
@@ -252,7 +258,7 @@ void Engine::rememberSearch(const Item &item) {
 }
 
 void Engine::forgetSearches() {
-    searches_.clear();
+    std::erase_if(searches_, [&](const Item &item) { return item.address.starts_with("youtube:") == state_.youtube; });
     writeSearches();
     notify();
 }
@@ -342,7 +348,7 @@ void Engine::observe(const std::shared_ptr<void> &owner, std::function<void()> c
 }
 
 void Engine::take(State state) {
-    if (state.signedIn != state_.signedIn) {
+    if (state.library != state_.library || state.youtube != state_.youtube) {
         favorites_.clear();
     } else if (state.address == state_.address && state.favorite != state_.favorite) {
         // On another device too.

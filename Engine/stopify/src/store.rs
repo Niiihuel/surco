@@ -7,6 +7,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::device::Device;
 use crate::models::{Profile, Track};
 use crate::session::Session;
 
@@ -22,6 +23,7 @@ pub struct Saved {
     pub favorites: BTreeSet<String>,
     /// Newest first.
     pub history: Vec<Track>,
+    pub device: Device,
 }
 
 pub struct Store {

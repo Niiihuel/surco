@@ -2,7 +2,7 @@
 <title>Music</title>
 <script>
 "use strict";
-// Plays what the engine says, with the browser's own Widevine. Paths are relative to a secret address.
+// Plays what the engine says, with the browser's own Widevine where it is locked. Paths are relative to a secret address.
 const TYPE = 'audio/mp4; codecs="mp4a.40.2"';
 const AHEAD = 30;
 let current = null, next = null, volume = 1;
@@ -84,8 +84,9 @@ function shape(gains) {
 const event = (target, name) => new Promise((done) => target.addEventListener(name, done, { once: true }));
 
 class Song {
-  constructor({ id, position, play, about }) {
+  constructor({ id, position, play, locked, about }) {
     this.id = id;
+    this.locked = locked;
     this.about = about;
     this.ready = false;
     this.busy = false;
@@ -102,8 +103,9 @@ class Song {
     on("ended", () => this.end());
     on("error", () => this.fail(audio.error));
     this.enter();
-    if (play) this.play();
     this.open().catch((error) => this.fail(error));
+    // An address that comes in the same turn as this, and after it, would undo it.
+    if (play) this.play();
   }
 
   // A song that waits its turn says nothing.
@@ -151,8 +153,10 @@ class Song {
 
   async open() {
     const audio = this.audio;
-    await audio.setMediaKeys(await (await widevine).createMediaKeys());
-    audio.addEventListener("encrypted", (event) => this.unlock(event).catch((error) => this.fail(error)));
+    if (this.locked) {
+      await audio.setMediaKeys(await (await widevine).createMediaKeys());
+      audio.addEventListener("encrypted", (event) => this.unlock(event).catch((error) => this.fail(error)));
+    }
     const media = this.media = new MediaSource();
     const opened = event(media, "sourceopen");
     audio.src = URL.createObjectURL(media);

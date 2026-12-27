@@ -42,7 +42,7 @@ bool needsAccount(const std::string &address) {
 // Whether the page is of one thing, with a picture and buttons that play it.
 bool hasHeader(const std::string &address) {
     return address == "liked" || address.starts_with("radio:") ||
-           (address.starts_with("spotify:") && !address.starts_with("spotify:page:"));
+           (isCatalog(address) && !address.starts_with("spotify:page:") && !address.starts_with("youtube:page:"));
 }
 
 bool contains(std::string text, std::string words) {
@@ -74,20 +74,25 @@ std::shared_ptr<BarButtonItem> accountItem() {
     if (isOnDesktop()) {
         // As it is when it opens.
         item->setMenu(Menu::create({DeferredMenuElement::createUncached([](const auto &show) {
-            const bool in = Engine::shared().state().signedIn;
+            const bool in = Engine::shared().state().library;
             std::vector<std::shared_ptr<MenuElement>> app{
                 Action::create("Settings…", symbol("gearshape"), {}, [](Action &) { showSettings(); })
             };
             if (canUpdate()) {
                 app.push_back(Action::create(updateTitle(), symbol("arrow.clockwise"), {}, [](Action &) { showUpdate(); }));
             }
-            auto account = Action::create(in ? "Sign Out" : "Sign In…", symbol("person.crop.circle"), {}, [in](Action &) {
-                in ? Engine::shared().perform(MusicActionSignOut) : Engine::shared().signIn();
-            });
-            show({
-                Menu::create({}, nullptr, {}, MenuOptions::DisplayInline, std::move(app)),
-                Menu::create({}, nullptr, {}, MenuOptions::DisplayInline, {std::move(account)}),
-            });
+            std::vector<std::shared_ptr<MenuElement>> groups{
+                Menu::create({}, nullptr, {}, MenuOptions::DisplayInline, std::move(app))
+            };
+            // YouTube takes none.
+            if (!Engine::shared().state().youtube) {
+                const auto image = symbol("person.crop.circle");
+                auto account = Action::create(in ? "Sign Out" : "Sign In…", image, {}, [in](Action &) {
+                    in ? Engine::shared().perform(MusicActionSignOut) : Engine::shared().signIn();
+                });
+                groups.push_back(Menu::create({}, nullptr, {}, MenuOptions::DisplayInline, {std::move(account)}));
+            }
+            show(std::move(groups));
         })}));
     }
     return item;
@@ -196,8 +201,6 @@ void PageController::viewDidLoad() {
 
     if (results_) {
         const auto search = SearchController::create(results_);
-        search->searchBar()->setPlaceholder("Artists, Songs, Podcasts, and More");
-        search->searchBar()->setScopeButtonTitles({"Spotify", "Your Library"});
         search->setSearchResultsUpdater(self());
         search->setDelegate(self());
         navigationItem()->setSearchController(search);
@@ -220,7 +223,9 @@ void PageController::viewDidLoad() {
         navigationItem()->setLargeTitleDisplayMode(LargeTitleDisplayMode::Never);
         navigationItem()->setTitle({});
     }
-    signedIn_ = Engine::shared().state().signedIn;
+    library_ = Engine::shared().state().library;
+    youtube_ = Engine::shared().state().youtube;
+    updateService();
     own_ = Engine::shared().isOwn(address_);
     change_ = Engine::shared().change().count;
     found_ = Engine::shared().searches();
@@ -234,6 +239,15 @@ void PageController::viewDidLoad() {
     } else {
         load();
     }
+}
+
+void PageController::updateService() {
+    if (!results_) {
+        return;
+    }
+    const auto bar = navigationItem()->searchController()->searchBar();
+    bar->setPlaceholder(youtube_ ? "Artists, Songs, and More" : "Artists, Songs, Podcasts, and More");
+    bar->setScopeButtonTitles({youtube_ ? "YouTube" : "Spotify", "Your Library"});
 }
 
 void PageController::viewWillAppear(bool animated) {
@@ -250,7 +264,7 @@ void PageController::viewWillAppear(bool animated) {
             items.push_back(std::make_shared<BarButtonItem>("Update", showUpdate));
         }
     }
-    if (!chosen_ && address_ == playlists && signedIn_) {
+    if (!chosen_ && address_ == playlists && library_) {
         items.push_back(std::make_shared<BarButtonItem>("New Playlist", [] { makePlaylist(); }));
         items.back()->setImage(symbol("plus", 18));
     }
@@ -283,7 +297,7 @@ void PageController::updateItems() {
         }));
         items.back()->setImage(symbol("line.3.horizontal.decrease", 18));
     }
-    if (address_.starts_with("spotify:")) {
+    if (!linkOf(address_).empty()) {
         auto send = std::make_shared<BarButtonItem>("Share");
         send->setPrimaryAction(Action::create("Share", [weak = std::weak_ptr(self()), button = std::weak_ptr(send)](Action &) {
             const auto controller = weak.lock();
@@ -405,7 +419,7 @@ void PageController::load() {
         showSearches();
         return;
     }
-    if (needsAccount(address_) && !signedIn_) {
+    if (needsAccount(address_) && !library_) {
         page_ = {};
         rebuild();
         ContentUnavailableConfiguration empty = ContentUnavailableConfiguration::empty();
@@ -540,7 +554,11 @@ void PageController::showFailure(const std::string &reason) {
 void PageController::rebuild() {
     sections_.clear();
     if (!links_.empty() && isCompact()) {
-        sections_.push_back({{}, Look::Links, links_});
+        auto links = links_;
+        if (youtube_) {
+            std::erase_if(links, [](const Item &link) { return link.address == "library:podcasts"; });
+        }
+        sections_.push_back({{}, Look::Links, std::move(links)});
     }
     if (results_ && !isCompact() && !found_.empty()) {
         sections_.push_back({searchesTitle, Look::Shelf, found_});
@@ -555,7 +573,7 @@ void PageController::rebuild() {
         add.name = "Add Music";
         sections_.push_back({{}, Look::Add, {std::move(add)}});
     }
-    // shortcut: only among the fifty that Spotify finds first; ask it for the kind once the engine can.
+    // shortcut: only among what is found first; ask it for the kind once the engine can.
     const bool cut = !chosen_ && isFound() && std::ranges::any_of(page_.sections, [&](const Section &section) {
         return section.title == kind_;
     });
@@ -612,8 +630,14 @@ void PageController::stateChanged() {
     if (updates_ != hasUpdate()) {
         viewWillAppear(false);
     }
-    if (state.signedIn != signedIn_) {
-        signedIn_ = state.signedIn;
+    if (state.library != library_ || state.youtube != youtube_) {
+        library_ = state.library;
+        if (std::exchange(youtube_, state.youtube) != state.youtube && !hasHeader(address_)) {
+            // Nothing that it shows is there.
+            page_ = {};
+            loaded_ = false;
+            updateService();
+        }
         if (!address_.empty() && !hasHeader(address_)) {
             load();
         }

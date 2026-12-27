@@ -4,6 +4,7 @@
 #include "Morphglass/Interactions/ToolTipInteraction/ToolTipInteraction.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
+#include "Notice.h"
 #include "PageController.h"
 #include <algorithm>
 #include <cstdio>
@@ -343,7 +344,7 @@ void PlayerController::updateFilm() {
     Engine::shared().page("canvas:" + state.address, [weak, address = state.address](const Page &page) {
         // Not every song has one.
         if (const auto controller = weak.lock(); controller && controller->filmAddress_ == address) {
-            controller->artwork_->setFilm(page.detail);
+            controller->artwork_->setFilm(page.detail, page.cover);
         }
     });
 #endif
@@ -357,6 +358,7 @@ void PlayerController::updateTranslation() {
         settings.translatesLyrics = !translates;
         Engine::shared().setSettings(settings);
         updateTranslation();
+        askTranslation(true);
     });
     action->setState(translates ? MenuElementState::On : MenuElementState::Off);
     translate_->setMenu(Menu::create({}, nullptr, {}, MenuOptions::None, {action}));
@@ -364,7 +366,31 @@ void PlayerController::updateTranslation() {
 }
 
 void PlayerController::showTranslation() {
-    translate_->setAlpha(shown() == PlayerMode::Lyrics && !away_ && lyrics_->isTranslated() ? 1 : 0);
+    const bool can = lyrics_->isTranslated() || translatable_;
+    translate_->setAlpha(shown() == PlayerMode::Lyrics && !away_ && can ? 1 : 0);
+}
+
+void PlayerController::askTranslation(bool asked) {
+    if (!translatable_ || !Engine::shared().settings().translatesLyrics) {
+        return;
+    }
+    const auto weak = std::weak_ptr(std::static_pointer_cast<PlayerController>(shared_from_this()));
+    Engine::shared().page("translated:" + lyricsAddress_, [weak, asked, address = lyricsAddress_](const Page &page) {
+        const auto controller = weak.lock();
+        if (!controller || controller->lyricsAddress_ != address) {
+            return;
+        }
+        if (page.error.empty()) {
+            controller->lyrics_->translate(page);
+            // Not if they were in one's own language.
+            controller->translatable_ = false;
+            View::animate(0.3, [&] { controller->showTranslation(); });
+        }
+        if (asked && !controller->lyrics_->isTranslated()) {
+            const auto why = page.error.empty() ? "These Lyrics Are in Your Language" : "Translation Not Available Now";
+            showNotice({.text = why, .symbol = "translate"});
+        }
+    });
 }
 
 void PlayerController::updateRest() {
@@ -408,6 +434,7 @@ void PlayerController::loadLyrics() {
     }
     lyricsAddress_ = address;
     lyrics_->showMessage("…");
+    translatable_ = false;
     const auto weak = std::weak_ptr(std::static_pointer_cast<PlayerController>(shared_from_this()));
     Engine::shared().page("lyrics:" + address, [weak, address](Page page) {
         const auto controller = weak.lock();
@@ -415,6 +442,7 @@ void PlayerController::loadLyrics() {
             return;
         }
         const bool wordless = !page.error.empty() || page.sections.empty();
+        controller->translatable_ = !wordless && page.description == "translatable";
         wordless ? controller->lyrics_->showMessage("There are no lyrics for this song.")
                  : controller->lyrics_->show(page);
         if (std::exchange(controller->wordless_, wordless) != wordless && controller->isWide()) {
@@ -423,6 +451,7 @@ void PlayerController::loadLyrics() {
             View::animate(0.3, [&] { controller->showTranslation(); });
             controller->updateRest();
         }
+        controller->askTranslation(false);
     });
 }
 

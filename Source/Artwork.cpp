@@ -187,6 +187,35 @@ std::vector<uint8_t> meltedPicture(std::span<const uint8_t> cover, size_t width,
     return result;
 }
 
+double barsOf(std::span<const uint8_t> pixels, size_t width) {
+    const size_t stride = width * 4;
+    const size_t height = stride ? pixels.size() / stride : 0;
+    const auto isBlack = [&](size_t y) {
+        const auto row = pixels.subspan(y * stride, stride);
+        size_t sum = 0;
+        for (size_t i = 0; i < stride; ++i) {
+            sum += i % 4 < 3 ? row[i] : 0;
+        }
+        return sum < 10 * 3 * width;
+    };
+    // No film is so wide that they are more than this.
+    const size_t most = height / 4;
+    size_t above = 0;
+    size_t below = 0;
+    while (above < most && isBlack(above)) {
+        ++above;
+    }
+    while (below < most && isBlack(height - 1 - below)) {
+        ++below;
+    }
+    // A dark place is not as dark at both sides.
+    if (above < 3 || above == most || std::max(above, below) - std::min(above, below) > 2) {
+        return 0;
+    }
+    // And the row that is half a bar.
+    return double(std::max(above, below) + 1) / double(height);
+}
+
 std::vector<uint8_t> dimmedPicture(std::span<const uint8_t> pixels, size_t width) {
     if (width < dimmedSide || pixels.size() != width * width * 4) {
         return {};
@@ -347,7 +376,7 @@ void Artwork::take(const std::shared_ptr<const Image> &image) {
     }
 }
 
-void Artwork::setFilm(const std::string &file) {
+void Artwork::setFilm(const std::string &file, const std::string &still) {
     if (file == filmFile_) {
         return;
     }
@@ -374,6 +403,20 @@ void Artwork::setFilm(const std::string &file) {
     }
     if (file.empty()) {
         return;
+    }
+    filmBars_ = 0;
+    if (!still.empty()) {
+        const auto weak = std::weak_ptr(std::static_pointer_cast<Artwork>(shared_from_this()));
+        Engine::shared().picture(still, [weak, file](const std::shared_ptr<const Image> &image) {
+            const auto view = weak.lock();
+            std::vector<uint8_t> pixels;
+            const auto size = image ? image->pixelSize() : lightmorph::Size{};
+            if (view && view->filmFile_ == file && image &&
+                image->source()->rasterize(size_t(size.width), size_t(size.height), size, pixels)) {
+                view->filmBars_ = barsOf(pixels, size_t(size.width));
+                view->setNeedsLayout();
+            }
+        });
     }
     const auto player = MediaPlayer::open(file);
     player->setMuted(true);
@@ -472,12 +515,17 @@ void Artwork::layoutSubviews() {
     if (film_) {
         // All of its width is in sight.
         const double hidden = std::max(0.0, -left_);
-        film_->setFrame({hidden, 0, std::min(side_ - hidden, size.width), height});
-        glow_->setFrame({0, 0, size.width, size.height});
-        for (const auto &layer : {glowMask_, glowSidesMask_}) {
-            layer->setBounds({0, 0, size.width, size.height});
-            layer->setPosition({size.width / 2, size.height / 2});
-        }
+        // Its bars are out of sight.
+        const auto hiddenOf = [this](double height) { return height * filmBars_ / (1 - 2 * filmBars_); };
+        film_->setFrame(
+            {hidden, -hiddenOf(height), std::min(side_ - hidden, size.width), height + 2 * hiddenOf(height)}
+        );
+        const double above = hiddenOf(size.height);
+        glow_->setFrame({0, -above, size.width, size.height + 2 * above});
+        glowMask_->setBounds({0, 0, size.width, size.height});
+        glowMask_->setPosition({size.width / 2, size.height / 2 + above});
+        glowSidesMask_->setBounds({0, 0, size.width, size.height});
+        glowSidesMask_->setPosition({size.width / 2, size.height / 2});
     }
     for (const auto &layer : {mask_, sidesMask_}) {
         layer->setBounds({0, 0, size.width, size.height});

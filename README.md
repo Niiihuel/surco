@@ -7,8 +7,12 @@ A music player for Linux, macOS, Android, iPhone and iPad, made with
 system only has a small host in `Platform`. Windows waits for the kit's text and pictures there.
 
 - Covers that melt into their own color, in the pages, in the player and on the lock screen.
-- Lyrics that follow the voice, word by word, with their translation where Spotify has one.
-- The video of a song behind its player, where it has one. Not on Android yet.
+- Music from Spotify, with an account, or from YouTube, without one: the settings choose, and the pages and the search
+  follow. With YouTube the library is only on the device.
+- Lyrics that follow the voice, word by word, and their translation: that of Spotify or, where it has none, that of
+  Google, which only gets the words once the translation is turned on.
+- The video of a song behind its player, where it has one: Spotify's loop, or a stretch of the official video in
+  YouTube. Not on Android yet.
 - The queue, the devices of the account, the library and the search.
 - Playlists to make, edit, fill with suggestions, share and delete.
 - Settings, and an update to the next version from the app itself on Linux and macOS.
@@ -36,20 +40,23 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
 
 ## Before using it
 
-- It is an experiment to learn from and to try Morphglass, **not an official app**. It is not affiliated with Spotify or
-  Apple, nor endorsed by them, and all trademarks belong to their owners.
-- It takes your own Spotify account, with Premium to play whole songs. It signs in on Spotify's own page, and the
+- It is an experiment to learn from and to try Morphglass, **not an official app**. It is not affiliated with Spotify,
+  YouTube, Google or Apple, nor endorsed by them, and all trademarks belong to their owners.
+- Spotify takes your own account, with Premium to play whole songs. It signs in on Spotify's own page, and the
   session stays on your device. On a computer that page opens in a browser of the app's own, which remembers you for the
   next time, Google account included, until you sign out in the app.
-- It uses interfaces of Spotify that are not public, so it can stop working at any time, and using it may go against
-  [Spotify's terms](https://www.spotify.com/legal/end-user-agreement/). That is up to you, and at your own risk.
-- Songs are only decrypted by the DRM of each system, and nothing here breaks it. Stopify's engine can keep songs on
+- It uses interfaces of Spotify and of YouTube that are not public, so it can stop working at any time, and using it may
+  go against [Spotify's terms](https://www.spotify.com/legal/end-user-agreement/) or
+  [YouTube's](https://www.youtube.com/t/terms). That is up to you, and at your own risk.
+- YouTube refuses some devices for a while. The app says so then, and does nothing to get around it.
+- Songs of Spotify are only decrypted by the DRM of each system, and nothing here breaks it. Stopify's engine can keep songs on
   disk, still encrypted; this app does not use that.
 
 ## Tests
 
 `ninja -C .build/linux MusicTests && .build/linux/MusicTests` checks the colors taken from the covers, the picture of
-the lock screen, the favorites, the playlists and the settings. `cargo test` in `Engine` and in `Engine/stopify` checks the engine.
+the lock screen, the favorites, the playlists, the links and the settings. `cargo test` in `Engine` and in `Engine/stopify` checks the
+engine.
 
 ## License
 

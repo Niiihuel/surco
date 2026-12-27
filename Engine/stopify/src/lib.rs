@@ -11,16 +11,19 @@ mod catalog;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod chromium;
 pub mod connect;
+pub mod device;
 pub mod downloads;
 mod hashes;
 mod library;
 pub mod media;
 pub mod models;
+mod mp4;
 mod parse;
 pub mod player;
 mod queue;
 mod session;
 mod store;
+pub mod youtube;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -124,6 +127,8 @@ pub struct Engine {
     lyrics: Mutex<HashMap<String, Arc<models::Lyrics>>>,
     canvases: Mutex<HashMap<String, Option<String>>>,
     connect: connect::State,
+    /// Held while YouTube names this device, so callers queue behind it.
+    visit: tokio::sync::Mutex<()>,
 }
 
 /// Checks certificates as the system does.
@@ -175,6 +180,7 @@ impl Engine {
             lyrics: Mutex::default(),
             canvases: Mutex::default(),
             connect: connect::State::default(),
+            visit: tokio::sync::Mutex::default(),
         }))
     }
 
@@ -220,11 +226,11 @@ impl Engine {
         self.ended.subscribe()
     }
 
-    /// Forgets the account and everything of it but the downloads.
+    /// Forgets the account and everything of it but the downloads. What was kept without it stays.
     pub async fn sign_out(&self) -> Result<()> {
         self.disconnect();
         let mut slot = self.session.lock().await;
-        self.store.update(|saved| *saved = store::Saved { device_id: std::mem::take(&mut saved.device_id), ..Default::default() })?;
+        self.store.update(|saved| *saved = store::Saved { device_id: std::mem::take(&mut saved.device_id), device: std::mem::take(&mut saved.device), ..Default::default() })?;
         *slot = None;
         self.ended.send_replace(false);
         // The browser that signed in, which may know other accounts of the user.

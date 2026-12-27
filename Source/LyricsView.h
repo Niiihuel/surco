@@ -26,6 +26,8 @@ class LyricsView final : public morphglass::ScrollView {
     void setAnchor(double anchor) {
         anchor_ = std::max(76.0, anchor);
     }
+    // Takes what each line means from the page of the same lyrics.
+    void translate(const Page &page);
     // Whether any of the lines has a translation, and whether they show, each under its line.
     bool isTranslated() const;
     void setTranslates(bool translates);

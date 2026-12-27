@@ -84,7 +84,8 @@ pub struct State {
     pub repeat: bool,
     pub autoplay: bool,
     pub favorite: bool,
-    pub signed_in: bool,
+    pub library: bool,
+    pub youtube: bool,
     pub plays: bool,
     pub update: f32,
 }

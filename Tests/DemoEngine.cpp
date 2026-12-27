@@ -85,6 +85,7 @@ struct Music {
     // MUSIC_SIGNED_OUT begins without an account, and the first time nobody signs in.
     bool signedIn = !std::getenv("MUSIC_SIGNED_OUT");
     bool refuses = !signedIn;
+    bool youtube = false;
     float updated = 0;
     std::jthread updating;
     // Whoever signs in takes a while.
@@ -212,7 +213,8 @@ struct Music {
         const MusicState state{
             song.address.c_str(), song.name.c_str(), song.artist.c_str(), song.cover.c_str(), error.c_str(), "",
             at(), song.length, queue(), "Paper Lanterns", "spotify:album:2", "spotify:artist:0", volume, playing,
-            false, shuffle, repeat, autoplay, now < songs().size() && favorites[now], signedIn, true, updated,
+            false, shuffle, repeat, autoplay, now < songs().size() && favorites[now],
+            signedIn || youtube, youtube, true, updated,
         };
         configuration.state(configuration.context, &state);
     }
@@ -414,7 +416,7 @@ void musicPage(Music *music, uint64_t request, const char *text) {
         page.sections.push_back({"", MusicLookSongs, list.data(), list.size()});
     } else if (address == "lyrics:demo:track:1") {
         error = "Not found";
-    } else if (address.starts_with("lyrics:")) {
+    } else if (address.starts_with("lyrics:") || address.starts_with("translated:")) {
         auto &list = page.items.emplace_back();
         const std::pair<std::string, const char *> lines[] = {
             {"", ""},
@@ -428,8 +430,9 @@ void musicPage(Music *music, uint64_t request, const char *text) {
             {"But I can see the lanterns from the hill", "Pero veo los faroles desde la colina"},
         };
         uint64_t time = 0;
-        // One of the songs has no translation.
+        // One of the songs has none until it is asked for.
         const bool translated = address != "lyrics:demo:track:2";
+        description = translated ? "" : "translatable";
         for (const auto &[line, translation] : lines) {
             std::string times;
             const uint64_t start = time;
@@ -607,6 +610,7 @@ void musicPerform(Music *music, uint64_t request, uint32_t action, double number
             });
             return;
         case MusicActionSignOut: music->signedIn = false; break;
+        case MusicActionYouTube: music->youtube = number != 0; break;
         default: break;
     }
     music->publish();

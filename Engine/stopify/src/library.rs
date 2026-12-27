@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::models::{Item, Kind, LibraryEntry, Profile, Track};
 use crate::parse::{self, list, text};
-use crate::{Engine, Error, Result, now_ms};
+use crate::{Engine, Error, Result, now_ms, youtube};
 
 const PLAYLISTS: &str = "https://spclient.wg.spotify.com/playlist/v2";
 const PERMISSIONS: &str = "https://spclient.wg.spotify.com/playlist-permission/v1/playlist";
@@ -85,12 +85,18 @@ impl Engine {
     }
 
     /// Whether a song is liked, by the last this device knows.
-    pub fn is_favorite(&self, id: &str) -> bool {
-        self.store.read(|saved| saved.favorites.contains(id))
+    pub fn is_favorite(&self, uri: &str) -> bool {
+        self.store.read(|saved| match youtube::owns(uri) {
+            true => saved.device.liked.iter().any(|track| track.uri == uri),
+            false => saved.favorites.contains(parse::id(uri)),
+        })
     }
 
     /// Likes a song or takes the like back. This device only remembers it once Spotify has.
     pub async fn set_favorite(&self, track: &Track, on: bool) -> Result<()> {
+        if youtube::owns(&track.uri) {
+            return Ok(self.store.update(|saved| saved.device.like(track, on))?);
+        }
         self.save(&track.uri, on).await?;
         self.store.update(|saved| if on { saved.favorites.insert(track.id.clone()) } else { saved.favorites.remove(&track.id) })?;
         Ok(())
@@ -111,7 +117,7 @@ impl Engine {
     /// Asks whether a song is liked, so that [`Engine::is_favorite`] is right about it.
     pub async fn check_favorite(&self, track: &Track) -> Result<()> {
         let on = self.in_library(std::slice::from_ref(&track.uri)).await?.first().copied().unwrap_or(false);
-        if on != self.is_favorite(&track.id) {
+        if on != self.is_favorite(&track.uri) {
             self.store.update(|saved| if on { saved.favorites.insert(track.id.clone()) } else { saved.favorites.remove(&track.id) })?;
         }
         Ok(())
@@ -228,14 +234,19 @@ impl Engine {
         })?)
     }
 
+    /// Of where music comes from.
     pub fn history(&self) -> Vec<Track> {
-        self.store.read(|saved| saved.history.clone())
+        self.store.read(|saved| if saved.device.youtube { saved.device.history.clone() } else { saved.history.clone() })
     }
 
     pub(crate) fn record_play(&self, track: &Track) -> Result<()> {
+        let track = Track { played_at: now_ms(), ..track.clone() };
         self.store.update(|saved| {
+            if youtube::owns(&track.uri) {
+                return saved.device.heard(track);
+            }
             saved.history.retain(|played| played.uri != track.uri);
-            saved.history.insert(0, Track { played_at: now_ms(), ..track.clone() });
+            saved.history.insert(0, track);
             saved.history.truncate(HISTORY);
         })?;
         Ok(())

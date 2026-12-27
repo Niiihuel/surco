@@ -3,8 +3,12 @@
 use std::collections::HashSet;
 
 use stopify_engine::models::{Category, Home, Item, Kind, LibraryEntry, Look, Section, Track};
+use stopify_engine::youtube::Sheet;
 
 use crate::lyrics::Words;
+
+/// The songs an artist's page shows, as Spotify does.
+const TOP: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -115,6 +119,15 @@ impl Page {
         }
     }
 
+    /// What was found in YouTube, where some songs are only in a video.
+    pub fn found_in_youtube([songs, videos, artists, albums, playlists]: [Vec<Item>; 5]) -> Self {
+        let tracks = songs.iter().chain(&videos).filter_map(|item| item.track.clone()).collect();
+        let songs = Part { shape: Shape::Songs, ..Part::shelf("Songs", songs) };
+        let shelves = [("Videos", videos), ("Artists", artists), ("Albums", albums), ("Playlists", playlists)];
+        let shelves = shelves.into_iter().map(|(title, items)| Part::shelf(title, items));
+        Self { tracks, ..Self::of(std::iter::once(songs).chain(shelves).collect()) }
+    }
+
     pub fn categories(categories: Vec<Category>) -> Self {
         let rows = categories.into_iter().map(|category| Row {
             color: category.color,
@@ -161,7 +174,9 @@ impl Page {
 
     /// `detail` says whether its lines have a time, and that of a line when each of its words is sung: where it
     /// starts and ends, in milliseconds, and its bytes. `subtitle` is who wrote it, and that of a line its translation.
-    pub fn lyrics(words: Words) -> Self {
+    /// `description` says whether they can be translated to `language`, and are not.
+    pub fn lyrics(words: Words, language: &str) -> Self {
+        let translatable = words.translatable(language);
         let rows = words.lines.into_iter().map(|line| {
             let times = line.words.iter().map(|word| format!("{} {} {}", word.start, word.end, word.text.len()));
             Row {
@@ -174,6 +189,7 @@ impl Page {
         Self {
             subtitle: words.writers.join(", "),
             detail: if words.synced { "synced".into() } else { String::new() },
+            description: if translatable { "translatable".into() } else { String::new() },
             ..Self::of(parts)
         }
     }
@@ -186,6 +202,26 @@ impl Part {
 
     pub fn shelf(title: &str, items: Vec<Item>) -> Self {
         Self { title: title.into(), shape: Shape::Shelf, rows: items.into_iter().map(Row::from).collect() }
+    }
+}
+
+impl From<Sheet> for Page {
+    fn from(sheet: Sheet) -> Self {
+        // An artist has shelves too, and more songs than are worth a list.
+        let songs = if sheet.sections.is_empty() {
+            Part::songs("", &sheet.tracks)
+        } else {
+            Part::songs("Top Songs", &sheet.tracks[..sheet.tracks.len().min(TOP)])
+        };
+        Self {
+            title: sheet.name,
+            subtitle: sheet.owner,
+            detail: sheet.detail,
+            description: sheet.description.unwrap_or_default(),
+            cover: sheet.cover_url,
+            tracks: sheet.tracks,
+            ..Self::of(std::iter::once(songs).chain(sheet.sections.into_iter().map(Part::from)).collect())
+        }
     }
 }
 

@@ -37,6 +37,11 @@ struct Item {
     }
 };
 
+// Whether an address is of Spotify or of YouTube, and not of a page that only this app has.
+inline bool isCatalog(const std::string &address) {
+    return address.starts_with("spotify:") || address.starts_with("youtube:");
+}
+
 struct Section {
     std::string title;
     Look look = Look::Shelf;
@@ -76,7 +81,10 @@ struct State {
     bool repeat = false;
     bool autoplay = false;
     bool favorite = false;
-    bool signedIn = false;
+    // Whether there is a library: an account of Spotify, or YouTube, whose library is only on this device.
+    bool library = false;
+    // Whether music comes from YouTube, and not from Spotify.
+    bool youtube = false;
     bool plays = false;
     // How much of the version that is downloading is here, from 0 to 1.
     double update = 0;
@@ -178,10 +186,8 @@ class Engine {
     }
     void changed(const std::string &address, bool gone = false);
 
-    // What was opened from a search, the last first. It outlives the app.
-    const std::vector<Item> &searches() const {
-        return searches_;
-    }
+    // What was opened from a search of where music comes from, the last first. It outlives the app.
+    std::vector<Item> searches() const;
     void rememberSearch(const Item &item);
     void forgetSearches();
 

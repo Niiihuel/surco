@@ -56,7 +56,8 @@ class SettingsController final : public ViewController {
 
         Engine::shared().observe(self(), [weak] {
             const auto controller = weak.lock();
-            if (controller && controller->signedIn_ != Engine::shared().state().signedIn) {
+            const auto &state = Engine::shared().state();
+            if (controller && (controller->library_ != state.library || controller->youtube_ != state.youtube)) {
                 controller->update();
             }
         });
@@ -93,20 +94,27 @@ class SettingsController final : public ViewController {
     }
 
     void update() {
-        signedIn_ = Engine::shared().state().signedIn;
+        library_ = Engine::shared().state().library;
+        youtube_ = Engine::shared().state().youtube;
         std::vector<FormSection> sections;
-        FormSection account{"Account", {}, {}};
-        if (signedIn_) {
-            account.rows.push_back(FormRow::content(account_));
-            account.rows.push_back(
-                FormRow::button("Sign Out", [] { Engine::shared().perform(MusicActionSignOut); }, true)
-            );
-            readAccount();
-        } else {
-            account.rows.push_back(FormRow::button("Sign In…", [] { Engine::shared().signIn(); }));
-            account.footer = "Your library, your playlists and full songs need a Spotify account.";
+        sections.push_back({"Music", {FormRow::picker("Source", {{"Spotify"}, {"YouTube"}}, youtube_, [](size_t chosen) {
+            Engine::shared().perform(MusicActionYouTube, double(chosen));
+        })}, youtube_ ? "Without an account: your library is only on this device." : ""});
+        // YouTube takes none. Whoever signed in to Spotify still is when it is chosen again.
+        if (!youtube_) {
+            FormSection account{"Account", {}, {}};
+            if (library_) {
+                account.rows.push_back(FormRow::content(account_));
+                account.rows.push_back(
+                    FormRow::button("Sign Out", [] { Engine::shared().perform(MusicActionSignOut); }, true)
+                );
+                readAccount();
+            } else {
+                account.rows.push_back(FormRow::button("Sign In…", [] { Engine::shared().signIn(); }));
+                account.footer = "Your library, your playlists and full songs need a Spotify account.";
+            }
+            sections.push_back(std::move(account));
         }
-        sections.push_back(std::move(account));
 
         // A phone looks as its owner told it to.
         if (isOnDesktop()) {
@@ -154,7 +162,8 @@ class SettingsController final : public ViewController {
     std::shared_ptr<Form> form_;
     std::shared_ptr<Label> heading_;
     std::shared_ptr<Button> done_;
-    bool signedIn_ = false;
+    bool library_ = false;
+    bool youtube_ = false;
 };
 } // namespace
 

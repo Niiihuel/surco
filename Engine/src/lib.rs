@@ -18,9 +18,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use stopify_engine::connect::Command;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use stopify_engine::chromium::{self, Chromium};
-use stopify_engine::models::{Kind, Track};
+use stopify_engine::device::{self, Kept};
+use stopify_engine::models::{Kind, Section, Track};
 use stopify_engine::player::{AudioEvent, Player};
-use stopify_engine::{Config, Engine, Error, LOGIN_ENDED, Result};
+use stopify_engine::{Config, Engine, Error, LOGIN_ENDED, Result, youtube};
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, mpsc, watch};
 
@@ -49,6 +50,8 @@ struct Inner {
     plays: bool,
     /// The language that lyrics are translated to.
     translation: String,
+    /// The last lyrics that were read, and of what song.
+    words: Mutex<Option<(String, lyrics::Words)>>,
     /// The videos of the last songs.
     films: PathBuf,
     /// What plays from each page that was read.
@@ -69,7 +72,7 @@ fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Inner {
     async fn read(&self, address: &str) -> Result<Page> {
-        let mut page = self.read_page(address).await?;
+        let mut page = if self.is_youtube(address) { self.read_youtube(address).await? } else { self.read_page(address).await? };
         for row in page.parts.iter_mut().flat_map(|part| &mut part.rows).filter(|row| row.kind == What::Track) {
             row.favorite = self.is_favorite(&row.address);
         }
@@ -80,7 +83,62 @@ impl Inner {
     }
 
     fn is_favorite(&self, song: &str) -> bool {
-        self.engine.is_favorite(song.rsplit(':').next().unwrap_or(song))
+        self.engine.is_favorite(song)
+    }
+
+    /// Whether a page is of YouTube: by what it is about or, when it is about nothing, by where music comes from.
+    fn is_youtube(&self, address: &str) -> bool {
+        address.contains(youtube::SCHEME) || (self.engine.on_youtube() && !address.contains("spotify:"))
+    }
+
+    /// The same pages as [`Inner::read_page`], without an account: the library is the one of this device.
+    async fn read_youtube(&self, address: &str) -> Result<Page> {
+        let engine = &self.engine;
+        let (kind, rest) = address.split_once(':').unwrap_or((address, ""));
+        match kind {
+            "home" => {
+                let mut home = engine.youtube_home().await?;
+                let items: Vec<_> = engine.history().into_iter().take(20).map(Into::into).collect();
+                if !items.is_empty() {
+                    let heard = Section { title: "Recently Played".into(), subtitle: None, look: Default::default(), items };
+                    home.sections.insert(0, heard);
+                }
+                Ok(Page::home(home))
+            }
+            "new" => engine.youtube_new().await.map(Page::home),
+            "browse" => engine.youtube_browse().await.map(Page::categories),
+            "radio" if rest.is_empty() => {
+                let now = self.player.state().borrow().track.clone().filter(|track| youtube::owns(&track.uri));
+                Ok(Page::radio(now, &engine.history(), &engine.youtube_new().await?))
+            }
+            "radio" => engine.youtube_radio(rest).await.map(Page::from),
+            "library" => Ok(Page::library(engine.device_library(), only(rest))),
+            "liked" => Ok(Page::songs(engine.device(|device| device.liked.clone()))),
+            "recent" => Ok(Page::songs(engine.history())),
+            "suggested" => {
+                let own = self.open(rest).await?.tracks;
+                let heard = if own.is_empty() { engine.history() } else { own.clone() };
+                engine.like_these(own, heard).await.map(Page::songs)
+            }
+            "search" => engine.youtube_search(rest).await.map(Page::found_in_youtube),
+            "find" => {
+                let liked = engine.device(|device| device.liked.clone());
+                Ok(Page::found_in_library(rest, engine.device_library(), liked))
+            }
+            "canvas" => {
+                let Some(video) = engine.youtube_video(&self.song(rest).await?).await? else { return Ok(Page::default()) };
+                let file = film(&self.films, &video, engine.youtube_clip(&video)).await?.to_string_lossy().into_owned();
+                // The one of the middle of the video, small and with the same bars.
+                let still = format!("https://i.ytimg.com/vi/{video}/mq2.jpg");
+                Ok(Page { detail: file, cover: Some(still), ..Page::default() })
+            }
+            "youtube" => {
+                let page = self.open(address).await?;
+                Ok(Page { saved: engine.is_kept(address), ..page })
+            }
+            // Of any song, or of none.
+            _ => self.read_page(address).await,
+        }
     }
 
     /// The liked songs, as they were read last.
@@ -106,15 +164,8 @@ impl Inner {
             }
             "radio" => engine.radio(rest).await.map(Self::playlist),
             "library" => {
-                let only = match rest {
-                    "albums" => Some(Kind::Album),
-                    "artists" => Some(Kind::Artist),
-                    "playlists" => Some(Kind::Playlist),
-                    "podcasts" => Some(Kind::Show),
-                    _ => None,
-                };
                 self.signed_in()?;
-                Ok(Page::library(engine.library().await?, only))
+                Ok(Page::library(engine.library().await?, only(rest)))
             }
             "liked" => {
                 self.signed_in()?;
@@ -139,11 +190,21 @@ impl Inner {
                 let profile = engine.profile().await?;
                 Ok(Page { title: profile.name, cover: profile.avatar_url, ..Page::default() })
             }
-            "lyrics" => {
-                let tracks = engine.tracks(&[rest.to_owned()]).await?;
-                let track = tracks.first().ok_or_else(|| Error::Data("no such song".into()))?;
-                let words = lyrics::find(engine, track, &self.translation).await;
-                words.map(Page::lyrics).ok_or_else(|| Error::Data("no lyrics".into()))
+            "lyrics" | "translated" => {
+                let language = &self.translation;
+                let known = lock(&self.words).clone().filter(|(song, _)| song == rest);
+                let mut words = match known {
+                    Some((_, words)) => words,
+                    None => {
+                        let words = lyrics::find(engine, &self.song(rest).await?, language).await;
+                        words.ok_or_else(|| Error::Data("no lyrics".into()))?
+                    }
+                };
+                if kind == "translated" && words.translatable(language) {
+                    lyrics::ask_translation(engine, &mut words, language).await?;
+                }
+                *lock(&self.words) = Some((rest.to_owned(), words.clone()));
+                Ok(Page::lyrics(words, language))
             }
             "canvas" => {
                 let tracks = engine.tracks(&[rest.to_owned()]).await?;
@@ -174,7 +235,14 @@ impl Inner {
 
     async fn open(&self, address: &str) -> Result<Page> {
         let engine = &self.engine;
-        if address.contains(":page:") {
+        if device::is_own(address) {
+            let own = engine.own(address)?;
+            let cover = own.tracks.first().and_then(|track| track.cover_url.clone());
+            let detail = counted(own.tracks.len());
+            Ok(Page { title: own.name, detail, description: own.description, cover, ..Page::songs(own.tracks) })
+        } else if youtube::owns(address) {
+            engine.youtube_sheet(address).await.map(Page::from)
+        } else if address.contains(":page:") {
             engine.category(address).await.map(Page::home)
         } else if address.contains(":album:") {
             let album = engine.album(address).await?;
@@ -211,11 +279,10 @@ impl Inner {
     }
 
     fn playlist(list: stopify_engine::models::Playlist) -> Page {
-        let count = list.tracks.len();
         Page {
             title: list.name,
             subtitle: list.owner,
-            detail: format!("{count} {}", if count == 1 { "song" } else { "songs" }),
+            detail: counted(list.tracks.len()),
             description: list.description.unwrap_or_default(),
             cover: list.cover_url,
             ..Page::songs(list.tracks)
@@ -243,7 +310,7 @@ impl Inner {
     }
 
     async fn play(&self, address: &str, song: Option<String>, shuffled: bool) -> Result<()> {
-        if !self.engine.signed_in() {
+        if !self.engine.signed_in() && !self.is_youtube(song.as_deref().unwrap_or(address)) {
             return Err(Error::Auth("Sign in to play".into()));
         }
         let elsewhere = self.engine.cluster().borrow().elsewhere().map(|device| device.id.clone());
@@ -259,9 +326,7 @@ impl Inner {
             return Err(Error::Data("Install Chromium or Chrome to play here, or choose another device".into()));
         }
         if address.contains(":track:") || address.contains(":episode:") {
-            let tracks = self.engine.tracks(&[address.to_owned()]).await?;
-            let track = tracks.into_iter().next().ok_or_else(|| Error::Data("no such song".into()))?;
-            self.player.play_track(track);
+            self.player.play_track(self.song(address).await?);
             return Ok(());
         }
         let known = lock(&self.pages).get(address).cloned();
@@ -279,7 +344,10 @@ impl Inner {
     }
 
     async fn song(&self, address: &str) -> Result<Track> {
-        let known = lock(&self.pages).values().flatten().find(|track| track.uri == address).cloned();
+        // Some pages of YouTube do not say how long a song is, nor of what album.
+        let whole = |track: &&Track| track.uri == address && track.duration_ms > 0;
+        let known = lock(&self.pages).values().flatten().find(whole).cloned();
+        let known = known.or_else(|| self.player.state().borrow().track.clone().filter(|track| whole(&track)));
         if let Some(track) = known {
             return Ok(track);
         }
@@ -288,12 +356,12 @@ impl Inner {
     }
 
     /// What to add to a playlist: a song, or all of what an address has.
-    async fn songs_of(&self, address: &str) -> Result<Vec<String>> {
+    async fn songs_of(&self, address: &str) -> Result<Vec<Track>> {
         if address.contains(":track:") || address.contains(":episode:") {
-            return Ok(vec![address.to_owned()]);
+            return Ok(vec![self.song(address).await?]);
         }
         let tracks = self.read(address).await?.tracks;
-        if tracks.is_empty() { Err(Error::Data("There is nothing to add".into())) } else { Ok(tracks.into_iter().map(|track| track.uri).collect()) }
+        if tracks.is_empty() { Err(Error::Data("There is nothing to add".into())) } else { Ok(tracks) }
     }
 
     /// Whoever signed in, by name.
@@ -348,13 +416,26 @@ impl Inner {
                 self.publish();
                 gone?;
             }
+            14 if youtube::owns(&text) && on => {
+                let page = self.open(&text).await?;
+                self.engine.keep(Kept { uri: text, name: page.title, owner: page.subtitle, cover_url: page.cover, added_at: 0 })?;
+            }
+            14 if youtube::owns(&text) => self.engine.let_go(&text)?,
             14 => self.engine.save(&text, on).await?,
             15 => {
                 let parts = parts(2)?;
                 let songs = self.songs_of(parts[1]).await?;
-                self.engine.add_to_playlist(parts[0], &songs).await?;
+                let count = songs.len();
+                if device::is_own(parts[0]) {
+                    self.engine.change_own(parts[0], |own| own.tracks.extend(songs))?;
+                } else if songs.iter().any(|song| youtube::owns(&song.uri)) {
+                    return Err(Error::Data("A playlist of Spotify only has songs of Spotify".into()));
+                } else {
+                    let songs: Vec<_> = songs.into_iter().map(|song| song.uri).collect();
+                    self.engine.add_to_playlist(parts[0], &songs).await?;
+                }
                 lock(&self.pages).remove(parts[0]);
-                return Ok(songs.len().to_string());
+                return Ok(count.to_string());
             }
             16 => player.move_upcoming(number as usize, text.parse().unwrap_or(usize::MAX)),
             17 => player.remove_upcoming(number as usize),
@@ -366,19 +447,30 @@ impl Inner {
             20 => self.unwanted.notify_waiters(),
             21 => {
                 let parts = parts(2)?;
+                if self.engine.on_youtube() {
+                    return self.engine.make_own(parts[0], parts[1]);
+                }
                 return self.engine.create_playlist(parts[0], parts[1], on).await;
             }
             22 => {
                 let parts = parts(3)?;
-                self.engine.rename_playlist(parts[0], parts[1], parts[2]).await?;
+                if device::is_own(parts[0]) {
+                    self.engine.change_own(parts[0], |own| (own.name, own.description) = (parts[1].into(), parts[2].into()))?;
+                } else {
+                    self.engine.rename_playlist(parts[0], parts[1], parts[2]).await?;
+                }
             }
             23 => {
-                self.engine.delete_playlist(&text).await?;
+                if youtube::owns(&text) { self.engine.let_go(&text)? } else { self.engine.delete_playlist(&text).await? }
                 lock(&self.pages).remove(&text);
             }
             24 => {
                 let parts = parts(2)?;
-                self.engine.remove_from_playlist(parts[0], parts[1]).await?;
+                if device::is_own(parts[0]) {
+                    self.engine.change_own(parts[0], |own| own.tracks.retain(|track| track.uri != parts[1]))?;
+                } else {
+                    self.engine.remove_from_playlist(parts[0], parts[1]).await?;
+                }
                 lock(&self.pages).remove(parts[0]);
             }
             25 => return self.engine.invite(&text).await,
@@ -397,6 +489,15 @@ impl Inner {
                 let tell = |part| drop(self.updated.send_replace(part));
                 let app = update::install(self.engine.http(), &release, tell).await?;
                 return Ok(app.to_string_lossy().into_owned());
+            }
+            28 => {
+                self.engine.set_youtube(on)?;
+                // The same address is another page there.
+                lock(&self.pages).clear();
+                self.publish();
+                if !on && self.engine.signed_in() {
+                    self.engine.go_online().await?;
+                }
             }
             _ => {}
         }
@@ -432,7 +533,8 @@ impl Inner {
             repeat: state.repeat,
             autoplay: state.autoplay,
             favorite: false,
-            signed_in: self.engine.signed_in(),
+            library: self.engine.on_youtube() || self.engine.signed_in(),
+            youtube: self.engine.on_youtube(),
             plays: self.plays,
             update: *self.updated.borrow(),
         };
@@ -493,6 +595,21 @@ impl Inner {
         let failure = result.err().map(|error| error.to_string()).unwrap_or_default();
         self.failure.send_if_modified(|last| std::mem::replace(last, failure.clone()) != failure);
     }
+}
+
+/// What a page of the library is narrowed to.
+fn only(kind: &str) -> Option<Kind> {
+    match kind {
+        "albums" => Some(Kind::Album),
+        "artists" => Some(Kind::Artist),
+        "playlists" => Some(Kind::Playlist),
+        "podcasts" => Some(Kind::Show),
+        _ => None,
+    }
+}
+
+fn counted(songs: usize) -> String {
+    format!("{songs} {}", if songs == 1 { "song" } else { "songs" })
 }
 
 /// 1234567 as 1,234,567.
@@ -590,6 +707,7 @@ fn open(configuration: &Configuration) -> Result<Music> {
         events,
         plays,
         translation,
+        words: Mutex::default(),
         films,
         pages: Mutex::default(),
         failure: watch::Sender::default(),
@@ -599,7 +717,7 @@ fn open(configuration: &Configuration) -> Result<Music> {
         release: Mutex::default(),
     });
     tokio::spawn(inner.clone().watch());
-    if inner.engine.signed_in() {
+    if inner.engine.signed_in() && !inner.engine.on_youtube() {
         let inner = inner.clone();
         tokio::spawn(async move { inner.failed(inner.engine.go_online().await) });
     }

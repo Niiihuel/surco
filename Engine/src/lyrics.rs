@@ -5,11 +5,14 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use stopify_engine::Engine;
+use stopify_engine::{Engine, Error, Result};
 use stopify_engine::models::{Lyrics, Track};
 
 const MIRRORS: [&str; 2] = ["https://lyricsplus.binimum.org", "https://lyricsplus.prjktla.my.id"];
 const PATIENCE: Duration = Duration::from_secs(8);
+const TRANSLATOR: &str = "https://clients5.google.com/translate_a/t";
+/// The bytes of words in one address.
+const MOST: usize = 6_000;
 /// A shorter silence is not worth a row.
 const REST: u64 = 4_000;
 
@@ -35,9 +38,17 @@ pub struct Words {
     pub lines: Vec<Line>,
     pub synced: bool,
     pub writers: Vec<String>,
+    /// The language they are in, where somebody said it.
+    language: String,
 }
 
 impl Words {
+    /// Whether they are in another language than this one, as far as is known, and nobody has said what they mean.
+    pub fn translatable(&self, language: &str) -> bool {
+        let wanted = short(language);
+        !wanted.is_empty() && short(&self.language) != wanted && self.lines.iter().all(|line| line.translation.is_empty())
+    }
+
     fn by_word(&self) -> bool {
         self.lines.iter().any(|line| !line.words.is_empty())
     }
@@ -52,7 +63,7 @@ impl From<&Lyrics> for Words {
             ..Line::default()
         });
         let lines = lines.collect();
-        Self { lines: if lyrics.synced { with_rests(lines) } else { lines }, synced: lyrics.synced, writers: Vec::new() }
+        Self { lines: if lyrics.synced { with_rests(lines) } else { lines }, synced: lyrics.synced, ..Self::default() }
     }
 }
 
@@ -72,10 +83,62 @@ pub async fn find(engine: &Engine, track: &Track, language: &str) -> Option<Word
     }
 }
 
+/// Only the language itself: "es" of "es-419".
+fn short(language: &str) -> String {
+    language.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase()
+}
+
+/// Gives each line what Google says it means, or the words their language if it is the one that was asked for.
+// shortcut: the address that Chrome's dictionary asks, which takes no key and may refuse whoever asks for a lot; one
+// with a key if it does.
+pub async fn ask_translation(engine: &Engine, words: &mut Words, language: &str) -> Result<()> {
+    let to = short(language);
+    let mut lines: Vec<&mut Line> = words.lines.iter_mut().filter(|line| !line.text.is_empty()).collect();
+    let lengths: Vec<usize> = lines.iter().map(|line| escaped(&line.text).len()).collect();
+    let mut rest = lines.as_mut_slice();
+    for count in parts(&lengths) {
+        let (now, later) = std::mem::take(&mut rest).split_at_mut(count);
+        rest = later;
+        let said: Vec<_> = now.iter().map(|line| line.text.as_str()).collect();
+        let url = format!("{TRANSLATOR}?client=dict-chrome-ex&sl=auto&tl={to}&q={}", escaped(&said.join("\n")));
+        let answer: Value = serde_json::from_slice(&engine.picture(&url).await?).unwrap_or_default();
+        if answer[0][1].as_str().is_some_and(|language| short(language) == to) {
+            words.language = to;
+            return Ok(());
+        }
+        let there: Vec<_> = answer[0][0].as_str().unwrap_or_default().split('\n').map(str::trim).collect();
+        if there.len() != now.len() {
+            return Err(Error::Data("the translation has other lines".into()));
+        }
+        for (line, there) in now.iter_mut().zip(there) {
+            if letters(there) != letters(&line.text) {
+                line.translation = there.to_owned();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// How many lines go in each address, which cannot be endless. `lengths` is what each takes there.
+fn parts(lengths: &[usize]) -> Vec<usize> {
+    let mut parts = Vec::new();
+    let mut taken = usize::MAX;
+    for length in lengths {
+        // And the end of the line.
+        taken = taken.saturating_add(length + 3);
+        match parts.last_mut() {
+            Some(last) if taken <= MOST => *last += 1,
+            _ => {
+                parts.push(1);
+                taken = length + 3;
+            }
+        }
+    }
+    parts
+}
+
 /// Each line that has a translation to a language, when it begins, and what it is there.
 fn translated(lyrics: &Lyrics, language: &str) -> Vec<(u64, String, String)> {
-    // Only the language itself: "es" of "es-419".
-    let short = |language: &str| language.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
     let wanted = short(language);
     let found = lyrics.translations.iter().find(|translation| !wanted.is_empty() && short(&translation.language) == wanted);
     let Some(translation) = found else { return Vec::new() };
@@ -115,7 +178,7 @@ async fn plus(engine: &Engine, track: &Track) -> Option<Words> {
         let url = format!("{host}/v2/lyrics/get?{query}");
         // A picture or not, it is what an address answers.
         let Ok(Ok(bytes)) = tokio::time::timeout(PATIENCE, engine.picture(&url)).await else { continue };
-        let words = serde_json::from_slice(&bytes).map(|answer| read(&answer)).unwrap_or_default();
+        let words = serde_json::from_slice(&bytes).map(|answer| read(&answer, &track.name, artist)).unwrap_or_default();
         if words.by_word() {
             return Some(words);
         }
@@ -138,7 +201,14 @@ fn plain_title(title: &str) -> &str {
     if end == 0 { title } else { &title[..end] }
 }
 
-fn read(answer: &Value) -> Words {
+/// Some begin with the name of the song and whose it is, or with who wrote it: names with a bar between them.
+fn is_credits(line: &str, title: &str, artist: &str) -> bool {
+    let said = letters(line);
+    let named = line.contains('-') && said.starts_with(&letters(plain_title(title))) && said.ends_with(&letters(artist));
+    named || line.split_whitespace().any(|word| word.trim_matches('/').contains('/'))
+}
+
+fn read(answer: &Value, title: &str, artist: &str) -> Words {
     let lines = answer["lyrics"].as_array().into_iter().flatten().filter_map(|line| {
         let start = line["time"].as_u64()?;
         let runs: Vec<(u64, u64, &str)> = line["syllabus"]
@@ -170,11 +240,13 @@ fn read(answer: &Value) -> Words {
             },
         })
     });
+    let lines = lines.skip_while(|line| is_credits(&line.text, title, artist));
     let writers = answer["metadata"]["songWriters"].as_array().into_iter().flatten();
     Words {
         lines: with_rests(lines.collect()),
         synced: answer["type"] != "None",
         writers: writers.filter_map(|name| name.as_str().map(str::to_owned)).collect(),
+        language: answer["metadata"]["language"].as_str().unwrap_or_default().to_owned(),
     }
 }
 
@@ -231,8 +303,10 @@ mod tests {
     fn syllables_are_glued_and_silences_become_rests() {
         let answer = serde_json::json!({
             "type": "Word",
-            "metadata": { "songWriters": ["Someone"] },
+            "metadata": { "songWriters": ["Someone"], "language": "en" },
             "lyrics": [
+                { "time": 500, "duration": 400, "text": "Lanterns (Live) - A Band", "syllabus": [] },
+                { "time": 1000, "duration": 900, "text": "Someone/Another One", "syllabus": [] },
                 { "time": 9000, "duration": 1000, "text": "again", "syllabus": [] },
                 { "time": 5000, "duration": 1500, "text": "Paper lanterns", "syllabus": [
                     { "time": 5000, "duration": 300, "text": "Pa" },
@@ -243,8 +317,9 @@ mod tests {
                 { "time": 14000, "duration": 500, "text": "out", "syllabus": [] },
             ],
         });
-        let words = read(&answer);
+        let words = read(&answer, "Lanterns (feat. Someone)", "A Band");
         assert_eq!(words.writers, ["Someone"]);
+        assert!(words.translatable("es-AR") && !words.translatable("en-GB") && !words.translatable(""));
         let rows: Vec<_> = words.lines.iter().map(|line| (line.start, line.end, line.text.as_str())).collect();
         assert_eq!(
             rows,
@@ -289,6 +364,12 @@ mod tests {
         translate(&mut lines, &translated(&lyrics, "es-AR"));
         assert_eq!(lines.map(|line| line.translation), ["", "Aguanta", "Resiste", "", ""]);
         assert!(["de", "fil", ""].iter().all(|language| translated(&lyrics, language).is_empty()));
+    }
+
+    #[test]
+    fn long_words_go_in_more_than_one_address() {
+        assert_eq!(parts(&[1000, 2000, 2900, 100, 9000, 5]), [3, 1, 1, 1]);
+        assert!(parts(&[]).is_empty());
     }
 
     #[test]

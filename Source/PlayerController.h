@@ -46,6 +46,8 @@ class PlayerController final : public morphglass::ViewController {
     void updateTranslation();
     // Its button, over the words that have one.
     void showTranslation();
+    // Of lyrics that came without one. `asked` when somebody just did, who is told if there is none.
+    void askTranslation(bool asked);
     // Over the words of a phone the controls leave some time after the last touch, and any other brings them back.
     void updateRest();
     void setAway(bool away);
@@ -87,6 +89,8 @@ class PlayerController final : public morphglass::ViewController {
     std::function<void(const Item &)> open_;
     std::string address_;
     std::string lyricsAddress_;
+    // Its lyrics are in another language, and came without a translation.
+    bool translatable_ = false;
     // Whether the last song that was asked for has no lyrics.
     bool wordless_ = false;
     std::string filmAddress_;

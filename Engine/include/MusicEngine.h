@@ -69,7 +69,8 @@ typedef struct {
     const char *title;
     const char *subtitle;
     const char *detail;
-    // What the owner of a playlist says of it.
+    // What the owner of a playlist says of it. Of lyrics, "translatable" if they are in another language than one's own
+    // and came without a translation.
     const char *description;
     const char *cover;
     const MusicSection *sections;
@@ -103,7 +104,10 @@ typedef struct {
     // Whether similar songs follow the last one.
     bool autoplay;
     bool favorite;
-    bool signedIn;
+    // Whether there is a library: somebody signed in to Spotify, or YouTube, whose library is only on this device.
+    bool library;
+    // Whether music comes from YouTube, without an account, and not from Spotify.
+    bool youtube;
     // Whether this device can sound.
     bool plays;
     // How much of the update that is downloading is here, from 0 to 1.
@@ -196,14 +200,16 @@ typedef enum {
     // first two in a line each, or with nothing when there is none. Not on a phone, whose store does it.
     MusicActionFindUpdate,
     // Puts the one that was found in the place of this app. Answers with what to open once this one closes.
-    MusicActionUpdate
+    MusicActionUpdate,
+    // The number is whether music comes from YouTube, and not from Spotify. What plays goes on.
+    MusicActionYouTube
 } MusicAction;
 
 // Null when it cannot start, for the reason that `failed` gets.
 Music *musicOpen(const MusicConfiguration *configuration, void (*failed)(void *context, const char *reason));
 void musicClose(Music *music);
 // The page at an address: home, new, browse, radio, library, library:albums, liked, recent, queue, devices, account,
-// search:words, find:words in the library, lyrics:song, suggested:playlist, or one that an item has. Of canvas:song the
+// search:words, find:words in the library, lyrics:song, translated:song with what its lyrics mean, suggested:playlist, or one that an item has. Of canvas:song the
 // detail is the file of the video that goes behind it, or nothing.
 void musicPage(Music *music, uint64_t request, const char *address);
 void musicPicture(Music *music, uint64_t request, const char *url);

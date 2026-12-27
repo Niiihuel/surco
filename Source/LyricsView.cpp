@@ -56,14 +56,21 @@ class LyricLine final : public View {
         line->size_ = size;
         line->font_ = Font::systemFont(size, FontWeight::Bold);
         line->install(times);
-        if (!translation.empty()) {
-            line->translation_ = line->makeLabel();
-            line->translation_->setNumberOfLines(0);
-            line->translation_->setText(translation);
-            line->translation_->setAlpha(0);
-            line->addSubview(line->translation_);
-        }
+        line->setTranslation(translation);
         return line;
+    }
+
+    void setTranslation(const std::string &translation) {
+        if (translation.empty()) {
+            return;
+        }
+        if (!translation_) {
+            translation_ = makeLabel();
+            translation_->setNumberOfLines(0);
+            translation_->setAlpha(0);
+            addSubview(translation_);
+        }
+        translation_->setText(translation);
     }
 
     uint64_t start = 0;
@@ -364,6 +371,21 @@ void LyricsView::showMessage(const std::string &message) {
     synced_ = false;
     add(LyricLine::create(message, 0, {}, 24, 0.6));
     setContentOffset({0, 0});
+    setNeedsLayout();
+}
+
+void LyricsView::translate(const Page &page) {
+    size_t i = 0;
+    for (const auto &section : page.sections) {
+        for (const auto &item : section.items) {
+            if (i < lines_.size()) {
+                lines_[i]->setTranslation(item.subtitle);
+                lines_[i++]->setTranslates(translates_);
+            }
+        }
+    }
+    // Every line again makes room for its own.
+    width_ = 0;
     setNeedsLayout();
 }
 

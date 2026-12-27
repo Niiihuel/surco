@@ -1,4 +1,4 @@
-//! Sound on a computer: a Chromium without a window, which has the Widevine module this needs.
+//! Sound on a computer: a Chromium without a window, which has the Widevine module that Spotify's songs need.
 //!
 //! It opens one page of ours and gets the audio and the licences through a server on this machine,
 //! so the account's tokens never enter the browser.
@@ -156,18 +156,20 @@ impl Chromium {
 impl AudioOutput for Chromium {
     fn load(&self, source: Source, track: &Track, position_ms: u64, play: bool) {
         self.shared.sources.lock().unwrap().clear();
+        let locked = !source.license_url.is_empty();
         let id = self.add(source);
         self.shared.current.store(id, Ordering::SeqCst);
         if let Err(error) = self.wake() {
             let _ = self.shared.events.send(AudioEvent::Failed(format!("the browser did not start: {error}")));
             return;
         }
-        self.send(json!({ "do": "load", "id": id, "position": position_ms, "play": play, "about": about(track) }));
+        self.send(json!({ "do": "load", "id": id, "position": position_ms, "play": play, "locked": locked, "about": about(track) }));
     }
 
     fn preload(&self, source: Source, track: &Track) {
+        let locked = !source.license_url.is_empty();
         let id = self.add(source);
-        self.send(json!({ "do": "preload", "id": id, "position": 0, "play": false, "about": about(track) }));
+        self.send(json!({ "do": "preload", "id": id, "position": 0, "play": false, "locked": locked, "about": about(track) }));
     }
 
     fn clear_preload(&self) {

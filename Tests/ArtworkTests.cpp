@@ -64,5 +64,19 @@ int main() {
         std::printf("a gray of 200 is dimmed to %d\n", sized ? dimmed[0] : -1);
         ++failures;
     }
+
+    // A still of 32 by 40 whose picture begins and ends at some rows.
+    const auto bars = [](size_t first, size_t end) {
+        std::vector<uint8_t> still;
+        for (size_t i = 0; i < 32 * 40; ++i) {
+            const uint8_t light = i / 32 >= first && i / 32 < end ? 90 : 3;
+            still.insert(still.end(), {light, light, light, 255});
+        }
+        return music::barsOf(still, 32);
+    };
+    if (bars(5, 35) != 6 / 40.0 || bars(0, 40) != 0 || bars(8, 40) != 0 || bars(40, 40) != 0 || music::barsOf({}, 0) != 0) {
+        std::puts("the bars of a film are not those it has");
+        ++failures;
+    }
     return failures + testEngine() > 0;
 }

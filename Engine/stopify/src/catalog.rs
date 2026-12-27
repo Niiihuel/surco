@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::models::{Album, Artist, Category, Home, Item, Kind, LyricLine, Lyrics, Playlist, Show, Track};
 use crate::parse::{self, image, list, text};
-use crate::{Engine, Error, Result};
+use crate::{Engine, Error, Result, youtube};
 
 const SPCLIENT: &str = "https://spclient.wg.spotify.com";
 /// Stops a list whose pages never end.
@@ -224,6 +224,9 @@ impl Engine {
         if uris.is_empty() {
             return Ok(Vec::new());
         }
+        if youtube::owns(&uris[0]) {
+            return self.youtube_tracks(uris).await;
+        }
         let value = self.query("decorateContextTracks", json!({ "uris": uris })).await?;
         let mut tracks: Vec<Track> = list(&value["data"]["tracks"]).iter().filter_map(parse::track).collect();
         tracks.sort_by_key(|track| uris.iter().position(|uri| *uri == track.uri));
@@ -253,6 +256,9 @@ impl Engine {
     pub async fn autoplay(&self, track: &Track, skip: &HashSet<String>) -> Result<Vec<Track>> {
         if track.is_episode() {
             return Ok(Vec::new());
+        }
+        if youtube::owns(&track.uri) {
+            return self.youtube_autoplay(track, skip).await;
         }
         let mut seen: HashSet<String> = skip.iter().cloned().chain([track.uri.clone()]).collect();
         // Another version of the same song is not what comes next.
@@ -294,6 +300,11 @@ impl Engine {
     pub async fn suggestions(&self, playlist: &str) -> Result<Vec<Track>> {
         let own = self.playlist(playlist).await?.tracks;
         let heard = if own.is_empty() { self.sync_history().await? } else { own.clone() };
+        self.like_these(own, heard).await
+    }
+
+    /// The same for the songs of any playlist, `own`, from one of those of `heard`.
+    pub async fn like_these(&self, own: Vec<Track>, heard: Vec<Track>) -> Result<Vec<Track>> {
         let Some(seed) = fastrand::choice(heard.iter().filter(|track| !track.is_episode()).collect::<Vec<_>>()) else {
             return Ok(Vec::new());
         };
@@ -307,6 +318,11 @@ impl Engine {
     pub async fn lyrics(&self, track: &Track) -> Result<Arc<Lyrics>> {
         if let Some(lyrics) = self.lyrics.lock().unwrap().get(&track.id) {
             return Ok(lyrics.clone());
+        }
+        if youtube::owns(&track.uri) {
+            let lyrics = Arc::new(self.youtube_lyrics(track).await?);
+            self.lyrics.lock().unwrap().insert(track.id.clone(), lyrics.clone());
+            return Ok(lyrics);
         }
         let mut url = reqwest::Url::parse(&format!("{SPCLIENT}/color-lyrics/v2/track/{}", track.id)).map_err(|error| Error::Data(error.to_string()))?;
         if let Some(cover) = &track.cover_url {

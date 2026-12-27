@@ -15,8 +15,9 @@ use tokio::task::AbortHandle;
 use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest as _};
 
 use crate::models::Track;
+use crate::mp4::{self, Piece};
 use crate::parse::{list, text};
-use crate::{BROWSER, Engine, Error, ORIGIN, Result, now_ms, random_id};
+use crate::{BROWSER, Engine, Error, ORIGIN, Result, now_ms, random_id, youtube};
 
 const HOST: &str = "https://gae2-spclient.spotify.com";
 /// Apple's phones have FairPlay in place of Widevine: other files, and other keys.
@@ -290,16 +291,16 @@ impl Default for State {
     }
 }
 
-/// Where a song's encrypted audio is, and what its key is asked with.
+/// Where a song's audio is, and what its key is asked with.
 #[derive(Clone, Debug)]
 pub struct Source {
     /// An `https:` address that works for some hours, or a downloaded file's `file:` one.
     pub url: String,
-    /// Takes the DRM module's request by POST and answers with the licence.
+    /// Takes the DRM module's request by POST and answers with the licence. Empty when nothing locks the audio.
     pub license_url: &'static str,
     /// Goes with the licence request.
     pub license_headers: Vec<(&'static str, String)>,
-    /// The song as an HLS list, which is how Apple's player opens a protected one.
+    /// The song as an HLS list, which is how Apple's player opens one that is in pieces.
     pub playlist: Option<String>,
 }
 
@@ -442,7 +443,8 @@ impl Engine {
     fn take_in(&self, message: &Value) {
         let cluster = message["uri"].as_str().is_some_and(|uri| uri.starts_with("hm://connect-state/v1/cluster"));
         for payload in payloads(message) {
-            if cluster && payload["cluster"].is_object() {
+            // What other devices play is not this one's matter while its music is of YouTube.
+            if cluster && payload["cluster"].is_object() && !self.on_youtube() {
                 self.connect.cluster.send_replace(Cluster::parse(&payload["cluster"], &self.device_id()));
             }
             if payload["state_machine"].is_object() {
@@ -565,6 +567,9 @@ impl Engine {
 
     /// Where a song's audio is: its download, or Spotify's servers.
     pub async fn source(self: &Arc<Self>, track: &Track) -> Result<Source> {
+        if youtube::owns(&track.uri) {
+            return self.youtube_source(track).await;
+        }
         // shortcut: Apple's player opens a protected song only over HTTP, so there it never comes from the disk;
         // serve the downloads on this device's own address when the phone is to keep songs.
         let url = match self.downloaded(&track.id).filter(|_| !FAIRPLAY) {
@@ -601,6 +606,9 @@ impl Engine {
     /// Tells Spotify where this device is in a song, which is what other devices show and what
     /// goes into the history. Only what happened is sent: no made-up playback measurements.
     pub(crate) async fn report(self: &Arc<Self>, track: &Track, position_ms: u64, moment: Moment) -> Result<()> {
+        if youtube::owns(&track.uri) {
+            return Ok(());
+        }
         self.go_online().await?;
         if moment == Moment::Loading {
             let mut on_track = false;
@@ -666,25 +674,15 @@ impl Engine {
 
 /// A song's pieces as an HLS list, from Spotify's table of them. Its key goes by the file's id.
 fn playlist(file: &str, url: &str, table: &Value) -> Option<String> {
-    use std::fmt::Write as _;
     let (mut at, scale) = (table["offset"].as_u64()?, table["timescale"].as_f64().filter(|scale| *scale > 0.0)?);
-    let mut pieces = String::new();
-    let mut longest = 0.0_f64;
+    let (mut pieces, mut start) = (Vec::new(), 0.0);
     for piece in list(&table["segments"]) {
-        let (size, seconds) = (piece["size"].as_u64()?, piece["duration"].as_f64()? / scale);
-        longest = longest.max(seconds);
-        write!(pieces, "#EXTINF:{seconds:.6},\n#EXT-X-BYTERANGE:{size}@{at}\n{url}\n").ok()?;
-        at += size;
+        let (size, end) = (piece["size"].as_u64()?, start + piece["duration"].as_f64()? / scale);
+        pieces.push(Piece { from: at, to: (at + size).checked_sub(1)?, start, end });
+        (at, start) = (at + size, end);
     }
-    (!pieces.is_empty()).then(|| {
-        format!(
-            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n\
-             #EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://{file}\",KEYFORMAT=\"com.apple.streamingkeydelivery\",KEYFORMATVERSIONS=\"1\"\n\
-             #EXT-X-MAP:URI=\"{url}\",BYTERANGE=\"{}@0\"\n{pieces}#EXT-X-ENDLIST\n",
-            longest.ceil(),
-            table["offset"]
-        )
-    })
+    let key = format!("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://{file}\",KEYFORMAT=\"com.apple.streamingkeydelivery\",KEYFORMATVERSIONS=\"1\"\n");
+    (!pieces.is_empty()).then(|| mp4::playlist(url, &pieces, &key))
 }
 
 /// A message's payloads: objects, JSON as text, or JSON in base64.

@@ -88,13 +88,16 @@ final class Sound implements Player.Listener {
         Map<String, String> with = new HashMap<>();
         String[] parts = headers.split("\n");
         for (int i = 0; i + 1 < parts.length; i += 2) with.put(parts[i], parts[i + 1]);
+        // Nothing locks what comes without a license.
+        MediaItem.DrmConfiguration lock = license.isEmpty() ? null
+                : new MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
+                        .setLicenseUri(license)
+                        .setLicenseRequestHeaders(with)
+                        .build();
         MediaItem song = new MediaItem.Builder()
                 .setMediaId(Long.toString(id))
                 .setUri(url)
-                .setDrmConfiguration(new MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
-                        .setLicenseUri(license)
-                        .setLicenseRequestHeaders(with)
-                        .build())
+                .setDrmConfiguration(lock)
                 .setMediaMetadata(new MediaMetadata.Builder()
                         .setTitle(name)
                         .setArtist(artist)

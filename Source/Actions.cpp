@@ -128,9 +128,9 @@ void offer(
 } // namespace
 
 void showProblem(const std::string &title, const std::string &reason) {
-    const bool signedIn = Engine::shared().state().signedIn;
-    const auto alert = AlertController::create(signedIn ? title : "Your Account", reason);
-    if (signedIn) {
+    const bool library = Engine::shared().state().library;
+    const auto alert = AlertController::create(library ? title : "Your Account", reason);
+    if (library) {
         alert->addAction(AlertAction::create("OK", AlertAction::Style::Default));
     } else {
         const auto signIn = AlertAction::create("Sign In", AlertAction::Style::Default, [](AlertAction &) {
@@ -186,7 +186,7 @@ void setSaved(const Item &item, bool saved) {
 
 bool canAddToPlaylist(const Item &item) {
     const bool has = item.kind == MusicKindAlbum || item.kind == MusicKindPlaylist;
-    return Engine::shared().state().signedIn && (item.isSong() || (has && item.address.starts_with("spotify:")));
+    return Engine::shared().state().library && (item.isSong() || (has && isCatalog(item.address)));
 }
 
 void addToPlaylist(const Item &item, const Item &playlist, std::function<void(bool done)> answer) {
@@ -270,7 +270,9 @@ void makePlaylist(const Item &first) {
             }
         );
     };
-    shell().front()->present(makeSheet(PlaylistEditor::create({}, {}, save), 430));
+    // Without the question of who can see it.
+    const double height = Engine::shared().state().youtube ? 376 : 430;
+    shell().front()->present(makeSheet(PlaylistEditor::create({}, {}, save), height));
 }
 
 void editPlaylist(const Item &playlist) {
@@ -329,15 +331,34 @@ void invite(const Item &playlist, std::weak_ptr<View> source) {
     });
 }
 
+std::string linkOf(const std::string &address) {
+    // Each has what it is and its name: spotify:track:id.
+    const auto kind = address.find(':') + 1;
+    const auto name = address.find(':', kind) + 1;
+    if (!isCatalog(address) || !name) {
+        return {};
+    }
+    const auto what = address.substr(kind, name - kind - 1);
+    const auto id = address.substr(name);
+    if (address.starts_with("spotify:")) {
+        return "https://open.spotify.com/" + what + "/" + id;
+    }
+    // One made here is only here.
+    if (what == "playlist" && !id.starts_with("own-")) {
+        return "https://music.youtube.com/playlist?list=" + id;
+    }
+    return what == "track"    ? "https://music.youtube.com/watch?v=" + id
+           : what == "album"  ? "https://music.youtube.com/browse/" + id
+           : what == "artist" ? "https://music.youtube.com/channel/" + id
+                              : "";
+}
+
 void share(const Item &item, std::weak_ptr<View> source) {
-    // spotify:track:id is at open.spotify.com/track/id.
-    constexpr std::string_view scheme = "spotify:";
-    if (!item.address.starts_with(scheme)) {
+    const auto url = linkOf(item.address);
+    if (url.empty()) {
         return;
     }
-    auto path = item.address.substr(scheme.size());
-    std::ranges::replace(path, ':', '/');
-    const auto show = [url = "https://open.spotify.com/" + path, source,
+    const auto show = [url, source,
                        title = item.subtitle.empty() ? item.name : item.name + " — " + item.subtitle](
                           std::shared_ptr<const Image> image
                       ) { offer(title, url, std::move(image), source); };

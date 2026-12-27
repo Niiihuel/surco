@@ -58,11 +58,12 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             }
             return makeNavigation(PageController::create(recent.address, "Library", links));
         });
+        podcasts_ = tab(podcasts);
         library_ = std::make_shared<TabGroup>(
             "Library",
             symbol("rectangle.stack.fill"),
             "group:library",
-            std::vector{recent_, tab(artists), tab(albums), tab(songs), tab(podcasts), tab(history)}
+            std::vector{recent_, tab(artists), tab(albums), tab(songs), podcasts_, tab(history)}
         );
         search_ = std::make_shared<SearchTab>([](Tab &) { return makeNavigation(PageController::createSearch()); });
         setMode(TabBarControllerMode::TabSidebar);
@@ -263,12 +264,17 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     void stateChanged() {
         updateAppearance();
         const auto &state = Engine::shared().state();
-        if (state.signedIn != signedIn_) {
-            signedIn_ = state.signedIn;
-            if (!signedIn_) {
-                setPlaylists({});
-                Engine::shared().setPlaylists({});
-            } else {
+        if (state.library != hasLibrary_ || state.youtube != youtube_) {
+            hasLibrary_ = state.library;
+            youtube_ = state.youtube;
+            // YouTube Music has none that can be kept here.
+            if (youtube_ && selectedTab() == podcasts_) {
+                setSelectedTab(home_);
+            }
+            podcasts_->setHidden(youtube_);
+            setPlaylists({});
+            Engine::shared().setPlaylists({});
+            if (hasLibrary_) {
                 readPlaylists();
             }
         }
@@ -288,9 +294,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     }
 
     void readPlaylists() {
-        Engine::shared().page(playlists.address, [weak = std::weak_ptr(self())](Page page) {
+        Engine::shared().page(playlists.address, [weak = std::weak_ptr(self()), youtube = youtube_](Page page) {
             const auto app = weak.lock();
-            if (app && app->signedIn_ && page.error.empty()) {
+            if (app && app->hasLibrary_ && app->youtube_ == youtube && page.error.empty()) {
                 auto items = page.sections.empty() ? std::vector<Item>() : std::move(page.sections[0].items);
                 app->setPlaylists(items);
                 Engine::shared().setPlaylists(std::move(items));
@@ -416,12 +422,14 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     std::shared_ptr<Tab> new_;
     std::shared_ptr<Tab> radio_;
     std::shared_ptr<Tab> recent_;
+    std::shared_ptr<Tab> podcasts_;
     std::shared_ptr<TabGroup> library_;
     std::shared_ptr<TabGroup> playlists_;
     std::shared_ptr<SearchTab> search_;
     std::shared_ptr<Transport> transport_;
     std::string error_;
-    bool signedIn_ = false;
+    bool hasLibrary_ = false;
+    bool youtube_ = false;
     unsigned change_ = 0;
     bool watches_ = false;
 };

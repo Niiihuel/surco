@@ -33,7 +33,9 @@ void deletePlaylist(
 // Offers a link with which others can add songs.
 void invite(const Item &playlist, std::weak_ptr<morphglass::View> source);
 
-// Offers the address of the item in Spotify.
+// Its address in the site of Spotify or of YouTube, or nothing where it has none.
+std::string linkOf(const std::string &address);
+// Offers the link of the item.
 void share(const Item &item, std::weak_ptr<morphglass::View> source);
 
 // Says why something was not done, with a way to sign in where that is what it takes.
