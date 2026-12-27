@@ -36,8 +36,6 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
         behindTheBars();
         all = new FrameLayout(this);
         view = new MorphglassHostView(this, this);
-        // The system would dim all of it once a key is pressed.
-        view.setDefaultFocusHighlightEnabled(false);
         all.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(all);
         handle = Native.open(view, Native.utf8(getCacheDir().getPath()));

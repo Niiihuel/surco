@@ -2,8 +2,6 @@
 #include "Engine.h"
 // shortcut: Morphglass has no public header for this; use it once there is one.
 #include "Platform/Android/Internal/AndroidGraphicsBridge.h"
-#include "Morphglass/Controllers/NavigationController/NavigationController.h"
-#include "Morphglass/Controllers/TabBarController/TabBarController.h"
 #include "MorphglassAndroidHost.h"
 #include <android/native_window_jni.h>
 #include <jni.h>
@@ -34,7 +32,6 @@ Phone phone;
 
 struct Session {
     std::shared_ptr<morphglass::AndroidHost> host;
-    std::weak_ptr<morphglass::ViewController> app;
     jobject view = nullptr;
 
     ~Session() {
@@ -194,11 +191,7 @@ MUSIC_NATIVE(jlong, open)(JNIEnv *env, jclass, jobject view, jbyteArray cache) {
     session->view = env->NewGlobalRef(view);
     morphglass::AndroidHost::Options options;
     options.pipelineCacheDirectory = text(env, cache);
-    session->host = morphglass::AndroidHost::create(options, nullptr, [app = &session->app] {
-        const auto made = music::makeApp();
-        *app = made;
-        return made;
-    });
+    session->host = morphglass::AndroidHost::create(options, nullptr, [] { return music::makeApp(); });
     if (!session->host) {
         return 0;
     }
@@ -341,20 +334,5 @@ MUSIC_NATIVE(void, unmark)(JNIEnv *, jclass, jlong handle) {
 
 MUSIC_NATIVE(jboolean, back)(JNIEnv *, jclass, jlong handle) {
     const auto host = hostOf(handle);
-    if (!host || host->handleBackPressed()) {
-        return host != nullptr;
-    }
-    // shortcut: the host does not look for the pages of a tab; leave it to the host once it does.
-    const auto tabs = std::dynamic_pointer_cast<morphglass::TabBarController>(
-        reinterpret_cast<Session *>(handle)->app.lock()
-    );
-    const auto pages = tabs ? std::dynamic_pointer_cast<morphglass::NavigationController>(tabs->selectedViewController())
-                            : nullptr;
-    if (!pages || pages->viewControllers().size() < 2) {
-        return false;
-    }
-    if (!pages->isTransitioning()) {
-        (void)pages->popViewController(true);
-    }
-    return true;
+    return host && host->handleBackPressed();
 }
