@@ -396,7 +396,10 @@ std::function<void(const Item &)> PageController::opening() {
 void PageController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
     const auto size = view()->bounds().size;
-    collection_->setFrame({0, 0, size.width, size.height});
+    // On past the window for as much as the sidebar takes: what moves in when it goes is already there, and what moves
+    // out when it comes still is. The safe area leaves it out.
+    const double beyond = view()->safeAreaInsets().left;
+    View::performWithoutAnimation([&] { collection_->setFrame({0, 0, size.width + beyond, size.height}); });
     placeArtwork();
 }
 
@@ -1211,9 +1214,11 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
             size, {CollectionLayoutItem::make({Dimension::fractionalWidth(1), Dimension::fractionalHeight(1)})}
         ));
     };
-    // As many columns as fit, each as wide as the others.
+    // As many columns as fit, each as wide as the others. Beside a sidebar they are counted for a page with half of it,
+    // so that they are as many when it goes and the covers do not change places.
+    const double counted = compact ? width : width + collection_->safeAreaInsets().left - 140;
     const auto grid = [&](double smallest, double proportion, double extra) {
-        const double columns = std::max(2.0, std::floor((width + spacing) / (smallest + spacing)));
+        const double columns = std::max(2.0, std::floor((counted + spacing) / (smallest + spacing)));
         const double itemWidth = std::floor((width - spacing * (columns - 1)) / columns);
         const double height = itemWidth * proportion + extra;
         const auto item =

@@ -2,6 +2,7 @@
 #include "Actions.h"
 #include "DevicesController.h"
 #include "Morphglass/Application/Window.h"
+#include "Morphglass/Application/WindowScene.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Controllers/Presentation/SheetPresentationController.h"
 #include "Morphglass/Controllers/RoutePickerController/RoutePickerController.h"
@@ -168,6 +169,17 @@ class App final : public TabBarController, public TabBarControllerDelegate {
 
     void sidebarVisibilityDidChange(TabBarController &) override {
         view()->setNeedsLayout();
+        const auto navigation = std::dynamic_pointer_cast<NavigationController>(selectedViewController());
+        const auto window = view()->window();
+        if (!navigation || !window) {
+            return;
+        }
+        // shortcut: the bar's glass stays where it was while an animation moves the bar's buttons, so it is told of
+        // each frame; remove this once Morphglass takes it along.
+        const auto follow = [bar = navigation->navigationBar()] { bar->setNeedsAnimationUpdate(); };
+        const auto frames = window->windowScene()->createUpdateLink([follow](const UpdateInfo &) { follow(); });
+        // The page goes along with the glass of the sidebar, which takes this long.
+        View::animateSpring(0.5, 0, 0, 0, {}, [this] { view()->layoutIfNeeded(); }, [follow, frames](bool) { follow(); });
     }
 
     private:
