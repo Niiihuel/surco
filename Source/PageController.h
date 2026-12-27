@@ -112,6 +112,8 @@ class PageController final : public morphglass::ViewController,
     void showLoading();
 
     void showMessage(morphglass::ContentUnavailableConfiguration message);
+
+    void placeMessage();
     // Songs that would go well in the playlist.
     void suggest();
     // Puts the song in the playlist, or gives it to whom it is chosen for.
@@ -207,6 +209,7 @@ class PageController final : public morphglass::ViewController,
     // Tells an answer that came late from the one it waits for.
     unsigned request_ = 0;
     bool loaded_ = false;
+    double messageTop_ = 0;
     bool library_ = false;
     bool youtube_ = false;
     // The button that leads to a later version of the app is there.

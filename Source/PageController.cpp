@@ -537,6 +537,7 @@ void PageController::viewDidLayoutSubviews() {
     const double beyond = view()->safeAreaInsets().left;
     View::performWithoutAnimation([&] { collection_->setFrame({0, 0, size.width + beyond, size.height}); });
     placeArtwork();
+    placeMessage();
 }
 
 void PageController::traitCollectionDidChange(const TraitCollection &previous) {
@@ -584,16 +585,33 @@ void PageController::load() {
 void PageController::showLoading() {
     page_ = {};
     rebuild();
-    showMessage(ContentUnavailableConfiguration::loading());
+    auto loading = ContentUnavailableConfiguration::loading();
+    loading.text = tr("Loading…");
+    showMessage(std::move(loading));
 }
 
 void PageController::showMessage(ContentUnavailableConfiguration message) {
+    messageTop_ = message.directionalLayoutMargins.top;
+    setContentUnavailableConfiguration(std::make_shared<ContentUnavailableConfiguration>(std::move(message)));
+}
+
+void PageController::placeMessage() {
+    const auto shown =
+        std::dynamic_pointer_cast<const ContentUnavailableConfiguration>(contentUnavailableConfiguration());
+    if (!shown) {
+        return;
+    }
+    double top = messageTop_;
     if (!sections_.empty()) {
         // In what the links leave.
         collection_->layoutIfNeeded();
-        message.directionalLayoutMargins.top += collection_->contentSize().height;
+        top += collection_->contentSize().height;
     }
-    setContentUnavailableConfiguration(std::make_shared<ContentUnavailableConfiguration>(std::move(message)));
+    if (top != shown->directionalLayoutMargins.top) {
+        auto message = *shown;
+        message.directionalLayoutMargins.top = top;
+        setContentUnavailableConfiguration(std::make_shared<ContentUnavailableConfiguration>(std::move(message)));
+    }
 }
 
 void PageController::suggest() {

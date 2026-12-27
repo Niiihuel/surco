@@ -26,6 +26,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Playlists", "Playlists"},
     {"All Playlists", "Todas las playlists"},
     {"Search", "Buscar"},
+    {"Loading…", "Cargando…"},
 
     // Kinds.
     {"Song", "Canción"},
