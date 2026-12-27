@@ -83,7 +83,7 @@ jobs:
           touch_at() { ./press Surco 1244 760 "$@"; }
           keys() { osascript -e "tell application \"System Events\" to $1"; }
           see 1-home 0
-          touch_at 95 131; sleep 2; touch_at 1134 68; sleep 1
+          touch_at 95 108; sleep 2; touch_at 1090 33; sleep 1
           keys 'keystroke "mira"'; see 1-typed 2
           printf ' vale' | pbcopy; keys 'keystroke "v" using command down'; see 1-pasted 2
           touch_at 95 174; sleep 2
