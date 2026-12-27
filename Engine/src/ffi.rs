@@ -86,6 +86,7 @@ pub struct State {
     pub favorite: bool,
     pub signed_in: bool,
     pub plays: bool,
+    pub update: f32,
 }
 
 #[repr(C)]

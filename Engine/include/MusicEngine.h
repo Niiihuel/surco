@@ -105,6 +105,8 @@ typedef struct {
     bool signedIn;
     // Whether this device can sound.
     bool plays;
+    // How much of the update that is downloading is here, from 0 to 1.
+    float update;
 } MusicState;
 
 // A song for the player of a phone. Without it the engine plays through Chromium.
@@ -186,13 +188,18 @@ typedef enum {
     // The text is the playlist and the song, each in a line.
     MusicActionRemoveFromPlaylist,
     // Answers with a link for others to add songs to a playlist.
-    MusicActionInvite
+    MusicActionInvite,
+    // The text is the version of this app. Answers with the later one, the address of its page and what it brings, the
+    // first two in a line each, or with nothing when there is none. Not on a phone, whose store does it.
+    MusicActionFindUpdate,
+    // Puts the one that was found in the place of this app. Answers with what to open once this one closes.
+    MusicActionUpdate
 } MusicAction;
 
 // Null when it cannot start, for the reason that `failed` gets.
 Music *musicOpen(const MusicConfiguration *configuration, void (*failed)(void *context, const char *reason));
 void musicClose(Music *music);
-// The page at an address: home, new, browse, radio, library, library:albums, liked, recent, queue, devices,
+// The page at an address: home, new, browse, radio, library, library:albums, liked, recent, queue, devices, account,
 // search:words, find:words in the library, lyrics:song, suggested:playlist, or one that an item has.
 void musicPage(Music *music, uint64_t request, const char *address);
 void musicPicture(Music *music, uint64_t request, const char *url);

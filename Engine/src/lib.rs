@@ -6,6 +6,8 @@ mod ffi;
 mod lyrics;
 mod page;
 mod sound;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod update;
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
@@ -51,6 +53,10 @@ struct Inner {
     failure: watch::Sender<String>,
     /// Nobody waits any more for whoever was signing in.
     unwanted: Notify,
+    /// How much of the update is here.
+    updated: watch::Sender<f32>,
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    release: Mutex<Option<update::Release>>,
 }
 
 fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -124,6 +130,11 @@ impl Inner {
             }
             "queue" => Ok(Page { tracks: Vec::new(), ..Page::songs(self.player.state().borrow().upcoming.clone()) }),
             "devices" => Ok(self.devices()),
+            "account" => {
+                self.signed_in()?;
+                let profile = engine.profile().await?;
+                Ok(Page { title: profile.name, cover: profile.avatar_url, ..Page::default() })
+            }
             "lyrics" => {
                 let tracks = engine.tracks(&[rest.to_owned()]).await?;
                 let track = tracks.first().ok_or_else(|| Error::Data("no such song".into()))?;
@@ -355,6 +366,22 @@ impl Inner {
                 lock(&self.pages).remove(parts[0]);
             }
             25 => return self.engine.invite(&text).await,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            26 => {
+                let release = update::check(self.engine.http(), &text).await?;
+                let answer = release.as_ref().map(|new| format!("{}\n{}\n{}", new.version, new.page, new.notes));
+                *lock(&self.release) = release;
+                return Ok(answer.unwrap_or_default());
+            }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            27 => {
+                let release = lock(&self.release).clone();
+                let release = release.ok_or_else(|| Error::Data("There is no update".into()))?;
+                self.updated.send_replace(0.0);
+                let tell = |part| drop(self.updated.send_replace(part));
+                let app = update::install(self.engine.http(), &release, tell).await?;
+                return Ok(app.to_string_lossy().into_owned());
+            }
             _ => {}
         }
         Ok(String::new())
@@ -391,6 +418,7 @@ impl Inner {
             favorite: false,
             signed_in: self.engine.signed_in(),
             plays: self.plays,
+            update: *self.updated.borrow(),
         };
         if let Some((device, now)) = cluster.elsewhere().zip(cluster.now.as_ref()) {
             shown.address = texts.keep(&now.uri);
@@ -418,14 +446,15 @@ impl Inner {
 
     /// Until the app closes: one change after the other, so the last one stays.
     async fn watch(self: Arc<Self>) {
-        let (mut states, mut clusters, mut failures) =
-            (self.player.state(), self.engine.cluster(), self.failure.subscribe());
+        let (mut states, mut clusters, mut failures, mut updated) =
+            (self.player.state(), self.engine.cluster(), self.failure.subscribe(), self.updated.subscribe());
         loop {
             self.publish();
             let changed = tokio::select! {
                 changed = states.changed() => changed,
                 changed = clusters.changed() => changed,
                 changed = failures.changed() => changed,
+                changed = updated.changed() => changed,
             };
             if changed.is_err() {
                 return;
@@ -433,6 +462,7 @@ impl Inner {
             states.mark_unchanged();
             clusters.mark_unchanged();
             failures.mark_unchanged();
+            updated.mark_unchanged();
         }
     }
 
@@ -503,8 +533,20 @@ fn open(configuration: &Configuration) -> Result<Music> {
         done: configuration.done,
         state: configuration.state,
     };
-    let (pages, failure) = (Mutex::default(), watch::Sender::default());
-    let inner = Arc::new(Inner { engine, player, host, phone, events, plays, pages, failure, unwanted: Notify::new() });
+    let inner = Arc::new(Inner {
+        engine,
+        player,
+        host,
+        phone,
+        events,
+        plays,
+        pages: Mutex::default(),
+        failure: watch::Sender::default(),
+        unwanted: Notify::new(),
+        updated: watch::Sender::default(),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        release: Mutex::default(),
+    });
     tokio::spawn(inner.clone().watch());
     if inner.engine.signed_in() {
         let inner = inner.clone();

@@ -755,6 +755,8 @@ dependencies = [
 name = "music-engine"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
+ "reqwest",
  "serde_json",
  "stopify-engine",
  "tokio",

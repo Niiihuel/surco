@@ -355,6 +355,11 @@ impl Engine {
         Ok(())
     }
 
+    /// For what the app reads by itself.
+    pub fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
     /// The bytes of a cover or an avatar.
     pub async fn picture(&self, url: &str) -> Result<Vec<u8>> {
         const MOST: usize = 8 << 20;
