@@ -81,9 +81,9 @@ jobs:
           touch_at() { ./press Surco 1244 760 "$@"; }
           see 1-home 0
           touch_at 860 260; see 2-album 4
-          touch_at 730 360; see 3-playing 3
-          touch_at 740 722; see 4-player 5
-          touch_at 503 716; see 5-airplay 3
+          touch_at 902 394; see 3-playing 3
+          touch_at 740 715; see 4-player 5
+          touch_at 342 716; see 5-airplay 3
           pgrep -x Surco
       - uses: actions/upload-artifact@v7
         if: always()
