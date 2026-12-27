@@ -16,7 +16,7 @@
 [![MIT License](https://img.shields.io/github/license/Niiihuel/surco?color=34c759)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/Niiihuel/surco?style=flat&logo=github&color=ffcc00)](https://github.com/Niiihuel/surco/stargazers)
 
-![The lyrics of a song on a computer, and the player on a phone](Documentation/Images/Surco.webp)
+![The player and its queue on a computer, and the player on a phone](Documentation/Images/Surco.webp)
 
 </div>
 
@@ -36,11 +36,11 @@ in `Platform`. Windows waits for the kit's text and pictures there.
 - **The controls of each system**: the lock screen, the control panel, the Dynamic Island and the media keys.
 - **Updates** to the next version from the app itself, on Linux and macOS.
 
-![Home on a computer](Documentation/Images/Home.webp)
+![What is new, on a computer](Documentation/Images/New.webp)
 
-![Home, a playlist, the player and the lyrics on a phone](Documentation/Images/Phone.webp)
+![Home, an artist, the player and the categories on a phone](Documentation/Images/Phone.webp)
 
-The songs, the artists and the covers of these pictures are made up: they are the ones of the demo.
+The covers and the photos of these pictures belong to their owners.
 
 This is Surco written again from nothing, and it counts its versions from 0.0.1. The one before it, up to 1.2.0, was
 another app, and its library does not come over to this one.
