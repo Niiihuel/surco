@@ -37,6 +37,55 @@ double luminance(const Color &color) {
     return 0.2126 * linear(parts.red) + 0.7152 * linear(parts.green) + 0.0722 * linear(parts.blue);
 }
 
+// Three times the mean of what is around is as good as a Gaussian.
+void smooth(std::vector<uint8_t> &pixels, size_t start, size_t count, size_t step, std::ptrdiff_t radius) {
+    std::vector<uint8_t> line(count);
+    for (int pass = 0; pass < 3; ++pass) {
+        for (size_t i = 0; i < count; ++i) {
+            line[i] = pixels[start + i * step];
+        }
+        const auto at = [&](std::ptrdiff_t i) {
+            return int(line[size_t(std::clamp<std::ptrdiff_t>(i, 0, std::ptrdiff_t(count) - 1))]);
+        };
+        int sum = 0;
+        for (std::ptrdiff_t i = -radius; i <= radius; ++i) {
+            sum += at(i);
+        }
+        for (size_t i = 0; i < count; ++i) {
+            pixels[start + i * step] = uint8_t(sum / (2 * radius + 1));
+            sum += at(std::ptrdiff_t(i) + radius + 1) - at(std::ptrdiff_t(i) - radius);
+        }
+    }
+}
+
+class DimmedSource final : public lightmorph::ImageSource {
+    public:
+    explicit DimmedSource(std::vector<uint8_t> pixels) : pixels_(std::move(pixels)) {}
+
+    lightmorph::Size pixelSize() const override {
+        return {double(dimmedSide), double(dimmedSide)};
+    }
+
+    bool rasterize(size_t width, size_t height, lightmorph::Size size, std::vector<uint8_t> &pixels) const override {
+        if (size != pixelSize() || width < dimmedSide || height < dimmedSide) {
+            return false;
+        }
+        pixels.assign(width * height * 4, 0);
+        for (size_t y = 0; y < dimmedSide; ++y) {
+            const auto row = pixels_.begin() + std::ptrdiff_t(y * dimmedSide * 4);
+            std::copy(row, row + dimmedSide * 4, pixels.begin() + std::ptrdiff_t(y * width * 4));
+        }
+        return true;
+    }
+
+    bool isOpaque() const override {
+        return true;
+    }
+
+    private:
+    std::vector<uint8_t> pixels_;
+};
+
 Color byStyle(Color light, Color dark) {
     return Color::dynamic([light, dark](const TraitCollection &traits) {
         return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? dark : light;
@@ -94,35 +143,15 @@ std::vector<uint8_t> meltedPicture(std::span<const uint8_t> cover, size_t width,
     const double end = double(width);
     const double reach = reachOf(phone) * scale;
     const double blur = blurReachOf(phone) * scale;
-    // Three times the mean of what is around is as good as a Gaussian.
     const auto radius = std::ptrdiff_t(18 * scale);
     const auto first = size_t(end - blur);
     auto blurred = result;
-    const auto smooth = [&](size_t start, size_t count, size_t step) {
-        std::vector<uint8_t> line(count);
-        for (int pass = 0; pass < 3; ++pass) {
-            for (size_t i = 0; i < count; ++i) {
-                line[i] = blurred[start + i * step];
-            }
-            const auto at = [&](std::ptrdiff_t i) {
-                return int(line[size_t(std::clamp<std::ptrdiff_t>(i, 0, std::ptrdiff_t(count) - 1))]);
-            };
-            int sum = 0;
-            for (std::ptrdiff_t i = -radius; i <= radius; ++i) {
-                sum += at(i);
-            }
-            for (size_t i = 0; i < count; ++i) {
-                blurred[start + i * step] = uint8_t(sum / (2 * radius + 1));
-                sum += at(std::ptrdiff_t(i) + radius + 1) - at(std::ptrdiff_t(i) - radius);
-            }
-        }
-    };
     for (size_t channel = 0; channel < 3; ++channel) {
         for (size_t y = first; y < height; ++y) {
-            smooth(y * stride + channel, width, 4);
+            smooth(blurred, y * stride + channel, width, 4, radius);
         }
         for (size_t x = 0; x < width; ++x) {
-            smooth(first * stride + x * 4 + channel, height - first, stride);
+            smooth(blurred, first * stride + x * 4 + channel, height - first, stride, radius);
         }
     }
     TraitCollection dark;
@@ -141,6 +170,88 @@ std::vector<uint8_t> meltedPicture(std::span<const uint8_t> cover, size_t width,
         }
     }
     return result;
+}
+
+std::vector<uint8_t> dimmedPicture(std::span<const uint8_t> pixels, size_t width) {
+    if (width < dimmedSide || pixels.size() != width * width * 4) {
+        return {};
+    }
+    std::vector<uint8_t> result(dimmedSide * dimmedSide * 4, 255);
+    for (size_t i = 0; i < dimmedSide * dimmedSide; ++i) {
+        const size_t left = i % dimmedSide * width / dimmedSide;
+        const size_t right = (i % dimmedSide + 1) * width / dimmedSide;
+        const size_t top = i / dimmedSide * width / dimmedSide;
+        const size_t bottom = (i / dimmedSide + 1) * width / dimmedSide;
+        double color[3] = {};
+        for (size_t y = top; y < bottom; ++y) {
+            for (size_t x = left; x < right; ++x) {
+                for (size_t channel = 0; channel < 3; ++channel) {
+                    color[channel] += pixels[(y * width + x) * 4 + channel];
+                }
+            }
+        }
+        for (auto &channel : color) {
+            channel /= double((right - left) * (bottom - top)) * 255;
+        }
+        // The material's recipe: more color, and then most of it turns into a dark gray of its lightness.
+        const double light = 0.0722 * color[0] + 0.7152 * color[1] + 0.2126 * color[2];
+        const double gray = ((light * 0.14 + 0.16) * light + 0.10) * light + 0.03;
+        for (size_t channel = 0; channel < 3; ++channel) {
+            const double vivid = std::clamp(light + (color[channel] - light) * 1.5, 0.0, 1.0);
+            result[i * 4 + channel] = uint8_t(std::lround((vivid + (gray - vivid) * 0.88) * 255));
+        }
+    }
+    for (size_t channel = 0; channel < 3; ++channel) {
+        for (size_t i = 0; i < dimmedSide; ++i) {
+            smooth(result, i * dimmedSide * 4 + channel, dimmedSide, 4, 2);
+        }
+        for (size_t i = 0; i < dimmedSide; ++i) {
+            smooth(result, i * 4 + channel, dimmedSide, dimmedSide * 4, 2);
+        }
+    }
+    return result;
+}
+
+std::shared_ptr<Backdrop> Backdrop::create() {
+    auto view = std::make_shared<Backdrop>();
+    view->setClipsToBounds(true);
+    view->setUserInteractionEnabled(false);
+    view->picture_ = std::make_shared<ImageView>();
+    view->picture_->setContentGravity(lightmorph::ContentGravity::ResizeAspectFill);
+    view->addSubview(view->picture_);
+    return view;
+}
+
+void Backdrop::setURL(const std::string &url) {
+    if (url == url_) {
+        return;
+    }
+    url_ = url;
+    if (url.empty()) {
+        picture_->setImage(nullptr);
+        return;
+    }
+    const auto weak = std::weak_ptr(std::static_pointer_cast<Backdrop>(shared_from_this()));
+    Engine::shared().picture(smallCover(url), [weak, url](std::shared_ptr<const Image> image) {
+        const auto view = weak.lock();
+        if (!view || view->url_ != url) {
+            return;
+        }
+        std::vector<uint8_t> pixels;
+        const auto size = image ? image->pixelSize() : lightmorph::Size{};
+        if (size.width != size.height || !image ||
+            !image->source()->rasterize(size_t(size.width), size_t(size.height), size, pixels) ||
+            (pixels = dimmedPicture(pixels, size_t(size.width))).empty()) {
+            view->picture_->setImage(nullptr);
+            return;
+        }
+        view->picture_->setImage(Image::fromSource(std::make_shared<DimmedSource>(std::move(pixels))));
+    });
+}
+
+void Backdrop::layoutSubviews() {
+    View::layoutSubviews();
+    picture_->setFrame({0, 0, bounds().size.width, bounds().size.height});
 }
 
 std::shared_ptr<Artwork> Artwork::create() {

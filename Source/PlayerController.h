@@ -38,6 +38,7 @@ class PlayerController final : public morphglass::ViewController {
     private:
     void stateChanged();
     void updateTime();
+    void updateClock();
     void loadLyrics();
     void place();
     // As the player of a phone on its side: the picture at the left, and all the rest beside it.
@@ -71,7 +72,9 @@ class PlayerController final : public morphglass::ViewController {
     std::string lyricsAddress_;
     // Whether the last song that was asked for has no lyrics.
     bool wordless_ = false;
+    // While it is in sight and a song plays.
     std::shared_ptr<morphglass::Timer> clock_;
+    bool appeared_ = false;
     Shades shades_{morphglass::Color(0.12f, 0.12f, 0.13f), morphglass::Color::white()};
     std::shared_ptr<Backdrop> backdrop_;
     std::shared_ptr<Artwork> artwork_;

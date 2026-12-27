@@ -58,7 +58,7 @@ void PlayerController::viewDidLoad() {
     ViewController::viewDidLoad();
     view()->setBackgroundColor(shades_.back);
     view()->setClipsToBounds(true);
-    backdrop_ = Backdrop::create(BlurEffectStyle::SystemThickMaterialDark);
+    backdrop_ = Backdrop::create();
     // Over the color of the picture.
     backdrop_->setAlpha(0.45);
     view()->addSubview(backdrop_);
@@ -183,20 +183,29 @@ void PlayerController::viewDidLoad() {
 
 void PlayerController::viewDidAppear(bool animated) {
     ViewController::viewDidAppear(animated);
-    const auto window = view()->window();
-    if (!window || clock_) {
-        return;
+    if (view()->window() && !std::exchange(appeared_, true)) {
+        Engine::shared().setPlayerShown(true);
+        updateClock();
     }
-    Engine::shared().setPlayerShown(true);
-    clock_ = Timer::create(0.25, true, [this](Timer &) { updateTime(); });
-    window->eventDispatcher()->addTimer(clock_);
 }
 
 void PlayerController::viewWillDisappear(bool animated) {
     ViewController::viewWillDisappear(animated);
-    if (const auto clock = std::exchange(clock_, nullptr)) {
+    if (std::exchange(appeared_, false)) {
         Engine::shared().setPlayerShown(false);
-        clock->invalidate();
+        updateClock();
+    }
+}
+
+void PlayerController::updateClock() {
+    const auto window = view()->window();
+    const bool runs = appeared_ && window && Engine::shared().state().playing;
+    if (runs && !clock_) {
+        clock_ = Timer::create(0.25, true, [this](Timer &) { updateTime(); });
+        window->eventDispatcher()->addTimer(clock_);
+    } else if (!runs && clock_) {
+        // The kit gives memory back when nothing is due for a while.
+        std::exchange(clock_, nullptr)->invalidate();
     }
 }
 
@@ -270,6 +279,7 @@ void PlayerController::stateChanged() {
         volume_->setValue(float(state.volume));
     }
     updateTime();
+    updateClock();
     lyrics_->setActive(shown() == PlayerMode::Lyrics);
 }
 
@@ -416,20 +426,12 @@ void PlayerController::place() {
     const auto middle = [&](const std::shared_ptr<Button> &button, double part, double side) {
         button->setFrame({left + width * part - side / 2, y - side / 2, side, side});
     };
-    if (wide) {
-        // All in a line, for the picture to be larger.
-        middle(lyricsButton_, 20 / width, 40);
-        volume_->setFrame({left + 64, y - 17, width - 184, 34});
-        middle(routes_, 1 - 76 / width, 48);
-        middle(queueButton_, 1 - 20 / width, 40);
-    } else {
-        middle(lyricsButton_, 0.19, 40);
-        middle(routes_, 0.5, 48);
-        middle(queueButton_, 0.81, 40);
-        y -= 50;
-        volume_->setFrame({left, y - 17, width, 34});
-    }
-    y -= wide ? 82 : 94 - 2 * tight;
+    middle(lyricsButton_, 0.19, 40);
+    middle(routes_, 0.5, 48);
+    middle(queueButton_, 0.81, 40);
+    y -= 50;
+    volume_->setFrame({left, y - 17, width, 34});
+    y -= 94 - 2 * tight;
     middle(backward_, 0.21, 60);
     middle(play_, 0.5, 72);
     middle(forward_, 0.79, 60);

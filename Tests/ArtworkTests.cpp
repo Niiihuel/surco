@@ -52,5 +52,17 @@ int main() {
         std::printf("it ends in %d %d %d\n", last[2], last[1], last[0]);
         ++failures;
     }
+
+    // Behind the player, an even picture stays even, and as dark as the kit's material makes it.
+    std::vector<uint8_t> even;
+    for (size_t i = 0; i < 100 * 100; ++i) {
+        even.insert(even.end(), {200, 200, 200, 255});
+    }
+    const auto dimmed = music::dimmedPicture(even, 100);
+    const bool sized = dimmed.size() == music::dimmedSide * music::dimmedSide * 4;
+    if (!sized || dimmed[0] < 84 || dimmed[0] > 87 || !std::equal(dimmed.begin() + 4, dimmed.end(), dimmed.begin())) {
+        std::printf("a gray of 200 is dimmed to %d\n", sized ? dimmed[0] : -1);
+        ++failures;
+    }
     return failures + testEngine() > 0;
 }

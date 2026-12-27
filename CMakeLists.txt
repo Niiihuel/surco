@@ -42,6 +42,7 @@ add_custom_command(OUTPUT "${musicResources}"
     VERBATIM)
 
 add_library(MusicApp OBJECT
+    Source/DevicesController.cpp
     Source/Engine.cpp
     Source/Artwork.cpp
     Source/Cells.cpp

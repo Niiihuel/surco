@@ -27,6 +27,7 @@ import_phosphor.SYMBOLS = {
     "repeat.1": ("repeat-once", False, 1),
     "shuffle": ("shuffle", False, 1),
     "person.crop.circle.badge.plus": ("user-plus", False, 1),
+    "laptopcomputer": ("laptop", False, 1),
     # The marks of where something is shared.
     "whatsapp": ("whatsapp-logo", False, 1),
     "telegram": ("telegram-logo", False, 1),

@@ -4,6 +4,7 @@
 #include "MusicEngine.h"
 #include <chrono>
 #include <functional>
+#include <list>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -175,6 +176,7 @@ class Engine {
     Engine() = default;
     void take(State state);
     void notify();
+    void keep(const std::string &url, std::shared_ptr<const morphglass::Image> image);
     void readSearches();
     void writeSearches() const;
 
@@ -194,7 +196,10 @@ class Engine {
     std::unordered_map<uint64_t, std::string> pictures_;
     std::unordered_map<std::string, std::vector<std::function<void(std::shared_ptr<const morphglass::Image>)>>>
         waiting_;
-    std::unordered_map<std::string, std::shared_ptr<const morphglass::Image>> images_;
+    // The covers used last go first.
+    std::list<std::pair<std::string, std::shared_ptr<const morphglass::Image>>> images_;
+    std::unordered_map<std::string, decltype(images_)::iterator> imagePlaces_;
+    size_t imageBytes_ = 0;
     std::vector<std::pair<std::weak_ptr<void>, std::function<void()>>> observers_;
 };
 

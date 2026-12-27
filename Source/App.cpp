@@ -1,5 +1,6 @@
 #include "App.h"
 #include "Actions.h"
+#include "DevicesController.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Controllers/Presentation/SheetPresentationController.h"
@@ -33,21 +34,6 @@ constexpr Place songs{"liked", "Songs", "music.note", nullptr};
 constexpr Place podcasts{"library:podcasts", "Podcasts", "mic", nullptr};
 constexpr Place playlists{"library:playlists", "Playlists", "music.note.list", nullptr};
 constexpr Place history{"recent", "Recently Played", "clock", nullptr};
-
-// What the kinds of devices look like.
-std::string deviceSymbol(std::string kind) {
-    std::ranges::transform(kind, kind.begin(), [](unsigned char letter) { return std::tolower(letter); });
-    if (kind.find("phone") != std::string::npos || kind.find("tablet") != std::string::npos) {
-        return "iphone";
-    }
-    if (kind.find("computer") != std::string::npos) {
-        return "dock.rectangle";
-    }
-    if (kind.find("tv") != std::string::npos || kind.find("cast") != std::string::npos) {
-        return "airplay.video";
-    }
-    return "speaker.wave.3.fill";
-}
 
 class App final : public TabBarController, public TabBarControllerDelegate {
     protected:
@@ -302,6 +288,16 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             if (!app || page.sections.empty()) {
                 return;
             }
+            const auto front = app->front();
+            if (isOnDesktop()) {
+                const auto devices = DevicesController::create(std::move(page.sections[0].items), source);
+                // Over the player, whose picture is dark.
+                if (front != app) {
+                    devices->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
+                }
+                front->present(devices);
+                return;
+            }
             const auto &state = Engine::shared().state();
             std::vector<AudioRoute> routes;
             std::vector<std::string> devices;
@@ -323,7 +319,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             picker->setVolumeHandler([](size_t, double volume) {
                 Engine::shared().perform(MusicActionVolume, volume);
             });
-            const auto show = [app, picker, title = state.title, artist = state.artist](
+            const auto show = [app, front, picker, title = state.title, artist = state.artist](
                                   std::shared_ptr<const Image> image
                               ) {
                 picker->setNowPlaying(std::move(image), title.empty() ? "Not Playing" : title, artist);
@@ -341,8 +337,6 @@ class App final : public TabBarController, public TabBarControllerDelegate {
                         raw->setRoutes(routes, size_t(at - routes.begin()));
                     }
                 });
-                const auto front = app->front();
-                // Over the player, whose picture is dark.
                 if (front != app) {
                     picker->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
                 }

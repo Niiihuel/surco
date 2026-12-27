@@ -117,6 +117,20 @@ std::string largeCover(std::string url) {
     return otherCover(std::move(url), "/ab67616d000082c1");
 }
 
+std::string deviceSymbol(std::string kind) {
+    std::ranges::transform(kind, kind.begin(), [](unsigned char letter) { return std::tolower(letter); });
+    if (kind.find("phone") != std::string::npos || kind.find("tablet") != std::string::npos) {
+        return "iphone";
+    }
+    if (kind.find("computer") != std::string::npos) {
+        return "laptopcomputer";
+    }
+    if (kind.find("tv") != std::string::npos || kind.find("cast") != std::string::npos) {
+        return "airplay.video";
+    }
+    return "speaker.wave.3.fill";
+}
+
 void closeWithEscape(ViewController &controller) {
     KeyCommand close;
     close.key = Key::Escape;
@@ -400,31 +414,6 @@ std::shared_ptr<View> makeSongPreview(const Item &item) {
     auto view = std::make_shared<SongPreview>();
     view->configure(item);
     return view;
-}
-
-// MARK: Backdrop
-
-std::shared_ptr<Backdrop> Backdrop::create(BlurEffectStyle style) {
-    auto view = std::make_shared<Backdrop>();
-    view->setClipsToBounds(true);
-    view->setUserInteractionEnabled(false);
-    view->picture_ = AsyncImageView::create();
-    view->picture_->setPlaceholder(nullptr);
-    view->addSubview(view->picture_);
-    view->blur_ = std::make_shared<VisualEffectView>(BlurEffect::effectWithStyle(style));
-    view->addSubview(view->blur_);
-    return view;
-}
-
-void Backdrop::setURL(const std::string &url) {
-    picture_->setURL(smallCover(url));
-}
-
-void Backdrop::layoutSubviews() {
-    const auto size = bounds().size;
-    // The picture goes on past the edges, so that they are not lighter.
-    picture_->setFrame({-40, -40, size.width + 80, size.height + 80});
-    blur_->setFrame({0, 0, size.width, size.height});
 }
 
 // MARK: CoverCell

@@ -7,8 +7,12 @@
 
 namespace music {
 namespace {
-// shortcut: all of them go when there are more, instead of the oldest; count bytes if covers flash.
-constexpr size_t mostImages = 400;
+// Of the covers that are kept decoded: about 180 small ones. Those in sight are kept by their views as well.
+constexpr size_t mostImageBytes = 64 << 20;
+
+size_t bytesOf(const morphglass::Image &image) {
+    return size_t(image.pixelSize().width * image.pixelSize().height) * 4;
+}
 constexpr size_t mostSearches = 30;
 
 Page copy(const MusicPage &page) {
@@ -89,19 +93,16 @@ std::string Engine::start(Options options) {
     };
     configuration.picture = [](void *context, uint64_t request, const uint8_t *bytes, size_t length) {
         const auto self = static_cast<Engine *>(context);
-        self->options_.dispatch([self, request, data = std::vector<uint8_t>(bytes, bytes + length)] {
+        // Decoded here, on the thread of the engine.
+        const auto image = length ? morphglass::Image::fromData({bytes, length}) : nullptr;
+        self->options_.dispatch([self, request, image] {
             const auto url = self->pictures_.extract(request);
             auto waiting = url ? self->waiting_.extract(url.mapped()) : decltype(self->waiting_.extract("")){};
             if (!waiting) {
                 return;
             }
-            // shortcut: decodes on the thread of the interface; move it if scrolling drops frames.
-            const auto image = data.empty() ? nullptr : morphglass::Image::fromData(data);
             if (image) {
-                if (self->images_.size() >= mostImages) {
-                    self->images_.clear();
-                }
-                self->images_[url.mapped()] = image;
+                self->keep(url.mapped(), image);
             }
             for (const auto &completion : waiting.mapped()) {
                 completion(image);
@@ -143,8 +144,11 @@ void Engine::page(const std::string &address, std::function<void(Page)> completi
 void Engine::picture(
     const std::string &url, std::function<void(std::shared_ptr<const morphglass::Image>)> completion
 ) {
-    if (const auto found = images_.find(url); found != images_.end()) {
-        completion(found->second);
+    if (const auto found = imagePlaces_.find(url); found != imagePlaces_.end()) {
+        images_.splice(images_.begin(), images_, found->second);
+        // It may ask for others, which can take this one away.
+        const auto image = found->second->second;
+        completion(image);
         return;
     }
     auto &waiting = waiting_[url];
@@ -152,6 +156,17 @@ void Engine::picture(
     if (waiting.size() == 1) {
         pictures_[++requests_] = url;
         musicPicture(music_, requests_, url.c_str());
+    }
+}
+
+void Engine::keep(const std::string &url, std::shared_ptr<const morphglass::Image> image) {
+    imageBytes_ += bytesOf(*image);
+    images_.emplace_front(url, std::move(image));
+    imagePlaces_[url] = images_.begin();
+    while (imageBytes_ > mostImageBytes && images_.size() > 1) {
+        imageBytes_ -= bytesOf(*images_.back().second);
+        imagePlaces_.erase(images_.back().first);
+        images_.pop_back();
     }
 }
 

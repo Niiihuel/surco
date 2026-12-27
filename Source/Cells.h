@@ -12,7 +12,6 @@
 #include "Morphglass/Views/GradientView/GradientView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
-#include "Morphglass/VisualEffects/BlurEffect.h"
 #include <optional>
 
 namespace music {
@@ -40,6 +39,9 @@ std::string smallCover(std::string url);
 
 // That of the largest one, for where it goes from edge to edge.
 std::string largeCover(std::string url);
+
+// What the kinds of devices look like.
+std::string deviceSymbol(std::string kind);
 
 // Escape takes away what was presented.
 void closeWithEscape(morphglass::ViewController &controller);
@@ -72,20 +74,6 @@ const char *kindName(MusicKind kind);
 
 // The card of a song over its menu, when it is held.
 std::shared_ptr<morphglass::View> makeSongPreview(const Item &item);
-
-// A picture so blurred that only its colors are left, behind a page.
-class Backdrop final : public morphglass::View {
-    public:
-    static std::shared_ptr<Backdrop> create(morphglass::BlurEffectStyle style);
-    void setURL(const std::string &url);
-
-    protected:
-    void layoutSubviews() override;
-
-    private:
-    std::shared_ptr<morphglass::AsyncImageView> picture_;
-    std::shared_ptr<morphglass::View> blur_;
-};
 
 // The picture over the name, in a shelf or a grid.
 class CoverCell final : public morphglass::CollectionViewCell {

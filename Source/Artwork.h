@@ -27,6 +27,25 @@ Shades shadesOf(std::span<const uint8_t> pixels);
 // of sight.
 std::vector<uint8_t> meltedPicture(std::span<const uint8_t> cover, size_t width, size_t height);
 
+// A square picture, in BGRA, under the kit's thick dark material: so blurred that this many pixels at each side are
+// all that is left. A live blur of the size of the window would be drawn again with every frame of the words over it.
+constexpr size_t dimmedSide = 64;
+std::vector<uint8_t> dimmedPicture(std::span<const uint8_t> pixels, size_t width);
+
+// A picture so blurred that only its colors are left, behind a page.
+class Backdrop final : public morphglass::View {
+    public:
+    static std::shared_ptr<Backdrop> create();
+    void setURL(const std::string &url);
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::string url_;
+    std::shared_ptr<morphglass::ImageView> picture_;
+};
+
 // A picture that goes on below itself, and at its sides where they are not those of the view, more and more
 // blurred, until only its color is left.
 class Artwork final : public morphglass::View {
