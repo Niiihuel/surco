@@ -15,6 +15,14 @@ const PERMISSIONS: &str = "https://spclient.wg.spotify.com/playlist-permission/v
 const INVITED_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const HISTORY: usize = 100;
 
+/// The rows of a page of the library. An answer without them is a failure, and not an empty library.
+fn rows<'a>(answer: &'a Value, page: &'a Value) -> Result<&'a [Value]> {
+    page["items"].as_array().map(Vec::as_slice).ok_or_else(|| {
+        let reason = answer["errors"][0]["message"].as_str().unwrap_or("Spotify did not send the library");
+        Error::Data(reason.to_owned())
+    })
+}
+
 impl Engine {
     /// Who is signed in. The last answer is kept for when there is no network.
     pub async fn profile(&self) -> Result<Profile> {
@@ -41,7 +49,7 @@ impl Engine {
                 )
                 .await?;
             let page = &value["data"]["me"]["libraryV3"];
-            let rows = list(&page["items"]);
+            let rows = rows(&value, page)?;
             read += rows.len();
             entries.extend(rows.iter().filter_map(parse::library_entry));
             if rows.is_empty() || read >= page["totalCount"].as_u64().unwrap_or(0) as usize {
@@ -58,7 +66,7 @@ impl Engine {
         loop {
             let value = self.query("fetchLibraryTracks", json!({ "offset": read, "limit": 50 })).await?;
             let page = &value["data"]["me"]["library"]["tracks"];
-            let rows = list(&page["items"]);
+            let rows = rows(&value, page)?;
             read += rows.len();
             tracks.extend(rows.iter().filter_map(|row| {
                 // The address is on the wrapper, beside the data.
@@ -256,6 +264,14 @@ mod tests {
     fn a_picture_is_named_in_hexadecimal() {
         assert_eq!(picture_url("q2cGwAAA").as_deref(), Some("https://i.scdn.co/image/ab6706c00000"));
         assert_eq!((picture_url(""), picture_url("?")), (None, None));
+    }
+
+    #[test]
+    fn a_library_that_did_not_come_is_not_an_empty_one() {
+        let empty = json!({ "items": [] });
+        assert_eq!(rows(&json!({}), &empty).unwrap().len(), 0);
+        let refused = json!({ "data": { "me": null }, "errors": [{ "message": "not now" }] });
+        assert_eq!(rows(&refused, &refused["data"]["me"]["libraryV3"]).unwrap_err().to_string(), "not now");
     }
 
     #[test]
