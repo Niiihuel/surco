@@ -54,7 +54,12 @@ pub async fn check(http: &Client, own: &str) -> Result<Option<Release>> {
     // MUSIC_UPDATES asks somewhere else, to try it.
     let address = std::env::var("MUSIC_UPDATES").unwrap_or_else(|_| LATEST.into());
     // GitHub answers nobody who does not say who they are.
-    let answer = http.get(address).header("User-Agent", "Surco").send().await?.error_for_status()?;
+    let answer = http.get(address).header("User-Agent", "Surco").send().await?;
+    // None is published.
+    if answer.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let answer = answer.error_for_status()?;
     Ok(later(&answer.json().await?, own))
 }
 
