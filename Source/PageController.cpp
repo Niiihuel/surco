@@ -192,11 +192,23 @@ void PageController::viewDidLoad() {
                 )) {
                 cell->setShades(shades);
             }
+            if (controller->portrait_) {
+                controller->portrait_->setPicture(controller->artwork_->image(), shades.back);
+                controller->name_->setTextColor(shades.front);
+            }
         });
         view()->addSubview(artwork_);
         updatePicture();
     }
     view()->addSubview(collection_);
+    if (address_.find(":artist:") != std::string::npos) {
+        portrait_ = Portrait::create();
+        name_ = makeLabel(22, FontWeight::Bold);
+        name_->setTextAlignment(TextAlignment::Center);
+        name_->setUserInteractionEnabled(false);
+        view()->addSubview(portrait_);
+        view()->addSubview(name_);
+    }
     setContentScrollView(collection_, ScreenEdge::Top | ScreenEdge::Bottom);
 
     if (results_) {
@@ -383,6 +395,128 @@ void PageController::placeArtwork() {
         }
         collection_->collectionViewLayout()->invalidateLayout();
     }
+    placePortrait();
+}
+
+void PageController::placePortrait() {
+    if (!portrait_) {
+        return;
+    }
+    const auto cell =
+        std::dynamic_pointer_cast<HeaderCell>(collection_->cellForItemAtIndexPath({.section = 0, .item = 0}));
+    if (cell && cell->title()) {
+        cell->layoutIfNeeded();
+        if (const auto begin = cell->title()->convertPointToView({}, collection_)) {
+            nameFrame_ = {begin->x, begin->y, cell->title()->bounds().size.width, cell->title()->bounds().size.height};
+        }
+    }
+    const double moved = scrolled();
+    const bool goes = hasPicture() && moved > 0 && nameFrame_.size.height > 0;
+    portrait_->setHidden(!goes);
+    name_->setHidden(!goes);
+    artwork_->setAlpha(1);
+    if (!goes) {
+        if (cell && cell->title()) {
+            cell->title()->setAlpha(1);
+        }
+        return;
+    }
+    const auto mix = [](double from, double to, double t) { return from + (to - from) * t; };
+    const double width = view()->bounds().size.width;
+    const auto safe = view()->window() ? view()->window()->safeAreaInsets() : EdgeInsets{};
+    const double left = view()->safeAreaInsets().left;
+    // Of the row of the buttons, and what they leave of it.
+    const double row = safe.top + 22;
+    const double from = left + 72;
+    const double until = width - (isCompact() ? 124 : 172);
+
+    // It goes into the camera, or into the edge of a phone that has it somewhere else. Where there is neither it is
+    // gone before it is at the edge, or stays with the name if it is beside it.
+    const bool stays = beside_ > 0;
+    std::optional<lightmorph::Rect> hole;
+    if (!stays) {
+        hole = shell().camera;
+        if (hole && hole->size.width <= 0) {
+            hole = lightmorph::Rect{-width, -60, 3 * width, 60};
+        }
+    }
+    drops_ = hole.has_value();
+    constexpr double circle = 100;
+    constexpr double space = 14;
+    constexpr double small = 28;
+    const auto place = hero();
+    const double middle = hole ? hole->origin.x + hole->size.width / 2 : (left + width) / 2;
+    const double top = std::max(hole ? hole->origin.y + hole->size.height + 10 : 0, safe.top);
+    const double name = nameFrame_.origin.y - collection_->contentOffset().y;
+    const double half = nameFrame_.size.height / 2;
+    const double rises = name + moved + half - row;
+    rounds_ = std::max(1.0, stays ? rises * 0.6 : name + moved - space - circle - top);
+    sinks_ = std::max(rounds_ + 1, rises);
+    double round = std::min(moved / rounds_, 1.0);
+    const double shown = std::min(round / 0.12, 1.0);
+    if (stays) {
+        // It goes sideways too: slowly while it is seen over the one that it takes the place of.
+        round = round * round * (3 - 2 * round);
+    }
+    const double sinks = std::clamp((moved - rounds_) / (sinks_ - rounds_), 0.0, 1.0);
+
+    // The name, in one line as the title of a page.
+    const double size = stays ? 34 : 22;
+    const double smaller = 17 / size;
+    name_->setText(page_.title);
+    name_->setFont(Font::systemFont(size, FontWeight::Bold));
+    const auto natural = name_->sizeThatFits({10000, 100});
+    const double most = (until - (stays ? nameFrame_.origin.x : from)) / smaller;
+    const bool fits = natural.width <= most && nameFrame_.size.height < natural.height * 1.5;
+    const double long_ = std::min(std::ceil(natural.width), most);
+    const double wide = long_ * smaller;
+    // With what is under it where the picture is at its side, and in the middle where it was over it.
+    const double title = stays ? nameFrame_.origin.x + wide / 2
+                               : std::clamp((left + width) / 2, from + wide / 2, until - wide / 2);
+    const double scale = mix(1, smaller, sinks);
+    const double start = stays ? nameFrame_.origin.x + long_ / 2 : nameFrame_.origin.x + nameFrame_.size.width / 2;
+    name_->setBounds({0, 0, long_, natural.height});
+    name_->setTransform(lightmorph::Transform3D::scale(scale, scale));
+    name_->setCenter({fits ? mix(start, title, sinks) : title, std::max(name + half, row)});
+    // A name of two lines cannot become the title: one goes and the other comes.
+    name_->setAlpha(fits ? 1 : std::clamp((sinks - 0.6) / 0.4, 0.0, 1.0));
+    if (cell && cell->title()) {
+        cell->title()->setAlpha(fits ? 0 : std::clamp((0.7 - sinks) / 0.4, 0.0, 1.0));
+    }
+
+    Portrait::Place now;
+    if (stays) {
+        // Its bottom goes with the page, not to be over what is under it.
+        const double wide = mix(mix(place.side, circle, round), small, sinks);
+        const double above = mix(name * std::pow(round, 1.5), name_->center().y - wide / 2, sinks);
+        const double high = round < 1 ? mix(place.end, name + moved + circle, round) - moved - above : wide;
+        const double x = nameFrame_.origin.x - mix(24, 10, sinks) - wide;
+        now.frame = {mix(place.left, x, round), above, wide, high};
+        now.corner = std::min(wide, high) / 2 * (0.3 * round + 0.7 * std::pow(round, 5));
+        now.melts = 1 - std::pow(round, 3);
+    } else if (sinks <= 0) {
+        const double wide = mix(place.side, circle, round);
+        const double above = top * round;
+        const double high = std::max(1.0, name - space * round - above);
+        now.frame = {mix(place.left + place.side / 2, middle, round) - wide / 2, above, wide, high};
+        now.corner = std::min(wide, high) / 2 * (0.3 * round + 0.7 * std::pow(round, 5));
+        now.melts = 1 - std::pow(round, 3);
+    } else {
+        // As small as the hole at the end, for it to be all inside.
+        const double end = std::min(hole ? hole->size.height : circle, circle * 0.32);
+        const double side = mix(circle, end, std::pow(sinks, 1.5));
+        const double y = hole ? mix(top + circle / 2, hole->origin.y + hole->size.height - end / 2, sinks)
+                              : name - space - side / 2;
+        now.frame = {middle - side / 2, y - side / 2, side, side};
+        now.corner = side / 2;
+        now.sinks = sinks;
+        now.hole = hole;
+    }
+    portrait_->place(now);
+    // The one in place of the other, while they are the same.
+    portrait_->setAlpha(hole || stays ? shown : shown * std::clamp(1 - sinks / 0.6, 0.0, 1.0));
+    artwork_->setAlpha(1 - shown);
+    portrait_->setHidden(!stays && sinks >= 1);
 }
 
 std::function<void(const Item &)> PageController::opening() {
@@ -1124,6 +1258,12 @@ void PageController::scrollViewWillEndDragging(ScrollView &, lightmorph::Point, 
     const double shown = -collection_->adjustedContentInset().top_;
     if (finderHeight_ > 0 && target.y > shown && target.y < shown + finderHeight_) {
         target.y = target.y < shown + finderHeight_ / 2 ? shown : shown + finderHeight_;
+    }
+    // Neither does a drop stay half in, nor where a short page ends before it is in.
+    const double rest = shown + finderHeight_;
+    if (drops_ && target.y > rest + rounds_ && target.y < rest + sinks_) {
+        const bool goesIn = target.y > rest + (rounds_ + sinks_) / 2 && collection_->maximumContentOffset().y >= rest + sinks_;
+        target.y = rest + (goesIn ? sinks_ : rounds_);
     }
 }
 

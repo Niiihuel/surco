@@ -51,6 +51,7 @@ add_library(MusicApp OBJECT
     Source/DevicesController.cpp
     Source/Engine.cpp
     Source/Artwork.cpp
+    Source/Portrait.cpp
     Source/Cells.cpp
     Source/Notice.cpp
     Source/Actions.cpp

@@ -3,9 +3,13 @@ package io.github.niiihuel.music;
 import android.app.Activity;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.DisplayCutout;
 import android.view.Surface;
 import android.view.View;
 import android.view.ViewGroup;
@@ -37,6 +41,10 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
         all = new FrameLayout(this);
         view = new MorphglassHostView(this, this);
         all.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        all.setOnApplyWindowInsetsListener((v, insets) -> {
+            findCamera(insets);
+            return v.onApplyWindowInsets(insets);
+        });
         setContentView(all);
         handle = Native.open(view, Native.utf8(getCacheDir().getPath()));
         view.setNativeHandle(handle);
@@ -72,6 +80,25 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false);
         else window.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+    }
+
+    /** An artist's picture goes into it as a drop. */
+    private void findCamera(WindowInsets insets) {
+        if (getResources().getConfiguration().smallestScreenWidthDp >= 600) return;
+        RectF hole = new RectF();
+        DisplayCutout cutout = Build.VERSION.SDK_INT >= 28 ? insets.getDisplayCutout() : null;
+        if (cutout != null) {
+            for (Rect part : cutout.getBoundingRects()) if (part.top <= 0 || part.bottom <= insets.getSystemWindowInsetTop()) hole.set(part);
+            // The parts are only about where it is, and often from the edge of the screen.
+            Path shape = Build.VERSION.SDK_INT >= 31 ? cutout.getCutoutPath() : null;
+            if (shape != null) shape.computeBounds(hole, true);
+            else hole.top = Math.max(hole.top, hole.bottom - hole.width());
+        }
+        float scale = getResources().getDisplayMetrics().density;
+        // The views have no size yet the first time.
+        float middle = getResources().getDisplayMetrics().widthPixels / 2f;
+        if (hole.top <= 0 || Math.abs(hole.centerX() - middle) > 4 * scale) hole.setEmpty();
+        Native.camera(hole.left / scale, hole.top / scale, hole.width() / scale, hole.height() / scale);
     }
 
     @SuppressWarnings("deprecation")

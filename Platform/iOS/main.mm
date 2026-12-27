@@ -84,6 +84,17 @@ std::string start() {
     return [self.view isKindOfClass:MorphglassHostView.class] ? (MorphglassHostView *)self.view : nil;
 }
 
+- (void)viewSafeAreaInsetsDidChange {
+    [super viewSafeAreaInsetsDidChange];
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) {
+        return;
+    }
+    // Nothing says where the island is. In every phone that has one it begins 48 points over the end of the safe area.
+    const double top = self.view.safeAreaInsets.top;
+    const double middle = CGRectGetMidX(self.view.bounds);
+    music::shell().camera = top >= 59 ? lightmorph::Rect{middle - 63, top - 48, 126, 37} : lightmorph::Rect{};
+}
+
 - (UIStatusBarStyle)preferredStatusBarStyle {
     return self.host.preferredStatusBarStyle;
 }

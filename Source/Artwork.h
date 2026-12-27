@@ -56,6 +56,9 @@ class Artwork final : public morphglass::View {
     public:
     static std::shared_ptr<Artwork> create();
     void setURL(const std::string &url);
+    const std::shared_ptr<const morphglass::Image> &image() const {
+        return picture_->image();
+    }
     // Called when there is another picture.
     void setShadesHandler(std::function<void(const Shades &)> handler) {
         shadesChanged_ = std::move(handler);

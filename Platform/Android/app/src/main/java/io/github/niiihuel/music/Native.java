@@ -72,6 +72,9 @@ final class Native {
     static native void environment(long handle, double scale, boolean dark, boolean rightToLeft, double top, double left,
             double bottom, double right, double cornerRadius);
 
+    /** Where a phone has its camera, in points of the window. As large as 0 if not in the middle of its top. */
+    static native void camera(double x, double y, double width, double height);
+
     static native void pointer(long handle, int phase, int pointer, int kind, double x, double y, double pressure,
             int buttons, int modifiers, double time);
 

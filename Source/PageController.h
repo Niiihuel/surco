@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Cells.h"
+#include "Portrait.h"
 #include "Morphglass/Controllers/SearchController/SearchController.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Events/Timer/Timer.h"
@@ -147,6 +148,8 @@ class PageController final : public morphglass::ViewController,
     void hideFinder();
     // With the content, and larger while it is pulled down.
     void placeArtwork();
+    // An artist's picture becomes a circle and their name the title of the page, as they go up.
+    void placePortrait();
     // What it is about.
     Item subject() const;
     std::function<void(const Item &)> opening();
@@ -164,6 +167,15 @@ class PageController final : public morphglass::ViewController,
     // The picture behind.
     std::shared_ptr<Artwork> artwork_;
     double beside_ = 0;
+    std::shared_ptr<Portrait> portrait_;
+    std::shared_ptr<morphglass::Label> name_;
+    // Of the name, in the content of the page.
+    lightmorph::Rect nameFrame_;
+    // How far the page has gone up when the picture is a circle, and when it is gone.
+    double rounds_ = 0;
+    double sinks_ = 0;
+    // Whether it goes into the camera as a drop.
+    bool drops_ = false;
     std::optional<Shades> shades_;
     std::shared_ptr<morphglass::CollectionView> collection_;
     std::function<void(const Item &)> opener_;

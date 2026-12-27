@@ -1,4 +1,4 @@
-#include "Artwork.h"
+#include "Portrait.h"
 #include <array>
 #include <cmath>
 #include <algorithm>
@@ -77,6 +77,25 @@ int main() {
     if (bars(5, 35) != 6 / 40.0 || bars(0, 40) != 0 || bars(8, 40) != 0 || bars(40, 40) != 0 || music::barsOf({}, 0) != 0) {
         std::puts("the bars of a film are not those it has");
         ++failures;
+    }
+    // A drop that comes from under an island or a round hole: apart, then joined, and never outside of where both are.
+    for (const double width : {126.0, 26.0}) {
+        const double height = std::min(width, 37.0);
+        const lightmorph::Rect hole{100, 14, width, height};
+        const double bottom = hole.origin.y + height;
+        const size_t apart = music::dropOutline(hole, {100 + width / 2, bottom + 70}, 50).elementCount();
+        for (double down = 48; down > -10; down -= 0.5) {
+            const auto outline = music::dropOutline(hole, {100 + width / 2, bottom + down}, 50);
+            const auto box = outline.boundingBox();
+            const double half = std::max(width / 2, 50.0) + 0.1;
+            // Lower than that it can be over all of a small hole.
+            const bool joined = outline.elementCount() > apart;
+            if ((down > 51 - height && !joined) || !box || !(box->origin.x >= 100 + width / 2 - half) ||
+                !(box->size.width <= 2 * half) || !(box->origin.y + box->size.height <= bottom + down + 50.1)) {
+                std::printf("a drop %g under a hole of %g is wrong\n", down, width);
+                ++failures;
+            }
+        }
     }
     return failures + testEngine() > 0;
 }

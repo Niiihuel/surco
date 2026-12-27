@@ -227,6 +227,10 @@ class HeaderCell final : public morphglass::CollectionViewCell {
     void setBeside(double beside);
     // The colors of the picture that is behind.
     void setShades(const Shades &shades);
+    // Something else can show it, while it goes up.
+    const std::shared_ptr<morphglass::Label> &title() const {
+        return title_;
+    }
     // Of what is in place of the picture that a playlist does not have yet.
     static constexpr double tileSide = 220;
     // `room` is what the picture takes of it.

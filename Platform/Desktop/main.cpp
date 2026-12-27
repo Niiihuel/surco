@@ -93,6 +93,15 @@ int main() {
     window.size = windowSize();
     // The buttons at the top touch neither the title bar nor the edge of the sidebar, which begins at 10.
     window.safeAreaInsets = {20, 0, 0, 0};
+    // MUSIC_CAMERA=126x37 has the hole of a phone's camera as large as that, and the space that it takes.
+    if (const char *text = std::getenv("MUSIC_CAMERA")) {
+        double width = 0;
+        double height = 0;
+        if (std::sscanf(text, "%lfx%lf", &width, &height) == 2 && width > 0 && height > 0) {
+            window.safeAreaInsets = {height + 25, 0, 34, 0};
+            music::shell().camera = lightmorph::Rect{(window.size.width - width) / 2, 14, width, height};
+        }
+    }
     // MUSIC_APPEARANCE=light or dark, instead of the system's.
     if (const char *appearance = std::getenv("MUSIC_APPEARANCE")) {
         window.appearanceOverride = std::string_view(appearance) == "dark" ? morphglass::UserInterfaceStyle::Dark

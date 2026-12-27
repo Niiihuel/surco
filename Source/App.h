@@ -17,6 +17,9 @@ struct Shell {
     std::function<void(const Item &item)> open;
     // The middle of the top of what plays, in the window. Nothing while the player covers it.
     std::function<std::optional<lightmorph::Point>()> transport;
+    // Only on a phone, which says it: the hole of the camera in the middle of the top of the screen, or nothing as large
+    // as 0 where there is none.
+    std::optional<lightmorph::Rect> camera;
 };
 Shell &shell();
 

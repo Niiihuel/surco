@@ -270,6 +270,10 @@ MUSIC_NATIVE(void, environment)(
     }
 }
 
+MUSIC_NATIVE(void, camera)(JNIEnv *, jclass, jdouble x, jdouble y, jdouble width, jdouble height) {
+    music::shell().camera = lightmorph::Rect{x, y, width, height};
+}
+
 MUSIC_NATIVE(void, pointer)(
     JNIEnv *, jclass, jlong handle, jint phase, jint pointer, jint kind, jdouble x, jdouble y, jdouble pressure,
     jint buttons, jint modifiers, jdouble time
