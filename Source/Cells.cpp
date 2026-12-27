@@ -264,7 +264,7 @@ std::shared_ptr<Menu> songMenu(
     first.push_back(shareAction(item, source));
     std::vector<std::shared_ptr<MenuElement>> groups{group(std::move(first), true)};
 
-    if (item.isSong() && Engine::shared().state().signedIn) {
+    if (canAddToPlaylist(item)) {
         groups.push_back(group({addToPlaylistElement(item)}));
     }
 
@@ -348,7 +348,7 @@ pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonIt
             setSaved(item, true);
         }));
     }
-    if (item.kind == MusicKindAlbum || item.kind == MusicKindPlaylist) {
+    if (canAddToPlaylist(item)) {
         library.push_back(addToPlaylistElement(item));
     }
     if (!library.empty()) {

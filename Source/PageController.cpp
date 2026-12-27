@@ -142,6 +142,7 @@ void PageController::viewDidLoad() {
     collection_->registerSupplementaryViewClass<SectionFooter>(CollectionElementKindSectionFooter, "footer");
     collection_->setDataSource(self());
     collection_->setDelegate(self());
+    collection_->setDragDelegate(self());
     if (hasHeader(address_)) {
         artwork_ = Artwork::create();
         artwork_->setShadesHandler([weak](const Shades &shades) {
@@ -865,6 +866,35 @@ void PageController::willPerformPreviewActionForMenuWithConfiguration(
     if (!previewed_.address.empty()) {
         open(Item(previewed_));
     }
+}
+
+// MARK: CollectionViewDragDelegate
+
+std::vector<DragItem> PageController::itemsForBeginningDrag(CollectionView &, const IndexPath &path) {
+    const auto &section = sections_[path.section];
+    // The playlists of the sidebar take them. What waits to play moves by its handle.
+    if (isCompact() || chosen_ || address_ == "queue" || section.look == Look::Header || section.look == Look::Links ||
+        section.look == Look::Add || section.look == Look::Categories) {
+        return {};
+    }
+    const auto &item = section.items[path.item];
+    return canAddToPlaylist(item) ? std::vector{DragItem{SharedItem{item.name}, item}} : std::vector<DragItem>();
+}
+
+std::optional<PreviewParameters>
+PageController::dragPreviewParametersForItemAtIndexPath(CollectionView &view, const IndexPath &path) {
+    const auto cell = std::dynamic_pointer_cast<SongCell>(view.cellForItemAtIndexPath(path));
+    if (!cell) {
+        return std::nullopt;
+    }
+    // The beginning of the row, which is as wide as the page and has no color of its own.
+    const auto size = cell->bounds().size;
+    const lightmorph::Rect shown{-8, 0, std::min(size.width, 300.0) + 8, size.height};
+    return PreviewParameters{
+        .visiblePath = lightmorph::Path::roundedRectangle(shown, 10),
+        .backgroundColor = Color::secondarySystemBackground(),
+        .liftedCornerRadius = 10
+    };
 }
 
 // MARK: SearchControllerDelegate

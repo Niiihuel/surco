@@ -130,12 +130,51 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         view()->setNeedsLayout();
     }
 
+    DropOperation operationForAcceptingItems(
+        TabBarController &, const std::shared_ptr<Tab> &tab, const DragSession &session
+    ) override {
+        return playlistThatTakes(session, *tab) ? DropOperation::Copy : DropOperation::Cancel;
+    }
+
+    // Its picture, that lets the playlists be read.
+    std::shared_ptr<View> viewForDraggedItem(TabBarController &, const DragItem &dragged) override {
+        const auto *item = std::any_cast<Item>(&dragged.localObject);
+        if (!item) {
+            return nullptr;
+        }
+        const auto cover = makeCover(6);
+        cover->setBounds({0, 0, 36, 36});
+        cover->setURL(smallCover(item->cover));
+        return cover;
+    }
+
+    void acceptItems(TabBarController &, const std::shared_ptr<Tab> &tab, const DragSession &session) override {
+        if (const auto playlist = playlistThatTakes(session, *tab)) {
+            addToPlaylist(*draggedItem(session), *playlist);
+        }
+    }
+
     void sidebarVisibilityDidChange(TabBarController &) override {
         view()->setNeedsLayout();
     }
 
     private:
     static constexpr double transportMargin = 20;
+
+    // Nothing if it comes from another application.
+    static const Item *draggedItem(const DragSession &session) {
+        return session.items().empty() ? nullptr : std::any_cast<Item>(&session.items().front().localObject);
+    }
+
+    // The one of the tab, if it can be changed and is not what is dragged.
+    static std::optional<Item> playlistThatTakes(const DragSession &session, const Tab &tab) {
+        const auto *item = draggedItem(session);
+        const auto &playlists = Engine::shared().playlists();
+        const auto playlist = std::ranges::find(playlists, tab.identifier(), &Item::address);
+        return item && playlist != playlists.end() && playlist->enabled && playlist->address != item->address
+                   ? std::optional(*playlist)
+                   : std::nullopt;
+    }
 
     std::shared_ptr<App> self() {
         return std::static_pointer_cast<App>(shared_from_this());

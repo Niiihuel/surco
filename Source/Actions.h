@@ -14,6 +14,8 @@ void enqueue(const Item &song);
 // Puts an album, a playlist, an artist or a podcast in the library, or takes it out.
 void setSaved(const Item &item, bool saved);
 
+// Songs, and what has them.
+bool canAddToPlaylist(const Item &item);
 // A song, or all that something has. Who asks may say that it was done instead.
 void addToPlaylist(const Item &item, const Item &playlist, std::function<void(bool done)> answer = {});
 void removeFromPlaylist(const Item &song, const std::string &playlist);

@@ -4,6 +4,7 @@
 #include "Morphglass/Controllers/SearchController/SearchController.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Events/Timer/Timer.h"
+#include "Morphglass/Views/CollectionView/CollectionViewDragAndDrop.h"
 #include "Morphglass/Views/CollectionViewCompositionalLayout/CollectionViewCompositionalLayout.h"
 #include <set>
 
@@ -13,6 +14,7 @@ namespace music {
 class PageController final : public morphglass::ViewController,
                              public morphglass::CollectionViewDataSource,
                              public morphglass::CollectionViewDelegate,
+                             public morphglass::CollectionViewDragDelegate,
                              public morphglass::SearchControllerDelegate,
                              public morphglass::SearchResultsUpdating {
     public:
@@ -63,6 +65,13 @@ class PageController final : public morphglass::ViewController,
     void scrollViewDidScroll(morphglass::ScrollView &) override {
         placeArtwork();
     }
+
+    // MARK: CollectionViewDragDelegate
+    std::vector<morphglass::DragItem>
+    itemsForBeginningDrag(morphglass::CollectionView &, const morphglass::IndexPath &path) override;
+
+    std::optional<morphglass::PreviewParameters>
+    dragPreviewParametersForItemAtIndexPath(morphglass::CollectionView &, const morphglass::IndexPath &path) override;
 
     // MARK: SearchControllerDelegate
     void willPresentSearchController(morphglass::SearchController &search) override;

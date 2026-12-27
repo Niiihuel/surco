@@ -184,6 +184,11 @@ void setSaved(const Item &item, bool saved) {
     );
 }
 
+bool canAddToPlaylist(const Item &item) {
+    const bool has = item.kind == MusicKindAlbum || item.kind == MusicKindPlaylist;
+    return Engine::shared().state().signedIn && (item.isSong() || (has && item.address.starts_with("spotify:")));
+}
+
 void addToPlaylist(const Item &item, const Item &playlist, std::function<void(bool done)> answer) {
     Engine::shared().perform(
         MusicActionAddToPlaylist, 0, playlist.address + "\n" + item.address,
