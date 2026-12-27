@@ -1,10 +1,11 @@
-# Builds the app for macOS and iOS with the engine that makes everything up, uses it and keeps pictures of it.
-name: Apple
+# Builds the app for every system it runs on, at every change. On macOS and iOS, with the engine that makes everything
+# up, it also uses it and keeps pictures of it. Windows waits for Morphglass, that has no window, text or pictures there.
+name: Build
 
 on:
   push:
     branches: [main]
-    paths-ignore: ['**.md', 'Platform/Android/**']
+    paths-ignore: ['**.md']
   workflow_dispatch:
 
 permissions:
@@ -15,6 +16,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # As release.yml.
+    container: archlinux:latest
+    steps:
+      - name: Install the dependencies
+        run: >
+          pacman -Syu --noconfirm --needed git cmake ninja clang gcc python pkgconf sdl3 pango shaderc
+          vulkan-headers vulkan-icd-loader at-spi2-core rust ffmpeg
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cmake -G Ninja -S . -B .build/linux -DCMAKE_BUILD_TYPE=Release
+          cmake --build .build/linux --target Music MusicTests
+      - name: Test
+        run: .build/linux/MusicTests
+
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: Niiihuel/Morphglass
+          path: .build/Morphglass
+      - name: Build
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
+          rustup update stable && rustup default stable && rustup target add aarch64-linux-android
+          JAVA_HOME="$JAVA_HOME_21_X64" MORPHGLASS="$PWD/.build/Morphglass" Platform/Android/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android
+          path: Platform/Android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
   macos:
     name: macOS
     runs-on: macos-26

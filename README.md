@@ -8,7 +8,7 @@
 
 **Made with [Morphglass](https://github.com/Niiihuel/Morphglass)**
 
-[![Build](https://img.shields.io/github/actions/workflow/status/Niiihuel/surco/apple.yml?branch=main&label=build)](https://github.com/Niiihuel/surco/actions/workflows/apple.yml)
+[![Build](https://img.shields.io/github/actions/workflow/status/Niiihuel/surco/build.yml?branch=main&label=build)](https://github.com/Niiihuel/surco/actions/workflows/build.yml)
 [![Version](https://img.shields.io/badge/version-0.0.1-0088ff)](CMakeLists.txt)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-0088ff?logo=cplusplus&logoColor=white)](CMakeLists.txt)
 [![Rust](https://img.shields.io/badge/engine-Rust-ff9500?logo=rust&logoColor=white)](Engine)
