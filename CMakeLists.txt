@@ -19,7 +19,11 @@ if(EXISTS "${MUSIC_MORPHGLASS}/CMakeLists.txt")
     add_subdirectory("${MUSIC_MORPHGLASS}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/morphglass-build" EXCLUDE_FROM_ALL)
 else()
     include(FetchContent)
-    FetchContent_Declare(morphglass GIT_REPOSITORY https://github.com/Niiihuel/Morphglass.git GIT_TAG main)
+    # shortcut: without the patch a page or a row of covers that is at its end can take no touch any more, on screens of
+    # 1.5, 2.625 or 3 pixels a point; remove it here and in the workflows when Morphglass has it.
+    set(musicPatch "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Morphglass.patch")
+    FetchContent_Declare(morphglass GIT_REPOSITORY https://github.com/Niiihuel/Morphglass.git GIT_TAG main
+        PATCH_COMMAND sh -c "git apply --reverse --check '${musicPatch}' 2> /dev/null || git apply '${musicPatch}'")
     FetchContent_MakeAvailable(morphglass)
     set(MUSIC_MORPHGLASS "${morphglass_SOURCE_DIR}")
 endif()

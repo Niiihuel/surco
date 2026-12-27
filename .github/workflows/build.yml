@@ -45,6 +45,7 @@ jobs:
         with:
           repository: Niiihuel/Morphglass
           path: .build/Morphglass
+      - run: git -C .build/Morphglass apply "$PWD/cmake/Morphglass.patch"
       - name: Build
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build
