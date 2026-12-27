@@ -1,26 +1,49 @@
-<img src="Resources/icon.png" width="96" alt="">
+<div align="center">
+
+<img src="Resources/icon.png" width="112" alt="">
 
 # Surco
 
-A music player for Linux, macOS, Android, iPhone and iPad, made with
-[Morphglass](https://github.com/Niiihuel/Morphglass). All of its interface is C++ and is the same everywhere; each
-system only has a small host in `Platform`. Windows waits for the kit's text and pictures there.
+**A music player with the look, the feel and the motion of Apple's, for the computer and the phone.**
 
-- Covers that melt into their own color, in the pages, in the player and on the lock screen.
-- Music from Spotify, with an account, or from YouTube, without one: the settings choose, and the pages and the search
-  follow. With YouTube the library is only on the device.
-- Lyrics that follow the voice, word by word, and their translation: that of Spotify or, where it has none, that of
+**Made with [Morphglass](https://github.com/Niiihuel/Morphglass)**
+
+[![Build](https://img.shields.io/github/actions/workflow/status/Niiihuel/surco/apple.yml?branch=main&label=build)](https://github.com/Niiihuel/surco/actions/workflows/apple.yml)
+[![Version](https://img.shields.io/badge/version-0.0.1-0088ff)](CMakeLists.txt)
+[![C++20](https://img.shields.io/badge/C%2B%2B-20-0088ff?logo=cplusplus&logoColor=white)](CMakeLists.txt)
+[![Rust](https://img.shields.io/badge/engine-Rust-ff9500?logo=rust&logoColor=white)](Engine)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-6155f5)](#build)
+[![MIT License](https://img.shields.io/github/license/Niiihuel/surco?color=34c759)](LICENSE)
+[![Stars](https://img.shields.io/github/stars/Niiihuel/surco?style=flat&logo=github&color=ffcc00)](https://github.com/Niiihuel/surco/stargazers)
+
+![The lyrics of a song on a computer, and the player on a phone](Documentation/Images/Surco.webp)
+
+</div>
+
+**Surco** plays music on **Linux, macOS, Android, iPhone and iPad**. Its whole interface is
+[Morphglass](https://github.com/Niiihuel/Morphglass) in C++, the same everywhere, and each system only has a small host
+in `Platform`. Windows waits for the kit's text and pictures there.
+
+- **Covers that melt into their own color**, in the pages, in the player and on the lock screen.
+- **Lyrics that follow the voice**, word by word, and their translation: that of Spotify or, where it has none, that of
   Google, which only gets the words once the translation is turned on.
-- The video of a song behind its player, where it has one: Spotify's loop, or a stretch of the official video in
+- **Two sources**: Spotify, with an account, or YouTube, without one. The settings choose, and the pages and the search
+  follow. With YouTube the library is only on the device.
+- **The video of a song behind its player**, where it has one: Spotify's loop, or a stretch of the official video in
   YouTube. Not on Android yet.
-- The queue, the devices of the account, the library and the search.
-- Playlists to make, edit, fill with suggestions, share and delete.
-- Settings, and an update to the next version from the app itself on Linux and macOS.
-- The controls of each system: the lock screen, the control panel, the Dynamic Island and the media keys.
+- **Playlists** to make, edit, fill with suggestions, share and delete, beside the queue, the library and the devices of
+  the account.
+- **The controls of each system**: the lock screen, the control panel, the Dynamic Island and the media keys.
+- **Updates** to the next version from the app itself, on Linux and macOS.
+
+![Home on a computer](Documentation/Images/Home.webp)
+
+![Home, a playlist, the player and the lyrics on a phone](Documentation/Images/Phone.webp)
+
+The songs, the artists and the covers of these pictures are made up: they are the ones of the demo.
 
 This is Surco written again from nothing, and it counts its versions from 0.0.1. The one before it, up to 1.2.0, was
-another app, in Rust: it needed no account, and its library does not come over to this one. Its code is in the tags from
-`v1.2.0` back, under the GPL-3.0.
+another app, and its library does not come over to this one.
 
 ## Build
 
@@ -57,6 +80,19 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
 `ninja -C .build/linux MusicTests && .build/linux/MusicTests` checks the colors taken from the covers, the picture of
 the lock screen, the favorites, the playlists, the links and the settings. `cargo test` in `Engine` and in `Engine/stopify` checks the
 engine.
+
+## Support
+
+If you like Surco, a star helps others find it.
+
+## Star history
+
+<a href="https://www.star-history.com/?repos=Niiihuel%2Fsurco&type=date&legend=top-left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=Niiihuel%2Fsurco&type=date&legend=top-left&theme=dark">
+    <img alt="Surco's stars over time" src="https://api.star-history.com/chart?repos=Niiihuel%2Fsurco&type=date&legend=top-left" width="640">
+  </picture>
+</a>
 
 ## License
 
