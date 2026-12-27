@@ -31,6 +31,17 @@ constexpr double mostFilmGap = 0.3;
 constexpr float glowLight = 0.38f;
 constexpr float glowSaturation = 1.5f;
 constexpr double glowBlur = 48;
+// That of BackgroundExtensionView.
+constexpr double mirrorsBlur = 10;
+// What is blurred of a video is drawn this many times smaller, and enlarged. It looks the same and costs far less.
+constexpr double shrink = 4;
+
+// Of whole pixels: enlarged, half of one would be a line along the edge.
+lightmorph::Size shrunk(lightmorph::Size size, double displayScale) {
+    const double pixels = std::max(1.0, displayScale);
+    const auto whole = [&](double length) { return std::max(1.0, std::ceil(length / shrink * pixels)) / pixels; };
+    return {whole(size.width), whole(size.height)};
+}
 
 std::shared_ptr<lightmorph::Filter> glowColors() {
     lightmorph::ColorMatrix light;
@@ -106,6 +117,85 @@ class DimmedSource final : public lightmorph::ImageSource {
     std::vector<uint8_t> pixels_;
 };
 
+} // namespace
+
+// The video and its mirror images at both sides and below, blurred as one, as BackgroundExtensionView has them. That
+// one replays the picture for each at its whole size, which a video cannot afford 30 times a second.
+class Artwork::Mirrors final : public View {
+    public:
+    void install() {
+        setHidden(true);
+        setClipsToBounds(true);
+        const auto blur = std::make_shared<lightmorph::BlurFilter>();
+        blur->setRadius(mirrorsBlur / shrink);
+        blur->setHardEdges(true);
+        layer()->setFilters({blur});
+        for (size_t i = 0; i < copies_.size(); ++i) {
+            copies_[i] = std::make_shared<View>();
+            copies_[i]->setClipsToBounds(true);
+            copies_[i]->setTransform(lightmorph::Transform3D::scale(i % 3 == 1 ? 1 : -1, i < 3 ? 1 : -1));
+            images_[i] = std::make_shared<ImageView>();
+            images_[i]->setContentGravity(lightmorph::ContentGravity::ResizeAspectFill);
+            copies_[i]->addSubview(images_[i]);
+            addSubview(copies_[i]);
+        }
+    }
+
+    void setImage(const std::shared_ptr<const Image> &image) {
+        for (const auto &view : images_) {
+            view->setImage(image);
+        }
+    }
+
+    // `film` is in the picture, and the picture where `seen` is.
+    void place(lightmorph::Rect seen, lightmorph::Rect picture, lightmorph::Rect film) {
+        const auto small = shrunk(seen.size, traitCollection().displayScale);
+        const double x = small.width / seen.size.width;
+        const double y = small.height / seen.size.height;
+        setBounds({0, 0, small.width, small.height});
+        setCenter({seen.origin.x + seen.size.width / 2, seen.origin.y + seen.size.height / 2});
+        setTransform(lightmorph::Transform3D::scale(1 / x, 1 / y));
+        const double left = picture.origin.x - seen.origin.x;
+        const auto [width, height] = picture.size;
+        for (size_t i = 0; i < copies_.size(); ++i) {
+            const auto column = double(i % 3);
+            copies_[i]->setBounds({0, 0, width * x, height * y});
+            copies_[i]->setCenter({(left + width * (column - 0.5)) * x, height * (i < 3 ? 0.5 : 1.5) * y});
+            copies_[i]->setHidden(
+                (i % 3 == 0 && left <= 0) || (i % 3 == 2 && left + width >= seen.size.width) ||
+                (i >= 3 && height >= seen.size.height)
+            );
+            images_[i]->setFrame(
+                {film.origin.x * x, film.origin.y * y, film.size.width * x, film.size.height * y}
+            );
+        }
+    }
+
+    private:
+    std::array<std::shared_ptr<View>, 6> copies_;
+    std::array<std::shared_ptr<ImageView>, 6> images_;
+};
+
+// The video again. It comes after its player among the subviews, and so it takes each picture, also for the mirror
+// images, in the same update: one later, all of the window would be drawn twice for each.
+class Artwork::Glow final : public ImageView {
+    public:
+    Glow(std::shared_ptr<MediaPlayer> player, std::shared_ptr<Mirrors> mirrors)
+        : player_(std::move(player)), mirrors_(std::move(mirrors)) {}
+
+    protected:
+    bool advanceAnimations(double timestamp) override {
+        setImage(player_->frame());
+        mirrors_->setImage(image());
+        return ImageView::advanceAnimations(timestamp) || player_->isPlaying() || player_->isWaiting();
+    }
+
+    private:
+    std::shared_ptr<MediaPlayer> player_;
+    std::shared_ptr<Mirrors> mirrors_;
+};
+
+namespace {
 Color byStyle(Color light, Color dark) {
     return Color::dynamic([light, dark](const TraitCollection &traits) {
         return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? dark : light;
@@ -408,6 +498,10 @@ void Artwork::setFilm(const std::string &file, const std::string &still) {
     filmFile_ = file;
     if (const auto old = std::exchange(film_, nullptr)) {
         old->player()->pause();
+        // All that the color of the video covered is there before it fades.
+        filmCovers_ = false;
+        std::exchange(mirrors_, nullptr)->removeFromSuperview();
+        View::performWithoutAnimation([this] { placeStage(); });
         showsFilm_ = false;
         const auto glow = std::exchange(glow_, nullptr);
         View::animate(
@@ -453,12 +547,16 @@ void Artwork::setFilm(const std::string &file, const std::string &still) {
     film_->setAccessibilityElementsHidden(true);
     film_->setAlpha(0);
     picture_->addSubview(film_);
-    glow_ = std::make_shared<ImageView>();
+    mirrors_ = std::make_shared<Mirrors>();
+    mirrors_->install();
+    stage_->insertSubview(mirrors_, 0);
+    glow_ = std::make_shared<Glow>(player, mirrors_);
+    player->addObserver(glow_, [glow = glow_.get()] { glow->setNeedsAnimationUpdate(); });
     glow_->layer()->setContentGravity(lightmorph::ContentGravity::ResizeAspectFill);
     glow_->setClipsToBounds(true);
     glow_->setAlpha(0);
     const auto blur = std::make_shared<lightmorph::BlurFilter>();
-    blur->setRadius(glowBlur);
+    blur->setRadius(glowBlur / shrink);
     blur->setHardEdges(true);
     glow_->layer()->setFilters({blur, glowColors()});
     glowMask_ = std::make_shared<lightmorph::GradientLayer>();
@@ -504,18 +602,26 @@ bool Artwork::advanceAnimations(double timestamp) {
         setFilm({});
         return true;
     }
-    const auto frame = player->frame();
-    glow_->setImage(frame);
-    if (!showsFilm_ && frame) {
+    if (!showsFilm_ && player->frame()) {
         showsFilm_ = true;
-        View::animate(0.4, [this] {
-            film_->setAlpha(1);
-            glow_->setAlpha(1);
-            shade_->setAlpha(0);
-            sides_->setAlpha(0);
-            setNeedsLayout();
-            layoutIfNeeded();
-        });
+        const auto weak = std::weak_ptr(std::static_pointer_cast<Artwork>(shared_from_this()));
+        View::animate(
+            0.4,
+            [this] {
+                film_->setAlpha(1);
+                glow_->setAlpha(1);
+                shade_->setAlpha(0);
+                sides_->setAlpha(0);
+                setNeedsLayout();
+                layoutIfNeeded();
+            },
+            [weak, film = std::weak_ptr(film_)](bool) {
+                if (const auto view = weak.lock(); view && view->film_ && view->film_ == film.lock()) {
+                    view->filmCovers_ = true;
+                    view->placeStage();
+                }
+            }
+        );
     }
     if (filmPlays_ && !player->isPlaying()) {
         // It ended.
@@ -547,32 +653,62 @@ double Artwork::beyond() const {
     return edge_.inside > 0 ? edge_.outside : usualBeyond;
 }
 
+// Once the video is there, only where its own color does not cover the stage whole: its blur costs by its size.
+void Artwork::placeStage() {
+    const auto size = bounds().size;
+    const double left = filmCovers_ ? std::max(0.0, std::floor(left_ - usualBeyond)) : 0;
+    const double right = filmCovers_ ? std::min(size.width, std::ceil(left_ + side_ + beyond())) : size.width;
+    const double height = filmCovers_ ? std::min(size.height, std::ceil(end() + beyond())) : size.height;
+    const lightmorph::Rect shown{left, 0, right - left, height};
+    stage_->setBounds(shown);
+    stage_->setCenter({(left + right) / 2, height / 2});
+    const lightmorph::Rect picture{
+        left_, -edge_.above, side_, showsFilm_ ? std::min(size.height, std::max(side_, end())) : side_
+    };
+    // One that the picture fills has no mirror images.
+    const auto &extended = filmCovers_ ? picture : shown;
+    extension_->setFrame(extended);
+    picture_->setFrame({left_ - extended.origin.x, picture.origin.y - extended.origin.y, side_, picture.size.height});
+    if (!film_) {
+        return;
+    }
+    // All of its width is in sight, and its bars are not.
+    const double hidden = std::max(0.0, -left_);
+    const double bars = hiddenBars(picture.size.height);
+    const lightmorph::Rect film{
+        hidden, -bars, std::min(side_ - hidden, size.width), picture.size.height + 2 * bars
+    };
+    film_->setFrame(film);
+    mirrors_->setHidden(!filmCovers_);
+    if (filmCovers_) {
+        mirrors_->place(shown, picture, film);
+    }
+}
+
 void Artwork::layoutSubviews() {
     View::layoutSubviews();
     const auto size = bounds().size;
     if (size.width <= 0 || size.height <= 0) {
         return;
     }
-    for (const std::shared_ptr<View> &view :
-         std::initializer_list<std::shared_ptr<View>>{stage_, extension_, shade_, sides_}) {
+    for (const auto &view : {shade_, sides_}) {
         view->setFrame({0, 0, size.width, size.height});
     }
-    const double height = showsFilm_ ? std::min(size.height, std::max(side_, this->end())) : side_;
-    picture_->setFrame({left_, -edge_.above, side_, height});
+    placeStage();
     if (film_) {
-        // All of its width is in sight.
-        const double hidden = std::max(0.0, -left_);
-        // Its bars are out of sight.
-        const auto hiddenOf = [this](double height) { return height * filmBars_ / (1 - 2 * filmBars_); };
-        film_->setFrame(
-            {hidden, -hiddenOf(height), std::min(side_ - hidden, size.width), height + 2 * hiddenOf(height)}
-        );
-        const double above = hiddenOf(size.height);
-        glow_->setFrame({0, -above, size.width, size.height + 2 * above});
-        glowMask_->setBounds({0, 0, size.width, size.height});
-        glowMask_->setPosition({size.width / 2, size.height / 2 + above});
-        glowSidesMask_->setBounds({0, 0, size.width, size.height});
-        glowSidesMask_->setPosition({size.width / 2, size.height / 2});
+        const double above = hiddenBars(size.height);
+        const double tall = size.height + 2 * above;
+        const auto small = shrunk({size.width, tall}, traitCollection().displayScale);
+        glow_->setBounds({0, 0, small.width, small.height});
+        glow_->setCenter({size.width / 2, size.height / 2});
+        glow_->setTransform(lightmorph::Transform3D::scale(size.width / small.width, tall / small.height));
+        for (const auto &layer : {glowMask_, glowSidesMask_}) {
+            layer->setBounds({0, 0, small.width, small.height});
+            layer->setPosition({small.width / 2, small.height / 2});
+        }
+        // From one edge of the window to the other.
+        glowMask_->setStartPoint({0.5, above / tall});
+        glowMask_->setEndPoint({0.5, 1 - above / tall});
     }
     for (const auto &layer : {mask_, sidesMask_}) {
         layer->setBounds({0, 0, size.width, size.height});

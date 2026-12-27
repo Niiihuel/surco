@@ -96,13 +96,21 @@ class Artwork final : public morphglass::View {
     bool advanceAnimations(double timestamp) override;
 
     private:
+    class Mirrors;
+    class Glow;
+
     double end() const {
         return showsFilm_ && filmEnd_ > 0 ? filmEnd_ : end_;
+    }
+    // What of a video that fills this height is out of sight at each end.
+    double hiddenBars(double height) const {
+        return height * filmBars_ / (1 - 2 * filmBars_);
     }
     void take(const std::shared_ptr<const morphglass::Image> &image);
     void updateShade();
     double reach() const;
     double beyond() const;
+    void placeStage();
 
     std::string url_;
     double left_ = 0;
@@ -117,12 +125,16 @@ class Artwork final : public morphglass::View {
     double filmTime_ = 0;
     // From its first picture.
     bool showsFilm_ = false;
+    // Once it came in, when nothing but its own color is seen away from it.
+    bool filmCovers_ = false;
     std::shared_ptr<morphglass::PlayerView> film_;
     morphglass::Color back_ = morphglass::Color::systemBackground();
     std::function<void(const Shades &)> shadesChanged_;
     std::shared_ptr<morphglass::View> stage_;
     std::shared_ptr<morphglass::ImageView> picture_;
     std::shared_ptr<morphglass::BackgroundExtensionView> extension_;
+    // Those of the video once it covers, in place of those of the extension.
+    std::shared_ptr<Mirrors> mirrors_;
     std::shared_ptr<morphglass::GradientView> shade_;
     std::shared_ptr<morphglass::GradientView> sides_;
     // The video again, so dark and blurred that words can be over it, and where of it there is some.
