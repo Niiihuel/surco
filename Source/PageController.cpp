@@ -1076,10 +1076,20 @@ void PageController::scrollViewWillBeginDragging(ScrollView &) {
     placeArtwork();
 }
 
+// It grows under the bar as the page comes down, with the same space between them.
 void PageController::placeFinder() {
-    if (finderHeight_ > 0) {
-        finder_->searchBar()->setAlpha(finder_->isActive() ? 1 : std::clamp(-scrolled() / finderHeight_, 0.0, 1.0));
+    if (finderHeight_ <= 0) {
+        return;
     }
+    const auto &bar = finder_->searchBar();
+    const double whole = bar->sizeThatFits({}).height;
+    const double height = finder_->isActive() ? whole : std::clamp(whole - finderHeight_ - scrolled(), 0.0, whole);
+    const auto size = bar->bounds().size;
+    const auto center = bar->center();
+    bar->setFrame({center.x - size.width / 2, center.y - size.height / 2, size.width, height});
+    // Neither a line that comes from nothing, nor words cut in half.
+    bar->setAlpha(std::min(height / 8, 1.0));
+    bar->searchTextField()->setAlpha(std::max(2 * height / whole - 1, 0.0));
 }
 
 // Whole or not at all.
