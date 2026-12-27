@@ -22,6 +22,8 @@ double blurReachOf(double side) {
 // How far after its end the color is all that it will be.
 constexpr double beyond = 110;
 
+// The seconds without a frame after which a video goes on from where it was seen.
+constexpr double mostFilmGap = 0.3;
 // What a video becomes behind the words. White, at this light, still leaves them more than four times as bright.
 constexpr float glowLight = 0.38f;
 constexpr float glowSaturation = 1.5f;
@@ -405,6 +407,7 @@ void Artwork::setFilm(const std::string &file, const std::string &still) {
         return;
     }
     filmBars_ = 0;
+    filmTime_ = 0;
     if (!still.empty()) {
         const auto weak = std::weak_ptr(std::static_pointer_cast<Artwork>(shared_from_this()));
         Engine::shared().picture(still, [weak, file](const std::shared_ptr<const Image> &image) {
@@ -461,6 +464,14 @@ void Artwork::setFilmPlays(bool plays) {
 }
 
 bool Artwork::advanceAnimations(double timestamp) {
+    if (film_) {
+        // Its time goes on while the window is not drawn, and the player would show all that was missed at once.
+        const auto &player = film_->player();
+        if (player->currentTime() - filmTime_ > mostFilmGap) {
+            player->seek(filmTime_);
+        }
+        filmTime_ = player->currentTime();
+    }
     const bool pending = View::advanceAnimations(timestamp);
     if (!film_ || !window()) {
         return pending;

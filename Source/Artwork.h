@@ -91,6 +91,7 @@ class Artwork final : public morphglass::View {
     std::string filmFile_;
     bool filmPlays_ = false;
     double filmBars_ = 0;
+    double filmTime_ = 0;
     // From its first picture.
     bool showsFilm_ = false;
     std::shared_ptr<morphglass::PlayerView> film_;
