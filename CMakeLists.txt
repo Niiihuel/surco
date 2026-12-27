@@ -108,7 +108,8 @@ if(APPLE)
     endif()
     set_target_properties(Music PROPERTIES OBJCXX_STANDARD 20 MACOSX_BUNDLE_GUI_IDENTIFIER io.github.niiihuel.surco
         OUTPUT_NAME Surco MACOSX_BUNDLE_BUNDLE_NAME Surco MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
-    target_compile_options(Music PRIVATE $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+    # For every language: with one of them named, Xcode does not get it.
+    target_compile_options(Music PRIVATE -fobjc-arc)
     morphglass_add_system_resources(Music)
     # What draws, which goes with the resources.
     get_directory_property(musicShaders DIRECTORY "${MUSIC_MORPHGLASS}" DEFINITION MORPHGLASS_SHADER_LIBRARY)
