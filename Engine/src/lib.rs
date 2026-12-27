@@ -343,11 +343,12 @@ impl Inner {
             12 => return self.sign_in(&text).await,
             13 => {
                 player.pause();
-                self.engine.sign_out().await?;
+                let gone = self.engine.sign_out().await;
                 // They tell what was heard.
                 let _ = std::fs::remove_dir_all(&self.films);
                 lock(&self.pages).clear();
                 self.publish();
+                gone?;
             }
             14 => self.engine.save(&text, on).await?,
             15 => {

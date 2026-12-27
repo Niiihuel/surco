@@ -38,6 +38,8 @@ const BROWSER: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebK
 const APP_VERSION: &str = "1.3.6.121.g2b2ea800fe12";
 /// What is told when Spotify refuses the saved login.
 pub const LOGIN_ENDED: &str = "Spotify ended this login. Sign in again.";
+/// The folder of the browser that signs in.
+const SIGN_IN: &str = "sign-in";
 const ORIGIN: &str = "https://open.spotify.com";
 const QUERY_URL: &str = "https://api-partner.spotify.com/pathfinder/v2/query";
 /// Hashes are looked up again in the player's code at most this often.
@@ -225,7 +227,11 @@ impl Engine {
         self.store.update(|saved| *saved = store::Saved { device_id: std::mem::take(&mut saved.device_id), ..Default::default() })?;
         *slot = None;
         self.ended.send_replace(false);
-        Ok(())
+        // The browser that signed in, which may know other accounts of the user.
+        match std::fs::remove_dir_all(self.config.data_dir.join(SIGN_IN)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+            _ => Ok(()),
+        }
     }
 
     /// This app among the devices of the account.

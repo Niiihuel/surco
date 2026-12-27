@@ -39,7 +39,8 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
 - It is an experiment to learn from and to try Morphglass, **not an official app**. It is not affiliated with Spotify or
   Apple, nor endorsed by them, and all trademarks belong to their owners.
 - It takes your own Spotify account, with Premium to play whole songs. It signs in on Spotify's own page, and the
-  session stays on your device.
+  session stays on your device. On a computer that page opens in a browser of the app's own, which remembers you for the
+  next time, Google account included, until you sign out in the app.
 - It uses interfaces of Spotify that are not public, so it can stop working at any time, and using it may go against
   [Spotify's terms](https://www.spotify.com/legal/end-user-agreement/). That is up to you, and at your own risk.
 - Songs are only decrypted by the DRM of each system, and nothing here breaks it. Stopify's engine can keep songs on
