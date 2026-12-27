@@ -22,6 +22,7 @@ void setChosen(const std::shared_ptr<Button> &button, const char *name, bool cho
         configuration.backgroundColor = shades.front.withAlphaComponent(chosen ? 0.75f : 0.13f);
     }
     button->setConfiguration(configuration);
+    button->setSelected(chosen);
 }
 } // namespace
 
@@ -131,7 +132,7 @@ void PlayerController::viewDidLoad() {
         Engine::shared().perform(MusicActionShuffle, !Engine::shared().state().shuffle);
     });
     backward_ = makeSymbolButton("backward.fill", 30, "Previous", perform(MusicActionPrevious));
-    play_ = makeSymbolButton("play.fill", 42, "Play or Pause", perform(MusicActionToggle));
+    play_ = makeSymbolButton("play.fill", 42, "Play", perform(MusicActionToggle));
     forward_ = makeSymbolButton("forward.fill", 30, "Next", perform(MusicActionNext));
     repeat_ = makeSymbolButton("repeat", 18, "Repeat", [] {
         Engine::shared().perform(MusicActionRepeat, !Engine::shared().state().repeat);
@@ -262,6 +263,7 @@ void PlayerController::stateChanged() {
     more_->setEnabled(!state.address.empty());
     more_->setMenu(state.address.empty() ? nullptr : songMenu(state.song(), more_, open_));
     play_->setImage(symbol(state.playing ? "pause.fill" : "play.fill", 42));
+    setToolTip(play_, state.playing ? "Pause" : "Play");
     updateColors();
     if (!volume_->isTracking()) {
         volume_->setValue(float(state.volume));
@@ -288,6 +290,7 @@ void PlayerController::updateColors() {
     }
     routes_->setTintColor(front.withAlphaComponent(0.7f));
     favorite_->setImage(symbol(state.favorite ? "star.fill" : "star", 20));
+    setToolTip(favorite_, state.favorite ? "Undo Favorite" : "Favorite");
     favorite_->setTintColor(front);
     more_->setTintColor(front);
     setChosen(shuffle_, "shuffle", state.shuffle, true, shades_);

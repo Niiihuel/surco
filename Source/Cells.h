@@ -44,6 +44,8 @@ std::string largeCover(std::string url);
 void closeWithEscape(morphglass::ViewController &controller);
 
 // A button with only a symbol, whose label a pointer over it shows.
+// Changes what a button of makeSymbolButton says, on hover and to who cannot see it.
+void setToolTip(const std::shared_ptr<morphglass::Button> &button, const std::string &label);
 std::shared_ptr<morphglass::Button> makeSymbolButton(
     const std::string &name, double size, const std::string &label, std::function<void()> action
 );

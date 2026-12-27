@@ -125,6 +125,14 @@ void closeWithEscape(ViewController &controller) {
     controller.addKeyCommand(close);
 }
 
+void setToolTip(const std::shared_ptr<Button> &button, const std::string &label) {
+    for (const auto &interaction : button->interactions()) {
+        if (const auto tip = std::dynamic_pointer_cast<ToolTipInteraction>(interaction)) {
+            tip->setToolTip(label);
+        }
+    }
+}
+
 std::shared_ptr<Button> makeSymbolButton(
     const std::string &name, double size, const std::string &label, std::function<void()> action
 ) {

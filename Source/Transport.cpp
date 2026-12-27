@@ -37,7 +37,7 @@ void Transport::install() {
         Engine::shared().perform(MusicActionShuffle, !Engine::shared().state().shuffle);
     });
     backward_ = makeSymbolButton("backward.fill", 18, "Previous", perform(MusicActionPrevious));
-    play_ = makeSymbolButton("play.fill", 22, "Play or Pause", perform(MusicActionToggle));
+    play_ = makeSymbolButton("play.fill", 22, "Play", perform(MusicActionToggle));
     forward_ = makeSymbolButton("forward.fill", 18, "Next", perform(MusicActionNext));
     repeat_ = makeSymbolButton("repeat", 16, "Repeat", [] {
         Engine::shared().perform(MusicActionRepeat, !Engine::shared().state().repeat);
@@ -63,8 +63,11 @@ void Transport::update() {
     title_->setText(empty ? "Not Playing" : state.title);
     artist_->setText(state.device.empty() ? state.artist : state.artist + " — " + state.device);
     play_->setImage(symbol(state.playing ? "pause.fill" : "play.fill", 22));
+    setToolTip(play_, state.playing ? "Pause" : "Play");
     shuffle_->setTintColor(state.shuffle ? accentColor() : Color::label());
+    shuffle_->setSelected(state.shuffle);
     repeat_->setTintColor(state.repeat ? accentColor() : Color::label());
+    repeat_->setSelected(state.repeat);
     for (const auto &view : {backward_, play_, forward_, more_, lyrics_, queue_}) {
         view->setEnabled(!empty);
     }
