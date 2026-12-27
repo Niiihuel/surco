@@ -285,7 +285,18 @@ class App final : public TabBarController, public TabBarControllerDelegate {
                               ) {
                 picker->setNowPlaying(std::move(image), title.empty() ? "Not Playing" : title, artist);
                 Engine::shared().observe(picker, [raw = picker.get()] {
-                    raw->setPlaying(Engine::shared().state().playing);
+                    const auto &state = Engine::shared().state();
+                    raw->setPlaying(state.playing);
+                    if (state.error.empty()) {
+                        return;
+                    }
+                    // The one that was chosen did not answer: back to the one that sounds.
+                    const auto &name = state.device.empty() ? "This Device" : state.device;
+                    const auto routes = raw->routes();
+                    const auto at = std::ranges::find(routes, name, &AudioRoute::name);
+                    if (at != routes.end()) {
+                        raw->setRoutes(routes, size_t(at - routes.begin()));
+                    }
                 });
                 const auto front = app->front();
                 // Over the player, whose picture is dark.

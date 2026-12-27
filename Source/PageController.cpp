@@ -10,6 +10,7 @@
 #include "Morphglass/Views/ContentUnavailable/ContentUnavailableConfiguration.h"
 #include "Morphglass/Views/NavigationBar/NavigationBar.h"
 #include "Morphglass/Views/NavigationItem/NavigationItem.h"
+#include "Morphglass/Controllers/TabBarController/TabBarController.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include <algorithm>
 #include <cmath>
@@ -668,12 +669,22 @@ void PageController::willPerformPreviewActionForMenuWithConfiguration(
 
 // MARK: SearchControllerDelegate
 
+// shortcut: the kit moves the bar's accessory without a layout of the app, which has to put it back; remove this
+// with App::viewWillLayoutSubviews.
+void PageController::placeTransport() {
+    if (const auto tabs = tabBarController()) {
+        tabs->view()->setNeedsLayout();
+    }
+}
+
 void PageController::willPresentSearchController(SearchController &search) {
     search.searchBar()->setShowsScopeBar(isCompact());
+    placeTransport();
 }
 
 void PageController::willDismissSearchController(SearchController &search) {
     search.searchBar()->setShowsScopeBar(false);
+    placeTransport();
 }
 
 // MARK: SearchResultsUpdating

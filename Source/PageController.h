@@ -78,6 +78,7 @@ class PageController final : public morphglass::ViewController,
     void rebuild();
     void showFailure(const std::string &reason);
     void showSearches();
+    void placeTransport();
     void updateItems();
     void moveUpcoming(morphglass::PanGestureRecognizer &gesture);
     // Whether it is about one thing that has a picture.
