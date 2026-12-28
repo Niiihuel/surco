@@ -128,13 +128,21 @@ class PageController final : public morphglass::ViewController,
     void moveUpcoming(morphglass::PanGestureRecognizer &gesture);
     // Whether it is about one thing that has a picture.
     bool hasPicture() const;
+    bool isArtist() const {
+        return address_.find(":artist:") != std::string::npos;
+    }
     // Where the picture is, from edge to edge or beside what the page is about where there is room for both.
     struct Hero {
         double left = 0;
         double side = 0;
         double end = 0;
-        // Where what is beside it begins in the header, or 0.
-        double beside = 0;
+        // Where what is beside it begins in the header, or less than 0 with all below it.
+        double beside = -1;
+        // How far before its end it melts, or 0 for what is usual behind words.
+        double edge = 0;
+        // Of an artist where there is room: from side to side with the name over it, and this much out of sight above.
+        bool whole = false;
+        double above = 0;
     };
     Hero hero() const;
     // Whether it can be kept in the library.
@@ -170,7 +178,7 @@ class PageController final : public morphglass::ViewController,
     std::vector<Section> sections_;
     // The picture behind.
     std::shared_ptr<Artwork> artwork_;
-    double beside_ = 0;
+    double beside_ = -1;
     std::shared_ptr<Portrait> portrait_;
     std::shared_ptr<morphglass::Label> name_;
     // Of the name, in the content of the page.

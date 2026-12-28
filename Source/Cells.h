@@ -42,6 +42,8 @@ std::string smallCover(std::string url);
 
 // That of the largest one, for where it goes from edge to edge.
 std::string largeCover(std::string url);
+// As large as Deezer has it.
+std::string largestCover(std::string url);
 
 // A reason of the engine, which begins in lower case.
 std::string sentence(std::string reason);
@@ -218,8 +220,8 @@ class SongCell final : public morphglass::CollectionViewCell {
 // What a page is about, and the buttons that play it.
 class HeaderCell final : public morphglass::CollectionViewCell {
     public:
-    // The picture is behind the page. All is beside it, from there on, or with 0 in the middle below it. `save` is
-    // told whether to keep it in the library. Null where it cannot be.
+    // The picture is behind the page. All is beside it, from there on, or in the middle below it if that is negative.
+    // `save` is told whether to keep it in the library. Null where it cannot be.
     void configure(const Page &page, const std::string &address, double beside, std::function<void(bool)> save);
     void setBeside(double beside);
     // The colors of the picture that is behind.
@@ -246,7 +248,7 @@ class HeaderCell final : public morphglass::CollectionViewCell {
     std::shared_ptr<morphglass::View> tile_;
     std::shared_ptr<morphglass::ImageView> mark_;
     bool plays_ = true;
-    double beside_ = 0;
+    double beside_ = -1;
     bool saved_ = false;
     std::function<void(bool)> save_;
     std::shared_ptr<morphglass::Label> title_;

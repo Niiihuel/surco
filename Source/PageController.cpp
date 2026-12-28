@@ -25,6 +25,8 @@ using namespace morphglass;
 namespace music {
 namespace {
 constexpr double margin = 20;
+// How far under the end of a picture from side to side its buttons go.
+constexpr double wholeBelow = 48;
 // The results of a search that has no words yet.
 constexpr const char *searches = "searches";
 constexpr const char *searchesTitle = "Recently Searched";
@@ -197,7 +199,7 @@ void PageController::viewDidLoad() {
         updatePicture();
     }
     view()->addSubview(collection_);
-    if (address_.find(":artist:") != std::string::npos) {
+    if (isArtist()) {
         portrait_ = Portrait::create();
         name_ = makeLabel(22, FontWeight::Bold);
         name_->setTextAlignment(TextAlignment::Center);
@@ -346,17 +348,26 @@ PageController::Hero PageController::hero() const {
     const double width = collection_->bounds().size.width - safe.left - safe.right;
     // The buttons show in a low window too.
     const double low = std::max(280.0, collection_->bounds().size.height * 0.58);
+    // From the sidebar, if there is one, with its mirror image under it. What the camera of a phone on its side takes
+    // is of the picture too.
+    const auto window = collection_->window();
+    const double left = safe.left > (window ? window->safeAreaInsets().left : 0) + 1 ? safe.left : 0;
+    if (isArtist() && (width >= 720 || !isCompact())) {
+        // A bit more than all of it, for no side to melt. A face is above the middle.
+        const double side = collection_->superview()->bounds().size.width - left + 1;
+        const double end = std::min({std::max(400.0, side * 0.4), std::max(low - wholeBelow, 232.0), side});
+        // The name is over it, and has to be read.
+        return {left, side, end, 0, std::max(130.0, end * 0.32), true, (side - end) * 0.22};
+    }
     if (width < 720) {
         // A square is a bit narrow for a picture that is taller than it is wide.
-        const double end = std::min({width * 1.03, 480.0, low});
+        const double end = std::min({width * 1.03, 600.0, low});
         const double side = std::min(width * 1.1, end * 1.083);
-        return {safe.left + (width - side) / 2, side, end, 0};
+        return {safe.left + (width - side) / 2, side, end};
     }
-    // It melts under the sidebar, if there is one, and what is beside it begins where it is almost gone.
-    const double end = std::min(400.0, low);
+    const double end = std::min({400.0, low, width / 2});
     const double side = end * 1.15;
-    const double left = std::max(0.0, safe.left - 60);
-    return {left, side, end, left + side - 40 - safe.left - margin};
+    return {left, side, end, left + side + 20 - safe.left - margin, end * 0.225};
 }
 
 void PageController::placeArtwork() {
@@ -365,13 +376,14 @@ void PageController::placeArtwork() {
         return;
     }
     auto place = hero();
-    if (!hasPicture() && place.beside > 0) {
+    if (!hasPicture() && place.beside >= 0) {
         place.beside = HeaderCell::tileSide + margin;
     }
     const double height = place.end + 110;
     const double moved = scrolled();
     const double scale = 1 + std::max(0.0, -moved) / place.end;
     artwork_->setMetrics(place.left, place.side, place.end, 1);
+    artwork_->setEdge(place.edge, place.above);
     artwork_->setBounds({0, 0, width, height});
     artwork_->setTransform(lightmorph::Transform3D::scale(scale, scale));
     artwork_->setCenter({width / 2, height * scale / 2 - std::max(0.0, moved)});
@@ -419,8 +431,8 @@ void PageController::placePortrait() {
     const double until = width - (isCompact() ? 124 : 172);
 
     // It goes into the camera, or into the edge of a phone that has it somewhere else. Where there is neither it is
-    // gone before it is at the edge, or stays with the name if it is beside it.
-    const bool stays = beside_ > 0;
+    // gone before it is at the edge. One from side to side stays as it is.
+    const bool stays = beside_ >= 0;
     std::optional<lightmorph::Rect> hole;
     if (!stays) {
         hole = shell().camera;
@@ -440,12 +452,8 @@ void PageController::placePortrait() {
     const double rises = name + moved + half - row;
     rounds_ = std::max(1.0, stays ? rises * 0.6 : name + moved - space - circle - top);
     sinks_ = std::max(rounds_ + 1, rises);
-    double round = std::min(moved / rounds_, 1.0);
+    const double round = std::min(moved / rounds_, 1.0);
     const double shown = std::min(round / 0.12, 1.0);
-    if (stays) {
-        // It goes sideways too: slowly while it is seen over the one that it takes the place of.
-        round = round * round * (3 - 2 * round);
-    }
     const double sinks = std::clamp((moved - rounds_) / (sinks_ - rounds_), 0.0, 1.0);
 
     // The name, in one line as the title of a page.
@@ -454,13 +462,13 @@ void PageController::placePortrait() {
     name_->setText(page_.title);
     name_->setFont(Font::systemFont(size, FontWeight::Bold));
     const auto natural = name_->sizeThatFits({10000, 100});
-    const double most = (until - (stays ? nameFrame_.origin.x : from)) / smaller;
+    const double most = (until - from) / smaller;
     const bool fits = natural.width <= most && nameFrame_.size.height < natural.height * 1.5;
     const double long_ = std::min(std::ceil(natural.width), most);
     const double wide = long_ * smaller;
-    // With what is under it where the picture is at its side, and in the middle where it was over it.
-    const double title = stays ? nameFrame_.origin.x + wide / 2
-                               : std::clamp((left + width) / 2, from + wide / 2, until - wide / 2);
+    // After the button that goes back where it was at that side, and in the middle where it was there.
+    const double title =
+        stays ? from + wide / 2 : std::clamp((left + width) / 2, from + wide / 2, until - wide / 2);
     const double scale = mix(1, smaller, sinks);
     const double start = stays ? nameFrame_.origin.x + long_ / 2 : nameFrame_.origin.x + nameFrame_.size.width / 2;
     name_->setBounds({0, 0, long_, natural.height});
@@ -472,17 +480,13 @@ void PageController::placePortrait() {
         cell->title()->setAlpha(fits ? 0 : std::clamp((0.7 - sinks) / 0.4, 0.0, 1.0));
     }
 
-    Portrait::Place now;
     if (stays) {
-        // Its bottom goes with the page, not to be over what is under it.
-        const double wide = mix(mix(place.side, circle, round), small, sinks);
-        const double above = mix(name * std::pow(round, 1.5), name_->center().y - wide / 2, sinks);
-        const double high = round < 1 ? mix(place.end, name + moved + circle, round) - moved - above : wide;
-        const double x = nameFrame_.origin.x - mix(24, 10, sinks) - wide;
-        now.frame = {mix(place.left, x, round), above, wide, high};
-        now.corner = std::min(wide, high) / 2 * (0.3 * round + 0.7 * std::pow(round, 5));
-        now.melts = 1 - std::pow(round, 3);
-    } else if (sinks <= 0) {
+        // The picture goes up with the page.
+        portrait_->setHidden(true);
+        return;
+    }
+    Portrait::Place now;
+    if (sinks <= 0) {
         const double wide = mix(place.side, circle, round);
         const double above = top * round;
         const double high = std::max(1.0, name - space * round - above);
@@ -502,9 +506,9 @@ void PageController::placePortrait() {
     }
     portrait_->place(now);
     // The one in place of the other, while they are the same.
-    portrait_->setAlpha(hole || stays ? shown : shown * std::clamp(1 - sinks / 0.6, 0.0, 1.0));
+    portrait_->setAlpha(hole ? shown : shown * std::clamp(1 - sinks / 0.6, 0.0, 1.0));
     artwork_->setAlpha(1 - shown);
-    portrait_->setHidden(!stays && sinks >= 1);
+    portrait_->setHidden(sinks >= 1);
 }
 
 std::function<void(const Item &)> PageController::opening() {
@@ -1178,7 +1182,7 @@ void PageController::didDismissSearchController(SearchController &search) {
 // MARK: Finder
 
 void PageController::makeFinder() {
-    const bool artist = address_.find(":artist:") != std::string::npos;
+    const bool artist = isArtist();
     if (chosen_ || !(artist || address_ == "liked" || address_.find(":playlist:") != std::string::npos)) {
         return;
     }
@@ -1384,12 +1388,17 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
     };
     std::shared_ptr<CollectionLayoutSection> result;
     switch (section.look) {
-        case Look::Header:
+        case Look::Header: {
+            const auto place = hero();
             result = one(
                 Dimension::fractionalWidth(1),
-                HeaderCell::heightFor(page_, width, beside_, hero().end - collection_->adjustedContentInset().top_ + finderHeight_)
+                HeaderCell::heightFor(
+                    page_, width, beside_,
+                    place.end + (place.whole ? wholeBelow : 0) - collection_->adjustedContentInset().top_ + finderHeight_
+                )
             );
             break;
+        }
         case Look::Songs: {
             const bool numbered = address_.find(":album:") != std::string::npos;
             result = one(Dimension::fractionalWidth(1), numbered ? SongCell::numberedHeight : SongCell::height);

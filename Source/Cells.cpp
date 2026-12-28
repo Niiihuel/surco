@@ -134,6 +134,10 @@ std::string largeCover(std::string url) {
     return sized(std::move(url), "/1000x1000-");
 }
 
+std::string largestCover(std::string url) {
+    return sized(std::move(url), "/1900x1900-");
+}
+
 std::string sentence(std::string reason) {
     if (!reason.empty()) {
         reason[0] = char(std::toupper(static_cast<unsigned char>(reason[0])));
@@ -886,9 +890,9 @@ void HeaderCell::configure(
 
 void HeaderCell::setBeside(double beside) {
     beside_ = beside;
-    title_->setFont(Font::systemFont(beside > 0 ? 34 : 22, FontWeight::Bold));
+    title_->setFont(Font::systemFont(beside >= 0 ? 34 : 22, FontWeight::Bold));
     for (const auto &label : {title_, subtitle_, detail_}) {
-        label->setTextAlignment(beside > 0 ? TextAlignment::Natural : TextAlignment::Center);
+        label->setTextAlignment(beside >= 0 ? TextAlignment::Natural : TextAlignment::Center);
     }
     setNeedsLayout();
 }
@@ -933,9 +937,9 @@ double HeaderCell::heightFor(const Page &page, double width, double beside, doub
         return headerButton + 20;
     }
     if (page.cover.empty()) {
-        room = tileSide + (beside > 0 ? 20 : 28);
+        room = tileSide + (beside >= 0 ? 20 : 28);
     }
-    if (beside > 0) {
+    if (beside >= 0) {
         return room;
     }
     const auto title = makeHeaderTitle();
@@ -951,8 +955,8 @@ void HeaderCell::layoutSubviews() {
     }
     const auto size = contentView()->bounds().size;
     const bool words = !title_->isHidden();
-    const bool middle = words && beside_ <= 0;
-    const double left = words ? beside_ : 0;
+    const bool middle = words && beside_ < 0;
+    const double left = words ? std::max(0.0, beside_) : 0;
     tile_->setFrame({middle ? (size.width - tileSide) / 2 : 0, 8, tileSide, tileSide});
     mark_->setFrame({0, 0, tileSide, tileSide});
     const double width = std::max(0.0, size.width - left);

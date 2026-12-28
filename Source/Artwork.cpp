@@ -15,12 +15,15 @@ double reachOf(double side) {
     return std::clamp(side * 0.385, 170.0, 300.0);
 }
 
+// Of that, what blurs.
+constexpr double blurs = 0.59;
+
 double blurReachOf(double side) {
-    return reachOf(side) * 0.59;
+    return reachOf(side) * blurs;
 }
 
 // How far after its end the color is all that it will be.
-constexpr double beyond = 110;
+constexpr double usualBeyond = 110;
 
 // The seconds without a frame after which a video goes on from where it was seen.
 constexpr double mostFilmGap = 0.3;
@@ -177,7 +180,7 @@ std::vector<uint8_t> meltedPicture(std::span<const uint8_t> cover, size_t width,
     const double color[] = {back.blue * 255, back.green * 255, back.red * 255};
     for (size_t y = size_t(end - reach); y < height; ++y) {
         const double soft = std::clamp((double(y) - (end - blur)) / blur, 0.0, 1.0);
-        const double t = std::clamp((double(y) - (end - reach)) / (reach + beyond * scale), 0.0, 1.0);
+        const double t = std::clamp((double(y) - (end - reach)) / (reach + usualBeyond * scale), 0.0, 1.0);
         const double shade = 0.85 * t * t * (3 - 2 * t);
         for (size_t i = y * stride; i < (y + 1) * stride; ++i) {
             if (i % 4 < 3) {
@@ -340,7 +343,8 @@ void Artwork::setURL(const std::string &url) {
         return;
     }
     const auto weak = std::weak_ptr(std::static_pointer_cast<Artwork>(shared_from_this()));
-    const auto large = side_ * traitCollection().displayScale > 640 ? largeCover(url) : url;
+    const double pixels = side_ * traitCollection().displayScale;
+    const auto large = pixels > 1500 ? largestCover(url) : pixels > 640 ? largeCover(url) : url;
     Engine::shared().picture(large, [weak, url, large](std::shared_ptr<const Image> image) {
         const auto view = weak.lock();
         if (!view || view->url_ != url) {
@@ -511,6 +515,21 @@ void Artwork::setMetrics(double left, double side, double end, double depth, dou
     setNeedsLayout();
 }
 
+void Artwork::setEdge(double edge, double above) {
+    edge_ = edge;
+    above_ = above;
+    setNeedsLayout();
+}
+
+double Artwork::reach() const {
+    return edge_ > 0 ? edge_ : reachOf(side_);
+}
+
+double Artwork::beyond() const {
+    // As much of the color is over its end either way.
+    return edge_ > 0 ? edge_ * 0.62 : usualBeyond;
+}
+
 void Artwork::layoutSubviews() {
     View::layoutSubviews();
     const auto size = bounds().size;
@@ -522,7 +541,7 @@ void Artwork::layoutSubviews() {
         view->setFrame({0, 0, size.width, size.height});
     }
     const double height = showsFilm_ ? std::min(size.height, std::max(side_, this->end())) : side_;
-    picture_->setFrame({left_, 0, side_, height});
+    picture_->setFrame({left_, -above_, side_, height});
     if (film_) {
         // All of its width is in sight.
         const double hidden = std::max(0.0, -left_);
@@ -542,7 +561,9 @@ void Artwork::layoutSubviews() {
         layer->setBounds({0, 0, size.width, size.height});
         layer->setPosition({size.width / 2, size.height / 2});
     }
-    const double blur = blurReachOf(side_);
+    const double blur = reach() * blurs;
+    // At its left.
+    const double inside = edge_ > 0 ? 0 : blur;
     const double begin = std::max(0.0, this->end() - blur) / size.height;
     const double end = std::min(1.0, this->end() / size.height);
     mask_->setLocations(std::vector<double>{begin, begin + (end - begin) * 0.5, end, 1});
@@ -554,7 +575,9 @@ void Artwork::layoutSubviews() {
         {{0, 0, 0, before}, {0, 0, 0, before * 0.25f}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, after * 0.25f},
          {0, 0, 0, after}}
     );
-    std::vector<double> places{left_, left_ + blur / 2, left_ + blur, right - blur, right - blur / 2, right};
+    std::vector<double> places{
+        left_ + inside - blur, left_ + inside - blur / 2, left_ + inside, right - blur, right - blur / 2, right
+    };
     for (auto &place : places) {
         place = std::clamp(place / size.width, 0.0, 1.0);
     }
@@ -570,7 +593,8 @@ void Artwork::updateShade() {
     // Without a line where it begins or ends.
     constexpr int steps = 8;
     const auto shade = [this](double t) { return back_.withAlphaComponent(float(depth_ * t * t * (3 - 2 * t))); };
-    const double reach = reachOf(side_);
+    const double reach = this->reach();
+    const double beyond = this->beyond();
     const double begin = std::max(0.0, end() - reach);
     // One that ends out of sight has nothing to melt into.
     const double last = end() > size.height ? end() + beyond : std::min(size.height, end() + beyond);
@@ -619,7 +643,8 @@ void Artwork::updateShade() {
     across.push_back({all, std::clamp((left_ - side_ * 0.9) / size.width, 0.0, 1.0)});
     for (int i = steps; i >= 0; --i) {
         const double t = double(i) / steps;
-        add(left_ > 0 ? t : 0, left_ + reach - (reach + beyond) * t);
+        const double inside = edge_ > 0 ? 0 : reach;
+        add(left_ > 0 ? t : 0, left_ + inside - (inside + usualBeyond) * t);
     }
     for (int i = 0; i <= steps; ++i) {
         const double t = double(i) / steps;
