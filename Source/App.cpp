@@ -111,6 +111,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         // What it presents too.
         view()->window()->setTintColor(accentColor());
         updateAppearance();
+        adapt();
     }
 
     void viewDidAppear(bool animated) override {
@@ -136,7 +137,8 @@ class App final : public TabBarController, public TabBarControllerDelegate {
 
     void traitCollectionDidChange(const TraitCollection &previous) override {
         TabBarController::traitCollectionDidChange(previous);
-        if (home_ && previous.horizontalSizeClass != traitCollection().horizontalSizeClass) {
+        if (home_ && (previous.horizontalSizeClass != traitCollection().horizontalSizeClass ||
+                      previous.verticalSizeClass != traitCollection().verticalSizeClass)) {
             adapt();
         }
     }
@@ -228,6 +230,15 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         TraitCollection ground;
         if (traitCollection().userInterfaceIdiom == UserInterfaceIdiom::Mac) {
             ground.userInterfaceLevel = UserInterfaceLevel::Elevated;
+        }
+        // A phone on its side has the tabs in one row at the top, as a tablet does. At the bottom, with the player over
+        // them, they would take a third of the height.
+        const auto window = view()->window();
+        if (window && window->traitCollection().userInterfaceIdiom == UserInterfaceIdiom::Phone &&
+            window->traitCollection().verticalSizeClass == UserInterfaceSizeClass::Compact) {
+            ground.userInterfaceIdiom = UserInterfaceIdiom::Pad;
+            ground.horizontalSizeClass = UserInterfaceSizeClass::Regular;
+            setSidebarHidden(true);
         }
         setTraitOverrides(ground);
     }

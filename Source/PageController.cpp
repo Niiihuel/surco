@@ -146,6 +146,11 @@ bool PageController::isCompact() const {
     return traitCollection().horizontalSizeClass != UserInterfaceSizeClass::Regular;
 }
 
+bool PageController::isLow() const {
+    const auto size = collection_->bounds().size;
+    return size.height < 560 && size.width > size.height;
+}
+
 void PageController::viewDidLoad() {
     ViewController::viewDidLoad();
     view()->setBackgroundColor(Color::systemBackground());
@@ -237,7 +242,7 @@ void PageController::viewDidLoad() {
     }
     makeFinder();
     if (hasHeader(address_) && address_ != "liked") {
-        // The name is beside the picture.
+        // The name is below the picture, or over it.
         navigationItem()->setLargeTitleDisplayMode(LargeTitleDisplayMode::Never);
         navigationItem()->setTitle({});
     }
@@ -257,8 +262,21 @@ void PageController::viewDidLoad() {
     }
 }
 
+void PageController::placeTabs(bool animated) {
+    const auto tabs = tabBarController();
+    const auto navigation = navigationController();
+    if (tabs && navigation && tabs->selectedViewController() == navigation && navigation->topViewController().get() == this) {
+        tabs->setTabBarHidden(
+            navigation->viewControllers().size() > 1 &&
+                traitCollection().verticalSizeClass == UserInterfaceSizeClass::Compact,
+            animated
+        );
+    }
+}
+
 void PageController::viewWillAppear(bool animated) {
     ViewController::viewWillAppear(animated);
+    placeTabs(animated);
     const auto navigation = navigationController();
     updates_ = hasUpdate();
     std::vector<std::shared_ptr<BarButtonItem>> items;
@@ -351,30 +369,28 @@ void PageController::updatePicture() {
 PageController::Hero PageController::hero() const {
     const auto safe = collection_->safeAreaInsets();
     const double width = collection_->bounds().size.width - safe.left - safe.right;
+    const auto page = collection_->bounds().size;
+    const bool low = isLow();
     // The buttons show in a low window too.
-    const double low = std::max(280.0, collection_->bounds().size.height * 0.58);
+    const double most = low ? std::max(210.0, page.height * 0.5) : std::max(280.0, page.height * 0.58);
     // From the sidebar, if there is one, with its mirror image under it. What the camera of a phone on its side takes
     // is of the picture too.
     const auto window = collection_->window();
     const double left = safe.left > (window ? window->safeAreaInsets().left : 0) + 1 ? safe.left : 0;
-    if (isArtist() && (width >= 720 || !isCompact())) {
+    if (isArtist() && (width >= 720 || low || !isCompact())) {
         // A bit more than all of it, for no side to melt. A face is above the middle.
         const double side = collection_->superview()->bounds().size.width - left + 1;
-        const double most = std::max(280.0, collection_->bounds().size.height * 0.655) - wholeBelow;
-        const double end = std::min({std::max(460.0, side * 0.42), most, side});
+        const double whole = std::max(low ? 240.0 : 280.0, page.height * (low ? 0.6 : 0.655)) - wholeBelow;
+        const double end = std::min({std::max(460.0, side * 0.42), whole, side});
         // The name is over it, and has to be read. All of the color is there where it ends, or its mirror image shows.
         return {left, side, end, 0, {0, std::max(150.0, end * 0.36), 0, (side - end) * 0.22}, true};
     }
-    if (width < 720) {
-        // A square is a bit narrow for a picture that is taller than it is wide.
-        const double end = std::min({width * 1.03, 600.0, low});
-        const double side = std::min(width * 1.1, end * 1.083);
-        const Artwork::Edge edge = side < width ? besideColor : Artwork::Edge{};
-        return {safe.left + (width - side) / 2, side, end, -1, edge};
-    }
-    const double end = std::min({400.0, low, width / 2});
-    const double side = end * 1.15;
-    return {left, side, end, left + side + 40 - safe.left - margin, {0, besideColor.inside, besideColor.outside}};
+    // In the middle, with what it is about below it. A square is a bit narrow for a picture that is taller than it is
+    // wide.
+    const double end = std::min({width * 1.03, width < 720 ? 600.0 : 400.0, most});
+    const double side = std::min(width * 1.1, end * 1.083);
+    const Artwork::Edge edge = side < width ? besideColor : Artwork::Edge{};
+    return {safe.left + (width - side) / 2, side, end, -1, edge};
 }
 
 void PageController::placeArtwork() {
@@ -383,8 +399,8 @@ void PageController::placeArtwork() {
         return;
     }
     auto place = hero();
-    if (!hasPicture() && place.beside >= 0) {
-        place.beside = HeaderCell::tileSide + margin;
+    if (!hasPicture()) {
+        place.beside = -1;
     }
     const double height = place.end + 110;
     const double moved = scrolled();
@@ -540,6 +556,7 @@ void PageController::viewDidLayoutSubviews() {
 
 void PageController::traitCollectionDidChange(const TraitCollection &previous) {
     ViewController::traitCollectionDidChange(previous);
+    placeTabs(false);
     if (collection_ && previous.horizontalSizeClass != traitCollection().horizontalSizeClass) {
         updateItems();
         if (artwork_) {
@@ -1378,7 +1395,7 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
     };
     // As many columns as fit, each as wide as the others. Beside a sidebar they are counted for a page with half of it,
     // so that they are as many when it goes and the covers do not change places.
-    const double counted = compact ? width : width + collection_->safeAreaInsets().left - 140;
+    const double counted = compact || isLow() ? width : width + collection_->safeAreaInsets().left - 140;
     const auto grid = [&](double smallest, double proportion, double extra) {
         const double columns = std::max(2.0, std::floor((counted + spacing) / (smallest + spacing)));
         const double itemWidth = std::floor((width - spacing * (columns - 1)) / columns);
@@ -1447,19 +1464,19 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
             return result;
         }
         case Look::Categories:
-            result = grid(compact ? 150 : 180, 0.58, 0);
+            result = grid(compact || isLow() ? 150 : 180, 0.58, 0);
             break;
         case Look::Grid:
-            result = grid(compact ? 150 : 170, 1, CoverCell::textHeight);
+            result = grid(compact || isLow() ? 140 : 170, 1, CoverCell::textHeight);
             break;
         case Look::Feature: {
             // Tall on a phone, with what it is about over the picture.
-            const double side = compact ? 253 : 280;
-            result = one(Dimension::absolute(side), compact ? 342 : side);
+            const double side = isLow() ? std::round(collection_->bounds().size.height * 0.42) : compact ? 253 : 280;
+            result = one(Dimension::absolute(side), compact && !isLow() ? 342 : side);
             break;
         }
         default: {
-            const double side = compact ? 160 : 190;
+            const double side = compact || isLow() ? 160 : 190;
             result = one(Dimension::absolute(side), side + CoverCell::textHeight);
             break;
         }

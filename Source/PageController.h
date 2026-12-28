@@ -120,6 +120,8 @@ class PageController final : public morphglass::ViewController,
     void add(const Item &song);
     void libraryChanged();
     void placeTransport();
+    // A phone on its side has them over the picture of a page. As on a television, there are none in what a tab opens.
+    void placeTabs(bool animated);
     // Whether it has what was found for some words.
     bool isFound() const {
         return address_.starts_with("search:") || address_.starts_with("find:");
@@ -131,12 +133,12 @@ class PageController final : public morphglass::ViewController,
     bool isArtist() const {
         return address_.find(":artist:") != std::string::npos;
     }
-    // Where the picture is, from edge to edge or beside what the page is about where there is room for both.
+    // Where the picture is: in the middle, or from edge to edge.
     struct Hero {
         double left = 0;
         double side = 0;
         double end = 0;
-        // Where what is beside it begins in the header, or less than 0 with all below it.
+        // Where the words over it begin in the header, or less than 0 with all below it.
         double beside = -1;
         Artwork::Edge edge;
         // Of an artist where there is room: from side to side, with the name over it.
@@ -165,6 +167,9 @@ class PageController final : public morphglass::ViewController,
     std::function<void(const Item &)> opening();
     void stateChanged();
     bool isCompact() const;
+    // A phone on its side or a television: it has room for the words only beside a picture, and for more than one shelf
+    // only with smaller covers.
+    bool isLow() const;
     std::shared_ptr<PageController> self();
     std::shared_ptr<morphglass::CollectionLayoutSection>
     layout(size_t index, const morphglass::CollectionLayoutEnvironment &environment) const;
