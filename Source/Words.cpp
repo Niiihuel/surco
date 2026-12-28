@@ -165,6 +165,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Choose up to 10. Deezer adds them to your library and recommends music by them.",
      "Elige hasta 10. Deezer los agrega a tu biblioteca y te recomienda música según ellos."},
     {" of ", " de "},
+    {"Choose up to 10", "Elige hasta 10"},
     {"Find an Artist", "Buscar un artista"},
     {"No Artists Found", "No se encontraron artistas"},
     {"All", "Todos"},

@@ -2,14 +2,18 @@
 #include "App.h"
 #include "Cells.h"
 #include "Morphglass/Application/Window.h"
+#include "Morphglass/Controllers/NavigationController/NavigationController.h"
+#include "Morphglass/Controllers/SearchController/SearchController.h"
 #include "Morphglass/Controllers/WelcomeController/WelcomeController.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Feedback/SelectionFeedbackGenerator/SelectionFeedbackGenerator.h"
 #include "Morphglass/Views/ActivityIndicatorView/ActivityIndicatorView.h"
+#include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/CollectionViewCompositionalLayout/CollectionViewCompositionalLayout.h"
 #include "Morphglass/Views/CollectionViewDiffableDataSource/CollectionViewDiffableDataSource.h"
 #include "Morphglass/Views/MeshGradientView/MeshGradientView.h"
+#include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Morphglass/Views/SearchTextField/SearchTextField.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Scene/GradientLayer.h"
@@ -26,6 +30,8 @@ namespace music {
 namespace {
 constexpr size_t mostArtists = 10;
 constexpr double margin = 24;
+// Where the buttons of a bar begin.
+constexpr double barMargin = 20;
 constexpr double buttonHeight = 50;
 // No bar of a system is as high.
 constexpr double leastKeyboard = 120;
@@ -103,18 +109,19 @@ class Stage : public ViewController {
     }
 
     bool isWide() {
-        return view()->bounds().size.width >= 700;
+        return view()->bounds().size.width >= 700 || isLow();
     }
 
     // A phone on its side.
     bool isLow() {
-        return isWide() && view()->bounds().size.height < 500;
+        const auto size = view()->bounds().size;
+        return size.height < 500 && size.width > size.height;
     }
 
     // What is left free at each side: the camera of a phone on its side is at one of them.
     double edge() {
         const auto safe = view()->safeAreaInsets();
-        return std::max({safe.left, safe.right, margin});
+        return std::max({safe.left, safe.right, isLow() ? barMargin : margin});
     }
 
     // The buttons, at the foot of the page. Gives where they begin.
@@ -232,11 +239,18 @@ class ArtistCell final : public CollectionViewCell {
 };
 
 // The artists that Deezer offers, of each genre or found by name. With each one that is chosen come others like them.
-class ArtistsPage final : public Stage, public CollectionViewDelegate {
+class ArtistsPage final : public Stage, public CollectionViewDelegate, public SearchResultsUpdating {
     public:
     void didSelectItemAtIndexPath(CollectionView &, const IndexPath &path) override {
         if (const auto address = source_->itemIdentifierForIndexPath(path)) {
             choose(*address);
+        }
+    }
+
+    void updateSearchResults(SearchController &) override {
+        // It also says when it begins and when it ends.
+        if (std::exchange(sought_, words()) != words()) {
+            search();
         }
     }
 
@@ -257,6 +271,25 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
         field_->setTraitOverrides(glass);
         field_->setPlaceholder(tr("Find an Artist"));
         field_->addAction([this](const std::shared_ptr<Control> &) { search(); }, ControlEvent::EditingChanged);
+        search_ = SearchController::create();
+        search_->setSearchResultsUpdater(self());
+        search_->searchBar()->setPlaceholder(tr("Find an Artist"));
+        const auto go = [weak] {
+            if (const auto page = weak.lock()) {
+                page->failed_ ? page->load() : page->save();
+            }
+        };
+        go_ = std::make_shared<BarButtonItem>(tr("Continue"), go);
+        go_->setProminent(true);
+        navigationItem()->setTitle(tr("Who Do You Listen To?"));
+        navigationItem()->setLargeTitleDisplayMode(LargeTitleDisplayMode::Never);
+        navigationItem()->setLeftBarButtonItem(std::make_shared<BarButtonItem>(tr("Not Now"), [weak] {
+            if (const auto page = weak.lock()) {
+                page->finish();
+            }
+        }));
+        navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::IntegratedButton);
+        navigationItem()->setSearchBarPlacementAllowsToolbarIntegration(false);
         genres_ = std::make_shared<ScrollView>();
         genres_->setShowsHorizontalScrollIndicator(false);
         genres_->setAlwaysBounceHorizontal(true);
@@ -291,11 +324,7 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
         for (const auto &item : views) {
             view()->addSubview(item);
         }
-        first_->setAction([weak](const std::shared_ptr<Control> &) {
-            if (const auto page = weak.lock()) {
-                page->failed_ ? page->load() : page->save();
-            }
-        });
+        first_->setAction([go](const std::shared_ptr<Control> &) { go(); });
         updateCount();
         load();
     }
@@ -304,24 +333,15 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
         Stage::viewDidLayoutSubviews();
         const auto size = view()->bounds().size;
         const bool wide = isWide();
-        const double top = std::min(placeButtons(), size.height - view()->safeAreaInsets().bottom);
+        const double foot = placeButtons();
         const double width = std::min(size.width - 2 * margin, column);
         const double left = (size.width - width) / 2;
         const bool low = isLow();
-        double y = std::max(view()->safeAreaInsets().top, low ? 12.0 : 20.0) + (low ? 0 : wide ? 20 : 8);
-        title_->setFont(Font::systemFont(low ? 22 : 32, FontWeight::Bold));
-        text_->setFont(Font::systemFont(low ? 13 : 17, FontWeight::Regular));
-        for (const auto &label : {title_, text_}) {
-            label->setTextAlignment(low ? TextAlignment::Natural : TextAlignment::Center);
-        }
-        if (low) {
-            // The words at one side and the field at the other, to leave the rest to the artists.
-            const double half = (size.width - 2 * edge() - margin) / 2;
-            title_->setFrame({edge(), y, half, 28});
-            text_->setFrame({edge(), y + 28, half, 34});
-            field_->setFrame({size.width - edge() - half, y + 9, half, 44});
-            y += 62 + 8;
-        } else {
+        setLow(low);
+        const auto safe = view()->safeAreaInsets();
+        const double top = low ? size.height : std::min(foot, size.height - safe.bottom);
+        double y = low ? safe.top + 8 : std::max(safe.top, 20.0) + (wide ? 20 : 8);
+        if (!low) {
             const auto place = [&](const std::shared_ptr<View> &view, double height, double after) {
                 view->setFrame({left, y, width, height});
                 y += height + after;
@@ -337,7 +357,7 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
         const double height = std::max(1.0, top - y);
         room_->setFrame({0, y, size.width, height});
         artists_->setFrame({0, 0, size.width, height});
-        artists_->setContentInset({ends, 0, ends, 0});
+        artists_->setContentInset({ends, 0, low ? std::max(ends, safe.bottom) : ends, 0});
         roomMask_->setFrame({0, 0, size.width, height});
         roomMask_->setLocations(std::vector<double>{0, ends / height, 1 - ends / height, 1});
         const double middle = (y + top) / 2;
@@ -357,9 +377,45 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
         return std::ranges::find(chosen_, address) != chosen_.end();
     }
 
+    // A phone on its side has no room but for the artists: the rest goes in a bar, where the search is a button.
+    void setLow(bool low) {
+        if (low_ == low) {
+            return;
+        }
+        if (low_) {
+            endSearch();
+        }
+        low_ = low;
+        for (const std::shared_ptr<View> &view :
+             std::initializer_list<std::shared_ptr<View>>{title_, text_, field_, first_, second_}) {
+            view->setHidden(low);
+        }
+        navigationItem()->setSearchController(low ? search_ : nullptr);
+        if (const auto navigation = navigationController()) {
+            navigation->setNavigationBarHidden(!low);
+        }
+    }
+
+    // What is looked for.
+    std::string words() const {
+        return low_ == true ? search_->searchBar()->text() : std::string(field_->text());
+    }
+
+    void endSearch() {
+        field_->setText("");
+        field_->resignFirstResponder();
+        sought_.clear();
+        search_->searchBar()->setText("");
+        search_->setActive(false);
+        if (typing_) {
+            typing_->invalidate();
+        }
+        found_.clear();
+    }
+
     // Those of the genre, or what was found.
     std::vector<std::string> &shown() {
-        return field_->text().empty() ? lists_[genre_] : found_;
+        return words().empty() ? lists_[genre_] : found_;
     }
 
     // The addresses of the artists, each once, which are known from then on.
@@ -423,7 +479,7 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
         if (typing_) {
             typing_->invalidate();
         }
-        const std::string words(field_->text());
+        const auto words = this->words();
         if (words.empty()) {
             ++request_;
             found_.clear();
@@ -491,16 +547,17 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
     }
 
     void placeGenres() {
-        double x = margin;
+        const double start = low_ == true ? edge() : margin;
+        double x = start;
         for (const auto &[address, button] : genreButtons_) {
             const double width = std::ceil(button->sizeThatFits({300, 34}).width);
             button->setFrame({x, 0, width, 34});
             x += width + 8;
         }
-        const double width = x - 8 + margin;
+        const double width = x - 8 + start;
         genres_->setContentSize({width, 34});
-        // In the middle where all of them fit.
-        const double room = std::max(0.0, (view()->bounds().size.width - width) / 2);
+        // In the middle where all of them fit, but under a bar.
+        const double room = low_ == true ? 0 : std::max(0.0, (view()->bounds().size.width - width) / 2);
         genres_->setContentInset({0, room, 0, room});
         if (room > 0) {
             genres_->setContentOffset({-room, 0});
@@ -510,11 +567,7 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
     void setGenre(const std::string &address) {
         genre_ = address;
         updateGenres();
-        if (!field_->text().empty()) {
-            field_->setText("");
-            field_->resignFirstResponder();
-            found_.clear();
-        }
+        endSearch();
         artists_->setContentOffset({0, -artists_->contentInset().top_});
         if (lists_[genre_].empty()) {
             show(false);
@@ -540,11 +593,9 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
         } else {
             chosen_.push_back(address);
         }
-        if (!field_->text().empty()) {
+        if (!words().empty()) {
             // It goes first among those of the genre.
-            field_->setText("");
-            field_->resignFirstResponder();
-            found_.clear();
+            endSearch();
             ++request_;
             auto &list = lists_[genre_];
             std::erase(list, address);
@@ -588,7 +639,7 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
             similar.resize(std::min<size_t>(similar.size(), 3));
             const auto at = std::ranges::find(list, address);
             list.insert(at == list.end() ? at : at + 1, similar.begin(), similar.end());
-            if (controller->genre_ == genre && controller->field_->text().empty()) {
+            if (controller->genre_ == genre && controller->words().empty()) {
                 controller->show(true);
             }
         });
@@ -601,8 +652,16 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
                        : std::to_string(count) + tr(" of ") + std::to_string(mostArtists)
         );
         text_->setTextColor(Color::secondaryLabel());
-        first_->setConfiguration(buttonNamed(failed_ ? tr("Try Again") : tr("Continue"), true));
-        first_->setEnabled(failed_ || (count > 0 && !saving_));
+        navigationItem()->setSubtitle(count == 0 ? tr("Choose up to 10") : text_->text());
+        const auto next = failed_ ? tr("Try Again") : tr("Continue");
+        const bool goes = failed_ || (count > 0 && !saving_);
+        first_->setConfiguration(buttonNamed(next, true));
+        first_->setEnabled(goes);
+        go_->setTitle(next);
+        // One that is off cannot be read over the colors.
+        navigationItem()->setRightBarButtonItems(
+            goes ? std::vector{go_} : std::vector<std::shared_ptr<BarButtonItem>>(), true
+        );
     }
 
     void save() {
@@ -625,6 +684,7 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
                 if (!error.empty()) {
                     page->text_->setText(sentence(error));
                     page->text_->setTextColor(Color::systemOrange());
+                    page->navigationItem()->setSubtitle(sentence(error));
                     return;
                 }
                 // What Deezer recommends is another now, and there is more in the library.
@@ -663,6 +723,11 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
     std::shared_ptr<View> room_;
     std::shared_ptr<lightmorph::GradientLayer> roomMask_;
     std::shared_ptr<SearchTextField> field_;
+    std::shared_ptr<SearchController> search_;
+    // What it was last looked for in the bar.
+    std::string sought_;
+    std::shared_ptr<BarButtonItem> go_;
+    std::optional<bool> low_;
     std::shared_ptr<ScrollView> genres_;
     std::vector<std::pair<std::string, std::shared_ptr<Button>>> genreButtons_;
     std::shared_ptr<CollectionView> artists_;
@@ -686,9 +751,15 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
 void presentArtists(const std::shared_ptr<ViewController> &over, std::function<void()> finished) {
     const auto artists = std::make_shared<ArtistsPage>();
     artists->setFinished(std::move(finished));
-    artists->view()->setAlpha(0);
-    over->present(artists, false);
-    View::animate(fading, [&] { artists->view()->setAlpha(1); });
+    const auto navigation = std::make_shared<NavigationController>();
+    navigation->setModalPresentationStyle(PresentationStyle::OverFullScreen);
+    navigation->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
+    navigation->setNavigationBarHidden(true);
+    navigation->pushViewController(artists, false);
+    navigation->view()->setTintColor(accentColor());
+    navigation->view()->setAlpha(0);
+    over->present(navigation, false);
+    View::animate(fading, [&] { navigation->view()->setAlpha(1); });
 }
 
 // Under the greeting: who it is, and then the artists.
