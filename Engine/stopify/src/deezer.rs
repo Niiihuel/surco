@@ -25,6 +25,8 @@ const HISTORY: usize = 100;
 /// The version of the pages this knows, and what it shows of each kind of shelf.
 const PAGES: &str = "2.5";
 const SHELVES: [&str; 7] = ["filterable-grid", "grid", "horizontal-grid", "horizontal-list", "large-card", "long-card-horizontal-grid", "slideshow"];
+/// Where the artists are chosen, as Deezer calls it: by somebody who already has an account.
+const CHOOSING: &str = "improve";
 const CARDS: [&str; 7] = ["album", "artist", "channel", "flow", "playlist", "smarttracklist", "track"];
 
 /// What is kept of whoever signed in.
@@ -171,6 +173,22 @@ fn card(card: &Value) -> Option<Item> {
         track: None,
         name,
     })
+}
+
+/// The artists that Deezer offers to choose from.
+fn offered(artists: &Value) -> Vec<Item> {
+    let artist = |data: &Value| {
+        let art = &data["ART_PICTURE"];
+        Some(Item {
+            uri: format!("{SCHEME}artist:{}", word(&data["ART_ID"])?),
+            name: text(&data["ART_NAME"])?,
+            subtitle: String::new(),
+            cover_url: picture(art["type"].as_str().unwrap_or("artist"), &art["md5"]),
+            kind: Kind::Artist,
+            track: None,
+        })
+    };
+    list(artists).iter().filter_map(artist).collect()
 }
 
 fn sections(page: &Value) -> Vec<Section> {
@@ -381,6 +399,41 @@ impl Engine {
     pub async fn browse(&self) -> Result<Vec<Category>> {
         let page = self.shelves("channels/explore").await?;
         Ok(list(&page["sections"][0]["items"]).iter().filter_map(category).collect())
+    }
+
+    /// The artists that Deezer offers to whoever signed in to choose from: those of a genre, or of all with an empty one.
+    pub async fn artists(&self, genre: &str) -> Result<Vec<Item>> {
+        let (operation, body) = if genre.is_empty() {
+            ("onboarding.getTopArtists", json!({ "CONTEXT": CHOOSING }))
+        } else {
+            ("onboarding.getTopArtistsByGenre", json!({ "CONTEXT": CHOOSING, "GENRE_ID": genre }))
+        };
+        Ok(offered(&self.gate(operation, &[], body).await?))
+    }
+
+    /// The genres of those artists, each with its id and its name.
+    pub async fn genres(&self) -> Result<Vec<(String, String)>> {
+        let genres = self.gate("onboarding.getTopGenres", &[], json!({ "CONTEXT": CHOOSING })).await?;
+        Ok(list(&genres).iter().filter_map(|genre| Some((word(&genre["GENRE_ID"])?, text(&genre["GENRE_NAME"])?))).collect())
+    }
+
+    /// The artists that are like the first of these, but the others.
+    pub async fn similar(&self, shown: &[&str]) -> Result<Vec<Item>> {
+        let body = json!({ "CONTEXT": CHOOSING, "ART_ID": shown.first(), "EXCLUDED_ARTISTS": shown });
+        Ok(offered(&self.gate("onboarding.getRelatedArtists", &[], body).await?))
+    }
+
+    /// Puts the artists that somebody likes in the library, and has Deezer recommend by them.
+    pub async fn choose(&self, artists: &[&str]) -> Result<()> {
+        for artist in artists {
+            self.save(artist, true).await?;
+        }
+        let names: Vec<_> = artists.iter().map(|artist| id(artist)).collect();
+        // It learns from the library too, so they are not chosen again for this.
+        if let Err(error) = self.gate("onboarding.setArtists", &[], json!({ "CONTEXT": CHOOSING, "SELECTED_ARTISTS": names })).await {
+            log::warn!("Deezer does not recommend by the artists yet: {error}");
+        }
+        Ok(())
     }
 
     pub async fn search(&self, words: &str) -> Result<Vec<Item>> {
@@ -692,6 +745,15 @@ mod tests {
         assert_eq!(read.len(), 1);
         let about: Vec<_> = read[0].items.iter().map(|item| (item.uri.as_str(), item.subtitle.as_str())).collect();
         assert_eq!(about, [("deezer:flow:default", ""), ("deezer:mix:daily-1", "With Zoé"), ("deezer:playlist:9", "Loud")]);
+    }
+
+    #[test]
+    fn an_artist_to_choose_has_its_picture_or_none() {
+        let artists = json!([{ "ART_ID": "27", "ART_NAME": "Zoé", "ART_PICTURE": { "md5": "a1", "type": "artist" } },
+            { "ART_ID": 28, "ART_NAME": "Luis" }, { "ART_ID": "29" }]);
+        let read = offered(&artists);
+        assert_eq!(read.iter().map(|item| item.uri.as_str()).collect::<Vec<_>>(), ["deezer:artist:27", "deezer:artist:28"]);
+        assert!(read[0].cover_url.as_ref().unwrap().contains("/artist/a1/") && read[1].cover_url.is_none());
     }
 
     #[test]

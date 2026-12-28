@@ -175,7 +175,10 @@ typedef enum {
     // first two in a line each, or with nothing when there is none. Not on a phone, whose store does it.
     MusicActionFindUpdate,
     // Puts the one that was found in the place of this app. Answers with what to open once this one closes.
-    MusicActionUpdate
+    MusicActionUpdate,
+    // Puts artists in the library, and has what Deezer recommends begin with them. The text has the address of each in
+    // a line.
+    MusicActionChooseArtists
 } MusicAction;
 
 // Null when it cannot start, for the reason that `failed` gets.
@@ -183,7 +186,8 @@ Music *musicOpen(const MusicConfiguration *configuration, void (*failed)(void *c
 void musicClose(Music *music);
 // The page at an address: home, new, browse, radio, library, library:albums, liked, recent, queue, account,
 // search:words, find:words in the library, lyrics:song, translated:song with what its lyrics mean, suggested:playlist, or
-// one that an item has. Of canvas:song the detail is the file of the video that goes behind it, or nothing.
+// one that an item has. For whoever signed in to choose from: artists, with their genres last, artists:genre, and
+// similar:artist,artist… with those like the first one but the others, by the numbers of their addresses. Of canvas:song the detail is the file of the video that goes behind it, or nothing.
 void musicPage(Music *music, uint64_t request, const char *address);
 void musicPicture(Music *music, uint64_t request, const char *url);
 // Plays a page that was read or not, from one of its songs, from the first one or in any order.

@@ -6,6 +6,7 @@
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/Form/Form.h"
 #include "Updates.h"
+#include "Welcome.h"
 #include "Words.h"
 
 using namespace morphglass;
@@ -99,6 +100,7 @@ class SettingsController final : public ViewController {
         FormSection account{tr("Account"), {}, {}};
         if (library_) {
             account.rows.push_back(FormRow::content(account_));
+            account.rows.push_back(FormRow::button(tr("Choose Artists…"), [] { chooseArtists(); }));
             account.rows.push_back(
                 FormRow::button(tr("Sign Out"), [] { Engine::shared().perform(MusicActionSignOut); }, true)
             );

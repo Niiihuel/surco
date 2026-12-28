@@ -91,9 +91,11 @@ int testEngine() {
     std::ofstream(data / "searches.txt", std::ios::app) << "0\tspotify:track:a\tA\n4\tdeezer:playlist:2\tB\n";
     auto settings = engine.settings();
     check(settings.autoplay && settings.checksForUpdates, "the settings do not begin on");
+    check(!settings.welcomed, "the first screens do not show the first time");
     settings.appearance = morphglass::UserInterfaceStyle::Dark;
     settings.checksForUpdates = false;
     settings.translatesLyrics = true;
+    settings.welcomed = true;
     engine.setSettings(settings);
     engine.perform(MusicActionAutoplay, 0);
     engine.stop();
@@ -101,6 +103,7 @@ int testEngine() {
     finish();
     check(
         engine.settings().appearance == morphglass::UserInterfaceStyle::Dark && !engine.settings().checksForUpdates && engine.settings().translatesLyrics &&
+            engine.settings().welcomed &&
             !engine.settings().autoplay && !engine.state().autoplay,
         "the settings are not kept"
     );

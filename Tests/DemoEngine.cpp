@@ -12,6 +12,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -313,6 +314,34 @@ void musicPage(Music *music, uint64_t request, const char *text) {
         page.add("Artists", MusicLookShelf, MusicKindArtist, "deezer:artist:", 1, 4);
     } else if (address == "browse") {
         page.add("Browse Categories", MusicLookCategories, MusicKindCategory, "deezer:channel:", 0, 16);
+    } else if (address == "artists" || address.starts_with("artists:") || address.starts_with("similar:")) {
+        // MUSIC_ARTISTS=error, the first time.
+        static bool fails = std::getenv("MUSIC_ARTISTS") != nullptr;
+        if (address == "artists" && std::exchange(fails, false)) {
+            error = "The network is unreachable";
+        }
+        static const char *const more[] = {"Mira Vale", "The Harbours", "Kestrel", "Ola & June", "Nadia Sol", "Río Bravo",
+            "Glass Garden", "Tomás Luz", "Velvet Hours", "Aiko", "Los Faroles", "June & the Long Name", "Orbit", "Sal",
+            "North Pier", "Emberline", "Casa Azul", "Violeta", "Dorian Park", "Marea", "Paper Kites", "Lumen", "Ana Ferro", "Halcyon"};
+        const bool similar = address.starts_with("similar:");
+        const size_t genre = address.starts_with("artists:") ? std::stoul(address.substr(8)) : 0;
+        auto &list = page.items.emplace_back();
+        for (size_t i = 0; i < (similar ? 5 : std::size(more)) && !*error; ++i) {
+            // Those like one are made of its number.
+            const size_t number = similar ? 100 + 10 * std::stoul(address.substr(8)) + i : (i * (genre + 1) * 5 + genre) % std::size(more);
+            const auto *name = similar ? page.keep("Like It " + std::to_string(i + 1)) : more[number];
+            list.push_back({page.keep("deezer:artist:" + std::to_string(number)), name, "", page.keep("demo:cover:" + std::to_string(number % 12)),
+                            "", "", "", MusicKindArtist, 0, 0, true, false});
+        }
+        page.sections.push_back({"", MusicLookGrid, list.data(), list.size()});
+        if (address == "artists" && !*error) {
+            auto &genres = page.items.emplace_back();
+            size_t number = 0;
+            for (const char *name : {"Pop", "Rock", "Reggaeton", "Cumbia", "Electronic", "R&B", "Jazz", "Metal"}) {
+                genres.push_back({page.keep("artists:" + std::to_string(++number)), name, "", "", "", "", "", MusicKindCategory, 0, 0, true, false});
+            }
+            page.sections.push_back({"", MusicLookCategories, genres.data(), genres.size()});
+        }
     } else if (address == "library:playlists") {
         page.add(music->playlists);
     } else if (const auto *list = music->playlist(address)) {

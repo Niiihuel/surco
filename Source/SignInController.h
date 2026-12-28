@@ -17,6 +17,7 @@ class SignInController final : public morphglass::ViewController {
     protected:
     void viewDidLoad() override;
     void viewDidLayoutSubviews() override;
+    void viewDidDisappear(bool animated) override;
 
     private:
     enum class Step { Waiting, Done, Failed };

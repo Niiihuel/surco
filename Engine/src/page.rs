@@ -116,6 +116,15 @@ impl Page {
         Self::of(vec![Part { title: "Browse Categories".into(), shape: Shape::Categories, rows: rows.collect() }])
     }
 
+    /// The artists to choose from, and the genres that they can be cut down to.
+    pub fn artists(artists: Vec<Item>, genres: Vec<(String, String)>) -> Self {
+        let genre = |(id, name)| Row::new(format!("artists:{id}"), name, String::new(), None, What::Category);
+        Self::of(vec![
+            Part { title: String::new(), shape: Shape::Grid, rows: artists.into_iter().map(Row::from).collect() },
+            Part { title: String::new(), shape: Shape::Categories, rows: genres.into_iter().map(genre).collect() },
+        ])
+    }
+
     /// The library, the last added first, or only one kind of it.
     pub fn library(mut entries: Vec<LibraryEntry>, only: Option<Kind>) -> Self {
         entries.retain(|entry| only.is_none_or(|kind| entry.item.kind == kind));

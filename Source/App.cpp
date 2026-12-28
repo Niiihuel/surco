@@ -2,6 +2,8 @@
 #include "Actions.h"
 #include "DevicesController.h"
 #include "Morphglass/Application/Window.h"
+#include "Morphglass/Events/EventDispatcher.h"
+#include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Application/WindowScene.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Controllers/Presentation/SheetPresentationController.h"
@@ -13,6 +15,7 @@
 #include "SignInController.h"
 #include "Transport.h"
 #include "Updates.h"
+#include "Welcome.h"
 #include "Words.h"
 
 using namespace morphglass;
@@ -108,9 +111,27 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         // What it presents too.
         view()->window()->setTintColor(accentColor());
         updateAppearance();
-        if (!std::exchange(watches_, true)) {
-            watchForUpdates(*view()->window());
+    }
+
+    void viewDidAppear(bool animated) override {
+        TabBarController::viewDidAppear(animated);
+        if (std::exchange(watches_, true)) {
+            return;
         }
+        // The window that appears for the first time is still hidden here, and presents nothing until it is not.
+        view()->window()->eventDispatcher()->addTimer(Timer::create(0, false, [weak = std::weak_ptr(self())](Timer &) {
+            const auto app = weak.lock();
+            if (!app) {
+                return;
+            }
+            const auto watch = [weak] {
+                const auto app = weak.lock();
+                if (const auto window = app ? app->view()->window() : nullptr) {
+                    watchForUpdates(*window);
+                }
+            };
+            Engine::shared().settings().welcomed ? watch() : welcome(app, watch);
+        }));
     }
 
     void traitCollectionDidChange(const TraitCollection &previous) override {

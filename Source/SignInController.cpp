@@ -68,6 +68,12 @@ void SignInController::viewDidLoad() {
     start();
 }
 
+void SignInController::viewDidDisappear(bool animated) {
+    ViewController::viewDidDisappear(animated);
+    // The first screens go on once this one is gone.
+    Engine::shared().notify();
+}
+
 void SignInController::start() {
     if (step_ == Step::Failed && !login_.empty()) {
         // It did not work: from Deezer's page again.

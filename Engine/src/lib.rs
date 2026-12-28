@@ -98,6 +98,16 @@ impl Inner {
             }
             "new" => engine.page("new").await.map(Page::shelves),
             "browse" => engine.browse().await.map(Page::categories),
+            "artists" if rest.is_empty() => {
+                let (artists, genres) = tokio::join!(engine.artists(rest), engine.genres());
+                // They can be chosen without them.
+                Ok(Page::artists(artists?, genres.unwrap_or_default()))
+            }
+            "artists" => engine.artists(rest).await.map(|artists| Page::artists(artists, Vec::new())),
+            "similar" => {
+                let shown: Vec<_> = rest.split(',').collect();
+                engine.similar(&shown).await.map(|artists| Page::artists(artists, Vec::new()))
+            }
             "radio" if rest.is_empty() => {
                 let home = engine.page("home").await?;
                 let now = self.player.state().borrow().track.clone();
@@ -304,6 +314,7 @@ impl Inner {
                 let app = update::install(self.engine.http(), &release, tell).await?;
                 return Ok(app.to_string_lossy().into_owned());
             }
+            26 => self.engine.choose(&text.lines().collect::<Vec<_>>()).await?,
             _ => {}
         }
         Ok(String::new())

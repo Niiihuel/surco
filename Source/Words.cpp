@@ -160,6 +160,17 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"You are signed in. Your library is on its way.", "Ya iniciaste sesión. Tu biblioteca está en camino."},
     {"Sign in to see your songs, albums and playlists.", "Inicia sesión para ver tus canciones, álbumes y playlists."},
 
+    // The first screens.
+    {"Who Do You Listen To?", "¿A quién escuchas?"},
+    {"Choose up to 10. Deezer adds them to your library and recommends music by them.",
+     "Elige hasta 10. Deezer los agrega a tu biblioteca y te recomienda música según ellos."},
+    {" of ", " de "},
+    {"Find an Artist", "Buscar un artista"},
+    {"No Artists Found", "No se encontraron artistas"},
+    {"All", "Todos"},
+    {"Continue", "Continuar"},
+    {"Choose Artists…", "Elegir artistas…"},
+
     // The settings.
     {"Settings", "Ajustes"},
     {"Settings…", "Ajustes…"},

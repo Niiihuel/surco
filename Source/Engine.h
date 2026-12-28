@@ -103,6 +103,8 @@ struct Settings {
     bool autoplay = true;
     bool checksForUpdates = true;
     bool translatesLyrics = false;
+    // Whether the first screens were seen.
+    bool welcomed = false;
 };
 
 // The Rust engine on the thread of the interface, which every function here belongs to.
