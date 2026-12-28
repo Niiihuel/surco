@@ -1,0 +1,1077 @@
+diff --git a/Source/Core/Rendering/DamageRegion.cpp b/Source/Core/Rendering/DamageRegion.cpp
+index 75d7e79..54bee5b 100644
+--- a/Source/Core/Rendering/DamageRegion.cpp
++++ b/Source/Core/Rendering/DamageRegion.cpp
+@@ -89,7 +89,7 @@ void DamageRegion::clear() {
+     collapsed_ = false;
+ }
+ 
+-void DamageRegion::coalesce(size_t count) {
++void DamageRegion::coalesce(size_t count, int64_t worth) {
+     const auto area = [](PixelBounds rect) { return int64_t(rect.width) * int64_t(rect.height); };
+     while (rects_.size() > 1) {
+         size_t first = 0;
+@@ -105,7 +105,7 @@ void DamageRegion::coalesce(size_t count) {
+                 }
+             }
+         }
+-        if (least > 0 && rects_.size() <= count) {
++        if (least > worth && rects_.size() <= count) {
+             return;
+         }
+         rects_[first] = unitedPixelBounds(rects_[first], rects_[second]);
+diff --git a/Source/Core/Rendering/DamageRegion.h b/Source/Core/Rendering/DamageRegion.h
+index 29fa707..400cc89 100644
+--- a/Source/Core/Rendering/DamageRegion.h
++++ b/Source/Core/Rendering/DamageRegion.h
+@@ -33,9 +33,9 @@ public:
+     /// Keeps only what lies inside `bounds`.
+     void intersect(PixelBounds bounds);
+     void clear();
+-    /// Unites the rectangles that cover no more together than apart, and then the closest ones until at most
+-    /// `count` are left.
+-    void coalesce(size_t count);
++    /// Unites the rectangles that cover at most `worth` pixels more together than apart, and then the closest ones
++    /// until at most `count` are left.
++    void coalesce(size_t count, int64_t worth = 0);
+ 
+     bool isEmpty() const { return rects_.empty(); }
+     /// Whether the region collapsed to one bounding rectangle.
+diff --git a/Source/Core/Rendering/FrameProjection.cpp b/Source/Core/Rendering/FrameProjection.cpp
+index 1f78034..c303e17 100644
+--- a/Source/Core/Rendering/FrameProjection.cpp
++++ b/Source/Core/Rendering/FrameProjection.cpp
+@@ -67,6 +67,17 @@ std::optional<std::array<float, 4>> pixelRegion(const Rect &read, const CaptureT
+ 
+ // MARK: - Capture regions
+ 
++namespace {
++
++/// What a backdrop group captures, in its list's points: a glass backdrop, its bounded capture limit; any other, its
++/// raster rect dilated by its margin.
++Rect capturedRect(const DeferredGroup &group) {
++    const Rect limit = rectForProjectionBounds(group.captureLimit);
++    return isNullRect(limit) ? insetRect(group.rasterRect, -group.targetMargin(), -group.targetMargin()) : limit;
++}
++
++} // namespace
++
+ Rect projectionCaptureBounds(const ContentList &contents) {
+     Rect bounds = nullRect();
+     for (const auto &entry : contents) {
+@@ -82,7 +93,7 @@ Rect projectionCaptureBounds(const ContentList &contents) {
+                 bounds = unionRects(bounds, offsetRect(childBounds, origin.x, origin.y));
+             }
+             if (group->capturesBackdrop) {
+-                bounds = unionRects(bounds, insetRect(group->rasterRect, -group->targetMargin(), -group->targetMargin()));
++                bounds = unionRects(bounds, capturedRect(*group));
+             }
+         }
+     }
+@@ -108,11 +119,7 @@ Rect projectionReadRect(const DeferredGroup &group, double renderScale) {
+ }
+ 
+ std::optional<std::array<float, 4>> fullCaptureRegion(const DeferredGroup &group, const CaptureTarget &capture, double renderScale) {
+-    // A glass backdrop uses its bounded capture limit; other backdrops capture their raster rect
+-    // dilated by their margin.
+-    const Rect limit = rectForProjectionBounds(group.captureLimit);
+-    const Rect captured = isNullRect(limit) ? insetRect(group.rasterRect, -group.targetMargin(), -group.targetMargin()) : limit;
+-    return pixelRegion(offsetRect(captured, capture.offset.x, capture.offset.y), capture, renderScale);
++    return pixelRegion(offsetRect(capturedRect(group), capture.offset.x, capture.offset.y), capture, renderScale);
+ }
+ 
+ std::optional<std::array<float, 4>> accumulatorRegion(const DeferredGroup &group, const CaptureTarget &capture, double renderScale) {
+diff --git a/Source/Platform/Vulkan/Composite.cpp b/Source/Platform/Vulkan/Composite.cpp
+index cbd66b1..71bd9d7 100644
+--- a/Source/Platform/Vulkan/Composite.cpp
++++ b/Source/Platform/Vulkan/Composite.cpp
+@@ -96,7 +96,8 @@ void fillColorBlendState(
+     VkPipelineColorBlendStateCreateInfo &colorBlend,
+     VkPipelineColorBlendAttachmentState (&attachments)[2],
+     const VkPipelineColorBlendAttachmentState &primary,
+-    RenderPassMode passMode
++    RenderPassMode passMode,
++    OwnReads ownReads
+ ) {
+     attachments[0] = primary;
+     attachments[1] = {};
+@@ -104,7 +105,7 @@ void fillColorBlendState(
+     attachments[1].colorWriteMask = 0;
+     colorBlend = {};
+     colorBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+-    if (passMode != RenderPassMode::standard) {
++    if (passMode != RenderPassMode::standard && ownReads == OwnReads::ordered) {
+         #if defined( VK_EXT_rasterization_order_attachment_access )
+         colorBlend.flags = VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT;
+         #endif
+@@ -436,7 +437,7 @@ bool CompositePipelines::prepare(VkFormat format) {
+         return false;
+     }
+     std::vector<RenderPassMode> passModes{RenderPassMode::standard};
+-    if (device_.capabilities().supportsRasterizationOrderColorAttachmentAccess) {
++    if (device_.capabilities().readsOwnAttachment()) {
+         passModes.push_back(RenderPassMode::programmableBlend);
+         if (device_.capabilities().supportsIndependentBlend) {
+             passModes.push_back(RenderPassMode::cornerMaskAttachment);
+@@ -589,7 +590,7 @@ VkPipeline CompositePipelines::pipeline(
+ 
+     VkPipelineColorBlendAttachmentState blendAttachments[2]{};
+     VkPipelineColorBlendStateCreateInfo colorBlend{};
+-    fillColorBlendState(colorBlend, blendAttachments, compositeBlendAttachment(mode, opaque), passMode);
++    fillColorBlendState(colorBlend, blendAttachments, compositeBlendAttachment(mode, opaque), passMode, device_.capabilities().ownReads);
+ 
+     const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+     VkPipelineDynamicStateCreateInfo dynamicState{};
+@@ -718,7 +719,7 @@ VkPipeline CompositePipelines::shadowPipeline(
+ 
+     VkPipelineColorBlendAttachmentState blendAttachments[2]{};
+     VkPipelineColorBlendStateCreateInfo colorBlend{};
+-    fillColorBlendState(colorBlend, blendAttachments, compositeBlendAttachment(mode, false), passMode);
++    fillColorBlendState(colorBlend, blendAttachments, compositeBlendAttachment(mode, false), passMode, device_.capabilities().ownReads);
+ 
+     const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+     VkPipelineDynamicStateCreateInfo dynamicState{};
+@@ -814,7 +815,7 @@ VkPipeline CompositePipelines::createExtendedPipeline(
+ 
+     VkPipelineColorBlendAttachmentState blendAttachments[2]{};
+     VkPipelineColorBlendStateCreateInfo colorBlend{};
+-    fillColorBlendState(colorBlend, blendAttachments, compositeBlendAttachment(mode, false), passMode);
++    fillColorBlendState(colorBlend, blendAttachments, compositeBlendAttachment(mode, false), passMode, device_.capabilities().ownReads);
+ 
+     const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+     VkPipelineDynamicStateCreateInfo dynamicState{};
+@@ -1013,7 +1014,7 @@ VkPipeline CompositePipelines::sdfEffectPipeline(
+ 
+     VkPipelineColorBlendAttachmentState blendAttachments[2]{};
+     VkPipelineColorBlendStateCreateInfo colorBlend{};
+-    fillColorBlendState(colorBlend, blendAttachments, compositeBlendAttachment(mode, false), passMode);
++    fillColorBlendState(colorBlend, blendAttachments, compositeBlendAttachment(mode, false), passMode, device_.capabilities().ownReads);
+ 
+     const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
+     VkPipelineDynamicStateCreateInfo dynamicState{};
+@@ -1774,6 +1775,12 @@ PreparedCompositeRun prepareCompositeRun(
+         }
+     }
+ 
++    for (const CompositeInstanceData &instance : instances) {
++        ClipBounds &covered = prepared.covered.emplace_back();
++        covered.add(instance.positionRect[0], -instance.positionRect[1]);
++        covered.add(instance.positionRect[2], -instance.positionRect[3]);
++    }
++
+     if (!instances.empty()) {
+         draw->instances = uploads.allocate(
+             instances.data(),
+@@ -1821,7 +1828,7 @@ PreparedCompositeRun prepareCompositeRun(
+         }
+ 
+         VkRect2D runScissor{{0, 0}, {width, height}};
+-        vkCmdSetScissor(cmd, 0, 1, &runScissor);
++        setScissor(cmd, target, runScissor);
+ 
+         const bool setsViewport = width != target.width || height != target.height;
+         if (setsViewport) {
+@@ -1942,7 +1949,7 @@ PreparedCompositeRun prepareCompositeRun(
+                 {static_cast<int32_t>(left), static_cast<int32_t>(top)},
+                 {right - left, bottom - top}
+             };
+-            vkCmdSetScissor(cmd, 0, 1, &meshScissor);
++            setScissor(cmd, target, meshScissor);
+ 
+             const VkBuffer vertexBuffers[2] = {batch.meshVertices.buffer, draw->instances.buffer};
+             const VkDeviceSize vertexOffsets[2] = {batch.meshVertices.offset, draw->instances.offset};
+@@ -1951,7 +1958,7 @@ PreparedCompositeRun prepareCompositeRun(
+             vkCmdDrawIndexed(cmd, batch.indexCount, batch.instanceCount, 0, 0, batch.firstInstance);
+ 
+             vkCmdBindVertexBuffers(cmd, 0, 1, &instanceBuf, &instanceOff);
+-            vkCmdSetScissor(cmd, 0, 1, &runScissor);
++            setScissor(cmd, target, runScissor);
+         }
+ 
+         if (setsViewport) {
+diff --git a/Source/Platform/Vulkan/Composite.h b/Source/Platform/Vulkan/Composite.h
+index 98940df..9381ad3 100644
+--- a/Source/Platform/Vulkan/Composite.h
++++ b/Source/Platform/Vulkan/Composite.h
+@@ -212,6 +212,8 @@ private:
+ struct PreparedCompositeRun {
+     RenderDraw draw;
+     std::vector<rendering::SurfaceRef> reads;
++    /// What each instance covers.
++    std::vector<ClipBounds> covered;
+     uint32_t unsupportedBatches = 0;
+ };
+ 
+diff --git a/Source/Platform/Vulkan/CornerMask.cpp b/Source/Platform/Vulkan/CornerMask.cpp
+index 5088918..934ec9d 100644
+--- a/Source/Platform/Vulkan/CornerMask.cpp
++++ b/Source/Platform/Vulkan/CornerMask.cpp
+@@ -306,7 +306,7 @@ VkPipeline CornerMaskPipelines::pipeline(Kind kind, VkFormat format, RenderPassM
+ 
+     VkPipelineColorBlendStateCreateInfo colorBlend{};
+     colorBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+-    if (passMode != RenderPassMode::standard) {
++    if (passMode != RenderPassMode::standard && device_.capabilities().ownReads == OwnReads::ordered) {
+         #if defined( VK_EXT_rasterization_order_attachment_access )
+         colorBlend.flags = VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT;
+         #endif
+@@ -350,14 +350,14 @@ bool CornerMaskPipelines::hasPipelines(VkFormat format) {
+ }
+ 
+ bool CornerMaskPipelines::hasAliasedPipelines(VkFormat format) {
+-    return device_.capabilities().supportsRasterizationOrderColorAttachmentAccess &&
++    return device_.capabilities().readsOwnAttachment() &&
+         pipeline(Kind::copy, format, RenderPassMode::cornerMaskAttachment) != VK_NULL_HANDLE &&
+         pipeline(Kind::attachmentRestore, format, RenderPassMode::cornerMaskAttachment) != VK_NULL_HANDLE;
+ }
+ 
+ bool CornerMaskPipelines::hasPackedPipelines(VkFormat format, rendering::CornerMaskRestore restore) {
+     if (restore == rendering::CornerMaskRestore::texture) {
+-        return device_.capabilities().supportsRasterizationOrderColorAttachmentAccess &&
++        return device_.capabilities().readsOwnAttachment() &&
+             pipeline(Kind::save, format) != VK_NULL_HANDLE &&
+             pipeline(Kind::textureRestore, format, RenderPassMode::programmableBlend) != VK_NULL_HANDLE;
+     }
+@@ -460,6 +460,28 @@ bool CornerMaskPipelines::recordSave(
+     return true;
+ }
+ 
++namespace {
++
++/// The output's pixels under a corner mask's triangles.
++rendering::DamageRegion drawnRegion(const rendering::CornerMaskDraw &draw, const rendering::FrameOperation &operation) {
++    rendering::DamageRegion drawn;
++    const auto &indices = draw.indices->indices;
++    for (size_t first = 0; first + 3 <= indices.size(); first += 3) {
++        ClipBounds covered;
++        for (size_t corner = first; corner < first + 3; ++corner) {
++            const auto &position = draw.vertices[indices[corner]].position;
++            covered.add(
++                position[0] * draw.projection[0] + draw.projection[2],
++                -(position[1] * draw.projection[1] + draw.projection[3])
++            );
++        }
++        drawn.add(covered.pixels(operation.outputWidth, operation.outputHeight));
++    }
++    return drawn;
++}
++
++} // namespace
++
+ bool CornerMaskPipelines::recordCopy(
+     FrameEncoder &encoder,
+     size_t operation,
+@@ -520,13 +542,15 @@ bool CornerMaskPipelines::recordCopy(
+             if (set == VK_NULL_HANDLE) {
+                 return;
+             }
++            waitForOwnWrites(cmd, target);
+             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, copyPipe);
+             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &set, 0, nullptr);
+             const VkDeviceSize vbOffset = vertexData.offset;
+             vkCmdBindVertexBuffers(cmd, 0, 1, &vertexData.buffer, &vbOffset);
+             vkCmdBindIndexBuffer(cmd, indexData.buffer, indexData.offset, VK_INDEX_TYPE_UINT16);
+             vkCmdDrawIndexed(cmd, indexCount, 1, 0, 0, 0);
+-        }
++        },
++        drawnRegion(draw, encoder.frameRecorder().operation(operation))
+     );
+     return true;
+ }
+@@ -595,13 +619,15 @@ bool CornerMaskPipelines::recordRestore(
+                 if (set == VK_NULL_HANDLE) {
+                     return;
+                 }
++                waitForOwnWrites(cmd, target);
+                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, restorePipe);
+                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &set, 0, nullptr);
+                 const VkDeviceSize vbOffset = vertexData.offset;
+                 vkCmdBindVertexBuffers(cmd, 0, 1, &vertexData.buffer, &vbOffset);
+                 vkCmdBindIndexBuffer(cmd, indexData.buffer, indexData.offset, VK_INDEX_TYPE_UINT16);
+                 vkCmdDrawIndexed(cmd, indexCount, 1, 0, 0, 0);
+-            }
++            },
++            drawnRegion(draw, encoder.frameRecorder().operation(operation))
+         );
+         return true;
+     }
+@@ -682,7 +708,8 @@ bool CornerMaskPipelines::recordRestore(
+                 VkRect2D clipRect{};
+                 clipRect.offset = {static_cast<int32_t>(clip[0]), static_cast<int32_t>(clip[1])};
+                 clipRect.extent = {clip[2], clip[3]};
+-                vkCmdSetScissor(cmd, 0, 1, &clipRect);
++                waitForOwnWrites(cmd, target);
++                setScissor(cmd, target, clipRect);
+                 vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, state);
+                 vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &set, 0, nullptr);
+                 const VkDeviceSize vbOffset = vertexData.offset;
+@@ -693,8 +720,9 @@ bool CornerMaskPipelines::recordRestore(
+                 VkRect2D wholeRect{};
+                 wholeRect.offset = {static_cast<int32_t>(whole[0]), static_cast<int32_t>(whole[1])};
+                 wholeRect.extent = {std::max(whole[2], 1u), std::max(whole[3], 1u)};
+-                vkCmdSetScissor(cmd, 0, 1, &wholeRect);
+-            }
++                setScissor(cmd, target, wholeRect);
++            },
++            drawnRegion(draw, encoder.frameRecorder().operation(operation))
+         );
+         return true;
+     }
+@@ -752,7 +780,7 @@ bool CornerMaskPipelines::recordRestore(
+             VkRect2D clipRect{};
+             clipRect.offset = {static_cast<int32_t>(clip[0]), static_cast<int32_t>(clip[1])};
+             clipRect.extent = {clip[2], clip[3]};
+-            vkCmdSetScissor(cmd, 0, 1, &clipRect);
++            setScissor(cmd, target, clipRect);
+             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &set, 0, nullptr);
+             const VkDeviceSize vbOffset = vertexData.offset;
+             vkCmdBindVertexBuffers(cmd, 0, 1, &vertexData.buffer, &vbOffset);
+@@ -765,8 +793,9 @@ bool CornerMaskPipelines::recordRestore(
+             VkRect2D wholeRect{};
+             wholeRect.offset = {static_cast<int32_t>(whole[0]), static_cast<int32_t>(whole[1])};
+             wholeRect.extent = {std::max(whole[2], 1u), std::max(whole[3], 1u)};
+-            vkCmdSetScissor(cmd, 0, 1, &wholeRect);
+-        }
++            setScissor(cmd, target, wholeRect);
++        },
++        drawnRegion(draw, encoder.frameRecorder().operation(operation))
+     );
+     return true;
+ }
+diff --git a/Source/Platform/Vulkan/Device.cpp b/Source/Platform/Vulkan/Device.cpp
+index cb282d1..465d826 100644
+--- a/Source/Platform/Vulkan/Device.cpp
++++ b/Source/Platform/Vulkan/Device.cpp
+@@ -8,6 +8,7 @@
+ #include "Scene/VideoFrame.h"
+ #include "Vulkan/Enumeration.h"
+ #include <algorithm>
++#include <cstdlib>
+ #include <array>
+ #include <cstring>
+ #include <fstream>
+@@ -539,7 +540,7 @@ bool Device::initialize(const Options &options) {
+         if (rasterOrderFeatures.rasterizationOrderColorAttachmentAccess == VK_TRUE) {
+             rasterOrderFeatures.rasterizationOrderDepthAttachmentAccess = VK_FALSE;
+             rasterOrderFeatures.rasterizationOrderStencilAttachmentAccess = VK_FALSE;
+-            capabilities_.supportsRasterizationOrderColorAttachmentAccess = true;
++            capabilities_.ownReads = OwnReads::ordered;
+             enabledDeviceExtensions.push_back(VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME);
+             rasterOrderFeatures.pNext = devicePNext;
+             devicePNext = &rasterOrderFeatures;
+@@ -547,6 +548,22 @@ bool Device::initialize(const Options &options) {
+     }
+     #endif
+ 
++    // What the driver offers is above. What it is trusted with is here.
++    constexpr uint32_t kQualcomm = 0x5143;
++    capabilities_.copiesBGRAThroughTemporary = properties.vendorID == kQualcomm;
++    if (properties.vendorID == kQualcomm && capabilities_.ownReads == OwnReads::ordered) {
++        // Its draws read what was there before the pass drew (Adreno 830): masked corners showed what they cover.
++        capabilities_.ownReads = OwnReads::barriers;
++    }
++    if (const char *value = std::getenv("LIGHTMORPH_OWN_READS")) {
++        const std::string_view name(value);
++        if (name == "none") {
++            capabilities_.ownReads = OwnReads::none;
++        } else if (name == "barriers") {
++            capabilities_.ownReads = OwnReads::barriers;
++        }
++    }
++
+     #if defined(__linux__) && !defined(__ANDROID__)
+     // With the version 1.1 come the extensions these are made over.
+     const std::array<const char *, 4> bufferExtensions = {
+diff --git a/Source/Platform/Vulkan/Device.h b/Source/Platform/Vulkan/Device.h
+index 2401a6b..85de817 100644
+--- a/Source/Platform/Vulkan/Device.h
++++ b/Source/Platform/Vulkan/Device.h
+@@ -21,6 +21,16 @@
+ 
+ namespace lightmorph::vulkan {
+ 
++/// How a pass reads the pixels that it has drawn so far.
++enum class OwnReads : uint8_t {
++    /// It does not: the pass ends, and the next one samples them.
++    none,
++    /// After a barrier inside the pass.
++    barriers,
++    /// In the order of the draws, which the driver promises (`VK_EXT_rasterization_order_attachment_access`).
++    ordered,
++};
++
+ /// Native limits and per-format optimal-tiling feature bits queried from `VkPhysicalDevice`.
+ struct DeviceCapabilities {
+     uint32_t maxTextureDimension2D = 0;
+@@ -39,7 +49,7 @@ struct DeviceCapabilities {
+     bool supportsSurfaceMaintenance = false;
+     bool supportsPresentationFences = false;
+     bool supportsIncrementalPresent = false;
+-    bool supportsRasterizationOrderColorAttachmentAccess = false;
++    OwnReads ownReads = OwnReads::none;
+     bool supportsLazilyAllocatedMemory = false;
+     /// The driver clears an attachment with a draw shaded at 2 x 2, which loses texels while an earlier
+     /// pass still shades (RADV on RDNA 3, seen up to Mesa 26.3): a pass that clears waits for it.
+@@ -48,12 +58,19 @@ struct DeviceCapabilities {
+     /// frames (RADV on the Radeon 780M, Mesa 26.3): large pooled textures go without it.
+     /// shortcut: only the chip it was measured on, add others when they are seen to lose blocks.
+     bool compressionLosesBlocks = false;
++    /// The driver swaps the channels of what a buffer brings to a BGRA image in a temporary as large as the whole
++    /// image, however small the copy: 12 ms of the CPU for 4096 x 4096 on the Adreno 830, and nothing for RGBA.
++    bool copiesBGRAThroughTemporary = false;
+     /// Images can be made over the DMA buffers of other devices and programs, such as a video decoder's.
+     bool importsDMABuffers = false;
+     /// Images can be made over Android's hardware buffers.
+     bool importsHardwareBuffers = false;
+     std::unordered_map<uint32_t, VkFormatFeatureFlags> optimalFormatFeatures;
+ 
++    bool readsOwnAttachment() const {
++        return ownReads != OwnReads::none;
++    }
++
+     VkFormatFeatureFlags optimalFeatures(VkFormat format) const;
+     bool supportsFormat(VkFormat format, VkImageUsageFlags usage, bool blendedAttachment = false) const;
+     bool supportsLinearFiltering(VkFormat format) const;
+diff --git a/Source/Platform/Vulkan/Filters/FilterPipelines.cpp b/Source/Platform/Vulkan/Filters/FilterPipelines.cpp
+index 3322e1f..d0cf296 100644
+--- a/Source/Platform/Vulkan/Filters/FilterPipelines.cpp
++++ b/Source/Platform/Vulkan/Filters/FilterPipelines.cpp
+@@ -329,7 +329,7 @@ VkPipeline FilterPipelines::pipeline(Kind kind, VkFormat format) {
+ 
+ VkPipeline FilterPipelines::vibrantCompositePipeline(VkFormat format, RenderPassMode passMode) {
+     if (format == VK_FORMAT_UNDEFINED ||
+-        !device_.capabilities().supportsRasterizationOrderColorAttachmentAccess ||
++        !device_.capabilities().readsOwnAttachment() ||
+         !ensureInitialized()) {
+         return VK_NULL_HANDLE;
+     }
+@@ -392,7 +392,9 @@ VkPipeline FilterPipelines::vibrantCompositePipeline(VkFormat format, RenderPass
+     VkPipelineColorBlendStateCreateInfo colorBlend{};
+     colorBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+     #if defined( VK_EXT_rasterization_order_attachment_access )
+-    colorBlend.flags = VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT;
++    if (device_.capabilities().ownReads == OwnReads::ordered) {
++        colorBlend.flags = VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT;
++    }
+     #endif
+     colorBlend.attachmentCount = passMode == RenderPassMode::cornerMaskAttachment ? 2u : 1u;
+     colorBlend.pAttachments = colorAttachments;
+@@ -521,8 +523,9 @@ bool FilterPipelines::recordVibrantComposite(
+                 {static_cast<int32_t>(scissorRect[0]), static_cast<int32_t>(scissorRect[1])},
+                 {scissorRect[2], scissorRect[3]},
+             };
++            waitForOwnWrites(cmd, target);
+             vkCmdSetViewport(cmd, 0, 1, &vp);
+-            vkCmdSetScissor(cmd, 0, 1, &sc);
++            setScissor(cmd, target, sc);
+             vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, state);
+             vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeLayout, 0, 1, &set, 0, nullptr);
+             vkCmdDraw(cmd, 4, 1, 0, 0);
+@@ -537,8 +540,14 @@ bool FilterPipelines::recordVibrantComposite(
+             };
+             VkRect2D fullScissor{{0, 0}, {target.width, target.height}};
+             vkCmdSetViewport(cmd, 0, 1, &fullViewport);
+-            vkCmdSetScissor(cmd, 0, 1, &fullScissor);
+-        }
++            setScissor(cmd, target, fullScissor);
++        },
++        rendering::DamageRegion(rendering::PixelBounds{
++            static_cast<int32_t>(scissorRect[0]),
++            static_cast<int32_t>(scissorRect[1]),
++            static_cast<int32_t>(scissorRect[2]),
++            static_cast<int32_t>(scissorRect[3]),
++        })
+     );
+     return true;
+ }
+diff --git a/Source/Platform/Vulkan/Filters/FilterPipelines.h b/Source/Platform/Vulkan/Filters/FilterPipelines.h
+index 3fe72d6..af3ab0e 100644
+--- a/Source/Platform/Vulkan/Filters/FilterPipelines.h
++++ b/Source/Platform/Vulkan/Filters/FilterPipelines.h
+@@ -87,7 +87,7 @@ public:
+         for (uint32_t kind = 0; kind < kKindCount; ++kind) {
+             pipeline(static_cast<Kind>(kind), format);
+         }
+-        if (device_.capabilities().supportsRasterizationOrderColorAttachmentAccess) {
++        if (device_.capabilities().readsOwnAttachment()) {
+             vibrantCompositePipeline(format, RenderPassMode::programmableBlend);
+             if (device_.capabilities().supportsIndependentBlend) {
+                 vibrantCompositePipeline(format, RenderPassMode::cornerMaskAttachment);
+diff --git a/Source/Platform/Vulkan/FrameEncoder.cpp b/Source/Platform/Vulkan/FrameEncoder.cpp
+index 5c282f7..4d44487 100644
+--- a/Source/Platform/Vulkan/FrameEncoder.cpp
++++ b/Source/Platform/Vulkan/FrameEncoder.cpp
+@@ -6,6 +6,7 @@
+ #include "Vulkan/FrameEncoder.h"
+ #include "Diagnostics/Diagnostics.h"
+ #include <algorithm>
++#include <cmath>
+ 
+ namespace lightmorph::vulkan {
+ 
+@@ -23,6 +24,13 @@ constexpr VkAccessFlags kWriteAccessMask =
+     VK_ACCESS_SHADER_WRITE_BIT |
+     VK_ACCESS_TRANSFER_WRITE_BIT;
+ 
++// What a draw that reads its own attachment waits for, and what waits.
++constexpr VkPipelineStageFlags kOwnStages =
++    VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
++constexpr VkAccessFlags kOwnWrites = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
++constexpr VkAccessFlags kOwnAccesses =
++    VK_ACCESS_INPUT_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
++
+ VkClearValue clearColorValue(const rendering::ClearColor &clear) {
+     VkClearValue value{};
+     value.color.float32[0] = static_cast<float>(clear.red);
+@@ -57,6 +65,26 @@ VkImageUsageFlags requiredImageUsage(ResourceUsage usage) {
+     return flags;
+ }
+ 
++void waitForOwnWrites(VkCommandBuffer cmd, const DrawTarget &target) {
++    if (target.ownReads != OwnReads::barriers) {
++        return;
++    }
++    const VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, kOwnWrites, kOwnAccesses};
++    vkCmdPipelineBarrier(
++        cmd, kOwnStages, kOwnStages, VK_DEPENDENCY_BY_REGION_BIT, 1, &barrier, 0, nullptr, 0, nullptr
++    );
++}
++
++void setScissor(VkCommandBuffer cmd, const DrawTarget &target, VkRect2D rect) {
++    const auto [x, y, width, height] = rendering::intersectedPixelBounds(
++        {rect.offset.x, rect.offset.y, static_cast<int32_t>(rect.extent.width), static_cast<int32_t>(rect.extent.height)},
++        {target.area.offset.x, target.area.offset.y, static_cast<int32_t>(target.area.extent.width),
++         static_cast<int32_t>(target.area.extent.height)}
++    );
++    const VkRect2D scissor{{x, y}, {static_cast<uint32_t>(width), static_cast<uint32_t>(height)}};
++    vkCmdSetScissor(cmd, 0, 1, &scissor);
++}
++
+ FrameEncoder::FrameEncoder(Device &device, SurfaceTable &surfaces, DescriptorArena &descriptors)
+     : device_(device),
+       surfaces_(surfaces),
+@@ -87,7 +115,7 @@ VkRenderPass FrameEncoder::renderPass(
+     VkAttachmentStoreOp storeOp,
+     RenderPassMode mode
+ ) {
+-    if (mode != RenderPassMode::standard && !device_.capabilities().supportsRasterizationOrderColorAttachmentAccess) {
++    if (mode != RenderPassMode::standard && !device_.capabilities().readsOwnAttachment()) {
+         return VK_NULL_HANDLE;
+     }
+     const RenderPassKey key{format, loadOp, storeOp, mode};
+@@ -136,9 +164,15 @@ VkRenderPass FrameEncoder::renderPass(
+     subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+     subpass.colorAttachmentCount = dualAttachment ? 2u : 1u;
+     subpass.pColorAttachments = colorRefs;
++    const VkSubpassDependency ownWrites{
++        0, 0, kOwnStages, kOwnStages, kOwnWrites, kOwnAccesses, VK_DEPENDENCY_BY_REGION_BIT
++    };
++    const bool ordered = device_.capabilities().ownReads == OwnReads::ordered;
+     if (programmable) {
+         #if defined( VK_EXT_rasterization_order_attachment_access )
+-        subpass.flags = VK_SUBPASS_DESCRIPTION_RASTERIZATION_ORDER_ATTACHMENT_COLOR_ACCESS_BIT_EXT;
++        if (ordered) {
++            subpass.flags = VK_SUBPASS_DESCRIPTION_RASTERIZATION_ORDER_ATTACHMENT_COLOR_ACCESS_BIT_EXT;
++        }
+         #endif
+         subpass.inputAttachmentCount = dualAttachment ? 2u : 1u;
+         subpass.pInputAttachments = inputRefs;
+@@ -150,6 +184,10 @@ VkRenderPass FrameEncoder::renderPass(
+     info.pAttachments = attachments;
+     info.subpassCount = 1;
+     info.pSubpasses = &subpass;
++    if (programmable && !ordered) {
++        info.dependencyCount = 1;
++        info.pDependencies = &ownWrites;
++    }
+ 
+     VkRenderPass created = VK_NULL_HANDLE;
+     if (vkCreateRenderPass(device_.device(), &info, nullptr, &created) != VK_SUCCESS) {
+@@ -225,10 +263,44 @@ void FrameEncoder::markUsesCornerMaskAttachment(size_t operation) {
+     }
+ }
+ 
++void ClipBounds::add(double x, double y) {
++    x = std::clamp(x, -1.0, 1.0);
++    y = std::clamp(y, -1.0, 1.0);
++    minX_ = std::min(minX_, x);
++    minY_ = std::min(minY_, y);
++    maxX_ = std::max(maxX_, x);
++    maxY_ = std::max(maxY_, y);
++}
++
++rendering::PixelBounds ClipBounds::pixels(uint32_t width, uint32_t height) const {
++    if (!(maxX_ > minX_) || !(maxY_ > minY_)) {
++        return {};
++    }
++    const int32_t left = static_cast<int32_t>(std::floor((minX_ + 1) / 2 * width)) - 1;
++    const int32_t top = static_cast<int32_t>(std::floor((minY_ + 1) / 2 * height)) - 1;
++    const int32_t right = static_cast<int32_t>(std::ceil((maxX_ + 1) / 2 * width)) + 1;
++    const int32_t bottom = static_cast<int32_t>(std::ceil((maxY_ + 1) / 2 * height)) + 1;
++    return {left, top, right - left, bottom - top};
++}
++
++namespace {
++
++/// Adds what a draw changes to what its operation does, which is unknown as soon as one draw's is.
++void addDrawn(std::optional<rendering::DamageRegion> &all, const std::optional<rendering::DamageRegion> &drawn) {
++    if (!drawn) {
++        all.reset();
++    } else if (all) {
++        all->add(*drawn);
++    }
++}
++
++} // namespace
++
+ void FrameEncoder::addDraw(
+     size_t operation,
+     std::span<const rendering::SurfaceRef> reads,
+-    RenderDraw draw
++    RenderDraw draw,
++    std::optional<rendering::DamageRegion> drawn
+ ) {
+     FrameOperation &recorded = frame_.operation(operation);
+     if (recorded.kind != FrameOperationKind::draw || recorded.ended) {
+@@ -241,6 +313,7 @@ void FrameEncoder::addDraw(
+         }
+     }
+     bodies_[operation].draws.push_back(std::move(draw));
++    addDrawn(bodies_[operation].drawn, drawn);
+     frame_.appendNativeDrawStep(operation);
+ }
+ 
+@@ -248,7 +321,8 @@ void FrameEncoder::addCompositeRun(
+     size_t operation,
+     const rendering::CompositeRun &run,
+     std::span<const rendering::SurfaceRef> reads,
+-    RenderDraw draw
++    RenderDraw draw,
++    std::optional<rendering::DamageRegion> drawn
+ ) {
+     FrameOperation &recorded = frame_.operation(operation);
+     if (recorded.kind != FrameOperationKind::draw || recorded.ended) {
+@@ -266,6 +340,7 @@ void FrameEncoder::addCompositeRun(
+         }
+     }
+     bodies_[operation].draws.push_back(std::move(draw));
++    addDrawn(bodies_[operation].drawn, drawn);
+     frame_.appendCompositeRun(operation, run);
+ }
+ 
+@@ -809,6 +884,52 @@ void FrameEncoder::encodePass(const ScheduledPass &pass) {
+     }
+ }
+ 
++namespace {
++
++/// The tiles of `granularity` that hold `bounds`, within `limit`; one tile when nothing is drawn.
++rendering::PixelBounds granularBounds(rendering::PixelBounds bounds, VkExtent2D granularity, VkExtent2D limit) {
++    const auto span = [](int32_t start, int32_t length, uint32_t step, uint32_t end) {
++        step = std::max(step, 1u);
++        const auto clamped = [end](int64_t value) {
++            return static_cast<uint32_t>(std::clamp<int64_t>(value, 0, end));
++        };
++        const uint32_t first = std::min(clamped(start), end - 1) / step * step;
++        const uint32_t last = std::max(clamped(int64_t{start} + std::max(length, 0)), first + 1);
++        return std::pair(static_cast<int32_t>(first), static_cast<int32_t>(std::min((last + step - 1) / step * step, end) - first));
++    };
++    const auto [x, width] = span(bounds.x, bounds.width, granularity.width, limit.width);
++    const auto [y, height] = span(bounds.y, bounds.height, granularity.height, limit.height);
++    return {x, y, width, height};
++}
++
++/// The areas to open for what a resumed pass draws. None overlaps another: each is drawn on its own.
++std::vector<rendering::PixelBounds> resumedAreas(rendering::DamageRegion drawn, VkExtent2D granularity, VkExtent2D limit) {
++    constexpr size_t kMostAreas = 8;
++    // How many pixels cost as much to load and store as one more area to open.
++    constexpr int64_t kAreaCost = 128 * 1024;
++    drawn.coalesce(kMostAreas, kAreaCost);
++    std::vector<rendering::PixelBounds> areas;
++    for (const rendering::PixelBounds &rect : drawn.rects()) {
++        rendering::PixelBounds area = granularBounds(rect, granularity, limit);
++        for (size_t index = 0; index < areas.size();) {
++            if (rendering::isEmptyPixelBounds(rendering::intersectedPixelBounds(areas[index], area))) {
++                ++index;
++                continue;
++            }
++            area = rendering::unitedPixelBounds(areas[index], area);
++            areas.erase(areas.begin() + static_cast<ptrdiff_t>(index));
++            index = 0;
++        }
++        areas.push_back(area);
++    }
++    if (areas.empty()) {
++        areas.push_back(granularBounds({}, granularity, limit));
++    }
++    return areas;
++}
++
++} // namespace
++
+ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode, AuditRecord *audit) {
+     const FrameOperation &operation = frame_.operation(pass.firstOperation);
+     Image *output = image(operation.output);
+@@ -990,8 +1111,20 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
+     beginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
+     beginInfo.renderPass = vkPass;
+     beginInfo.framebuffer = framebuffer;
+-    beginInfo.renderArea.offset = {0, 0};
+-    beginInfo.renderArea.extent = {renderAreaWidth, renderAreaHeight};
++    beginInfo.renderArea = {{0, 0}, {renderAreaWidth, renderAreaHeight}};
++    std::vector<rendering::PixelBounds> areas;
++    if (loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) {
++        // A GPU that draws in tiles loads and stores all of the area, however little a resumed pass draws.
++        std::optional<rendering::DamageRegion> drawn = rendering::DamageRegion{};
++        for (size_t index = pass.firstOperation; index < pass.endOperation; ++index) {
++            addDrawn(drawn, bodies_[index].drawn);
++        }
++        if (drawn) {
++            VkExtent2D granularity{};
++            vkGetRenderAreaGranularity(device_.device(), vkPass, &granularity);
++            areas = resumedAreas(std::move(*drawn), granularity, beginInfo.renderArea.extent);
++        }
++    }
+     if (loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) {
+         if (device_.capabilities().clearsWaitForShading) {
+             vkCmdPipelineBarrier(
+@@ -1003,9 +1136,7 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
+         beginInfo.pClearValues = clearValues;
+     }
+ 
+-    vkCmdBeginRenderPass(cmd, &beginInfo, VK_SUBPASS_CONTENTS_INLINE);
+-
+-    VkViewport viewport{
++    const VkViewport viewport{
+         0.0f,
+         0.0f,
+         static_cast<float>(targetWidth),
+@@ -1013,11 +1144,7 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
+         0.0f,
+         1.0f
+     };
+-    VkRect2D scissor{{0, 0}, {targetWidth, targetHeight}};
+-    vkCmdSetViewport(cmd, 0, 1, &viewport);
+-    vkCmdSetScissor(cmd, 0, 1, &scissor);
+-
+-    const DrawTarget target{
++    DrawTarget target{
+         output,
+         output->format(),
+         vkPass,
+@@ -1026,14 +1153,30 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
+         passMode,
+         programmable ? view : VK_NULL_HANDLE,
+         auxiliary ? auxiliary->mipView(0) : VK_NULL_HANDLE,
++        device_.capabilities().ownReads,
++        {{0, 0}, {output->width(), output->height()}},
+     };
+-    for (size_t index = pass.firstOperation; index < pass.endOperation; ++index) {
+-        for (const RenderDraw &draw : bodies_[index].draws) {
+-            draw(cmd, target, audit);
++    const auto drawArea = [&] {
++        vkCmdBeginRenderPass(cmd, &beginInfo, VK_SUBPASS_CONTENTS_INLINE);
++        vkCmdSetViewport(cmd, 0, 1, &viewport);
++        setScissor(cmd, target, {{0, 0}, {targetWidth, targetHeight}});
++        for (size_t index = pass.firstOperation; index < pass.endOperation; ++index) {
++            for (const RenderDraw &draw : bodies_[index].draws) {
++                draw(cmd, target, audit);
++            }
+         }
++        vkCmdEndRenderPass(cmd);
++    };
++    if (areas.empty()) {
++        drawArea();
++    }
++    for (const rendering::PixelBounds &area : areas) {
++        beginInfo.renderArea = {
++            {area.x, area.y}, {static_cast<uint32_t>(area.width), static_cast<uint32_t>(area.height)}
++        };
++        target.area = beginInfo.renderArea;
++        drawArea();
+     }
+-
+-    vkCmdEndRenderPass(cmd);
+     if (auxiliary) {
+         auxiliary->setMipState(
+             0,
+diff --git a/Source/Platform/Vulkan/FrameEncoder.h b/Source/Platform/Vulkan/FrameEncoder.h
+index 30aefdb..d3a77fc 100644
+--- a/Source/Platform/Vulkan/FrameEncoder.h
++++ b/Source/Platform/Vulkan/FrameEncoder.h
+@@ -5,9 +5,11 @@
+ 
+ #pragma once
+ 
++#include "Rendering/DamageRegion.h"
+ #include "Rendering/FrameDescription.h"
+ #include "Rendering/FrameSchedule.h"
+ #include "Rendering/GaussianBlurRender.h"
++#include "Rendering/SurfaceCache.h"
+ #include "Vulkan/DescriptorArena.h"
+ #include "Vulkan/Device.h"
+ #include "Vulkan/MipmapGenerator.h"
+@@ -17,6 +19,7 @@
+ #include <functional>
+ #include <initializer_list>
+ #include <mutex>
++#include <optional>
+ #include <span>
+ #include <unordered_map>
+ #include <vector>
+@@ -45,6 +48,29 @@ struct DrawTarget {
+     RenderPassMode passMode = RenderPassMode::standard;
+     VkImageView colorInputView = VK_NULL_HANDLE;
+     VkImageView auxiliaryInputView = VK_NULL_HANDLE;
++    OwnReads ownReads = OwnReads::none;
++    /// What the pass opens of the image. A pass of several areas is drawn once in each.
++    VkRect2D area{};
++};
++
++/// Sets the scissor of a draw that said what it changes (`FrameEncoder::addDraw`), within the pass's area.
++void setScissor(VkCommandBuffer cmd, const DrawTarget &target, VkRect2D rect);
++
++/// Goes before a draw that reads what the pass has drawn so far.
++void waitForOwnWrites(VkCommandBuffer cmd, const DrawTarget &target);
++
++/// Gathers what a draw covers, in clip space with y pointing down.
++class ClipBounds {
++public:
++    void add(double x, double y);
++    /// The pixels of a target of this size that hold what was added, and one more around for the rounding.
++    rendering::PixelBounds pixels(uint32_t width, uint32_t height) const;
++
++private:
++    double minX_ = 1;
++    double minY_ = 1;
++    double maxX_ = -1;
++    double maxY_ = -1;
+ };
+ 
+ using RenderDraw = std::function<void(VkCommandBuffer, const DrawTarget &, AuditRecord *)>;
+@@ -115,16 +141,34 @@ public:
+     void markUsesProgrammableBlend(size_t operation);
+     void markUsesCornerMaskAttachment(size_t operation);
+ 
+-    void addDraw(size_t operation, std::span<const rendering::SurfaceRef> reads, RenderDraw draw);
+-    void addDraw(size_t operation, std::initializer_list<rendering::SurfaceRef> reads, RenderDraw draw) {
+-        addDraw(operation, std::span<const rendering::SurfaceRef>(reads.begin(), reads.size()), std::move(draw));
++    /// `drawn` holds every pixel of the output that the draw can change; without it, that is all of them. A draw
++    /// that says it sets its scissors with `setScissor`.
++    void addDraw(
++        size_t operation,
++        std::span<const rendering::SurfaceRef> reads,
++        RenderDraw draw,
++        std::optional<rendering::DamageRegion> drawn = std::nullopt
++    );
++    void addDraw(
++        size_t operation,
++        std::initializer_list<rendering::SurfaceRef> reads,
++        RenderDraw draw,
++        std::optional<rendering::DamageRegion> drawn = std::nullopt
++    ) {
++        addDraw(
++            operation,
++            std::span<const rendering::SurfaceRef>(reads.begin(), reads.size()),
++            std::move(draw),
++            std::move(drawn)
++        );
+     }
+ 
+     void addCompositeRun(
+         size_t operation,
+         const rendering::CompositeRun &run,
+         std::span<const rendering::SurfaceRef> reads,
+-        RenderDraw draw
++        RenderDraw draw,
++        std::optional<rendering::DamageRegion> drawn = std::nullopt
+     );
+ 
+     void endDraw(size_t operation);
+@@ -234,6 +278,8 @@ public:
+ private:
+     struct OperationBody {
+         std::vector<RenderDraw> draws;
++        /// The pixels that `draws` can change, or none when one of them does not say.
++        std::optional<rendering::DamageRegion> drawn = rendering::DamageRegion{};
+         std::vector<ComputeDispatch> dispatches;
+         NativeBlit blit;
+         std::function<void()> accessRecord;
+diff --git a/Source/Platform/Vulkan/LayerRenderer.cpp b/Source/Platform/Vulkan/LayerRenderer.cpp
+index 81988d8..ecb4f73 100644
+--- a/Source/Platform/Vulkan/LayerRenderer.cpp
++++ b/Source/Platform/Vulkan/LayerRenderer.cpp
+@@ -202,7 +202,15 @@ public:
+         if (prepared.unsupportedBatches) {
+             renderer_.reportEffectFailure("a composite run", "unsupported batch configuration");
+         }
+-        encoder.addCompositeRun(*open_, run, prepared.reads, std::move(prepared.draw));
++        const Image &target = *image(target_);
++        DamageRegion drawn;
++        for (const ClipBounds &covered : prepared.covered) {
++            drawn.add(covered.pixels(
++                std::min(run.scissorWidth, target.width()),
++                std::min(run.scissorHeight, target.height())
++            ));
++        }
++        encoder.addCompositeRun(*open_, run, prepared.reads, std::move(prepared.draw), std::move(drawn));
+     }
+ 
+     void endPass() override {
+@@ -914,7 +922,7 @@ public:
+ 
+ private:
+     bool targetSupportsProgrammableBlend() const {
+-        if (!renderer_.device_->capabilities().supportsRasterizationOrderColorAttachmentAccess) {
++        if (!renderer_.device_->capabilities().readsOwnAttachment()) {
+             return false;
+         }
+         const Image *target = image(target_);
+@@ -2122,7 +2130,7 @@ public:
+     }
+ 
+     bool supportsProgrammableBlending() const override {
+-        return renderer_.device_->capabilities().supportsRasterizationOrderColorAttachmentAccess;
++        return renderer_.device_->capabilities().readsOwnAttachment();
+     }
+ 
+     SurfaceRef createGradientColorMapSurface(
+@@ -2489,7 +2497,7 @@ bool LayerRenderer::prepare(VkFormat format) {
+                 projections_.pipeline(targetFormat);
+                 meshes_.pipeline(targetFormat);
+                 cornerMasks_.hasPipelines(targetFormat);
+-                if (device_->capabilities().supportsRasterizationOrderColorAttachmentAccess) {
++                if (device_->capabilities().readsOwnAttachment()) {
+                     if (device_->capabilities().supportsIndependentBlend) {
+                         cornerMasks_.hasAliasedPipelines(targetFormat);
+                     }
+diff --git a/Source/Platform/Vulkan/PixelFormat.cpp b/Source/Platform/Vulkan/PixelFormat.cpp
+index 5317975..3c16a26 100644
+--- a/Source/Platform/Vulkan/PixelFormat.cpp
++++ b/Source/Platform/Vulkan/PixelFormat.cpp
+@@ -53,7 +53,7 @@ VkFormat imageFormat(PixelFormat format, const DeviceCapabilities &capabilities)
+ VkFormat cpuBGRAImageFormat(const DeviceCapabilities &capabilities) {
+     const VkImageUsageFlags usage =
+         VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+-    if (capabilities.supportsFormat(VK_FORMAT_B8G8R8A8_UNORM, usage)) {
++    if (!capabilities.copiesBGRAThroughTemporary && capabilities.supportsFormat(VK_FORMAT_B8G8R8A8_UNORM, usage)) {
+         return VK_FORMAT_B8G8R8A8_UNORM;
+     }
+     if (capabilities.supportsFormat(VK_FORMAT_R8G8B8A8_UNORM, usage)) {
+@@ -166,7 +166,7 @@ VkImageUsageFlags imageUsageFlags(
+     }
+     if ((static_cast<uint8_t>(usage) & static_cast<uint8_t>(TextureUsage::RenderTarget)) != 0) {
+         flags |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+-        if (capabilities.supportsRasterizationOrderColorAttachmentAccess) {
++        if (capabilities.readsOwnAttachment()) {
+             flags |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+         }
+     }
+diff --git a/Source/Platform/Vulkan/PixelFormat.h b/Source/Platform/Vulkan/PixelFormat.h
+index eb528df..88947d4 100644
+--- a/Source/Platform/Vulkan/PixelFormat.h
++++ b/Source/Platform/Vulkan/PixelFormat.h
+@@ -22,7 +22,8 @@ namespace lightmorph::vulkan {
+ VkFormat imageFormat(PixelFormat format, const DeviceCapabilities &capabilities);
+ 
+ /// Preferred 8-bit format for CPU-uploaded BGRA8 textures (atlases, standalone images, LUTs),
+-/// avoiding CPU channel swapping when `VK_FORMAT_B8G8R8A8_UNORM` is supported.
++/// avoiding CPU channel swapping when `VK_FORMAT_B8G8R8A8_UNORM` is supported and the driver copies into it
++/// without a temporary.
+ VkFormat cpuBGRAImageFormat(const DeviceCapabilities &capabilities);
+ 
+ /// Maps a `VkFormat` back to `lightmorph::PixelFormat` when one corresponds to it.
+diff --git a/Source/Platform/Vulkan/RenderOutput.cpp b/Source/Platform/Vulkan/RenderOutput.cpp
+index dbf18cf..43c0452 100644
+--- a/Source/Platform/Vulkan/RenderOutput.cpp
++++ b/Source/Platform/Vulkan/RenderOutput.cpp
+@@ -57,7 +57,7 @@ OffscreenOutput::OffscreenOutput(
+         VK_IMAGE_USAGE_SAMPLED_BIT |
+         VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+         VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+-    if (device.capabilities().supportsRasterizationOrderColorAttachmentAccess) {
++    if (device.capabilities().readsOwnAttachment()) {
+         descriptor.usage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+     }
+     descriptor.mipLevelCount = 1;
+@@ -457,7 +457,7 @@ bool WindowOutput::recreateSwapchain() {
+ 
+     VkImageUsageFlags imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+     if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0 &&
+-        device_.capabilities().supportsRasterizationOrderColorAttachmentAccess) {
++        device_.capabilities().readsOwnAttachment()) {
+         imageUsage |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+     }
+     if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_SAMPLED_BIT) != 0) {
+diff --git a/Source/Platform/Vulkan/SDF/SDFFieldPass.cpp b/Source/Platform/Vulkan/SDF/SDFFieldPass.cpp
+index 8a7a753..2bf3318 100644
+--- a/Source/Platform/Vulkan/SDF/SDFFieldPass.cpp
++++ b/Source/Platform/Vulkan/SDF/SDFFieldPass.cpp
+@@ -277,7 +277,7 @@ VkPipeline SDFFieldPipelines::elementPipeline(ElementFragment kind) {
+ 
+     VkPipelineColorBlendStateCreateInfo colorBlend{};
+     colorBlend.sType = VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO;
+-    if (programmablePass) {
++    if (programmablePass && device_.capabilities().ownReads == OwnReads::ordered) {
+         #if defined( VK_EXT_rasterization_order_attachment_access )
+         colorBlend.flags = VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT;
+         #endif
+@@ -439,7 +439,7 @@ bool SDFFieldPipelines::drawField(
+     }
+ 
+     const bool useProgrammableBlend = anyReads &&
+-        device_.capabilities().supportsRasterizationOrderColorAttachmentAccess &&
++        device_.capabilities().readsOwnAttachment() &&
+         (targetImage->usage() & VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT) != 0;
+ 
+     struct ElementDraw {
+@@ -539,17 +539,21 @@ bool SDFFieldPipelines::drawField(
+             const VkPipeline pipeline = item.pipeline;
+             const VkPipelineLayout pipelineLayout = item.pipelineLayout;
+             const uint32_t count = item.counts[box];
++            const bool readsOwn = item.reads && useProgrammableBlend;
+             encoder.addDraw(
+                 operation,
+                 useProgrammableBlend ? std::initializer_list<SurfaceRef>{} : std::initializer_list<SurfaceRef>{copy},
+-                [pipeline, pipelineLayout, set, count, scissorWidth, scissorHeight, copyRoot](
++                [pipeline, pipelineLayout, set, count, scissorWidth, scissorHeight, copyRoot, readsOwn](
+                     VkCommandBuffer cmd,
+-                    const DrawTarget &,
++                    const DrawTarget &target,
+                     AuditRecord *audit
+                 ) {
+                     if (audit && copyRoot) {
+                         audit->reads.push_back(copyRoot);
+                     }
++                    if (readsOwn) {
++                        waitForOwnWrites(cmd, target);
++                    }
+                     VkRect2D scissor{{0, 0}, {scissorWidth, scissorHeight}};
+                     vkCmdSetScissor(cmd, 0, 1, &scissor);
+                     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+diff --git a/Source/Platform/Vulkan/SDF/SDFFieldPass.h b/Source/Platform/Vulkan/SDF/SDFFieldPass.h
+index 4434f2f..b2e91b6 100644
+--- a/Source/Platform/Vulkan/SDF/SDFFieldPass.h
++++ b/Source/Platform/Vulkan/SDF/SDFFieldPass.h
+@@ -35,7 +35,7 @@ public:
+ 
+     void prepare(VkFormat format) {
+         elementPipeline(ElementFragment::write);
+-        if (device_.capabilities().supportsRasterizationOrderColorAttachmentAccess) {
++        if (device_.capabilities().readsOwnAttachment()) {
+             elementPipeline(ElementFragment::writeInput);
+             elementPipeline(ElementFragment::unionInput);
+             elementPipeline(ElementFragment::subtractionInput);
+diff --git a/Source/Platform/Vulkan/TexturePool.cpp b/Source/Platform/Vulkan/TexturePool.cpp
+index acbc41e..d8c596f 100644
+--- a/Source/Platform/Vulkan/TexturePool.cpp
++++ b/Source/Platform/Vulkan/TexturePool.cpp
+@@ -30,7 +30,7 @@ TexturePoolKey imageKey(const Image &image) {
+ 
+ VkImageUsageFlags creationUsage(VkFormat format, TextureUsage usage, const DeviceCapabilities &capabilities) {
+     VkImageUsageFlags result = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+-    if (capabilities.supportsRasterizationOrderColorAttachmentAccess) {
++    if (capabilities.readsOwnAttachment()) {
+         result |= VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT;
+     }
+     if ((static_cast<uint8_t>(usage) & static_cast<uint8_t>(TextureUsage::ShaderWrite)) != 0) {

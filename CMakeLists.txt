@@ -19,14 +19,10 @@ if(EXISTS "${MUSIC_MORPHGLASS}/CMakeLists.txt")
     add_subdirectory("${MUSIC_MORPHGLASS}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/morphglass-build" EXCLUDE_FROM_ALL)
 else()
     include(FetchContent)
-    # shortcut: without the patch a page or a row of covers that is at its end can take no touch any more, on screens of
-    # 1.5, 2.625 or 3 pixels a point, and the small tab bar opens only at the top, and not on the way up; remove it here
-    # and in Platform/Android/morphglass.sh when Morphglass has both.
-    set(musicPatch "${CMAKE_CURRENT_SOURCE_DIR}/cmake/Morphglass.patch")
     # The one that this was tried with, so that a version is always built from the same.
     file(STRINGS cmake/Morphglass.commit musicCommit)
     FetchContent_Declare(morphglass GIT_REPOSITORY https://github.com/Niiihuel/Morphglass.git GIT_TAG ${musicCommit}
-        PATCH_COMMAND sh -c "git apply --reverse --check '${musicPatch}' 2> /dev/null || git apply '${musicPatch}'")
+        PATCH_COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch.sh" <SOURCE_DIR>)
     FetchContent_MakeAvailable(morphglass)
     set(MUSIC_MORPHGLASS "${morphglass_SOURCE_DIR}")
 endif()
