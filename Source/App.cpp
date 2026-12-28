@@ -339,6 +339,10 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         if (Engine::shared().state().address.empty()) {
             return;
         }
+        if (const auto writing = view()->window()->firstResponder()) {
+            // The player covers the search field: neither the keyboard nor the keys are for it any more.
+            writing->resignFirstResponder();
+        }
         const auto weak = std::weak_ptr(self());
         present(PlayerController::create(
             mode,
