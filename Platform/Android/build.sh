@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Builds the app for phones, or for the emulator with --emulator, and prints where it is.
+#   --32       for the televisions that only run 32 bits
 #   --demo     with an engine that makes everything up: no network, account or sound
 #   --release  as people get it, which cannot be debugged
 #   --install  puts it on what `adb devices` shows, and opens it
@@ -14,6 +15,7 @@ abi=arm64-v8a demo=OFF install=false kind=debug task=assembleDebug
 for arg in "$@"; do
     case $arg in
         --emulator) abi=x86_64 ;;
+        --32) abi=armeabi-v7a ;;
         --demo) demo=ON ;;
         --release) kind=release task=assembleRelease ;;
         --install) install=true ;;

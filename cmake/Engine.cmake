@@ -3,10 +3,15 @@ if(ANDROID)
     # The C in the engine's crates is compiled by the NDK too.
     string(REPLACE "arm64-v8a" "aarch64" musicArchitecture "${ANDROID_ABI}")
     set(MUSIC_ENGINE_TARGET ${musicArchitecture}-linux-android)
+    set(musicCompiler ${MUSIC_ENGINE_TARGET})
+    if(ANDROID_ABI STREQUAL "armeabi-v7a")
+        set(MUSIC_ENGINE_TARGET armv7-linux-androideabi)
+        set(musicCompiler armv7a-linux-androideabi)
+    endif()
     set(musicTools "${ANDROID_TOOLCHAIN_ROOT}/bin")
     string(REPLACE "-" "_" musicSuffix ${MUSIC_ENGINE_TARGET})
     set(MUSIC_ENGINE_CARGO ${CMAKE_COMMAND} -E env
-        "CC_${musicSuffix}=${musicTools}/${MUSIC_ENGINE_TARGET}${ANDROID_PLATFORM_LEVEL}-clang"
+        "CC_${musicSuffix}=${musicTools}/${musicCompiler}${ANDROID_PLATFORM_LEVEL}-clang"
         "AR_${musicSuffix}=${musicTools}/llvm-ar" cargo)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(MUSIC_ENGINE_TARGET aarch64-apple-ios)

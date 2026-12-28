@@ -13,6 +13,9 @@ constexpr std::array<double, 2> waveSide{1.9, 2.6};
 constexpr double lightSide = 1.9;
 // Of the light that is out of sight at each side, so that the waves have something to bring from there.
 constexpr double beyond = 0.14;
+// The points of its longer side, enlarged to those of the view: nothing in it is sharp, and whole it takes most of the
+// memory of a television.
+constexpr double drawnSide = 480;
 } // namespace
 
 std::shared_ptr<WaterView> WaterView::create() {
@@ -45,13 +48,15 @@ std::shared_ptr<WaterView> WaterView::create() {
 void WaterView::layoutSubviews() {
     View::layoutSubviews();
     const auto size = bounds().size;
-    const double longer = std::max(size.width, size.height);
-    const double out = longer * beyond;
-    stage_->setFrame({-out, -out, size.width + 2 * out, size.height + 2 * out});
-    light_->setBounds({0, 0, longer * lightSide, longer * lightSide});
+    const double scale = std::max({size.width, size.height, 1.0}) / drawnSide;
+    const double out = 2 * drawnSide * beyond;
+    stage_->setBounds({0, 0, size.width / scale + out, size.height / scale + out});
+    stage_->setTransform(lightmorph::Transform3D::scale(scale, scale, 1));
+    stage_->setCenter({size.width / 2, size.height / 2});
+    light_->setBounds({0, 0, drawnSide * lightSide, drawnSide * lightSide});
     for (size_t i = 0; i < bend.size(); ++i) {
-        waves_[i]->setBounds({0, 0, longer * waveSide[i], longer * waveSide[i]});
-        bends_[i]->setAmount(longer * bend[i]);
+        waves_[i]->setBounds({0, 0, drawnSide * waveSide[i], drawnSide * waveSide[i]});
+        bends_[i]->setAmount(drawnSide * bend[i]);
     }
     shade_->setFrame({0, 0, size.width, size.height});
     place();
@@ -60,10 +65,9 @@ void WaterView::layoutSubviews() {
 // The waves go one across the other, and the light behind them.
 void WaterView::place() {
     const auto size = stage_->bounds().size;
-    const double longer = std::max(bounds().size.width, bounds().size.height);
     const auto drift = [&](const std::shared_ptr<View> &view, double much, double across, double down) {
-        view->setCenter({size.width / 2 + longer * much * std::sin(time_ * across),
-                         size.height / 2 + longer * much * std::cos(time_ * down)});
+        view->setCenter({size.width / 2 + drawnSide * much * std::sin(time_ * across),
+                         size.height / 2 + drawnSide * much * std::cos(time_ * down)});
     };
     drift(light_, 0.25, 0.045, 0.06);
     drift(waves_[0], 0.28, 0.13, 0.1);
