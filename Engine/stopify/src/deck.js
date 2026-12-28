@@ -230,7 +230,12 @@ if (window === top && location.host === "www.deezer.com" && !window.surco) (() =
     const metadata = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(session), "metadata");
     if (metadata?.set) Reflect.defineProperty(session, "metadata", {
       configurable: true, get: metadata.get,
-      set(value) { if (!advert()) metadata.set.call(this, value); },
+      set(value) {
+        if (advert()) return;
+        // Deezer gives a picture for a corner, and a locked phone shows it as wide as its screen.
+        if (value) value.artwork = value.artwork.map(({ src }) => ({ src: src.replace(/\d+x\d+(?=[^/]*$)/, "1000x1000"), sizes: "1000x1000" }));
+        metadata.set.call(this, value);
+      },
     });
     const position = session.setPositionState?.bind(session);
     if (position) Reflect.set(session, "setPositionState", (...args) => { if (!advert()) position(...args); });
@@ -241,8 +246,10 @@ if (window === top && location.host === "www.deezer.com" && !window.surco) (() =
     for (const [action, name] of [["nexttrack", "next"], ["previoustrack", "previous"]]) {
       try { handle(action, () => tell(name)); } catch { /* Unsupported on this device. */ }
     }
+    // An iPhone puts the jumps of ten seconds in the place of the songs before and after.
+    const ours = ["nexttrack", "previoustrack", "seekbackward", "seekforward"];
     Reflect.set(session, "setActionHandler", (action, does) => {
-      if (!advert() && action !== "nexttrack" && action !== "previoustrack") handle(action, does);
+      if (!advert() && !ours.includes(action)) handle(action, does);
     });
   }
 
