@@ -28,6 +28,7 @@ struct Phone {
     jmethodID state = nullptr;
     jmethodID signIn = nullptr;
     jmethodID pickAvatar = nullptr;
+    jmethodID listen = nullptr;
     jmethodID routes = nullptr;
     jmethodID share = nullptr;
     jmethodID playerShown = nullptr;
@@ -159,12 +160,13 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     phone.state = env->GetStaticMethodID(phone.native, "state", "([B[B[B[B[BJJZZ)V");
     phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "()V");
     phone.pickAvatar = env->GetStaticMethodID(phone.native, "pickAvatar", "()V");
+    phone.listen = env->GetStaticMethodID(phone.native, "listen", "()V");
     phone.routes = env->GetStaticMethodID(phone.native, "routes", "()Z");
     phone.share = env->GetStaticMethodID(phone.native, "share", "([B[B)V");
     phone.playerShown = env->GetStaticMethodID(phone.native, "playerShown", "(Z)V");
     phone.install = env->GetStaticMethodID(phone.native, "install", "([B)V");
     return phone.run && phone.page && phone.script && phone.state && phone.signIn && phone.pickAvatar &&
-                   phone.routes && phone.share && phone.playerShown && phone.install
+                   phone.listen && phone.routes && phone.share && phone.playerShown && phone.install
                ? JNI_VERSION_1_6
                : JNI_ERR;
 }
@@ -185,6 +187,12 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArra
     options.pickAvatar = [] {
         if (const auto env = currentJNIEnv()) {
             env->CallStaticVoidMethod(phone.native, phone.pickAvatar);
+            clearJNIException(env);
+        }
+    };
+    options.listen = [] {
+        if (const auto env = currentJNIEnv()) {
+            env->CallStaticVoidMethod(phone.native, phone.listen);
             clearJNIException(env);
         }
     };
@@ -246,6 +254,10 @@ MUSIC_NATIVE(void, picked)(JNIEnv *env, jclass, jbyteArray file) {
     music::setAvatar(text(env, file));
 }
 
+MUSIC_NATIVE(void, heard)(JNIEnv *env, jclass, jbyteArray what) {
+    music::Engine::shared().heard(text(env, what));
+}
+
 MUSIC_NATIVE(void, notInstalled)(JNIEnv *env, jclass, jbyteArray reason) {
     music::failUpdate(text(env, reason));
 }
@@ -255,11 +267,12 @@ MUSIC_NATIVE(jlong, open)(JNIEnv *env, jclass, jobject view, jbyteArray cache) {
     session->view = env->NewGlobalRef(view);
     morphglass::AndroidHost::Options options;
     options.pipelineCacheDirectory = text(env, cache);
+    const auto type = env->GetObjectClass(view);
+    music::shell().television = env->CallBooleanMethod(view, env->GetMethodID(type, "isTelevision", "()Z")) == JNI_TRUE;
     session->host = morphglass::AndroidHost::create(options, nullptr, [] { return music::makeApp(); });
     if (!session->host) {
         return 0;
     }
-    const auto type = env->GetObjectClass(view);
     const auto method = [&](const char *name, const char *signature) {
         const auto found = env->GetMethodID(type, name, signature);
         clearJNIException(env);

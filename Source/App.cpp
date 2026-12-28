@@ -48,6 +48,8 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         TabBarController::viewDidLoad();
         view()->setBackgroundColor(Color::systemBackground());
         const auto weak = std::weak_ptr(self());
+        // The pages ask it what they are on.
+        shell().front = [weak] { return weak.lock()->front(); };
         home_ = tab(home);
         new_ = tab(fresh);
         radio_ = tab(radio);
@@ -82,7 +84,17 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         handlers.openRoutes = [weak](const std::shared_ptr<View> &source) { weak.lock()->openRoutes(source); };
         handlers.open = [weak](const Item &item) { weak.lock()->open(item); };
         transport_ = Transport::create(handlers);
-        setBottomAccessory(std::make_shared<TabAccessory>(transport_));
+        if (isOnTelevision()) {
+            // Its pages have what plays in their bar, where a remote gets to it, and all of the width.
+            setSidebarHidden(true);
+            KeyCommand play;
+            play.key = Key::PlayPause;
+            play.modifiers = 0;
+            play.handler = [] { Engine::shared().perform(MusicActionToggle); };
+            addKeyCommand(play);
+        } else {
+            setBottomAccessory(std::make_shared<TabAccessory>(transport_));
+        }
 
         KeyCommand space;
         space.key = Key::Space;
@@ -96,7 +108,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         settings.handler = [] { showSettings(); };
         addKeyCommand(settings);
 
-        shell().front = [weak] { return weak.lock()->front(); };
+        shell().player = [weak] { weak.lock()->openPlayer(PlayerMode::Cover); };
         shell().open = [weak](const Item &item) { weak.lock()->openFromAnywhere(item); };
         shell().transport = [weak] { return weak.lock()->transportPoint(); };
         Engine::shared().setSigningIn([weak](const std::string &login) {
@@ -161,6 +173,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     }
 
     void didSelectTab(TabBarController &, const std::shared_ptr<Tab> &, const std::shared_ptr<Tab> &) override {
+        if (isOnTelevision()) {
+            setSidebarHidden(true, true);
+        }
         view()->setNeedsLayout();
     }
 
@@ -441,6 +456,14 @@ Shell &shell() {
 
 bool isOnDesktop() {
     return shell().front()->traitCollection().userInterfaceIdiom == UserInterfaceIdiom::Mac;
+}
+
+bool isOnTelevision() {
+    return shell().television || shell().front()->traitCollection().userInterfaceIdiom == UserInterfaceIdiom::TV;
+}
+
+double pageScale() {
+    return isOnTelevision() ? 1.6 : 1;
 }
 
 std::shared_ptr<ViewController> makeApp() {

@@ -116,6 +116,87 @@ std::shared_ptr<BarButtonItem> accountItem() {
     }
     return item;
 }
+
+// Over the whole field of a television, so that a remote gets to it from any letter and any tab. Only its picture shows,
+// where the magnifying glass was.
+class VoiceControl final : public Control {
+    public:
+    void configure() {
+        setAccessibilityLabel(tr("Search by Voice"));
+        setAccessibilityTraits(AccessibilityTraits::Button);
+        picture_ = std::make_shared<ImageView>(symbol("mic.fill", 44));
+        picture_->setContentGravity(lightmorph::ContentGravity::Center);
+        picture_->setTintColor(Color::label());
+        place_ = std::make_shared<View>();
+        place_->setUserInteractionEnabled(false);
+        place_->addSubview(picture_);
+        addSubview(place_);
+    }
+    // Only the picture comes closer, on a white plate.
+    std::optional<FocusEffect> focusEffect() const override {
+        return FocusEffect{place_->bounds(), place_->bounds().size.height / 2, place_};
+    }
+    void focusDidChange(bool focused) override {
+        Control::focusDidChange(focused);
+        picture_->setTintColor(focused ? Color::black() : Color::label());
+    }
+
+    protected:
+    void layoutSubviews() override {
+        Control::layoutSubviews();
+        const double side = bounds().size.height;
+        place_->setBounds({0, 0, side, side});
+        place_->setCenter({47, side / 2});
+        picture_->setFrame({0, 0, side, side});
+    }
+
+    private:
+    std::shared_ptr<View> place_;
+    std::shared_ptr<ImageView> picture_;
+};
+
+class PlayingButton final : public Button {
+    public:
+    lightmorph::Size sizeThatFits(lightmorph::Size size) const override {
+        // Beside the tabs, which are in the middle.
+        return {std::min(232.0, Button::sizeThatFits(size).width), 60};
+    }
+};
+
+// On a television, in place of the small player: what plays, which opens the whole one.
+std::shared_ptr<BarButtonItem> playingItem() {
+    auto button = std::make_shared<PlayingButton>();
+    button->addAction([](const std::shared_ptr<Control> &) { shell().player(); }, ControlEvent::PrimaryActionTriggered);
+    const auto look = [weak = std::weak_ptr(button), shown = std::make_shared<std::string>()] {
+        const auto &state = Engine::shared().state();
+        const auto button = weak.lock();
+        if (!button || *shown == state.address) {
+            return;
+        }
+        *shown = state.address;
+        ButtonConfiguration configuration;
+        configuration.title = state.heading();
+        configuration.titleFont = Font::systemFont(26, FontWeight::Medium);
+        configuration.foregroundColor = Color::label();
+        configuration.image = symbol("music.note", 26);
+        configuration.imagePadding = 12;
+        configuration.contentInsets = {0, 12, 0, 20};
+        button->setConfiguration(configuration);
+        Engine::shared().picture(smallCover(state.cover), [weak, shown, address = state.address](const auto &image) {
+            if (const auto button = weak.lock(); button && image && *shown == address) {
+                auto configuration = *button->configuration();
+                configuration.image = round(*image, 44);
+                button->setConfiguration(configuration);
+            }
+        });
+    };
+    look();
+    Engine::shared().observe(button, look);
+    auto item = std::make_shared<BarButtonItem>(tr("Playing"));
+    item->setCustomView(std::move(button));
+    item->setSharesBackground(false);
+    return item;
+}
 } // namespace
 
 std::shared_ptr<PageController>
@@ -227,7 +308,7 @@ void PageController::viewDidLoad() {
         updatePicture();
     }
     view()->addSubview(collection_);
-    if (isArtist()) {
+    if (isArtist() && !isOnTelevision()) {
         portrait_ = Portrait::create();
         name_ = makeLabel(22, FontWeight::Bold);
         name_->setTextAlignment(TextAlignment::Center);
@@ -243,6 +324,8 @@ void PageController::viewDidLoad() {
         search->searchBar()->setScopeButtonTitles({"Deezer", tr("Your Library")});
         search->setSearchResultsUpdater(self());
         search->setDelegate(self());
+        // The words do not go up beside the tabs, which would cover the long ones.
+        search->setHidesNavigationBarDuringPresentation(!isOnTelevision());
         navigationItem()->setSearchController(search);
         navigationItem()->setHidesSearchBarWhenScrolling(false);
         results_->setOpener([weak](const Item &item) {
@@ -293,6 +376,15 @@ void PageController::placeTabs(bool animated) {
     }
 }
 
+void PageController::viewDidAppear(bool animated) {
+    ViewController::viewDidAppear(animated);
+    if (isOnTelevision()) {
+        // shortcut: the kit leaves the tabs where the page before had scrolled them to, out of sight and with the focus
+        // of a remote; remove this when it puts them back itself.
+        placeTransport();
+    }
+}
+
 void PageController::viewWillAppear(bool animated) {
     ViewController::viewWillAppear(animated);
     placeTabs(animated);
@@ -308,14 +400,66 @@ void PageController::viewWillAppear(bool animated) {
             items.push_back(std::make_shared<BarButtonItem>(tr("Update"), showUpdate));
         }
     }
-    if (!chosen_ && address_ == playlists && library_) {
+    // Its name would have to be written with the letters of the system.
+    if (!chosen_ && address_ == playlists && library_ && !isOnTelevision()) {
         items.push_back(std::make_shared<BarButtonItem>(tr("New Playlist"), [] { makePlaylist(); }));
         items.back()->setImage(symbol("plus", 18));
     }
-    if (!items.empty()) {
-        navigationItem()->setRightBarButtonItems(std::move(items));
+    if (!items.empty() || isOnTelevision()) {
+        setItems(std::move(items));
     }
     updateItems();
+}
+
+void PageController::setItems(std::vector<std::shared_ptr<BarButtonItem>> items) {
+    if (isOnTelevision() && !Engine::shared().state().address.empty()) {
+        if (!playing_) {
+            playing_ = playingItem();
+        }
+        items.push_back(playing_);
+    }
+    navigationItem()->setRightBarButtonItems(std::move(items));
+}
+
+// Where a remote begins: what the page is for, instead of its bar or the name of a section.
+std::shared_ptr<View> PageController::firstToFocus() {
+    if (!collection_ || !loaded_) {
+        return nullptr;
+    }
+    collection_->layoutIfNeeded();
+    for (size_t section = 0; section < sections_.size(); ++section) {
+        const auto cell = collection_->cellForItemAtIndexPath({.section = section, .item = 0});
+        const auto header = std::dynamic_pointer_cast<HeaderCell>(cell);
+        if (header && !header->play()->isHidden()) {
+            return header->play();
+        }
+        if (cell && !header) {
+            return cell;
+        }
+    }
+    return nullptr;
+}
+
+// Only the first time: after that it is where it was. A search begins at its letters.
+std::shared_ptr<View> PageController::preferredFocusedView() {
+    const auto first = results_ || focused_ ? nullptr : firstToFocus();
+    focused_ = focused_ || first;
+    return first;
+}
+
+// When the page comes after its bar, unless the remote already went somewhere else.
+void PageController::focusFirst() {
+    const auto window = view()->window();
+    const auto navigation = navigationController();
+    if (!isOnTelevision() || results_ || !window || !navigation || navigation->topViewController().get() != this) {
+        return;
+    }
+    if (const auto now = window->focusSystem().focusedView(); now && !now->isDescendantOfView(navigation->view())) {
+        return;
+    }
+    if (const auto first = firstToFocus()) {
+        window->focusSystem().focus(first);
+    }
 }
 
 void PageController::updateItems() {
@@ -325,6 +469,7 @@ void PageController::updateItems() {
         );
         // The categories stay until there is something in place of them.
         navigationItem()->searchController()->setShowsSearchResultsController(isCompact() && !found_.empty());
+        makeVoice();
     }
     if (!hasHeader(address_) || (page_.sections.empty() && !(own_ && loaded_))) {
         return;
@@ -341,7 +486,8 @@ void PageController::updateItems() {
         }));
         items.back()->setImage(symbol("line.3.horizontal.decrease", 18));
     }
-    if (!linkOf(address_).empty()) {
+    // There is nobody to send it to from a television.
+    if (!linkOf(address_).empty() && !isOnTelevision()) {
         auto send = std::make_shared<BarButtonItem>(tr("Share"));
         send->setPrimaryAction(Action::create(tr("Share"), [weak = std::weak_ptr(self()), button = std::weak_ptr(send)](Action &) {
             const auto controller = weak.lock();
@@ -353,7 +499,7 @@ void PageController::updateItems() {
         send->setImage(symbol("square.and.arrow.up", 18));
         items.push_back(std::move(send));
     }
-    navigationItem()->setRightBarButtonItems(std::move(items));
+    setItems(std::move(items));
 }
 
 Item PageController::subject() const {
@@ -434,7 +580,7 @@ void PageController::placeArtwork() {
     if (std::exchange(beside_, place.beside) != place.beside) {
         if (const auto cell =
                 std::dynamic_pointer_cast<HeaderCell>(collection_->cellForItemAtIndexPath({.section = 0, .item = 0}))) {
-            cell->setBeside(beside_);
+            cell->setBeside(beside_ / pageScale());
         }
         collection_->collectionViewLayout()->invalidateLayout();
     }
@@ -571,6 +717,38 @@ void PageController::viewDidLayoutSubviews() {
     View::performWithoutAnimation([&] { collection_->setFrame({0, 0, size.width + beyond, size.height}); });
     placeArtwork();
     placeMessage();
+    if (voice_) {
+        // As the kit's field, which may get its place after this, but only under the tabs: up from it are they, and not
+        // what plays or the account.
+        voice_->setFrame({0, 0, size.width - beyond - view()->safeAreaInsets().right - 384, 70});
+    }
+}
+
+// On a television the letters under the field write in it, and pressing it would bring the system's keyboard over them.
+void PageController::makeVoice() {
+    if (voice_ || !isOnTelevision()) {
+        return;
+    }
+    const auto bar = navigationItem()->searchController()->searchBar();
+    bar->searchTextField()->setUserInteractionEnabled(false);
+    if (!Engine::shared().canListen()) {
+        return;
+    }
+    if (const auto &glass = bar->searchTextField()->leftView()) {
+        glass->setAlpha(0);
+    }
+    const auto voice = std::make_shared<VoiceControl>();
+    voice->configure();
+    voice_ = voice;
+    voice_->addAction([weak = std::weak_ptr(bar)](const std::shared_ptr<Control> &) {
+        Engine::shared().listen([weak](const std::string &heard) {
+            if (const auto bar = weak.lock()) {
+                bar->setText(heard);
+                bar->searchTextField()->sendActionsForControlEvents(ControlEvent::EditingChanged);
+            }
+        });
+    }, ControlEvent::TouchUpInside);
+    bar->addSubview(voice_);
 }
 
 void PageController::traitCollectionDidChange(const TraitCollection &previous) {
@@ -720,6 +898,7 @@ void PageController::show(Page page) {
     updateItems();
     rebuild();
     if (first) {
+        focusFirst();
         suggest();
     }
 }
@@ -832,6 +1011,10 @@ void PageController::stateChanged() {
         }
         viewWillAppear(false);
     }
+    if (isOnTelevision() && bool(playing_) == state.address.empty()) {
+        playing_ = nullptr;
+        viewWillAppear(false);
+    }
     for (const auto &cell : collection_->visibleCells()) {
         if (const auto song = std::dynamic_pointer_cast<SongCell>(cell)) {
             song->updateState();
@@ -938,7 +1121,7 @@ PageController::cellForItemAtIndexPath(CollectionView &view, const IndexPath &pa
                     }
                 };
             }
-            cell->configure(page_, address_, beside_, std::move(save));
+            cell->configure(page_, address_, beside_ / pageScale(), std::move(save));
             if (shades_ && hasPicture()) {
                 cell->setShades(*shades_);
             }
@@ -1125,6 +1308,11 @@ void PageController::didSelectItemAtIndexPath(CollectionView &view, const IndexP
         Engine::shared().rememberSearch(item);
     }
     open(item);
+}
+
+// A remote goes to the buttons of the header instead of all of it.
+bool PageController::shouldHighlightItemAtIndexPath(CollectionView &, const IndexPath &path) {
+    return sections_[path.section].look != Look::Header;
 }
 
 std::shared_ptr<ContextMenuConfiguration> PageController::contextMenuConfigurationForItemsAtIndexPaths(
@@ -1404,30 +1592,34 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
         return CollectionLayoutSection::list(list, environment);
     }
     const bool compact = isCompact();
-    const double width = std::max(1.0, environment.container.effectiveContentSize().width - 2 * margin);
-    const double spacing = compact ? 12 : 20;
-    const auto one = [](Dimension itemWidth, double height) {
-        const CollectionLayoutSize size{itemWidth, Dimension::absolute(height)};
+    // All is in the points of the cells, which a television shows larger.
+    const double scale = pageScale();
+    const auto points = [scale](double value) { return Dimension::absolute(value * scale); };
+    const double width = std::max(1.0, environment.container.effectiveContentSize().width / scale - 2 * margin);
+    // What the remote is on comes closer without going over the others.
+    const double spacing = compact ? 12 : isOnTelevision() ? 26 : 20;
+    const auto one = [points](Dimension itemWidth, double height) {
+        const CollectionLayoutSize size{itemWidth, points(height)};
         return CollectionLayoutSection::make(CollectionLayoutGroup::horizontal(
             size, {CollectionLayoutItem::make({Dimension::fractionalWidth(1), Dimension::fractionalHeight(1)})}
         ));
     };
     // As many columns as fit, each as wide as the others. Beside a sidebar they are counted for a page with half of it,
     // so that they are as many when it goes and the covers do not change places.
-    const double counted = compact || isLow() ? width : width + collection_->safeAreaInsets().left - 140;
+    const double counted = compact || isLow() ? width : width + collection_->safeAreaInsets().left / scale - 140;
     const auto grid = [&](double smallest, double proportion, double extra) {
         const double columns = std::max(2.0, std::floor((counted + spacing) / (smallest + spacing)));
         const double itemWidth = std::floor((width - spacing * (columns - 1)) / columns);
         const double height = itemWidth * proportion + extra;
         const auto item =
-            CollectionLayoutItem::make({Dimension::absolute(itemWidth), Dimension::fractionalHeight(1)});
+            CollectionLayoutItem::make({points(itemWidth), Dimension::fractionalHeight(1)});
         const auto group = CollectionLayoutGroup::horizontal(
-            {Dimension::fractionalWidth(1), Dimension::absolute(height)},
+            {Dimension::fractionalWidth(1), points(height)},
             std::vector<std::shared_ptr<CollectionLayoutItem>>(size_t(columns), item)
         );
-        group->setInterItemSpacing(CollectionLayoutSpacing::fixed(spacing));
+        group->setInterItemSpacing(CollectionLayoutSpacing::fixed(spacing * scale));
         auto result = CollectionLayoutSection::make(group);
-        result->setInterGroupSpacing(spacing);
+        result->setInterGroupSpacing(spacing * scale);
         return result;
     };
     std::shared_ptr<CollectionLayoutSection> result;
@@ -1437,8 +1629,9 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
             result = one(
                 Dimension::fractionalWidth(1),
                 HeaderCell::heightFor(
-                    page_, width, beside_,
-                    place.end + (place.whole ? wholeBelow : 0) - collection_->adjustedContentInset().top_ + finderHeight_
+                    page_, width, beside_ / scale,
+                    (place.end + (place.whole ? wholeBelow : 0) - collection_->adjustedContentInset().top_ + finderHeight_) /
+                        scale
                 )
             );
             break;
@@ -1467,18 +1660,18 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
             for (const auto &kind : section.items) {
                 const double wide = KindCell::widthFor(kind.name);
                 items.push_back(
-                    CollectionLayoutItem::make({Dimension::absolute(wide), Dimension::fractionalHeight(1)})
+                    CollectionLayoutItem::make({points(wide), Dimension::fractionalHeight(1)})
                 );
                 whole += wide + 8;
             }
             const auto group = CollectionLayoutGroup::horizontal(
-                {Dimension::absolute(whole), Dimension::absolute(KindCell::height)}, std::move(items)
+                {points(whole), points(KindCell::height)}, std::move(items)
             );
-            group->setInterItemSpacing(CollectionLayoutSpacing::fixed(8));
+            group->setInterItemSpacing(CollectionLayoutSpacing::fixed(8 * scale));
             result = CollectionLayoutSection::make(group);
             result->setOrthogonalScrollingBehavior(CollectionLayoutSectionOrthogonalScrollingBehavior::Continuous);
             // At the left of the scopes of the search, or below them where both do not fit.
-            const bool below = !compact && width - scopesWidth < whole;
+            const bool below = !compact && !isOnTelevision() && width - scopesWidth < whole;
             result->setContentInsets({compact ? 4.0 : below ? 48.0 : 7.0, margin, 0, margin});
             return result;
         }
@@ -1491,12 +1684,12 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
         case Look::Feature: {
             // Tall on a phone, with what it is about over the picture.
             const double side = isLow() ? std::round(collection_->bounds().size.height * 0.42) : compact ? 253 : 280;
-            result = one(Dimension::absolute(side), compact && !isLow() ? 342 : side);
+            result = one(points(side), compact && !isLow() ? 342 : side);
             break;
         }
         default: {
             const double side = compact || isLow() ? 160 : 190;
-            result = one(Dimension::absolute(side), side + CoverCell::textHeight);
+            result = one(points(side), side + CoverCell::textHeight);
             break;
         }
     }
@@ -1504,17 +1697,18 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
         result->setOrthogonalScrollingBehavior(
             CollectionLayoutSectionOrthogonalScrollingBehavior::ContinuousGroupLeadingBoundary
         );
-        result->setInterGroupSpacing(spacing);
+        result->setInterGroupSpacing(spacing * scale);
     }
-    result->setContentInsets({0, margin, 0, margin});
+    result->setContentInsets({0, margin * scale, 0, margin * scale});
     std::vector<std::shared_ptr<CollectionLayoutBoundarySupplementaryItem>> around;
     const auto add = [&](double height, const std::string &kind, RectAlignment edge) {
         around.push_back(CollectionLayoutBoundarySupplementaryItem::make(
-            {Dimension::fractionalWidth(1), Dimension::absolute(height)}, kind, edge
+            {Dimension::fractionalWidth(1), points(height)}, kind, edge
         ));
     };
     if (!section.title.empty()) {
-        add(SectionHeader::height, CollectionElementKindSectionHeader, RectAlignment::Top);
+        // With room for what comes closer below it.
+        add(SectionHeader::height + (isOnTelevision() ? 8 : 0), CollectionElementKindSectionHeader, RectAlignment::Top);
     }
     if (section.look == Look::Songs && section.title.empty() && !chosen_ && (hasHeader(address_) || address_ == "recent")) {
         add(SectionFooter::height, CollectionElementKindSectionFooter, RectAlignment::Bottom);

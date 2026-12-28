@@ -127,6 +127,8 @@ class Engine {
         std::function<void()> signIn;
         // Lets the user choose a picture for the account, whose file goes to `setAvatar` of the actions.
         std::function<void()> pickAvatar;
+        // Hears what somebody says, which goes to `heard`. Only a television shows a button for it.
+        std::function<void()> listen;
         // Shows where it can sound, as the system does. False when it cannot: then the app shows its own.
         std::function<bool()> routes;
         // The full-screen player came or went. A phone can have it over its lock screen.
@@ -163,6 +165,18 @@ class Engine {
     }
     void pickAvatar() {
         options_.pickAvatar();
+    }
+    bool canListen() const {
+        return bool(options_.listen);
+    }
+    void listen(std::function<void(const std::string &text)> then) {
+        listening_ = std::move(then);
+        options_.listen();
+    }
+    void heard(const std::string &text) {
+        if (const auto then = std::exchange(listening_, nullptr)) {
+            then(text);
+        }
     }
     bool showRoutes() const {
         return options_.routes && options_.routes();
@@ -249,6 +263,7 @@ class Engine {
     std::vector<Item> playlists_;
     Change change_;
     std::function<void(const std::string &)> signingIn_;
+    std::function<void(const std::string &)> listening_;
     std::unordered_map<uint64_t, Done> done_;
     std::vector<Item> searches_;
     Settings settings_;

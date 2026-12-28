@@ -138,13 +138,32 @@ const char *kindName(MusicKind kind);
 // The card of a song over its menu, when it is held.
 std::shared_ptr<morphglass::View> makeSongPreview(const Item &item);
 
+// One of a page, whose content is larger on a television.
+class PageCell : public morphglass::CollectionViewCell {
+    public:
+    // In the points that its cells are written in, whatever its scale.
+    std::shared_ptr<morphglass::View> contentView();
+    bool canBecomeFocused() const override;
+
+    protected:
+    void layoutSubviews() override;
+    // On a television, around what the cell shows, which begins at its corner, and `beyond` its sides.
+    std::optional<morphglass::FocusEffect>
+    focusEffect(const morphglass::View &shown, morphglass::FocusStyle style, double beyond = 0) const;
+
+    private:
+    std::shared_ptr<morphglass::View> scaled_;
+};
+
 // The picture over the name, in a shelf or a grid.
-class CoverCell final : public morphglass::CollectionViewCell {
+class CoverCell final : public PageCell {
     public:
     void configure(const Item &item);
     void setHighlighted(bool highlighted) override;
     // Below the picture.
     static constexpr double textHeight = 46;
+
+    std::optional<morphglass::FocusEffect> focusEffect() const override;
 
     protected:
     void layoutSubviews() override;
@@ -158,10 +177,12 @@ class CoverCell final : public morphglass::CollectionViewCell {
 };
 
 // A large picture with the name over it.
-class FeatureCell final : public morphglass::CollectionViewCell {
+class FeatureCell final : public PageCell {
     public:
     void configure(const Item &item);
     void setHighlighted(bool highlighted) override;
+
+    std::optional<morphglass::FocusEffect> focusEffect() const override;
 
     protected:
     void layoutSubviews() override;
@@ -176,10 +197,12 @@ class FeatureCell final : public morphglass::CollectionViewCell {
     double named_ = 0;
 };
 
-class CategoryCell final : public morphglass::CollectionViewCell {
+class CategoryCell final : public PageCell {
     public:
     void configure(const Item &item);
     void setHighlighted(bool highlighted) override;
+
+    std::optional<morphglass::FocusEffect> focusEffect() const override;
 
     protected:
     void layoutSubviews() override;
@@ -192,21 +215,26 @@ class CategoryCell final : public morphglass::CollectionViewCell {
 };
 
 // One of the kinds that what was found can be cut down to. The enabled one is the one that shows.
-class KindCell final : public morphglass::CollectionViewCell {
+class KindCell final : public PageCell {
     public:
     void configure(const Item &item);
     void setHighlighted(bool highlighted) override;
+    void focusDidChange(bool focused) override;
     static double widthFor(const std::string &name);
     static constexpr double height = 32;
+
+    std::optional<morphglass::FocusEffect> focusEffect() const override;
 
     protected:
     void layoutSubviews() override;
 
     private:
+    void updateColors();
+    bool chosen_ = false;
     std::shared_ptr<morphglass::Label> title_;
 };
 
-class SongCell final : public morphglass::CollectionViewCell {
+class SongCell final : public PageCell {
     public:
     // With its number in place of the picture, if it has one. What is not a song opens, and has no menu.
     void configure(const Item &item, size_t number, std::shared_ptr<morphglass::Menu> menu);
@@ -220,6 +248,8 @@ class SongCell final : public morphglass::CollectionViewCell {
     static constexpr double numberedHeight = 50;
     // Of those that are not all songs, which say what they are.
     static constexpr double mixedHeight = 70;
+
+    std::optional<morphglass::FocusEffect> focusEffect() const override;
 
     protected:
     void layoutSubviews() override;
@@ -246,7 +276,7 @@ class SongCell final : public morphglass::CollectionViewCell {
 };
 
 // What a page is about, and the buttons that play it.
-class HeaderCell final : public morphglass::CollectionViewCell {
+class HeaderCell final : public PageCell {
     public:
     // The picture is behind the page. All is beside it, from there on, or in the middle below it if that is negative.
     // `save` is told whether to keep it in the library. Null where it cannot be.
@@ -257,6 +287,10 @@ class HeaderCell final : public morphglass::CollectionViewCell {
     // Something else can show it, while it goes up.
     const std::shared_ptr<morphglass::Label> &title() const {
         return title_;
+    }
+    // Where a remote begins.
+    const std::shared_ptr<morphglass::Button> &play() const {
+        return play_;
     }
     // Of what is in place of the picture that a playlist does not have yet.
     static constexpr double tileSide = 220;
@@ -288,10 +322,12 @@ class HeaderCell final : public morphglass::CollectionViewCell {
 };
 
 // Adds songs to a playlist.
-class AddCell final : public morphglass::CollectionViewCell {
+class AddCell final : public PageCell {
     public:
     void configure(const Item &item);
     void setHighlighted(bool highlighted) override;
+
+    std::optional<morphglass::FocusEffect> focusEffect() const override;
 
     protected:
     void layoutSubviews() override;
@@ -325,6 +361,7 @@ class SectionHeader final : public morphglass::CollectionReusableView {
     void layoutSubviews() override;
 
     private:
+    static double inset();
     std::shared_ptr<morphglass::Button> button_;
     std::shared_ptr<morphglass::Button> actionButton_;
     std::function<void()> open_;

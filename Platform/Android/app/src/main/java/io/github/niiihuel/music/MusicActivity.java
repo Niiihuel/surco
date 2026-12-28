@@ -19,6 +19,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.speech.RecognizerIntent;
 import android.util.Log;
 import android.view.DisplayCutout;
 import android.view.Surface;
@@ -37,12 +38,14 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.util.List;
 
 /** The window: Morphglass's view, and what the phone shows for the app. */
 public final class MusicActivity extends Activity implements MorphglassHostView.HostDelegate {
     private static final String SIGN_IN = "https://www.deezer.com/login?redirect_type=page"
             + "&redirect_link=https%3A%2F%2Fwww.deezer.com%2Fdesktop%2Flogin%2Felectron%2Fcallback";
     private static final int PICTURE = 1;
+    private static final int SPEECH = 2;
     /** As large as Deezer shows one. */
     private static final int SIDE = 1000;
 
@@ -279,10 +282,27 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
         startActivityForResult(pick.setType("image/*"), PICTURE);
     }
 
+    /** The system's own way to hear somebody, which has the microphone of the remote. */
+    @SuppressWarnings("deprecation")
+    void listen() {
+        try {
+            startActivityForResult(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH), SPEECH);
+        } catch (ActivityNotFoundException error) {
+            // shortcut: a television without Google's apps shows the button all the same; when somebody has one, ask first.
+            Log.w("Surco", "nothing hears here", error);
+        }
+    }
+
     @Override
     @SuppressWarnings("deprecation")
     protected void onActivityResult(int request, int result, Intent chosen) {
         super.onActivityResult(request, result, chosen);
+        if (request == SPEECH && result == RESULT_OK && chosen != null) {
+            List<String> heard = chosen.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (heard != null && !heard.isEmpty()) Native.heard(Native.utf8(heard.get(0)));
+            draw();
+        }
         if (request != PICTURE || result != RESULT_OK || chosen == null || chosen.getData() == null) return;
         new Thread(() -> {
             File file = new File(getCacheDir(), "avatar.jpg");

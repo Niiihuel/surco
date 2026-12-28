@@ -30,6 +30,11 @@ class PlayerController final : public morphglass::ViewController {
         return morphglass::StatusBarStyle::LightContent;
     }
 
+    // Where a remote begins.
+    std::shared_ptr<morphglass::View> preferredFocusedView() override {
+        return play_;
+    }
+
     protected:
     void viewDidLoad() override;
     void viewDidLayoutSubviews() override;
@@ -53,6 +58,7 @@ class PlayerController final : public morphglass::ViewController {
     void setAway(bool away);
     void touched(morphglass::LongPressGestureRecognizer &gesture);
     void place();
+    morphglass::EdgeInsets safeArea();
     // As the player of a phone on its side: the picture at the left, and all the rest beside it.
     void placeLow();
     // The name of the song leaves one place and comes to the other, and does not cross the cover on its way.
@@ -108,6 +114,8 @@ class PlayerController final : public morphglass::ViewController {
     bool appeared_ = false;
     bool played_ = false;
     Shades shades_{morphglass::Color(0.12f, 0.12f, 0.13f), morphglass::Color::white()};
+    // What all but the queue is in: the view, or one of a television, which shows it larger.
+    std::shared_ptr<morphglass::View> stage_;
     std::shared_ptr<Backdrop> backdrop_;
     std::shared_ptr<Artwork> artwork_;
     // They close it: the one of phones, and the one of wide windows.

@@ -45,6 +45,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Lyrics", "Letra"},
     {"Playing Next", "A continuación"},
     {"Not Playing", "Sin reproducción"},
+    {"Playing", "En reproducción"},
     {"This Device", "Este dispositivo"},
     {"Translation", "Traducción"},
     {"Show Translation", "Mostrar traducción"},
@@ -121,6 +122,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
 
     // Pages and searches.
     {"Artists, Songs, and More", "Artistas, canciones y más"},
+    {"Search by Voice", "Buscar por voz"},
     {"Find", "Buscar"},
     {"Find in Page", "Buscar en la página"},
     {"Find in Artist", "Buscar en el artista"},

@@ -59,6 +59,9 @@ final class Native {
     /** The file of the picture that was chosen for the account. */
     static native void picked(byte[] file);
 
+    /** What somebody said, after {@code listen}. */
+    static native void heard(byte[] text);
+
     /** Why the phone did not take the later version. */
     static native void notInstalled(byte[] reason);
 
@@ -139,6 +142,10 @@ final class Native {
 
     private static void pickAvatar() {
         if (activity != null) activity.pickAvatar();
+    }
+
+    private static void listen() {
+        if (activity != null) activity.listen();
     }
 
     private static boolean routes() {

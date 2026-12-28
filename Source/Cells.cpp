@@ -250,8 +250,9 @@ std::string sentence(std::string reason) {
 void LeadRow::create(std::shared_ptr<View> picture, std::shared_ptr<View> accessory) {
     picture_ = std::move(picture);
     accessory_ = std::move(accessory);
-    title_ = makeLabel(17, FontWeight::Semibold);
-    detail_ = makeLabel(13, FontWeight::Regular, Color::secondaryLabel());
+    const double scale = pageScale();
+    title_ = makeLabel(17 * scale, FontWeight::Semibold);
+    detail_ = makeLabel(13 * scale, FontWeight::Regular, Color::secondaryLabel());
     detail_->setNumberOfLines(0);
     addSubview(picture_);
     addSubview(title_);
@@ -268,18 +269,22 @@ void LeadRow::configure(const std::string &title, const std::string &detail) {
 }
 
 lightmorph::Size LeadRow::sizeThatFits(lightmorph::Size size) const {
-    const double detail = detail_->sizeThatFits({size.width - side - 12, 0}).height;
-    return {size.width, std::max(side, 24 + detail) + 4};
+    const double scale = pageScale();
+    const double detail = detail_->sizeThatFits({size.width - (side + 12) * scale, 0}).height;
+    return {size.width, std::max(side * scale, 24 * scale + detail) + 4};
 }
 
 void LeadRow::layoutSubviews() {
     const auto size = bounds().size;
-    const double left = side + 12;
+    const double scale = pageScale();
+    const double picture = side * scale;
+    const double line = 24 * scale;
+    const double left = picture + 12 * scale;
     const double detail = detail_->sizeThatFits({size.width - left, 0}).height;
-    const double top = std::max(0.0, (size.height - 24 - detail) / 2);
-    picture_->setFrame({0, (size.height - side) / 2, side, side});
-    title_->setFrame({left, top, size.width - left, 22});
-    detail_->setFrame({left, top + 24, size.width - left, detail});
+    const double top = std::max(0.0, (size.height - line - detail) / 2);
+    picture_->setFrame({0, (size.height - picture) / 2, picture, picture});
+    title_->setFrame({left, top, size.width - left, line - 2});
+    detail_->setFrame({left, top + line, size.width - left, detail});
     if (accessory_) {
         const auto fitting = accessory_->sizeThatFits(size);
         accessory_->setFrame(
@@ -606,6 +611,47 @@ std::shared_ptr<View> makeSongPreview(const Item &item) {
     return view;
 }
 
+// MARK: PageCell
+
+std::shared_ptr<View> PageCell::contentView() {
+    if (!isOnTelevision()) {
+        return CollectionViewCell::contentView();
+    }
+    if (!scaled_) {
+        scaled_ = std::make_shared<View>();
+        CollectionViewCell::contentView()->addSubview(scaled_);
+    }
+    return scaled_;
+}
+
+// shortcut: the kit leaves out the cells of a shelf that scrolls sideways, which are not right in the list; remove this
+// when a remote gets to them without it.
+bool PageCell::canBecomeFocused() const {
+    return scaled_ || CollectionViewCell::canBecomeFocused();
+}
+
+void PageCell::layoutSubviews() {
+    CollectionViewCell::layoutSubviews();
+    if (scaled_) {
+        const double scale = pageScale();
+        const auto size = bounds().size;
+        scaled_->setBounds({0, 0, size.width / scale, size.height / scale});
+        scaled_->setCenter({size.width / 2, size.height / 2});
+        scaled_->setTransform(lightmorph::Transform3D::scale(scale, scale));
+    }
+}
+
+std::optional<FocusEffect> PageCell::focusEffect(const View &shown, FocusStyle style, double beyond) const {
+    if (!scaled_) {
+        return CollectionViewCell::focusEffect();
+    }
+    const double scale = pageScale();
+    const auto size = shown.bounds().size;
+    return FocusEffect{
+        {-beyond, 0, size.width * scale + 2 * beyond, size.height * scale}, shown.layer()->cornerRadius() * scale, nullptr, style
+    };
+}
+
 // MARK: CoverCell
 
 void CoverCell::configure(const Item &item) {
@@ -639,7 +685,7 @@ void CoverCell::setHighlighted(bool highlighted) {
 }
 
 void CoverCell::layoutSubviews() {
-    CollectionViewCell::layoutSubviews();
+    PageCell::layoutSubviews();
     if (!cover_) {
         return;
     }
@@ -648,6 +694,11 @@ void CoverCell::layoutSubviews() {
     cover_->layer()->setCornerRadius(round_ ? size.width / 2 : 10);
     title_->setFrame({0, size.width + 6, size.width, 20});
     subtitle_->setFrame({0, size.width + 26, size.width, 18});
+}
+
+// The words under the picture have no shadow.
+std::optional<FocusEffect> CoverCell::focusEffect() const {
+    return cover_ ? PageCell::focusEffect(*cover_, FocusStyle::Picture) : std::nullopt;
 }
 
 // MARK: FeatureCell
@@ -685,7 +736,7 @@ void FeatureCell::setHighlighted(bool highlighted) {
 }
 
 void FeatureCell::layoutSubviews() {
-    CollectionViewCell::layoutSubviews();
+    PageCell::layoutSubviews();
     if (!cover_) {
         return;
     }
@@ -700,6 +751,10 @@ void FeatureCell::layoutSubviews() {
     const double words = subtitle_->text().empty() ? 0 : std::min(54.0, subtitle_->sizeThatFits({width, 100}).height);
     subtitle_->setFrame({16, size.height - 16 - words, width, words});
     title_->setFrame({16, size.height - 16 - words - 23, width, 22});
+}
+
+std::optional<FocusEffect> FeatureCell::focusEffect() const {
+    return cover_ ? PageCell::focusEffect(*cover_, FocusStyle::Picture) : std::nullopt;
 }
 
 // MARK: CategoryCell
@@ -734,7 +789,7 @@ void CategoryCell::setHighlighted(bool highlighted) {
 }
 
 void CategoryCell::layoutSubviews() {
-    CollectionViewCell::layoutSubviews();
+    PageCell::layoutSubviews();
     if (!tile_) {
         return;
     }
@@ -743,6 +798,10 @@ void CategoryCell::layoutSubviews() {
     cover_->setFrame({0, 0, size.width, size.height});
     shade_->setFrame({0, size.height / 2, size.width, size.height / 2});
     title_->setFrame({12, size.height - 32, size.width - 24, 22});
+}
+
+std::optional<FocusEffect> CategoryCell::focusEffect() const {
+    return tile_ ? PageCell::focusEffect(*tile_, FocusStyle::Picture) : std::nullopt;
 }
 
 // MARK: KindCell
@@ -755,8 +814,8 @@ void KindCell::configure(const Item &item) {
         contentView()->addSubview(title_);
     }
     title_->setText(item.name);
-    title_->setTextColor(item.enabled ? Color::white() : Color::label());
-    contentView()->setBackgroundColor(item.enabled ? accentColor() : Color::tertiarySystemFill());
+    chosen_ = item.enabled;
+    updateColors();
     setAccessibilityLabel(item.name);
     setAccessibilityTraits(
         item.enabled ? AccessibilityTraits::Button | AccessibilityTraits::Selected : AccessibilityTraits::Button
@@ -768,6 +827,21 @@ void KindCell::setHighlighted(bool highlighted) {
     contentView()->setAlpha(highlighted ? pressedAlpha : 1);
 }
 
+void KindCell::focusDidChange(bool focused) {
+    PageCell::focusDidChange(focused);
+    updateColors();
+}
+
+void KindCell::updateColors() {
+    if (!title_) {
+        return;
+    }
+    // The plate of a remote's focus is behind it.
+    const bool plate = isFocused() && isOnTelevision();
+    title_->setTextColor(chosen_ && !plate ? Color::white() : Color::label());
+    contentView()->setBackgroundColor(plate ? Color::clear() : chosen_ ? accentColor() : Color::tertiarySystemFill());
+}
+
 double KindCell::widthFor(const std::string &name) {
     static const auto label = makeLabel(14, FontWeight::Medium);
     label->setText(name);
@@ -775,10 +849,14 @@ double KindCell::widthFor(const std::string &name) {
 }
 
 void KindCell::layoutSubviews() {
-    CollectionViewCell::layoutSubviews();
+    PageCell::layoutSubviews();
     if (title_) {
         title_->setFrame(contentView()->bounds());
     }
+}
+
+std::optional<FocusEffect> KindCell::focusEffect() const {
+    return title_ ? PageCell::focusEffect(*title_->superview(), FocusStyle::Control) : std::nullopt;
 }
 
 // MARK: SongCell
@@ -894,13 +972,13 @@ void SongCell::updateState() {
 }
 
 void SongCell::layoutSubviews() {
-    CollectionViewCell::layoutSubviews();
+    PageCell::layoutSubviews();
     if (!cover_) {
         return;
     }
     const auto size = contentView()->bounds().size;
     // It reaches into the margins, so neither the cover nor the dots touch its edge.
-    selectedBackgroundView()->setFrame({-8, 0, size.width + 16, size.height});
+    selectedBackgroundView()->setFrame({-8, 0, bounds().size.width + 16, bounds().size.height});
     const double picture = size.height >= mixedHeight ? 52 : 46;
     const double text = numbered_ ? 30 : picture + 12;
     const double middle = (size.height - picture) / 2;
@@ -920,6 +998,15 @@ void SongCell::layoutSubviews() {
     star_->setFrame({-15, middle, 12, picture});
     const double line = 1 / std::max(1.0, traitCollection().displayScale);
     separator_->setFrame({text, size.height - line, size.width - text, line});
+}
+
+// A held button of the remote opens the menu of its dots.
+std::optional<FocusEffect> SongCell::focusEffect() const {
+    auto effect = cover_ ? PageCell::focusEffect(*cover_->superview(), FocusStyle::Row, 20) : std::nullopt;
+    if (effect) {
+        effect->cornerRadius = 16;
+    }
+    return effect;
 }
 
 // MARK: HeaderCell
@@ -1069,7 +1156,7 @@ double HeaderCell::heightFor(const Page &page, double width, double beside, doub
 }
 
 void HeaderCell::layoutSubviews() {
-    CollectionViewCell::layoutSubviews();
+    PageCell::layoutSubviews();
     if (!title_) {
         return;
     }
@@ -1124,7 +1211,7 @@ void AddCell::setHighlighted(bool highlighted) {
 }
 
 void AddCell::layoutSubviews() {
-    CollectionViewCell::layoutSubviews();
+    PageCell::layoutSubviews();
     if (tile_) {
         const auto size = contentView()->bounds().size;
         for (const auto &view : std::vector<std::shared_ptr<View>>{tile_, mark_}) {
@@ -1132,6 +1219,10 @@ void AddCell::layoutSubviews() {
         }
         title_->setFrame({58, 0, size.width - 58, size.height});
     }
+}
+
+std::optional<FocusEffect> AddCell::focusEffect() const {
+    return tile_ ? PageCell::focusEffect(*tile_->superview(), FocusStyle::Row, 20) : std::nullopt;
 }
 
 // MARK: Card
@@ -1168,17 +1259,27 @@ void SectionHeader::configure(
     action_ = std::move(action);
     actionButton_->setTitle(actionTitle);
     actionButton_->setTintColor(quiet ? Color::secondaryLabel() : accentColor());
+    if (isOnTelevision()) {
+        ButtonConfiguration configuration;
+        configuration.title = actionTitle;
+        configuration.titleFont = Font::systemFont(27, FontWeight::Regular);
+        configuration.foregroundColor = Color::label();
+        configuration.contentInsets = {0, inset(), 0, inset()};
+        actionButton_->setConfiguration(configuration);
+    }
     actionButton_->setHidden(!action_);
     open_ = std::move(open);
     ButtonConfiguration configuration;
     configuration.title = title;
-    configuration.titleFont = Font::systemFont(quiet ? 17 : 22, quiet ? FontWeight::Semibold : FontWeight::Bold);
+    const double scale = pageScale();
+    configuration.titleFont =
+        Font::systemFont((quiet ? 17 : 22) * scale, quiet ? FontWeight::Semibold : FontWeight::Bold);
     configuration.foregroundColor = Color::label();
-    configuration.contentInsets = {};
+    configuration.contentInsets = {0, inset(), 0, inset()};
     configuration.imagePlacement = ButtonImagePlacement::Trailing;
     configuration.imagePadding = 6;
     if (open_) {
-        configuration.image = symbol("chevron.forward", 15, ImageSymbolWeight::Bold)
+        configuration.image = symbol("chevron.forward", 15 * scale, ImageSymbolWeight::Bold)
                                   ->withTintColor(Color::secondaryLabel());
     }
     button_->setConfiguration(configuration);
@@ -1186,12 +1287,18 @@ void SectionHeader::configure(
     setNeedsLayout();
 }
 
+// The plate of a remote's focus goes as far beyond the words.
+double SectionHeader::inset() {
+    return isOnTelevision() ? 24 : 0;
+}
+
 void SectionHeader::layoutSubviews() {
     CollectionReusableView::layoutSubviews();
     if (button_) {
         const auto size = bounds().size;
         const double width = std::min(size.width, button_->sizeThatFits(size).width);
-        button_->setFrame({0, 4, width, size.height - 8});
+        const double above = isOnTelevision() ? 7 : 4;
+        button_->setFrame({-inset(), above, width, height * pageScale() - 2 * above});
         const double action = actionButton_->sizeThatFits(size).width;
         actionButton_->setFrame({size.width - action, 4, action, size.height - 8});
     }
@@ -1201,7 +1308,7 @@ void SectionHeader::layoutSubviews() {
 
 void SectionFooter::configure(const Section &section) {
     if (!label_) {
-        label_ = makeLabel(15, FontWeight::Regular, Color::secondaryLabel());
+        label_ = makeLabel(15 * pageScale(), FontWeight::Regular, Color::secondaryLabel());
         addSubview(label_);
     }
     uint64_t milliseconds = 0;
@@ -1222,7 +1329,7 @@ void SectionFooter::configure(const Section &section) {
 void SectionFooter::layoutSubviews() {
     CollectionReusableView::layoutSubviews();
     if (label_) {
-        label_->setFrame({0, 12, bounds().size.width, 20});
+        label_->setFrame({0, 12 * pageScale(), bounds().size.width, 20 * pageScale()});
     }
 }
 

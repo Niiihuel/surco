@@ -15,15 +15,22 @@ struct Shell {
     std::function<std::shared_ptr<morphglass::ViewController>()> front;
     // Goes to a page, from under what was presented.
     std::function<void(const Item &item)> open;
+    // Shows the whole player, if something plays.
+    std::function<void()> player;
     // The middle of the top of what plays, in the window. Nothing while the player covers it.
     std::function<std::optional<lightmorph::Point>()> transport;
     // Only on a phone, which says it: the hole of the camera in the middle of the top of the screen, or nothing as large
     // as 0 where there is none.
     std::optional<lightmorph::Rect> camera;
+    // Only Android says it, whose kit knows it once the first pages are already made.
+    bool television = false;
 };
 Shell &shell();
 
 // A computer has its own ways: menus with everything in them, and the buttons of a sheet at its bottom.
 bool isOnDesktop();
+bool isOnTelevision();
+// How much larger a page is on a television, which is looked at from far away. Its bars have their own sizes.
+double pageScale();
 
 } // namespace music

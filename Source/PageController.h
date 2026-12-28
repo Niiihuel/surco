@@ -49,6 +49,7 @@ class PageController final : public morphglass::ViewController,
     ) override;
 
     // MARK: CollectionViewDelegate
+    bool shouldHighlightItemAtIndexPath(morphglass::CollectionView &, const morphglass::IndexPath &path) override;
     void didSelectItemAtIndexPath(morphglass::CollectionView &view, const morphglass::IndexPath &path) override;
     bool implementsContextMenuConfiguration() const override {
         return true;
@@ -100,6 +101,8 @@ class PageController final : public morphglass::ViewController,
     void viewDidLoad() override;
     void viewDidLayoutSubviews() override;
     void viewWillAppear(bool animated) override;
+    void viewDidAppear(bool animated) override;
+    std::shared_ptr<morphglass::View> preferredFocusedView() override;
     void traitCollectionDidChange(const morphglass::TraitCollection &previous) override;
 
     private:
@@ -127,6 +130,10 @@ class PageController final : public morphglass::ViewController,
         return address_.starts_with("search:") || address_.starts_with("find:");
     }
     void updateItems();
+    void setItems(std::vector<std::shared_ptr<morphglass::BarButtonItem>> items);
+    std::shared_ptr<morphglass::View> firstToFocus();
+    void focusFirst();
+    void makeVoice();
     void moveUpcoming(morphglass::PanGestureRecognizer &gesture);
     // Whether it is about one thing that has a picture.
     bool hasPicture() const;
@@ -198,6 +205,11 @@ class PageController final : public morphglass::ViewController,
     // What the card over the menu opens.
     Item previewed_;
     std::shared_ptr<PageController> results_;
+    // Of a television: beside the field, what hears what to search.
+    std::shared_ptr<morphglass::Control> voice_;
+    bool focused_ = false;
+    // And what plays, in the bar.
+    std::shared_ptr<morphglass::BarButtonItem> playing_;
     // What was found before, as it shows over the categories where there is room.
     std::vector<Item> found_;
     // Of what the page is about.

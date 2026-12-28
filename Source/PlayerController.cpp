@@ -79,7 +79,8 @@ std::shared_ptr<PlayerController> PlayerController::create(
     // The picture goes to its place.
     transition.alignmentRect = [](ViewController &zoomed) -> std::optional<lightmorph::Rect> {
         auto &player = static_cast<PlayerController &>(zoomed);
-        return player.isWide() ? std::optional(player.picture_) : std::nullopt;
+        // On a television it does not grow from another one.
+        return player.isWide() && !isOnTelevision() ? std::optional(player.picture_) : std::nullopt;
     };
     transition.dragsStraightDown = true;
     controller->setPreferredTransition(transition);
@@ -91,17 +92,22 @@ void PlayerController::viewDidLoad() {
     ViewController::viewDidLoad();
     view()->setBackgroundColor(shades_.back);
     view()->setClipsToBounds(true);
+    stage_ = view();
+    if (isOnTelevision()) {
+        stage_ = std::make_shared<View>();
+        view()->addSubview(stage_);
+    }
     backdrop_ = Backdrop::create();
     // Over the color of the picture.
     backdrop_->setAlpha(0.45);
-    view()->addSubview(backdrop_);
+    stage_->addSubview(backdrop_);
     artwork_ = Artwork::create();
     artwork_->setShadesHandler([this](const Shades &shades) {
         shades_ = shades;
         View::animate(0.4, [this] { view()->setBackgroundColor(shades_.back); });
         updateColors();
     });
-    view()->addSubview(artwork_);
+    stage_->addSubview(artwork_);
 
     lyrics_ = std::make_shared<LyricsView>();
     lyrics_->setShowsVerticalScrollIndicator(false);
@@ -113,13 +119,15 @@ void PlayerController::viewDidLoad() {
     lyricsFrame_->setMask(lyricsMask_);
     lyricsFrame_->setAlpha(0);
     lyricsFrame_->setUserInteractionEnabled(false);
-    view()->addSubview(lyricsFrame_);
+    stage_->addSubview(lyricsFrame_);
     queue_ = PageController::create("queue", tr("Playing Next"));
     queue_->setOpener(open_);
     addChild(queue_);
+    // Its cells are already larger.
     view()->addSubview(queue_->view());
     queue_->view()->setBackgroundColor(Color::clear());
     queue_->view()->setAlpha(0);
+    queue_->view()->setHidden(isOnTelevision());
     queue_->view()->setUserInteractionEnabled(false);
     queue_->didMoveToParent(std::static_pointer_cast<ViewController>(shared_from_this()));
 
@@ -186,7 +194,7 @@ void PlayerController::viewDidLoad() {
         translate_,
     };
     for (const auto &item : views) {
-        view()->addSubview(item);
+        stage_->addSubview(item);
     }
     for (const auto &button : {shuffle_, repeat_, autoplay_}) {
         button->setAlpha(0);
@@ -202,18 +210,24 @@ void PlayerController::viewDidLoad() {
     bar->layer()->setCornerRadius(2.5);
     bar->setBackgroundColor(Color::white().withAlphaComponent(0.4));
     grabber_->addSubview(bar);
-    view()->addSubview(grabber_);
+    stage_->addSubview(grabber_);
     close_ = makeSymbolButton("chevron.down", 18, tr("Close"), [this] { dismiss(true); });
     auto glass = ButtonConfiguration::glass();
     glass.image = symbol("chevron.down", 18);
     glass.contentInsets = {};
     close_->setConfiguration(glass);
-    view()->addSubview(close_);
+    stage_->addSubview(close_);
     const auto touch = std::make_shared<LongPressGestureRecognizer>(0);
     touch->setCancelsPointersInView(false);
     touch->setSimultaneousRecognition([](const auto &) { return true; });
     touch->addTarget(std::static_pointer_cast<PlayerController>(shared_from_this()), &PlayerController::touched);
     view()->addGestureRecognizer(touch);
+    if (isOnTelevision()) {
+        // Its remote has a button to go back and those of the volume, and does not go over a line.
+        for (const auto &view : std::initializer_list<std::shared_ptr<View>>{close_, volume_, routes_, timeline_}) {
+            view->setUserInteractionEnabled(false);
+        }
+    }
     updateTranslation();
     Engine::shared().observe(shared_from_this(), [this] { stateChanged(); });
     stateChanged();
@@ -280,6 +294,8 @@ void PlayerController::setMode(PlayerMode mode, bool animated) {
              std::initializer_list<std::shared_ptr<View>>{queue_->view(), shuffle_, repeat_, autoplay_}) {
             turn(view, queue, animated);
         }
+        // A remote only goes to the page in front, which one that cannot be seen would still be.
+        queue_->view()->setHidden(isOnTelevision() && !queue);
     }
     const bool whole = isWhole();
     if (std::exchange(whole_, whole) != whole) {
@@ -559,13 +575,27 @@ void PlayerController::updateTime() {
 void PlayerController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
     const auto was = std::pair(isWide(), isWhole());
-    size_ = view()->bounds().size;
+    const auto whole = view()->bounds().size;
+    const double scale = pageScale();
+    size_ = {whole.width / scale, whole.height / scale};
+    if (stage_ != view()) {
+        stage_->setBounds({0, 0, size_.width, size_.height});
+        stage_->setCenter({whole.width / 2, whole.height / 2});
+        stage_->setTransform(lightmorph::Transform3D::scale(scale, scale));
+    }
     was == std::pair(isWide(), isWhole()) ? place() : setMode(mode_, false);
+}
+
+// In the points of what is in the stage.
+EdgeInsets PlayerController::safeArea() {
+    const auto safe = view()->safeAreaInsets();
+    const double scale = pageScale();
+    return {safe.top / scale, safe.left / scale, safe.bottom / scale, safe.right / scale};
 }
 
 void PlayerController::placeLow() {
     const auto size = size_;
-    const auto safe = view()->safeAreaInsets();
+    const auto safe = safeArea();
     const double side = size.height;
     // It melts into the color at its right side only.
     artwork_->setMetrics(0, side, side * 1.3, 0.85);
@@ -619,17 +649,20 @@ void PlayerController::placeWords(
         x += option + spacing;
     }
     const double list = options + capsule + 8;
-    put(queue_->view(), {begin - 20, list, room + 40, std::max(0.0, end - list)});
+    const double scale = pageScale();
+    put(queue_->view(), {(begin - 20) * scale, list * scale, (room + 40) * scale, std::max(0.0, end - list) * scale});
 }
 
 void PlayerController::place() {
     const auto size = size_;
-    const auto safe = view()->safeAreaInsets();
+    const auto safe = safeArea();
     backdrop_->setFrame({0, 0, size.width, size.height});
     const bool wide = isWide();
     const bool whole = isWhole();
     grabber_->setHidden(wide);
-    close_->setHidden(!wide);
+    close_->setHidden(!wide || isOnTelevision());
+    volume_->setHidden(isOnTelevision());
+    routes_->setHidden(isOnTelevision());
     close_->setFrame({safe.left + 20, std::max(safe.top, 20.0), 46, 46});
     grabber_->setFrame({size.width / 2 - 40, std::max(safe.top - (isLow() ? 26 : 16.5), -6.5), 80, 44});
     // Beside a low picture there is only room for them or for the words.

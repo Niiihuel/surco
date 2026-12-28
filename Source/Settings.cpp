@@ -33,11 +33,11 @@ class SettingsController final : public ViewController {
         navigationItem()->setLeftBarButtonItem(BarButtonItem::systemItem(BarButtonSystemItem::Close, close));
         account_ = std::make_shared<LeadRow>();
         picture_ = AsyncImageView::create();
-        const auto nobody = std::make_shared<ImageView>(symbol("person.crop.circle.fill", LeadRow::side));
+        const auto nobody = std::make_shared<ImageView>(symbol("person.crop.circle.fill", LeadRow::side * pageScale()));
         nobody->setTintColor(Color::secondaryLabel());
         picture_->setPlaceholder(nobody);
         picture_->setClipsToBounds(true);
-        picture_->layer()->setCornerRadius(LeadRow::side / 2);
+        picture_->layer()->setCornerRadius(LeadRow::side * pageScale() / 2);
         account_->create(picture_);
         form_ = Form::create({});
         view()->addSubview(form_);
@@ -103,7 +103,10 @@ class SettingsController final : public ViewController {
         FormSection account{tr("Account"), {}, {}};
         if (library_) {
             account.rows.push_back(FormRow::content(account_));
-            account.rows.push_back(FormRow::button(tr("Change Photo…"), [] { Engine::shared().pickAvatar(); }));
+            // A television has no photos.
+            if (!isOnTelevision()) {
+                account.rows.push_back(FormRow::button(tr("Change Photo…"), [] { Engine::shared().pickAvatar(); }));
+            }
             account.rows.push_back(FormRow::button(tr("Choose Artists…"), [] { chooseArtists(); }));
             account.rows.push_back(
                 FormRow::button(tr("Sign Out"), [] { Engine::shared().perform(MusicActionSignOut); }, true)
