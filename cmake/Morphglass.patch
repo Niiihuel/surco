@@ -18,6 +18,42 @@ index a7017c1..fc290cf 100644
                  feedbackConstant = HapticFeedbackConstants.LONG_PRESS;
                  break;
              case 6: // Success
+diff --git a/Source/Application/WindowScene.cpp b/Source/Application/WindowScene.cpp
+index 18d876b..7681911 100644
+--- a/Source/Application/WindowScene.cpp
++++ b/Source/Application/WindowScene.cpp
+@@ -115,16 +115,30 @@ StatusBarStyle WindowScene::preferredStatusBarStyle() const {
+     if (!controller) {
+         return StatusBarStyle::Default;
+     }
++    // A sheet or a popover leaves the bar to the page under it.
++    auto page = controller;
++    bool covers = true;
+     for (;;) {
+         if (auto presented = controller->presentedViewController()) {
+             controller = presented;
++            const auto how = controller->modalPresentationStyle();
++            covers = how == PresentationStyle::FullScreen || how == PresentationStyle::OverFullScreen;
+         } else if (auto child = controller->childForStatusBarStyle()) {
+             controller = child;
+         } else {
+             break;
+         }
++        if (covers) {
++            page = controller;
++        }
++    }
++    const auto style = page->preferredStatusBarStyle();
++    const auto own = page->traitCollection().userInterfaceStyle;
++    if (style != StatusBarStyle::Default || own == traitCollection().userInterfaceStyle) {
++        return style;
+     }
+-    return controller->preferredStatusBarStyle();
++    // The default is that of the page, which may not be the system's.
++    return own == UserInterfaceStyle::Dark ? StatusBarStyle::LightContent : StatusBarStyle::DarkContent;
+ }
+ 
+ void WindowScene::setNeedsStatusBarAppearanceUpdate() {
 diff --git a/Source/Controllers/AlertController/AlertController.cpp b/Source/Controllers/AlertController/AlertController.cpp
 index d9fe6c6..22470b6 100644
 --- a/Source/Controllers/AlertController/AlertController.cpp
@@ -105,6 +141,34 @@ index 4c094c3..0047626 100644
      }
      updateMinimized();
  }
+diff --git a/Source/Controllers/ViewController/ViewControllerTransition.cpp b/Source/Controllers/ViewController/ViewControllerTransition.cpp
+index f8d688e..32f8da7 100644
+--- a/Source/Controllers/ViewController/ViewControllerTransition.cpp
++++ b/Source/Controllers/ViewController/ViewControllerTransition.cpp
+@@ -451,6 +451,7 @@ void ViewController::presentFrom(
+     controller->temporaryPresentation_.reset();
+     controller->beingPresented_ = true;
+     setNeedsUpdateOfHomeIndicatorAutoHidden();
++    setNeedsStatusBarAppearanceUpdate();
+     auto context = prepareTransition(
+         presenter,
+         controller,
+@@ -497,6 +498,7 @@ void ViewController::presentFrom(
+             if (presenter) {
+                 presenter->presented_.reset();
+                 presenter->setNeedsUpdateOfHomeIndicatorAutoHidden();
++                presenter->setNeedsStatusBarAppearanceUpdate();
+             }
+             if (presented) {
+                 presented->presenting_.reset();
+@@ -651,6 +653,7 @@ void ViewController::dismiss(bool animated, Completion completion) {
+             if (auto presenter = weakSelf.lock()) {
+                 presenter->presented_.reset();
+                 presenter->setNeedsUpdateOfHomeIndicatorAutoHidden();
++                presenter->setNeedsStatusBarAppearanceUpdate();
+             }
+         } else {
+             if (revealPresenter) {
 diff --git a/Source/Controllers/WelcomeController/WelcomeController.cpp b/Source/Controllers/WelcomeController/WelcomeController.cpp
 index 7bc6169..e61c2bf 100644
 --- a/Source/Controllers/WelcomeController/WelcomeController.cpp

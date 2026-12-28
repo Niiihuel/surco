@@ -24,6 +24,8 @@ namespace {
 constexpr size_t mostArtists = 10;
 constexpr double margin = 24;
 constexpr double buttonHeight = 50;
+// No bar of a system is as high.
+constexpr double leastKeyboard = 120;
 constexpr double buttonWidth = 220;
 // Of what is read or written in the middle of a wide window.
 constexpr double column = 460;
@@ -99,7 +101,9 @@ class Stage : public ViewController {
     double placeButtons() {
         const auto size = view()->bounds().size;
         colors_->setFrame({0, 0, size.width, size.height});
-        const double foot = size.height - std::max(view()->safeAreaInsets().bottom, 16.0) - 8;
+        // A keyboard covers them, and leaves its room to what is looked for.
+        const double bottom = view()->safeAreaInsets().bottom;
+        const double foot = size.height - (bottom > leastKeyboard ? 34 : std::max(bottom, 16.0)) - 8;
         if (isWide()) {
             const double top = foot - 24 - buttonHeight;
             second_->setFrame({size.width / 2 - buttonWidth - 8, top, buttonWidth, buttonHeight});
@@ -280,7 +284,7 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
         Stage::viewDidLayoutSubviews();
         const auto size = view()->bounds().size;
         const bool wide = isWide();
-        const double top = placeButtons();
+        const double top = std::min(placeButtons(), size.height - view()->safeAreaInsets().bottom);
         const double width = std::min(size.width - 2 * margin, column);
         const double left = (size.width - width) / 2;
         double y = std::max(view()->safeAreaInsets().top, 20.0) + (wide ? 20 : 8);
@@ -775,6 +779,10 @@ void welcome(const std::shared_ptr<ViewController> &app, std::function<void()> f
         }
     });
     greeting->setBackgroundView(makeColors());
+    if (!desktop) {
+        // The clock and the battery are over its colors.
+        greeting->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
+    }
     app->present(account, false, [account, greeting](bool) { account->present(greeting, false); });
 }
 
