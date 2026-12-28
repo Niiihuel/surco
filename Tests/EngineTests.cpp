@@ -22,7 +22,6 @@ int testEngine() {
     options.dispatch = [&](std::function<void()> work) { works.push_back(std::move(work)); };
     const auto data = std::filesystem::temp_directory_path() / "surco-tests";
     std::filesystem::remove_all(data);
-    std::filesystem::create_directories(data);
     options.dataDirectory = data.string();
     int failures = 0;
     const auto check = [&](bool right, const char *what) {

@@ -88,6 +88,9 @@ Engine &Engine::shared() {
 
 std::string Engine::start(Options options) {
     options_ = std::move(options);
+    // What can not be made is told by the engine, which keeps the session in it.
+    std::error_code ignored;
+    std::filesystem::create_directories(options_.dataDirectory, ignored);
     setLanguage(options_.translation);
     readSearches();
     readSettings();
