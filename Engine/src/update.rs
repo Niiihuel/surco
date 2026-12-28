@@ -14,7 +14,9 @@ const LATEST: &str = "https://api.github.com/repos/Niiihuel/surco/releases/lates
 
 /// What each system downloads. The Surco before this one named its files otherwise, so none of its versions is taken
 /// for a later one of this.
-const PACKAGE: &str = if cfg!(target_os = "windows") {
+const PACKAGE: &str = if cfg!(target_os = "android") {
+    "Surco-android-arm64.apk"
+} else if cfg!(target_os = "windows") {
     "Surco-windows-x86_64.zip"
 } else if cfg!(target_os = "macos") {
     "Surco-macos-arm64.tar.gz"
@@ -133,6 +135,10 @@ fn sha256(bytes: &[u8]) -> String {
 fn root() -> Option<&'static Path> {
     static ROOT: OnceLock<Option<PathBuf>> = OnceLock::new();
     let find = || {
+        // What runs there is the system's, which installs what is downloaded.
+        if cfg!(target_os = "android") {
+            return None;
+        }
         let program = std::env::current_exe().ok()?.canonicalize().ok()?;
         // Surco.app/Contents/MacOS/Surco
         let app = program.ancestors().nth(if cfg!(target_os = "macos") { 3 } else { 0 })?;

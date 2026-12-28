@@ -125,6 +125,10 @@ impl Page {
         ])
     }
 
+    pub fn covers(items: Vec<Item>) -> Self {
+        Self::of(vec![Part { title: String::new(), shape: Shape::Grid, rows: items.into_iter().map(Row::from).collect() }])
+    }
+
     /// The library, the last added first, or only one kind of it.
     pub fn library(mut entries: Vec<LibraryEntry>, only: Option<Kind>) -> Self {
         entries.retain(|entry| only.is_none_or(|kind| entry.item.kind == kind));

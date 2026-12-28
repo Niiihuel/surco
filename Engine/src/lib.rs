@@ -6,7 +6,7 @@ mod ffi;
 mod lyrics;
 mod page;
 mod sound;
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "ios"))]
 mod update;
 
 use std::collections::HashMap;
@@ -56,7 +56,7 @@ struct Inner {
     unwanted: Notify,
     /// How much of the update is here.
     updated: watch::Sender<f32>,
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(target_os = "ios"))]
     release: Mutex<Option<update::Release>>,
 }
 
@@ -97,6 +97,7 @@ impl Inner {
                 Ok(Page::shelves(sections))
             }
             "new" => engine.page("new").await.map(Page::shelves),
+            "news" => engine.new_albums().await.map(Page::covers),
             "browse" => engine.browse().await.map(Page::categories),
             "artists" if rest.is_empty() => {
                 let (artists, genres) = tokio::join!(engine.artists(rest), engine.genres());
@@ -298,14 +299,14 @@ impl Inner {
                 self.engine.remove_from_playlist(parts[0], parts[1]).await?;
                 lock(&self.pages).remove(parts[0]);
             }
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(target_os = "ios"))]
             24 => {
                 let release = update::check(self.engine.http(), &text).await?;
                 let answer = release.as_ref().map(|new| format!("{}\n{}\n{}", new.version, new.page, new.notes));
                 *lock(&self.release) = release;
                 return Ok(answer.unwrap_or_default());
             }
-            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            #[cfg(not(target_os = "ios"))]
             25 => {
                 let release = lock(&self.release).clone();
                 let release = release.ok_or_else(|| Error::Data("There is no update".into()))?;
@@ -476,7 +477,7 @@ fn open(configuration: &Configuration) -> Result<Music> {
         failure: watch::Sender::default(),
         unwanted: Notify::new(),
         updated: watch::Sender::default(),
-        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        #[cfg(not(target_os = "ios"))]
         release: Mutex::default(),
     });
     tokio::spawn(inner.clone().watch());

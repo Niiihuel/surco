@@ -15,8 +15,8 @@ stopify-engine = { path = "stopify" }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
-# What Stopify's engine already has: a phone gets its versions from its store.
-[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+# What Stopify's engine already has: an iPhone gets its versions from its store.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
 

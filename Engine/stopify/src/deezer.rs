@@ -7,6 +7,8 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
+use chrono::NaiveDate;
+use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -29,6 +31,12 @@ const PAGES: &str = "2.5";
 const SHELVES: [&str; 7] = ["filterable-grid", "grid", "horizontal-grid", "horizontal-list", "large-card", "long-card-horizontal-grid", "slideshow"];
 /// Where the artists are chosen, as Deezer calls it: by somebody who already has an account.
 const CHOOSING: &str = "improve";
+/// For how many days an album is new.
+const NEW: i64 = 14;
+/// Of how many artists the new albums are looked for, and of how many at the same time.
+// shortcut: those who follow more artists hear only of the last ones they added, raise it if Deezer takes more requests.
+const FOLLOWED: usize = 200;
+const TOGETHER: usize = 4;
 const CARDS: [&str; 7] = ["album", "artist", "channel", "flow", "playlist", "smarttracklist", "track"];
 
 /// What is kept of whoever signed in.
@@ -148,6 +156,19 @@ fn item(data: &Value) -> Option<Item> {
     let id = word(&data[match kind { Kind::Artist => "ART_ID", Kind::Album => "ALB_ID", _ => "PLAYLIST_ID" }])?;
     let subtitle = text(subtitle).unwrap_or_default();
     Some(Item { uri: format!("{SCHEME}{what}{id}"), name: text(name)?, subtitle, cover_url, kind, track: None })
+}
+
+/// The albums of an artist that came out in the days before this one, each with its own. Not what was put out again, nor
+/// what is only announced.
+fn new_albums(rows: &Value, today: NaiveDate) -> Vec<(NaiveDate, Item)> {
+    let day = |value: &Value| NaiveDate::parse_from_str(value.as_str()?, "%Y-%m-%d").ok();
+    let new = |album: &Value| {
+        let (first, here) = (day(&album["ORIGINAL_RELEASE_DATE"])?, day(&album["DIGITAL_RELEASE_DATE"])?);
+        let is_new = here <= today && (today - first).num_days() < NEW;
+        // Neither singles, which have other types, nor those of others where the artist only sings.
+        (is_new && number(&album["TYPE"]) == 1 && number(&album["ROLE_ID"]) == 0).then(|| Some((here, item(album)?)))?
+    };
+    list(&rows["data"]).iter().filter_map(new).collect()
 }
 
 fn items(rows: &Value) -> Vec<Item> {
@@ -467,6 +488,25 @@ impl Engine {
         Ok(offered(&self.gate("onboarding.getRelatedArtists", &[], body).await?))
     }
 
+    /// The new albums of the artists of the library, the last one first.
+    pub async fn new_albums(&self) -> Result<Vec<Item>> {
+        let mut artists = self.library().await?;
+        artists.retain(|entry| entry.item.kind == Kind::Artist);
+        artists.sort_by_key(|entry| std::cmp::Reverse(entry.added_at));
+        let today = chrono::DateTime::from_timestamp_millis(now_ms() as i64).unwrap_or_default().date_naive();
+        let of = async |artist: LibraryEntry| {
+            // The albums come before the singles, and the newest first.
+            let body = json!({ "ART_ID": id(&artist.item.uri), "filter_role_id": [0], "nb": 3, "nb_songs": 0, "start": 0 });
+            self.gate("album.getDiscography", &[], body).await.map(|rows| new_albums(&rows, today))
+        };
+        // One that fails is only one that is not told.
+        let found = stream::iter(artists.into_iter().take(FOLLOWED).map(of)).buffer_unordered(TOGETHER);
+        let mut albums: Vec<_> = found.filter_map(async |albums| albums.ok()).collect::<Vec<_>>().await.concat();
+        albums.sort_by(|one, other| other.0.cmp(&one.0));
+        let mut seen = HashSet::new();
+        Ok(albums.into_iter().map(|(_, album)| album).filter(|album| seen.insert(album.uri.clone())).collect())
+    }
+
     /// Puts the artists that somebody likes in the library, and has Deezer recommend by them.
     pub async fn choose(&self, artists: &[&str]) -> Result<()> {
         for artist in artists {
@@ -755,6 +795,29 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_album_is_new_for_two_weeks_and_not_before_it_is_out_nor_when_it_comes_again() {
+        let album = |id: u32, first: &str, here: &str, kind: &str, role: &str| {
+            json!({ "__TYPE__": "album", "ALB_ID": id, "ALB_TITLE": "Mar", "ART_NAME": "Zoé", "ORIGINAL_RELEASE_DATE": first,
+                "DIGITAL_RELEASE_DATE": here, "TYPE": kind, "ROLE_ID": role })
+        };
+        let rows = json!({ "data": [
+            album(1, "2026-06-10", "2026-06-10", "1", "0"),
+            // Announced, too old, again, a single, of others and without a day.
+            album(2, "2026-06-13", "2026-06-13", "1", "0"),
+            album(3, "2026-05-29", "2026-05-29", "1", "0"),
+            album(4, "2019-01-01", "2026-06-10", "1", "0"),
+            album(5, "2026-06-10", "2026-06-10", "0", "0"),
+            album(6, "2026-06-10", "2026-06-10", "1", "5"),
+            album(7, "", "0000-00-00", "1", "0"),
+            // Its day was the one before where it was made.
+            album(8, "2026-06-11", "2026-06-12", "1", "0"),
+        ] });
+        let new = new_albums(&rows, NaiveDate::from_ymd_opt(2026, 6, 12).unwrap());
+        let names: Vec<_> = new.iter().map(|(_, album)| album.uri.as_str()).collect();
+        assert_eq!(names, ["deezer:album:1", "deezer:album:8"]);
+    }
 
     #[test]
     fn a_song_has_all_its_artists_and_its_version_and_says_whether_it_can_play() {
