@@ -559,6 +559,7 @@ void PlayerController::placeLow() {
     const double side = size.height;
     // It melts into the color at its right side only.
     artwork_->setMetrics(0, side, side * 1.3, 0.85);
+    artwork_->setEdge({});
     artwork_->setFrame({0, 0, size.width, size.height});
     // Measured on a photo of an iPhone, from the middle.
     const double begin = std::max(side, safe.left + side * 0.9) + 28;
@@ -677,7 +678,8 @@ void PlayerController::place() {
         cover_->layoutIfNeeded();
         // Without its edges, if it has to be larger to reach the name. A wide window has it whole.
         const double side = wide ? name - 30 : std::clamp(name - 40, size.width, size.width * 1.25);
-        artwork_->setMetrics(center - side / 2, side, name + 10, 0.85, wide ? 0 : name + 50);
+        artwork_->setMetrics(center - side / 2, side, wide ? side : name + 10, 0.85, wide ? 0 : name + 50);
+        artwork_->setEdge(wide ? Artwork::Edge{64, 64, 70} : Artwork::Edge{});
         artwork_->setFrame({0, 0, size.width, size.height});
         picture_ = {center - side / 2, 0, side, side};
     } else {

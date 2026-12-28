@@ -16,10 +16,10 @@ double reachOf(double side) {
 }
 
 // Of that, what blurs.
-constexpr double blurs = 0.59;
+constexpr double blurPart = 0.59;
 
 double blurReachOf(double side) {
-    return reachOf(side) * blurs;
+    return reachOf(side) * blurPart;
 }
 
 // How far after its end the color is all that it will be.
@@ -315,7 +315,6 @@ std::shared_ptr<Artwork> Artwork::create() {
     view->stage_ = std::make_shared<View>();
     view->stage_->setClipsToBounds(true);
     view->stage_->addSubview(view->extension_);
-    view->mask_->setColors({{0, 0, 0, 0}, {0, 0, 0, 0.25}, {0, 0, 0, 1}, {0, 0, 0, 1}});
     view->mask_->setCompositesInParent(false);
     view->sidesMask_->setStartPoint({0, 0.5});
     view->sidesMask_->setEndPoint({1, 0.5});
@@ -515,19 +514,17 @@ void Artwork::setMetrics(double left, double side, double end, double depth, dou
     setNeedsLayout();
 }
 
-void Artwork::setEdge(double edge, double above) {
+void Artwork::setEdge(const Edge &edge) {
     edge_ = edge;
-    above_ = above;
     setNeedsLayout();
 }
 
 double Artwork::reach() const {
-    return edge_ > 0 ? edge_ : reachOf(side_);
+    return edge_.inside > 0 ? edge_.inside : reachOf(side_);
 }
 
 double Artwork::beyond() const {
-    // As much of the color is over its end either way.
-    return edge_ > 0 ? edge_ * 0.62 : usualBeyond;
+    return edge_.inside > 0 ? edge_.outside : usualBeyond;
 }
 
 void Artwork::layoutSubviews() {
@@ -541,7 +538,7 @@ void Artwork::layoutSubviews() {
         view->setFrame({0, 0, size.width, size.height});
     }
     const double height = showsFilm_ ? std::min(size.height, std::max(side_, this->end())) : side_;
-    picture_->setFrame({left_, -above_, side_, height});
+    picture_->setFrame({left_, -edge_.above, side_, height});
     if (film_) {
         // All of its width is in sight.
         const double hidden = std::max(0.0, -left_);
@@ -561,22 +558,32 @@ void Artwork::layoutSubviews() {
         layer->setBounds({0, 0, size.width, size.height});
         layer->setPosition({size.width / 2, size.height / 2});
     }
-    const double blur = reach() * blurs;
-    // At its left.
-    const double inside = edge_ > 0 ? 0 : blur;
+    const double blur = reach() * blurPart;
+    const double inside = edge_.inside > 0 ? edge_.left * blurPart : blur;
     const double begin = std::max(0.0, this->end() - blur) / size.height;
     const double end = std::min(1.0, this->end() / size.height);
-    mask_->setLocations(std::vector<double>{begin, begin + (end - begin) * 0.5, end, 1});
+    // What the color hides where it ends needs none.
+    const bool blurs = edge_.inside <= 0 || edge_.outside > 0;
+    // It grows slowly at first, or there is a line where the smallest details are lost.
+    const float some = blurs ? 0.125f : 0;
+    const float more = blurs ? 0.42f : 0;
+    const float whole = blurs ? 1 : 0;
+    mask_->setColors({{0, 0, 0, 0}, {0, 0, 0, some}, {0, 0, 0, more}, {0, 0, 0, whole}, {0, 0, 0, whole}});
+    mask_->setLocations(
+        std::vector<double>{begin, begin + (end - begin) * 0.5, begin + (end - begin) * 0.75, end, 1}
+    );
     // Whole at each side that has something beyond it.
     const double right = left_ + side_;
-    const float before = left_ > 0 ? 1 : 0;
-    const float after = right < size.width ? 1 : 0;
+    const float before = blurs && left_ > 0 ? 1 : 0;
+    const float after = blurs && right < size.width ? 1 : 0;
     sidesMask_->setColors(
-        {{0, 0, 0, before}, {0, 0, 0, before * 0.25f}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, after * 0.25f},
-         {0, 0, 0, after}}
+        {{0, 0, 0, before}, {0, 0, 0, before * 0.42f}, {0, 0, 0, before * 0.125f}, {0, 0, 0, 0}, {0, 0, 0, 0},
+         {0, 0, 0, after * 0.125f}, {0, 0, 0, after * 0.42f}, {0, 0, 0, after}}
     );
+    const double start = left_ + inside;
     std::vector<double> places{
-        left_ + inside - blur, left_ + inside - blur / 2, left_ + inside, right - blur, right - blur / 2, right
+        start - blur, start - blur * 0.75, start - blur / 2, start, right - blur, right - blur / 2, right - blur / 4,
+        right
     };
     for (auto &place : places) {
         place = std::clamp(place / size.width, 0.0, 1.0);
@@ -619,7 +626,7 @@ void Artwork::updateShade() {
         auto melted = stops;
 #if defined(__linux__) && !defined(__ANDROID__)
         // A desktop can stretch the first row of a window over its title bar: without the lines of the video.
-        constexpr double top = 84;
+        constexpr double top = 44;
         if (begin > top) {
             melted.erase(melted.begin());
             for (int i = 0; i <= steps; ++i) {
@@ -643,7 +650,7 @@ void Artwork::updateShade() {
     across.push_back({all, std::clamp((left_ - side_ * 0.9) / size.width, 0.0, 1.0)});
     for (int i = steps; i >= 0; --i) {
         const double t = double(i) / steps;
-        const double inside = edge_ > 0 ? 0 : reach;
+        const double inside = edge_.inside > 0 ? edge_.left : reach;
         add(left_ > 0 ? t : 0, left_ + inside - (inside + usualBeyond) * t);
     }
     for (int i = 0; i <= steps; ++i) {

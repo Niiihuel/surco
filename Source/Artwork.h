@@ -70,9 +70,18 @@ class Artwork final : public morphglass::View {
     // Where the picture begins and its side, at the top; where nothing of it can be told any more, and how much of
     // the color is over it there. A video, which is tall, can have its own end.
     void setMetrics(double left, double side, double end, double depth, double filmEnd = 0);
-    // How far before its right and its end it begins to melt, for one that is not to be behind words: its left side is
-    // whole then. And how much of it is out of sight, above.
-    void setEdge(double edge, double above);
+    // How one melts that shows as much of it as there is room for.
+    struct Edge {
+        // How far before its left side, and before the other two, the color begins. With 0 for these it is as one behind
+        // words.
+        double left = 0;
+        double inside = 0;
+        // How far after them it is all that it will be.
+        double outside = 0;
+        // How much of the picture is out of sight, above.
+        double above = 0;
+    };
+    void setEdge(const Edge &edge);
 
     protected:
     void layoutSubviews() override;
@@ -93,8 +102,7 @@ class Artwork final : public morphglass::View {
     double end_ = 0;
     double depth_ = 1;
     double filmEnd_ = 0;
-    double edge_ = 0;
-    double above_ = 0;
+    Edge edge_;
     std::string filmFile_;
     bool filmPlays_ = false;
     double filmBars_ = 0;

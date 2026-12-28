@@ -26,7 +26,9 @@ namespace music {
 namespace {
 constexpr double margin = 20;
 // How far under the end of a picture from side to side its buttons go.
-constexpr double wholeBelow = 48;
+constexpr double wholeBelow = 36;
+// How a picture melts that has the color of the page at its sides.
+constexpr Artwork::Edge besideColor{64, 64, 70};
 // The results of a search that has no words yet.
 constexpr const char *searches = "searches";
 constexpr const char *searchesTitle = "Recently Searched";
@@ -355,19 +357,21 @@ PageController::Hero PageController::hero() const {
     if (isArtist() && (width >= 720 || !isCompact())) {
         // A bit more than all of it, for no side to melt. A face is above the middle.
         const double side = collection_->superview()->bounds().size.width - left + 1;
-        const double end = std::min({std::max(400.0, side * 0.4), std::max(low - wholeBelow, 232.0), side});
-        // The name is over it, and has to be read.
-        return {left, side, end, 0, std::max(130.0, end * 0.32), true, (side - end) * 0.22};
+        const double most = std::max(280.0, collection_->bounds().size.height * 0.655) - wholeBelow;
+        const double end = std::min({std::max(460.0, side * 0.42), most, side});
+        // The name is over it, and has to be read. All of the color is there where it ends, or its mirror image shows.
+        return {left, side, end, 0, {0, std::max(150.0, end * 0.36), 0, (side - end) * 0.22}, true};
     }
     if (width < 720) {
         // A square is a bit narrow for a picture that is taller than it is wide.
         const double end = std::min({width * 1.03, 600.0, low});
         const double side = std::min(width * 1.1, end * 1.083);
-        return {safe.left + (width - side) / 2, side, end};
+        const Artwork::Edge edge = side < width ? besideColor : Artwork::Edge{};
+        return {safe.left + (width - side) / 2, side, end, -1, edge};
     }
     const double end = std::min({400.0, low, width / 2});
     const double side = end * 1.15;
-    return {left, side, end, left + side + 20 - safe.left - margin, end * 0.225};
+    return {left, side, end, left + side + 40 - safe.left - margin, {0, besideColor.inside, besideColor.outside}};
 }
 
 void PageController::placeArtwork() {
@@ -383,7 +387,7 @@ void PageController::placeArtwork() {
     const double moved = scrolled();
     const double scale = 1 + std::max(0.0, -moved) / place.end;
     artwork_->setMetrics(place.left, place.side, place.end, 1);
-    artwork_->setEdge(place.edge, place.above);
+    artwork_->setEdge(place.edge);
     artwork_->setBounds({0, 0, width, height});
     artwork_->setTransform(lightmorph::Transform3D::scale(scale, scale));
     artwork_->setCenter({width / 2, height * scale / 2 - std::max(0.0, moved)});

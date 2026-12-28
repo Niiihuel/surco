@@ -138,11 +138,9 @@ class PageController final : public morphglass::ViewController,
         double end = 0;
         // Where what is beside it begins in the header, or less than 0 with all below it.
         double beside = -1;
-        // How far before its end it melts, or 0 for what is usual behind words.
-        double edge = 0;
-        // Of an artist where there is room: from side to side with the name over it, and this much out of sight above.
+        Artwork::Edge edge;
+        // Of an artist where there is room: from side to side, with the name over it.
         bool whole = false;
-        double above = 0;
     };
     Hero hero() const;
     // Whether it can be kept in the library.
