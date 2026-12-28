@@ -1,5 +1,5 @@
 # Builds the app for every system it runs on, at every change. On macOS and iOS, with the engine that makes everything
-# up, it also uses it and keeps pictures of it. Windows waits for Morphglass, that has no window, text or pictures there.
+# up, it also uses it and keeps pictures of it.
 name: Build
 
 on:
@@ -51,6 +51,20 @@ jobs:
         with:
           name: android
           path: Platform/Android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: Surco-windows-x86_64.zip
           if-no-files-found: error
 
   macos:

@@ -22,10 +22,25 @@ Surco is under the MIT License (`LICENSE`). It has or uses the work of others, e
 
 ## FFmpeg
 
-- **Location:** not in this repository nor in the packages. On Linux the app is linked to the system's own copy, through
-  Morphglass, to play the video of a song
-- **Upstream:** https://ffmpeg.org
-- **License:** LGPL 2.1 or later, or GPL, as each distribution builds it
+- **Location:** not in this repository. The app is linked to it through Morphglass, to play the video of a song: on Linux to
+  the system's own copy, and on Windows to the libraries that go beside it (`av*.dll`, `sw*.dll`), which can be replaced by
+  others of the same version
+- **Upstream:** https://ffmpeg.org. Those of Windows are the shared ones of https://github.com/FFmpeg-Builds/FFmpeg-Builds,
+  without changes, from the release that `.github/actions/windows/action.yml` names, which also has how they are built
+- **License:** LGPL 2.1 or later, or GPL, as each distribution builds it. Those of Windows, LGPL 3 or later
+  (`FFmpeg-LICENSE.txt` in the package)
+
+## SDL
+
+- **Location:** not in this repository. The window on Linux, from the system's own copy, and on Windows, from the `SDL3.dll`
+  that goes beside the app
+- **Upstream:** https://github.com/libsdl-org/SDL
+- **License:** zlib License, Copyright (C) 1997-2026 Sam Lantinga
+
+## Visual C++ Runtime
+
+- **Location:** not in this repository. In the package of Windows (`msvcp140.dll`, `vcruntime140*.dll`), without changes
+- **License:** Microsoft's own, which lets an app take them with it
 
 ## Phosphor Icons
 

@@ -17,17 +17,17 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::{Engine, Error, Result};
 
 const PAGE: &str = "https://www.deezer.com/login?redirect_type=page&redirect_link=%2F%3Ffrom%3Dsign-in";
-/// Where only [`PAGE`] sends, once somebody signed in. A text of [`VISITED`] begins after the length of it, which ends in a
-/// zero.
-const PLAYER: &[u8] = b"\0https://www.deezer.com/";
+/// Where only [`PAGE`] sends, once somebody signed in.
+const PLAYER: &[u8] = b"https://www.deezer.com/";
 const DOMAIN: &str = ".deezer.com";
 /// The cookie that is the login.
 const LOGIN: &str = "arl";
 /// What the browser saves once it has it. With its host, which goes before it: the name alone is too short to be only that.
 const ACCOUNT: &[u8] = b".deezer.comarl";
 const BACK: &[u8] = b"from=sign-in";
-/// Where the browser writes, some seconds later, the pages that are open.
-const VISITED: &str = "Default/Sessions";
+/// Where the browser writes, some seconds later, the pages that are open. In Windows nobody else can read that while it is,
+/// but its history can be, which takes some more.
+const VISITED: &str = if cfg!(windows) { "Default/History" } else { "Default/Sessions" };
 /// Where the browser saves its cookies, up to half a minute after it gets them. Windows has the second.
 const SAVED: [&str; 2] = ["Default/Cookies", "Default/Network/Cookies"];
 
@@ -54,15 +54,16 @@ impl Browser {
 
     /// Asks it to close as the user would, so it saves its cookies. Another signal ends it before it does.
     async fn close(&mut self) -> Result<()> {
-        let id = self.0.id().to_string();
-        let ask = if cfg!(windows) { Command::new("taskkill").args(["/PID", &id]).output() } else { Command::new("kill").args(["-INT", &id]).output() };
-        ask?;
+        #[cfg(unix)]
+        Command::new("kill").args(["-INT", &self.0.id().to_string()]).output()?;
+        #[cfg(windows)]
+        end(self.0.id());
         self.gone().await
     }
 
     /// Waits for it, but not for long.
     async fn gone(&mut self) -> Result<()> {
-        for _ in 0..50 {
+        for _ in 0..100 {
             if self.0.try_wait()?.is_some() {
                 break;
             }
@@ -79,6 +80,38 @@ impl Drop for Browser {
     }
 }
 
+/// Asks the windows of a process to end, as Windows does for whoever installs something. Closed by its button, a browser there
+/// forgets the cookies that last one session.
+#[cfg(windows)]
+fn end(process: u32) {
+    use std::os::windows::io::RawHandle;
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn EnumWindows(each: unsafe extern "system" fn(RawHandle, isize) -> i32, with: isize) -> i32;
+        fn GetWindowThreadProcessId(window: RawHandle, process: *mut u32) -> u32;
+        fn SendMessageTimeoutW(window: RawHandle, message: u32, one: usize, two: isize, flags: u32, wait: u32, answer: *mut usize) -> isize;
+    }
+    const QUERY_END_SESSION: u32 = 0x11;
+    const END_SESSION: u32 = 0x16;
+    const CLOSE_APP: isize = 1;
+    const ABORT_IF_HUNG: u32 = 2;
+    unsafe extern "system" fn each(window: RawHandle, process: isize) -> i32 {
+        let (mut owner, mut answer) = (0, 0);
+        // SAFETY: a window that is gone by now only makes them fail, and both places outlive the calls.
+        unsafe {
+            GetWindowThreadProcessId(window, &mut owner);
+            if owner as isize == process {
+                for message in [QUERY_END_SESSION, END_SESSION] {
+                    SendMessageTimeoutW(window, message, usize::from(message == END_SESSION), CLOSE_APP, ABORT_IF_HUNG, 4000, &mut answer);
+                }
+            }
+        }
+        1
+    }
+    // SAFETY: `each` is only called during this call, with the number it gets here.
+    unsafe { EnumWindows(each, process as isize) };
+}
+
 /// Opens Deezer's sign-in page in a window of the browser, and signs the engine in once the user has done it there, or has
 /// closed the window.
 pub async fn sign_in(engine: &Engine) -> Result<()> {
@@ -91,7 +124,8 @@ async fn visit(engine: &Engine, args: &[&str]) -> Result<Option<String>> {
     let profile = engine.config.data_dir.join(crate::SIGN_IN);
     super::private(&profile)?;
     // The last time it was sent back too.
-    let _ = std::fs::remove_dir_all(profile.join(VISITED));
+    let visited = profile.join(VISITED);
+    let _ = if cfg!(windows) { std::fs::remove_file(visited) } else { std::fs::remove_dir_all(visited) };
     let mut window = Browser::open(&profile, args)?;
     while window.0.try_wait()?.is_none() {
         if sent_back(&profile) || signed(&profile).await {
@@ -115,20 +149,23 @@ async fn visit(engine: &Engine, args: &[&str]) -> Result<Option<String>> {
 
 /// Whether Deezer's page is done. The browser has the login by then, but only saves it every half a minute, or as it closes.
 fn sent_back(profile: &Path) -> bool {
-    let files = std::fs::read_dir(profile.join(VISITED)).into_iter().flatten().flatten();
-    files.filter_map(|file| std::fs::read(file.path()).ok()).any(|pages| ends_in_player(&pages))
+    let visited = profile.join(VISITED);
+    let inside = std::fs::read_dir(&visited).into_iter().flatten().flatten().map(|file| file.path());
+    inside.chain([visited]).filter_map(|file| std::fs::read(file).ok()).any(|pages| ends_in_player(&pages))
 }
 
 fn ends_in_player(pages: &[u8]) -> bool {
-    pages.windows(PLAYER.len()).enumerate().filter(|(_, text)| *text == PLAYER).any(|(at, _)| {
+    // Inside another address it says nothing. What goes before a whole one, there, is its length or its kind.
+    let whole = |at: usize| at.checked_sub(1).is_none_or(|before| !pages[before].is_ascii_graphic());
+    pages.windows(PLAYER.len()).enumerate().filter(|(at, text)| *text == PLAYER && whole(*at)).any(|(at, _)| {
         let rest = &pages[at + PLAYER.len()..];
         let address = &rest[..rest.iter().position(|byte| !byte.is_ascii_graphic()).unwrap_or(rest.len())];
         address.windows(BACK.len()).any(|text| text == BACK)
     })
 }
 
-/// Whether the login is saved. Values are encrypted there, but names are not. The web player being open says nothing: it
-/// opens without an account too.
+/// Whether the login is saved, which in Windows is only known once the browser is closed. Values are encrypted there, but
+/// names are not. The web player being open says nothing: it opens without an account too.
 async fn signed(profile: &Path) -> bool {
     for file in SAVED {
         let saved = tokio::fs::read(profile.join(file)).await.unwrap_or_default();
@@ -186,6 +223,7 @@ async fn ask(socket: &mut Socket, method: &str, params: Value) -> Result<Value> 
 mod tests {
     use std::path::PathBuf;
 
+    use super::super::tests::browsers;
     use super::*;
 
     fn engine(name: &str) -> (std::sync::Arc<Engine>, PathBuf) {
@@ -199,9 +237,15 @@ mod tests {
     async fn the_window_closes_once_the_login_is_saved_and_only_the_login_leaves_the_browser() {
         let (engine, dir) = engine("login");
         let profile = dir.join("sign-in");
-        let visiting = tokio::spawn(async move { visit(&engine, &["--headless=new", "--remote-debugging-port=0", "about:blank"]).await });
+        // In Windows, where only it tells that somebody signed in, it takes the network too.
+        let open = if cfg!(windows) { "https://www.deezer.com/?from=sign-in" } else { "about:blank" };
+        let visiting = tokio::spawn(async move { visit(&engine, &["--headless=new", "--remote-debugging-port=0", open]).await });
         // The part of Deezer's page.
         let mut page = connect(&profile).await.unwrap();
+        if cfg!(windows) {
+            // Deezer takes away a login that it does not know, if it gets it.
+            tokio::time::sleep(Duration::from_secs(4)).await;
+        }
         // The login only lasts this session, and Google's does not.
         let login = json!({ "name": "arl", "value": "v", "domain": ".deezer.com", "path": "/", "secure": true, "httpOnly": true });
         let other = json!({ "name": "SID", "value": "g", "domain": ".google.com", "path": "/", "secure": true, "expires": 4_000_000_000_u32 });
@@ -218,6 +262,8 @@ mod tests {
     #[test]
     fn only_the_player_after_the_sign_in_page_counts() {
         assert!(ends_in_player(b"\x25\0\0\0https://www.deezer.com/es/?from=sign-in\0\0"));
+        // In the history, before the title of the page.
+        assert!(ends_in_player(b"\x06\x08https://www.deezer.com/?from=sign-inDeezer | Music"));
         assert!(!ends_in_player(b"\x19\0\0\0https://www.deezer.com/\0from=sign-in"));
         assert!(!ends_in_player(format!("\0{PAGE}\0").as_bytes()));
         assert!(!ends_in_player(b"\0https://accounts.example/login?continue=https://www.deezer.com/?from=sign-in"));
@@ -231,7 +277,7 @@ mod tests {
         // As nobody signs in, there is no login.
         assert_eq!(visit(&engine, &["--headless=new", "https://www.deezer.com/?from=sign-in"]).await.unwrap(), None);
         println!("{:?}", begun.elapsed());
-        assert!(begun.elapsed() < Duration::from_secs(15));
+        assert!(begun.elapsed() < Duration::from_secs(if cfg!(windows) { 45 } else { 15 }));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -247,6 +293,10 @@ mod tests {
         assert!(!visiting.is_finished() && !signed(&profile).await);
         let login = json!({ "name": "arl", "value": "v", "domain": ".deezer.com", "path": "/", "secure": true, "httpOnly": true, "expires": 4_000_000_000_u32 });
         ask(&mut page, "Storage.setCookies", json!({ "cookies": [login] })).await.unwrap();
+        if cfg!(windows) {
+            // Not sent back, there it waits for the user to close the window.
+            let _ = ask(&mut page, "Browser.close", json!({})).await;
+        }
         let login = tokio::time::timeout(Duration::from_secs(50), visiting).await.unwrap().unwrap().unwrap();
         assert_eq!(login.as_deref(), Some("v"));
         assert!(!signed(&profile).await);
@@ -264,8 +314,7 @@ mod tests {
         assert!(profile.exists() && !visiting.is_finished());
         visiting.abort();
         assert!(visiting.await.unwrap_err().is_cancelled());
-        let left = Command::new("pgrep").args(["-f", &format!("user-data-dir={} --no-first-run", profile.display())]).status().unwrap();
-        assert!(!left.success());
+        assert!(!browsers(&profile, false));
         engine.sign_out().await.unwrap();
         assert!(!profile.exists());
         std::fs::remove_dir_all(dir).unwrap();
@@ -279,7 +328,7 @@ mod tests {
         let visiting = tokio::spawn(async move { visit(&engine, &["--headless=new", "about:blank"]).await });
         tokio::time::sleep(Duration::from_secs(2)).await;
         assert!(!visiting.is_finished());
-        Command::new("pkill").args(["-f", &format!("user-data-dir={} --no-first-run", profile.display())]).status().unwrap();
+        assert!(browsers(&profile, true));
         let login = tokio::time::timeout(Duration::from_secs(20), visiting).await.unwrap().unwrap().unwrap();
         assert_eq!(login, None);
         std::fs::remove_dir_all(dir).unwrap();

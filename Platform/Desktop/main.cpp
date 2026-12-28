@@ -2,6 +2,7 @@
 #include "Engine.h"
 #include "MorphglassSDLHost.h"
 #include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
@@ -49,7 +50,8 @@ void open(const std::string &program) {
 
 } // namespace
 
-int main() {
+// With the arguments, or Windows does not find it.
+int main(int, char **) {
     music::Engine::Options options;
     // MUSIC_DATA keeps the session somewhere else.
     if (const char *data = std::getenv("MUSIC_DATA")) {
@@ -101,7 +103,12 @@ int main() {
         return failure.empty() ? music::makeApp() : std::make_shared<morphglass::ViewController>();
     });
     if (!host || !failure.empty()) {
-        std::fprintf(stderr, "Surco cannot start: %s\n", failure.c_str());
+        const auto why = "Surco cannot start: " + (failure.empty() ? SDL_GetError() : failure);
+        std::fprintf(stderr, "%s\n", why.c_str());
+#ifdef _WIN32
+        // Nobody sees what it writes there.
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Surco", why.c_str(), nullptr);
+#endif
         return 1;
     }
     shown = host;

@@ -5,6 +5,18 @@ use crate::deck::Deck;
 use crate::models::Track;
 use crate::player::{AudioEvent, AudioOutput as _};
 
+/// Whether there is a browser with this profile, which it also ends if it is asked to.
+pub fn browsers(profile: &Path, end: bool) -> bool {
+    let named = format!("user-data-dir={} --", profile.display());
+    if cfg!(windows) {
+        let end = if end { "$found | % { Stop-Process -Force $_.ProcessId };" } else { "" };
+        let find = format!("$found = Get-CimInstance Win32_Process | ? {{ $_.Name -ne 'powershell.exe' -and \"$($_.CommandLine)\".Contains('{named}') }}; {end} exit [int](!$found)");
+        Command::new("powershell").args(["-NoProfile", "-Command", &find]).status().unwrap().success()
+    } else {
+        Command::new(if end { "pkill" } else { "pgrep" }).args(["-f", &named]).status().unwrap().success()
+    }
+}
+
 /// Deezer gives thirty seconds of a song to anybody: from a place, moved, on to the next one, and to its end.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Chromium and a network"]
@@ -61,11 +73,11 @@ async fn deezers_own_player_starts_moves_goes_on_and_ends() {
     wait("start again", &|event| at(event, 0, 2_000)).await;
 
     // Without the app there is no browser.
-    let browsers = || std::process::Command::new("pgrep").args(["-f", &format!("user-data-dir={}", dir.join("deezer").display())]).status().unwrap().success();
-    assert!(browsers());
+    let profile = dir.join("deezer");
+    assert!(browsers(&profile, false));
     drop(output);
     tokio::time::sleep(Duration::from_millis(800)).await;
-    assert!(!browsers());
+    assert!(!browsers(&profile, false));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

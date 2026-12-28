@@ -158,7 +158,11 @@ fn place(package: &[u8], fresh: &Path, root: &Path) -> io::Result<()> {
     fs::write(&file, package)?;
     // Every system has one, and that of Windows opens a .zip too.
     let tar = std::env::var_os("SystemRoot").map_or("tar".into(), |root| Path::new(&root).join("System32/tar.exe"));
-    let done = Command::new(tar).arg("-xf").arg(&file).arg("-C").arg(fresh).status()?;
+    let mut unpack = Command::new(tar);
+    // Without the window of a console.
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut unpack, 0x0800_0000);
+    let done = unpack.arg("-xf").arg(&file).arg("-C").arg(fresh).status()?;
     fs::remove_file(&file)?;
     if !done.success() || !fresh.join(PROGRAM).exists() {
         return Err(io::Error::other("the update has no app"));
@@ -219,7 +223,8 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("surco-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(folder.join(FRESH)).unwrap();
-        folder
+        // As `root` gives it, which in Windows is not how it is usually written.
+        folder.canonicalize().unwrap()
     }
 
     #[test]

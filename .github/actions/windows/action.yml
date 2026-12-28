@@ -1,0 +1,62 @@
+# Builds and packs the app for Windows. It takes from Morphglass's own build what to install, and where from.
+name: Windows
+description: Builds Surco for Windows and packs it in Surco-windows-x86_64.zip
+
+runs:
+  using: composite
+  steps:
+    - name: Install the dependencies
+      shell: bash
+      env:
+        MSYS_NO_PATHCONV: 1
+        ffmpeg: https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45
+      run: |
+        fetch() {
+            curl -sSLfo "$1" "$3"
+            echo "$2  $1" | sha256sum -c
+        }
+        cd "$RUNNER_TEMP"
+        fetch sdl.zip 8e2abf2c6a0d91593b1cc9af6da5368f916da7fc8defae1bb1921247ba30954b \
+            https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-devel-3.4.22-VC.zip
+        fetch vulkan.exe 05b984f7279c82b5e4cee9db326ade1f759230fa07a37f5f1f486f158f3a4102 \
+            https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/vulkansdk-windows-X64-1.4.370.0.exe
+        fetch ffmpeg.zip 6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7 \
+            "$ffmpeg/ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip"
+        7z x sdl.zip > /dev/null
+        7z x ffmpeg.zip > /dev/null
+        mv ffmpeg-n9.1-* ffmpeg
+        ./vulkan.exe --root "$RUNNER_TEMP\vulkan" --accept-licenses --default-answer --confirm-command install
+        choco install pkgconfiglite -y --no-progress > /dev/null
+        rustup update stable && rustup default stable
+        echo "VULKAN_SDK=$RUNNER_TEMP\vulkan" >> "$GITHUB_ENV"
+        echo "PKG_CONFIG_PATH=$RUNNER_TEMP\ffmpeg\lib\pkgconfig" >> "$GITHUB_ENV"
+        echo "$RUNNER_TEMP\vulkan\Bin" >> "$GITHUB_PATH"
+        echo "SDL3_DIR=$RUNNER_TEMP\SDL3-3.4.22\cmake" >> "$GITHUB_ENV"
+    - name: Find the compiler
+      shell: cmd
+      run: |
+        for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+        echo INCLUDE=%INCLUDE%>> "%GITHUB_ENV%"
+        echo LIB=%LIB%>> "%GITHUB_ENV%"
+        echo VCToolsRedistDir=%VCToolsRedistDir%>> "%GITHUB_ENV%"
+        echo %WindowsSdkVerBinPath%x64>> "%GITHUB_PATH%"
+        echo %VCToolsInstallDir%bin\Hostx64\x64>> "%GITHUB_PATH%"
+        echo %VCINSTALLDIR%Tools\Llvm\x64\bin>> "%GITHUB_PATH%"
+        echo CXX=clang-cl>> "%GITHUB_ENV%"
+    - name: Build
+      shell: bash
+      env:
+        AWS_LC_SYS_PREBUILT_NASM: 1
+      run: |
+        cmake -G Ninja -S . -B .build/windows -DCMAKE_BUILD_TYPE=Release
+        cmake --build .build/windows --target Music MusicTests
+    - name: Pack
+      shell: bash
+      run: |
+        mkdir package
+        cp .build/windows/{surco.exe,*.dll,Morphglass.resources} LICENSE THIRD_PARTY_NOTICES.md Engine/THIRD_PARTY_LICENSES.md package
+        cp "$RUNNER_TEMP"/ffmpeg/bin/{avcodec,avfilter,avformat,avutil,swresample,swscale}-*.dll package
+        cp "$RUNNER_TEMP/ffmpeg/LICENSE.txt" package/FFmpeg-LICENSE.txt
+        # What Visual C++ needs, for whoever does not have it.
+        cp "$(cygpath "$VCToolsRedistDir")"/x64/Microsoft.VC*.CRT/{msvcp140,vcruntime140,vcruntime140_1}.dll package
+        cd package && 7z a ../Surco-windows-x86_64.zip . > /dev/null && ls -la . ../Surco-windows-x86_64.zip

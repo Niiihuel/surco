@@ -12,7 +12,7 @@
 [![Version](https://img.shields.io/badge/version-0.0.1-0088ff)](CMakeLists.txt)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-0088ff?logo=cplusplus&logoColor=white)](CMakeLists.txt)
 [![Rust](https://img.shields.io/badge/engine-Rust-ff9500?logo=rust&logoColor=white)](Engine)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Android%20%7C%20iOS-6155f5)](#build)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-6155f5)](#build)
 [![MIT License](https://img.shields.io/github/license/Niiihuel/surco?color=34c759)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/Niiihuel/surco?style=flat&logo=github&color=ffcc00)](https://github.com/Niiihuel/surco/stargazers)
 
@@ -20,9 +20,9 @@
 
 </div>
 
-**Surco** plays music on **Linux, macOS, Android, iPhone and iPad**. Its whole interface is
+**Surco** plays music on **Linux, macOS, Windows, Android, iPhone and iPad**. Its whole interface is
 [Morphglass](https://github.com/Niiihuel/Morphglass) in C++, the same everywhere, and each system only has a small host
-in `Platform`. Windows waits for the kit's text and pictures there.
+in `Platform`.
 
 - **Covers that melt into their own color**, in the pages, in the player and on the lock screen.
 - **Lyrics that follow the voice**, word by word, and their translation, by Google, which only gets the words once the
@@ -33,7 +33,8 @@ in `Platform`. Windows waits for the kit's text and pictures there.
 - **Playlists** to make, edit, fill with suggestions, share and delete, beside the queue and the library.
 - **The controls of each system**: the lock screen, the control panel, the Dynamic Island and the media keys.
 - **New albums** of the artists in your library, told once and only while the app is open. It can be turned off.
-- **Updates** to the next version from the app itself, on Linux, macOS and Android, which asks to allow it once.
+- **Updates** to the next version from the app itself, on Linux, macOS, Windows and Android, which asks to
+  allow it once.
 - **English and Spanish**: the one of the system.
 
 ![What is new, on a computer](Documentation/Images/New.webp)
@@ -52,6 +53,8 @@ another app, and its library does not come over to this one.
 - **Linux** (x86-64): unpack it and open `surco`. It takes a system as new as Arch, with SDL 3.4 and FFmpeg 9.
 - **macOS** (Apple silicon): Apple has not notarized it, so the first time it is allowed in System Settings, Privacy &
   Security.
+- **Windows** 10 or 11 (x86-64): unpack it and open `surco.exe`. Nobody signed it, so the first time Windows warns: More
+  info, Run anyway. It takes a graphics card with Vulkan, and Chrome or Edge for the songs.
 - **Android** 8 or later (64 bits): open the APK on the phone and allow it to be installed.
 - **iPhone and iPad**: in TestFlight, for its testers only for now.
 
@@ -68,6 +71,7 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
 |---|---|---|
 | Linux | `cmake -G Ninja -B .build/linux -DCMAKE_BUILD_TYPE=Release -DMUSIC_DEMO=ON && ninja -C .build/linux MusicDemo` | the same without `-DMUSIC_DEMO=ON`, and `Music` |
 | macOS | `Platform/Apple.sh --demo` | `Platform/Apple.sh` |
+| Windows | as Linux, from the terminal of Visual Studio, with what `.github/actions/windows` installs | the same, and `Music` |
 | iPhone and iPad | `Platform/Apple.sh --simulator --demo` | `TEAM=… Platform/Apple.sh --iphone` |
 | Android | `Platform/Android/build.sh --demo --install` | `Platform/Android/build.sh --install` |
 
@@ -78,7 +82,7 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
 - It takes your own account of Deezer. It signs in on Deezer's own page, and the session stays on your device. On a
   computer that page opens in a browser of the app's own, which remembers you for the next time, Google account included,
   until you sign out in the app.
-- Songs play in Deezer's web player, in a hidden Chromium or Chrome window on a computer and in the system's web view on
+- Songs play in Deezer's web player, in a hidden Chromium, Chrome or Edge window on a computer and in the system's web view on
   a phone. Your account determines how much of each song plays. Without one, previews last thirty seconds.
 - Surco filters audio ads in that player. If a break was already queued, Surco tries to mute it and return to the song.
   The filter depends on Deezer's web player and may stop working if it changes.

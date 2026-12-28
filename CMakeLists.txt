@@ -13,6 +13,10 @@ elseif(NOT ANDROID)
     # The videos behind the songs. The other platforms have a player of their own.
     set(MORPHGLASS_BUILD_FFMPEG ON)
 endif()
+if(WIN32)
+    # The C library keeps M_PI to itself otherwise, and names min and max as macros.
+    add_compile_definitions(_USE_MATH_DEFINES NOMINMAX _CRT_SECURE_NO_WARNINGS)
+endif()
 set(MORPHGLASS_BUILD_TESTS OFF)
 set(MORPHGLASS_SYMBOL_SCAN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 if(EXISTS "${MUSIC_MORPHGLASS}/CMakeLists.txt")
@@ -127,6 +131,12 @@ elseif(NOT ANDROID)
     target_link_libraries(Music PRIVATE MusicApp Morphglass::SDL SDL3::SDL3)
     set_target_properties(Music PROPERTIES OUTPUT_NAME surco)
     morphglass_add_system_resources(Music)
+    if(WIN32)
+        enable_language(RC)
+        target_sources(Music PRIVATE Platform/Windows/Surco.rc Platform/Windows/Surco.manifest)
+        # Without the window of a console.
+        set_target_properties(Music PROPERTIES WIN32_EXECUTABLE ON)
+    endif()
 
     # The interface with an engine that makes everything up: no network, account or sound.
     add_executable(MusicDemo EXCLUDE_FROM_ALL Platform/Desktop/main.cpp Tests/DemoEngine.cpp)

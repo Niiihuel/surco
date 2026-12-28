@@ -1,9 +1,10 @@
 //! Deezer's site on a computer: in a Chromium without a window, which is told through a pipe. A port could be used by the
 //! other users of this computer.
 
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::ffi::OsString;
+use std::io::{BufRead as _, BufReader, PipeReader, PipeWriter, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -14,8 +15,39 @@ use crate::{Engine, Error, Result};
 mod login;
 pub use login::sign_in;
 
-/// Chromium reads from the third file and writes to the fourth, which the shell can set and the standard library cannot.
-const PIPE: &str = r#"exec "$0" "$@" 3<&0 4>&1 </dev/null >/dev/null"#;
+/// Starts the browser, with what it reads and what it writes: its third file and its fourth, which the shell can set and the
+/// standard library cannot.
+#[cfg(unix)]
+fn start(program: &Path, arguments: &[OsString]) -> std::io::Result<(Child, PipeWriter, PipeReader)> {
+    const PIPE: &str = r#"exec "$0" "$@" 3<&0 4>&1 </dev/null >/dev/null"#;
+    let ((theirs, to), (out, ours)) = (std::io::pipe()?, std::io::pipe()?);
+    let mut shell = Command::new("sh");
+    let child = shell.args(["-c", PIPE]).arg(program).args(arguments).stdin(theirs).stdout(ours).stderr(Stdio::null()).spawn()?;
+    Ok((child, to, out))
+}
+
+/// Starts the browser, with what it reads and what it writes, whose handles it inherits and is told.
+#[cfg(windows)]
+fn start(program: &Path, arguments: &[OsString]) -> std::io::Result<(Child, PipeWriter, PipeReader)> {
+    use std::os::windows::io::{AsRawHandle as _, RawHandle};
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetHandleInformation(handle: RawHandle, which: u32, flags: u32) -> i32;
+    }
+    const INHERIT: u32 = 1;
+    let ((theirs, to), (out, ours)) = (std::io::pipe()?, std::io::pipe()?);
+    let handles = [theirs.as_raw_handle(), ours.as_raw_handle()];
+    for handle in handles {
+        // SAFETY: both are open until the end of this function.
+        if unsafe { SetHandleInformation(handle, INHERIT, INHERIT) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+    }
+    let pipes = format!("--remote-debugging-io-pipes={},{}", handles[0] as usize, handles[1] as usize);
+    let mut browser = Command::new(program);
+    let child = browser.args(arguments).arg(pipes).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
+    Ok((child, to, out))
+}
 
 #[cfg(target_os = "windows")]
 const BROWSERS: &[&str] = &[
@@ -32,6 +64,19 @@ const BROWSERS: &[&str] = &[
 ];
 #[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const BROWSERS: &[&str] = &["google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "brave", "microsoft-edge-stable"];
+
+const ARGUMENTS: [&str; 10] = [
+    "--headless=new",
+    "--remote-debugging-pipe",
+    "--no-startup-window",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-extensions",
+    "--disable-sync",
+    "--autoplay-policy=no-user-gesture-required",
+    "--disable-background-timer-throttling",
+    "--password-store=basic",
+];
 
 pub struct Chromium {
     profile: PathBuf,
@@ -84,7 +129,7 @@ fn private(folder: &Path) -> std::io::Result<()> {
 /// Deezer's site, open in the browser.
 struct Page {
     child: Child,
-    to: ChildStdin,
+    to: PipeWriter,
     answers: mpsc::UnboundedReceiver<Value>,
     session: Option<String>,
     asked: u64,
@@ -98,23 +143,12 @@ impl Drop for Page {
 }
 
 impl Page {
-    // shortcut: started by `sh`, which Windows lacks; there it needs the handles of the pipe passed to it.
     async fn open(program: &Path, profile: &Path, login: &str) -> Result<(Self, mpsc::UnboundedReceiver<String>)> {
         private(profile)?;
-        let mut folder = std::ffi::OsString::from("--user-data-dir=");
-        folder.push(profile);
-        let mut child = Command::new("sh")
-            .args(["-c", PIPE])
-            .arg(program)
-            .arg(folder)
-            .args(["--headless=new", "--remote-debugging-pipe", "--no-startup-window", "--no-first-run", "--no-default-browser-check"])
-            .args(["--disable-extensions", "--disable-sync", "--autoplay-policy=no-user-gesture-required", "--disable-background-timer-throttling"])
-            .arg("--password-store=basic")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let (to, out) = child.stdin.take().zip(child.stdout.take()).expect("both were asked for");
+        let mut arguments = vec![OsString::from("--user-data-dir=")];
+        arguments[0].push(profile);
+        arguments.extend(ARGUMENTS.map(OsString::from));
+        let (child, to, out) = start(program, &arguments)?;
         let ((answered, answers), (tell, said)) = (mpsc::unbounded_channel(), mpsc::unbounded_channel());
         // It ends with the browser.
         std::thread::spawn(move || {
