@@ -127,7 +127,8 @@ typedef struct {
     // An action with a request ended. The error is empty unless it failed, and the answer is what it made.
     void (*done)(void *context, uint64_t request, const char *error, const char *answer);
     void (*state)(void *context, const MusicState *state);
-    // Null both where the engine plays by itself, in Chromium. Without a site it closes the one that is open.
+    // Null both where the engine plays by itself, in Chromium. Without a site it closes the one that is open and
+    // empties what it kept.
     void (*open)(void *context, const MusicSite *site);
     // Runs some code in the page.
     void (*run)(void *context, const char *code);

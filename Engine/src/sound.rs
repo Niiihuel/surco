@@ -60,8 +60,13 @@ impl Browser for Phone {
 
     fn close(&mut self) {
         if lock(&self.heard).by.take().is_some() {
-            (self.open)(self.context, std::ptr::null());
+            self.forget();
         }
+    }
+
+    /// The page keeps its login where it stays after the app closes: there may be one from before.
+    fn forget(&mut self) {
+        (self.open)(self.context, std::ptr::null());
     }
 }
 
@@ -69,13 +74,18 @@ impl Browser for Phone {
 mod tests {
     use super::*;
 
-    extern "C" fn open(_: *mut c_void, _: *const Site) {}
+    extern "C" fn open(emptied: *mut c_void, site: *const Site) {
+        if site.is_null() {
+            unsafe { *emptied.cast::<u32>() += 1 };
+        }
+    }
     extern "C" fn run(_: *mut c_void, _: *const c_char) {}
 
     #[tokio::test]
     async fn what_an_old_page_says_does_not_matter() {
         let heard = Arc::<Mutex<Heard>>::default();
-        let mut phone = Phone { context: std::ptr::null_mut(), open, run, heard: heard.clone() };
+        let mut emptied = 0_u32;
+        let mut phone = Phone { context: (&raw mut emptied).cast(), open, run, heard: heard.clone() };
         let say = |page, text: Option<&str>| lock(&heard).said(page, text.map(str::to_owned));
         let mut first = phone.open("").await.unwrap();
         say(1, Some("a"));
@@ -89,5 +99,10 @@ mod tests {
         say(2, None);
         assert_eq!(second.recv().await.as_deref(), Some("c"));
         assert_eq!(second.recv().await, None);
+        // That one is gone by itself, and what it kept is still there when somebody signs out.
+        phone.close();
+        assert_eq!(emptied, 1);
+        phone.forget();
+        assert_eq!(emptied, 2);
     }
 }

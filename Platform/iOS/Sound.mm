@@ -65,8 +65,9 @@
     [self close];
     _number = number;
     WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
-    // What it keeps goes with it.
-    configuration.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    // Not a store in memory: of its pages WebKit gives the lock screen no title, artist or picture. This one is emptied.
+    WKWebsiteDataStore *store = WKWebsiteDataStore.defaultDataStore;
+    configuration.websiteDataStore = store;
     configuration.allowsInlineMediaPlayback = YES;
     configuration.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
     // As a computer: a phone is told to get Deezer's app.
@@ -95,11 +96,17 @@
         NSHTTPCookiePath: @"/",
         NSHTTPCookieSecure: @"TRUE",
     }];
-    if (!cookie) {
-        [web loadRequest:request];
-        return;
-    }
-    [configuration.websiteDataStore.httpCookieStore setCookie:cookie completionHandler:^{ [web loadRequest:request]; }];
+    [self forget:^{
+        if (cookie) [store.httpCookieStore setCookie:cookie completionHandler:^{ [web loadRequest:request]; }];
+        else [web loadRequest:request];
+    }];
+}
+
+/// What the page before kept, which has the login.
+- (void)forget:(void (^)(void))then {
+    [WKWebsiteDataStore.defaultDataStore removeDataOfTypes:WKWebsiteDataStore.allWebsiteDataTypes
+                                             modifiedSince:NSDate.distantPast
+                                         completionHandler:then];
 }
 
 - (void)run:(NSString *)code {
@@ -138,7 +145,10 @@
 
 void phoneOpen(void *, const MusicSite *site) {
     if (!site) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [Sound.only close]; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [Sound.only close];
+            [Sound.only forget:^{}];
+        });
         return;
     }
     const int64_t number = site->page;
