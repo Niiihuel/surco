@@ -142,10 +142,35 @@ index 4c094c3..0047626 100644
      updateMinimized();
  }
 diff --git a/Source/Controllers/ViewController/ViewControllerTransition.cpp b/Source/Controllers/ViewController/ViewControllerTransition.cpp
-index f8d688e..32f8da7 100644
+index f8d688e..0aed3ad 100644
 --- a/Source/Controllers/ViewController/ViewControllerTransition.cpp
 +++ b/Source/Controllers/ViewController/ViewControllerTransition.cpp
-@@ -451,6 +451,7 @@ void ViewController::presentFrom(
+@@ -9,6 +9,7 @@
+ #include "Morphglass/Controllers/Presentation/SheetPresentationController.h"
+ #include "Morphglass/Controllers/Transition/TransitioningDelegate.h"
+ #include "Morphglass/Controllers/Transition/TransitionCoordinator.h"
++#include "Source/Menus/ContextMenu/Internal/ContextMenuView.h"
+ #include "Source/Controllers/Transition/Internal/TransitionView.h"
+ #include "Source/Controllers/Transition/Internal/DefaultTransitionAnimator.h"
+ #include "Source/Controllers/Transition/Internal/ZoomTransitionAnimator.h"
+@@ -437,7 +438,15 @@ void ViewController::presentFrom(
+ 
+     content->setFrame(presentation->frameOfPresentedViewInContainerView());
+ 
+-    parent->insertSubview(container, presentation->originalIndex_ + 1);
++    // Over a menu that is still closing: what is chosen in it comes out of it.
++    size_t index = presentation->originalIndex_ + 1;
++    for (const auto &siblings = parent->subviews(); index < siblings.size(); ++index) {
++        const auto menu = std::dynamic_pointer_cast<detail::contextMenu::ContextMenuView>(siblings[index]);
++        if (!menu || !menu->isDismissing()) {
++            break;
++        }
++    }
++    parent->insertSubview(container, index);
+ 
+     if (hidePresenter) {
+         container->addSubview(presentingView);
+@@ -451,6 +460,7 @@ void ViewController::presentFrom(
      controller->temporaryPresentation_.reset();
      controller->beingPresented_ = true;
      setNeedsUpdateOfHomeIndicatorAutoHidden();
@@ -153,7 +178,7 @@ index f8d688e..32f8da7 100644
      auto context = prepareTransition(
          presenter,
          controller,
-@@ -497,6 +498,7 @@ void ViewController::presentFrom(
+@@ -497,6 +507,7 @@ void ViewController::presentFrom(
              if (presenter) {
                  presenter->presented_.reset();
                  presenter->setNeedsUpdateOfHomeIndicatorAutoHidden();
@@ -161,7 +186,7 @@ index f8d688e..32f8da7 100644
              }
              if (presented) {
                  presented->presenting_.reset();
-@@ -651,6 +653,7 @@ void ViewController::dismiss(bool animated, Completion completion) {
+@@ -651,6 +662,7 @@ void ViewController::dismiss(bool animated, Completion completion) {
              if (auto presenter = weakSelf.lock()) {
                  presenter->presented_.reset();
                  presenter->setNeedsUpdateOfHomeIndicatorAutoHidden();
