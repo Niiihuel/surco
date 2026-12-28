@@ -105,16 +105,14 @@ void PlaylistEditor::viewDidLoad() {
     name_ = field(tr("Playlist Title"), words_.name, 20, FontWeight::Semibold);
     name_->setTextAlignment(TextAlignment::Center);
     description_ = field(tr("Description"), words_.description, 16, FontWeight::Regular);
-    // Without an account it is only on this device.
-    const bool asks = isNew() && !Engine::shared().state().youtube;
     label_ = makeLabel(16, FontWeight::Regular);
     label_->setText(tr("Show on My Profile and in Search"));
     label_->setNumberOfLines(2);
-    label_->setHidden(!asks);
+    label_->setHidden(!isNew());
     view()->addSubview(label_);
     shown_ = std::make_shared<Switch>();
     shown_->setOn(words_.shown);
-    shown_->setHidden(!asks);
+    shown_->setHidden(!isNew());
     view()->addSubview(shown_);
     for (auto &line : lines_) {
         line = std::make_shared<View>();

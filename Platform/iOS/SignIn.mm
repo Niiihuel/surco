@@ -2,11 +2,11 @@
 #import "Phone.h"
 #include "Engine.h"
 
-// Spotify's own page, which closes once it has a login. What it keeps goes with it.
+// Deezer's own page, which closes once it has a login. What it keeps goes with it.
 @interface SignInPage : UIViewController <WKNavigationDelegate, WKHTTPCookieStoreObserver, UIAdaptivePresentationControllerDelegate>
 @end
 
-static NSString *const page = @"https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
+static NSString *const page = @"https://www.deezer.com/login?redirect_type=page&redirect_link=%2F%3Ffrom%3Dsign-in";
 static __weak SignInPage *shownPage;
 
 @implementation SignInPage {
@@ -50,24 +50,19 @@ static __weak SignInPage *shownPage;
 - (void)cookiesDidChangeInCookieStore:(WKHTTPCookieStore *)store {
     __weak SignInPage *me = self;
     [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
-      NSMutableArray<NSString *> *found = [NSMutableArray array];
-      BOOL login = NO;
       for (NSHTTPCookie *cookie in cookies) {
-          if (![cookie.domain isEqualToString:@"spotify.com"] && ![cookie.domain hasSuffix:@".spotify.com"]) {
-              continue;
+          const BOOL theirs = [cookie.domain isEqualToString:@"deezer.com"] || [cookie.domain hasSuffix:@".deezer.com"];
+          if (theirs && [cookie.name isEqualToString:@"arl"] && cookie.value.length > 0) {
+              [me signInWith:cookie.value];
+              return;
           }
-          login |= [cookie.name isEqualToString:@"sp_dc"];
-          [found addObject:[NSString stringWithFormat:@"%@=%@", cookie.name, cookie.value]];
-      }
-      if (login) {
-          [me signInWith:[found componentsJoinedByString:@"; "]];
       }
     }];
 }
 
-- (void)signInWith:(NSString *)cookies {
+- (void)signInWith:(NSString *)login {
     if (!_over) {
-        music::Engine::shared().signIn(cookies.UTF8String);
+        music::Engine::shared().signIn(login.UTF8String);
         [self close];
     }
 }

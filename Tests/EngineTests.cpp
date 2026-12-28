@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <utility>
 #include <vector>
 
@@ -64,7 +65,7 @@ int testEngine() {
     read("library:playlists");
     engine.setPlaylists(page.sections.at(0).items);
     check(!playlist.empty() && engine.isOwn(playlist), "a new playlist is not one's own");
-    check(!engine.isOwn("spotify:playlist:2"), "the playlist of another is one's own");
+    check(!engine.isOwn("deezer:playlist:2"), "the playlist of another is one's own");
     engine.perform(MusicActionAddToPlaylist, 0, playlist + "\ndemo:track:3", done);
     finish();
     read(playlist);
@@ -79,21 +80,15 @@ int testEngine() {
     read("library:playlists");
     engine.setPlaylists(page.sections.at(0).items);
     check(engine.change().gone && !engine.isOwn(playlist), "a playlist that was deleted is still there");
-    engine.rememberSearch(song("youtube:track:1"));
-    const bool hidden = engine.searches().empty();
-    engine.perform(MusicActionYouTube, 1);
-    finish();
-    check(engine.state().youtube && engine.state().library && hidden && engine.searches().size() == 1, "YouTube does not have its own searches");
     const auto links = [](const char *address, const char *link) { return music::linkOf(address) == link; };
     check(
-        links("spotify:track:a", "https://open.spotify.com/track/a") &&
-            links("youtube:track:a", "https://music.youtube.com/watch?v=a") &&
-            links("youtube:playlist:PL", "https://music.youtube.com/playlist?list=PL") &&
-            links("youtube:playlist:own-1", "") && links("radio:spotify:track:a", "") && links("liked", ""),
+        links("deezer:track:1", "https://www.deezer.com/track/1") && links("deezer:mix:daily-1", "") &&
+            links("radio:deezer:track:1", "") && links("liked", ""),
         "a link does not go where its address says"
     );
-    engine.perform(MusicActionYouTube, 0);
-    finish();
+    engine.rememberSearch(song("deezer:track:1"));
+    // As an older version left it.
+    std::ofstream(data / "searches.txt", std::ios::app) << "0\tspotify:track:a\tA\n4\tdeezer:playlist:2\tB\n";
     auto settings = engine.settings();
     check(settings.autoplay && settings.checksForUpdates, "the settings do not begin on");
     settings.appearance = morphglass::UserInterfaceStyle::Dark;
@@ -108,6 +103,10 @@ int testEngine() {
         engine.settings().appearance == morphglass::UserInterfaceStyle::Dark && !engine.settings().checksForUpdates && engine.settings().translatesLyrics &&
             !engine.settings().autoplay && !engine.state().autoplay,
         "the settings are not kept"
+    );
+    check(
+        engine.searches().size() == 2 && engine.searches()[0].address == "deezer:track:1" && engine.searches()[1].name == "B",
+        "the searches are not kept, or those of other services are"
     );
     engine.stop();
     std::filesystem::remove_all(data);

@@ -5,24 +5,24 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 publish = false
-description = "Stopify's engine: session, catalog, library, Connect, queue, downloads and, on computers, the audio. No UI."
+description = "Deezer's session, catalog and library, the queue and the audio, on what Stopify's engine was. No UI."
 
 [dependencies]
-base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 fastrand = "2"
-futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 log = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "json", "query"] }
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha1 = "0.10"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
-tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "__rustls-tls"] }
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
-rustls-platform-verifier = "0.7"
+[target.'cfg(target_os = "android")'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+
+# The window that signs in on a computer.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread"] }

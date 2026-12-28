@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # On a Mac with Xcode and Rust, builds the app for macOS and opens it. For the others:
-#   --simulator  in an iPhone of the simulator, which has no FairPlay: only --demo sounds there
+#   --simulator  in an iPhone of the simulator
 #   --iphone     for a phone or an iPad, signed by the team in TEAM; prints where it is
 #   --unsigned   that one without a signature, which .github/testflight.py puts; BUILD is its number
 #   --demo       with an engine that makes everything up: no network, account or sound

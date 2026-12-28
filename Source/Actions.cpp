@@ -271,9 +271,7 @@ void makePlaylist(const Item &first) {
             }
         );
     };
-    // Without the question of who can see it.
-    const double height = Engine::shared().state().youtube ? 376 : 430;
-    shell().front()->present(makeSheet(PlaylistEditor::create({}, {}, save), height));
+    shell().front()->present(makeSheet(PlaylistEditor::create({}, {}, save), 430));
 }
 
 void editPlaylist(const Item &playlist) {
@@ -326,32 +324,14 @@ void deletePlaylist(const Item &playlist, std::weak_ptr<View> source, std::weak_
     front->present(ask);
 }
 
-void invite(const Item &playlist, std::weak_ptr<View> source) {
-    perform(MusicActionInvite, 0, playlist.address, tr("Could Not Make the Invitation"), [playlist, source](const auto &link) {
-        offer(tr("Add songs to ") + playlist.name, link, nullptr, source);
-    });
-}
-
 std::string linkOf(const std::string &address) {
-    // Each has what it is and its name: spotify:track:id.
+    // Each has what it is and its name: deezer:track:id.
     const auto kind = address.find(':') + 1;
     const auto name = address.find(':', kind) + 1;
-    if (!isCatalog(address) || !name) {
+    if (!isCatalog(address) || isPassing(address) || !name) {
         return {};
     }
-    const auto what = address.substr(kind, name - kind - 1);
-    const auto id = address.substr(name);
-    if (address.starts_with("spotify:")) {
-        return "https://open.spotify.com/" + what + "/" + id;
-    }
-    // One made here is only here.
-    if (what == "playlist" && !id.starts_with("own-")) {
-        return "https://music.youtube.com/playlist?list=" + id;
-    }
-    return what == "track"    ? "https://music.youtube.com/watch?v=" + id
-           : what == "album"  ? "https://music.youtube.com/browse/" + id
-           : what == "artist" ? "https://music.youtube.com/channel/" + id
-                              : "";
+    return "https://www.deezer.com/" + address.substr(kind, name - kind - 1) + "/" + address.substr(name);
 }
 
 void share(const Item &item, std::weak_ptr<View> source) {

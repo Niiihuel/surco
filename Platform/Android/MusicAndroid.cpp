@@ -10,7 +10,7 @@
 #include <memory>
 #include <string>
 
-// Every function here but `heard` is for the UI thread. Texts are UTF-8 bytes: JNI's own spells emoji its way.
+// Every function here but `said` is for the UI thread. Texts are UTF-8 bytes: JNI's own spells emoji its way.
 #define MUSIC_NATIVE(type, name) extern "C" JNIEXPORT type JNICALL Java_io_github_niiihuel_music_Native_##name
 
 namespace {
@@ -21,10 +21,10 @@ using morphglass::android::currentJNIEnv;
 // Threads of the engine cannot find the app's classes.
 struct Phone {
     jclass native = nullptr;
-    jclass bytes = nullptr;
     jmethodID run = nullptr;
-    jmethodID load = nullptr;
-    jmethodID order = nullptr;
+    jmethodID page = nullptr;
+    jmethodID script = nullptr;
+    jmethodID state = nullptr;
     jmethodID signIn = nullptr;
     jmethodID share = nullptr;
     jmethodID copy = nullptr;
@@ -87,31 +87,50 @@ void dispatch(std::function<void()> work) {
     clearJNIException(env);
 }
 
-void load(void *, const MusicSong *song) {
+// Calls a method of Native with texts, and with a number before them.
+template<size_t count>
+void tell(jmethodID method, jlong number, const std::array<const char *, count> &texts) {
     const auto env = currentJNIEnv();
     if (!env) {
         return;
     }
-    const std::array texts{song->url,    song->licenseUrl, song->licenseHeaders, song->title,
-                           song->artist, song->album,      song->cover};
-    const auto array = env->NewObjectArray(texts.size(), phone.bytes, nullptr);
-    for (jsize i = 0; i < static_cast<jsize>(texts.size()); ++i) {
-        const auto each = bytes(env, texts[static_cast<size_t>(i)] ? texts[static_cast<size_t>(i)] : "");
-        env->SetObjectArrayElement(array, i, each);
-        env->DeleteLocalRef(each);
+    std::array<jvalue, count + 1> arguments;
+    arguments[0].j = number;
+    for (size_t i = 0; i < count; ++i) {
+        arguments[i + 1].l = bytes(env, texts[i]);
     }
-    env->CallStaticVoidMethod(
-        phone.native, phone.load, static_cast<jlong>(song->song), static_cast<jboolean>(song->next), array,
-        static_cast<jlong>(song->position), static_cast<jboolean>(song->play)
-    );
+    env->CallStaticVoidMethodA(phone.native, method, arguments.data());
     clearJNIException(env);
-    env->DeleteLocalRef(array);
+    for (size_t i = 0; i < count; ++i) {
+        env->DeleteLocalRef(arguments[i + 1].l);
+    }
 }
 
-void order(void *, int32_t what, int64_t number) {
-    if (const auto env = currentJNIEnv()) {
-        env->CallStaticVoidMethod(phone.native, phone.order, static_cast<jint>(what), static_cast<jlong>(number));
-        clearJNIException(env);
+void open(void *, const MusicSite *site) {
+    // Without a number it closes.
+    site ? tell<3>(phone.page, site->page, {site->address, site->script, site->login}) : tell<3>(phone.page, 0, {"", "", ""});
+}
+
+void run(void *, const char *code) {
+    tell<1>(phone.script, 0, {code});
+}
+
+// For the lock screen, and for the service that keeps the music on.
+void show() {
+    const auto &state = music::Engine::shared().state();
+    const auto env = currentJNIEnv();
+    if (!env) {
+        return;
+    }
+    const std::array texts{bytes(env, state.address), bytes(env, state.heading()), bytes(env, state.artist), bytes(env, state.album), bytes(env, state.cover)};
+    env->CallStaticVoidMethod(
+        phone.native, phone.state, texts[0], texts[1], texts[2], texts[3], texts[4],
+        static_cast<jlong>(music::Engine::shared().position()), static_cast<jlong>(state.duration),
+        static_cast<jboolean>(state.playing), static_cast<jboolean>(state.buffering)
+    );
+    clearJNIException(env);
+    for (const auto text : texts) {
+        env->DeleteLocalRef(text);
     }
 }
 
@@ -128,34 +147,32 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     };
     const auto graphics = global("io/github/niiihuel/morphglass/AndroidPlatformGraphics");
     phone.native = global("io/github/niiihuel/music/Native");
-    phone.bytes = global("[B");
-    if (!graphics || !phone.native || !phone.bytes) {
+    if (!graphics || !phone.native) {
         return JNI_ERR;
     }
     morphglass::android::setJavaGraphicsBridge(vm, graphics);
     phone.run = env->GetStaticMethodID(phone.native, "run", "(J)V");
-    phone.load = env->GetStaticMethodID(phone.native, "load", "(JZ[[BJZ)V");
-    phone.order = env->GetStaticMethodID(phone.native, "order", "(IJ)V");
+    phone.page = env->GetStaticMethodID(phone.native, "page", "(J[B[B[B)V");
+    phone.script = env->GetStaticMethodID(phone.native, "script", "(J[B)V");
+    phone.state = env->GetStaticMethodID(phone.native, "state", "([B[B[B[B[BJJZZ)V");
     phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "()V");
     phone.share = env->GetStaticMethodID(phone.native, "share", "([B)V");
     phone.copy = env->GetStaticMethodID(phone.native, "copy", "([B)V");
     phone.paste = env->GetStaticMethodID(phone.native, "paste", "()[B");
     phone.playerShown = env->GetStaticMethodID(phone.native, "playerShown", "(Z)V");
-    return phone.run && phone.load && phone.order && phone.signIn && phone.share && phone.copy &&
+    return phone.run && phone.page && phone.script && phone.state && phone.signIn && phone.share && phone.copy &&
                    phone.paste && phone.playerShown
                ? JNI_VERSION_1_6
                : JNI_ERR;
 }
 
-MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArray name, jbyteArray zone, jbyteArray language) {
+MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArray language) {
     music::Engine::Options options;
     options.dataDirectory = text(env, files);
-    options.deviceName = text(env, name);
-    options.timeZone = text(env, zone);
     options.translation = text(env, language);
     options.dispatch = dispatch;
-    options.load = load;
-    options.order = order;
+    options.open = open;
+    options.run = run;
     options.signIn = [] {
         if (const auto env = currentJNIEnv()) {
             env->CallStaticVoidMethod(phone.native, phone.signIn);
@@ -197,6 +214,8 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArra
             done(std::move(copied));
         }
     );
+    static const auto always = std::make_shared<int>();
+    music::Engine::shared().observe(always, show);
     return bytes(env, music::Engine::shared().start(std::move(options)));
 }
 
@@ -205,12 +224,16 @@ MUSIC_NATIVE(void, perform)(JNIEnv *, jclass, jlong work) {
     (*held)();
 }
 
-MUSIC_NATIVE(void, heard)(JNIEnv *env, jclass, jlong song, jint what, jlong number, jbyteArray reason) {
-    music::Engine::shared().heard(song, what, number, text(env, reason).c_str());
+MUSIC_NATIVE(void, said)(JNIEnv *env, jclass, jlong page, jbyteArray what) {
+    music::Engine::shared().said(page, what ? text(env, what).c_str() : nullptr);
 }
 
-MUSIC_NATIVE(void, signedIn)(JNIEnv *env, jclass, jbyteArray cookies) {
-    music::Engine::shared().signIn(text(env, cookies));
+MUSIC_NATIVE(void, order)(JNIEnv *, jclass, jint action, jdouble number) {
+    music::Engine::shared().perform(static_cast<MusicAction>(action), number);
+}
+
+MUSIC_NATIVE(void, signedIn)(JNIEnv *env, jclass, jbyteArray login) {
+    music::Engine::shared().signIn(text(env, login));
 }
 
 MUSIC_NATIVE(jlong, open)(JNIEnv *env, jclass, jobject view, jbyteArray cache) {

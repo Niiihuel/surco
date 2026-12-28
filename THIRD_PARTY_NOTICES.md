@@ -4,8 +4,8 @@ Surco is under the MIT License (`LICENSE`). It has or uses the work of others, e
 
 ## Stopify
 
-- **Location:** `Engine/stopify`, a copy of its engine that this app changed: the library, the playlists, the
-  suggestions, signing in, and YouTube, which is not of Stopify
+- **Location:** `Engine/stopify`, a copy of its engine that this app changed: the queue and what keeps it are
+  Stopify's, and Deezer and the videos are not
 - **Upstream:** https://github.com/myself-tsuki/Stopify
 - **License:** MIT License, Copyright (c) 2026 Shashwat (`Engine/stopify/LICENSE`)
 
@@ -44,15 +44,9 @@ Surco is under the MIT License (`LICENSE`). It has or uses the work of others, e
 - **Location:** a service that the engine asks what the words of a song mean, once somebody turns the translation on
   (`Engine/src/lyrics.rs`). Nothing of it is in this repository
 
-## spot-secrets-go
-
-- **Location:** a file that the engine reads from the network to open a session (`Engine/stopify/src/session.rs`).
-  Nothing of it is in this repository
-- **Upstream:** https://github.com/xyloflake/spot-secrets-go
-
 ## Trademarks
 
-Spotify is a trademark of Spotify AB. YouTube, YouTube Music and Google Translate are trademarks of Google LLC. Apple,
+Deezer is a trademark of Deezer SA. YouTube, YouTube Music and Google Translate are trademarks of Google LLC. Apple,
 Apple Music, AirPlay, Dynamic Island, iPhone, iPad and macOS are trademarks of Apple Inc. WhatsApp, Telegram, X and
 Facebook, and their marks where a link is shared, belong to their owners. This project is not affiliated with any of
 them, nor endorsed or sponsored by them.

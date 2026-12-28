@@ -329,7 +329,7 @@ void PlayerController::placeName() {
 void PlayerController::updateFilm() {
     const auto &state = Engine::shared().state();
     const bool seen = appeared_ && isWhole();
-    artwork_->setFilmPlays(seen && state.playing);
+    artwork_->setFilmPlays(seen && state.playing && !state.buffering);
     if (filmAddress_ != state.address) {
         filmAddress_.clear();
         artwork_->setFilm({});
@@ -462,14 +462,14 @@ void PlayerController::stateChanged() {
         address_ = state.address;
         setMode(mode_, view()->window() != nullptr);
     }
-    if (std::exchange(played_, state.playing) != state.playing) {
+    if (const bool plays = state.playing && !state.buffering; std::exchange(played_, plays) != plays) {
         updateFilm();
         updateRest();
     }
     backdrop_->setURL(state.cover);
     artwork_->setURL(state.cover);
     cover_->setURL(state.cover);
-    title_->setText(state.address.empty() ? tr("Not Playing") : state.title);
+    title_->setText(state.heading());
     artist_->setText(state.artist);
     favorite_->setEnabled(!state.address.empty());
     more_->setEnabled(!state.address.empty());

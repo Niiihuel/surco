@@ -1,53 +1,59 @@
 package io.github.niiihuel.music;
 
+import android.annotation.SuppressLint;
 import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebStorage;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 
 import androidx.annotation.OptIn;
-import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
-import androidx.media3.common.ForwardingPlayer;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
-import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.SimpleBasePlayer;
 import androidx.media3.common.util.UnstableApi;
-import androidx.media3.datasource.DefaultDataSource;
-import androidx.media3.datasource.okhttp.OkHttpDataSource;
-import androidx.media3.exoplayer.ExoPlayer;
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.MediaSession;
 import androidx.media3.session.SessionToken;
 
+import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
-import java.nio.charset.StandardCharsets;
-import java.util.HashMap;
-import java.util.Map;
-
-import okhttp3.Dns;
+import java.util.Collections;
 
 /**
- * The player: ExoPlayer, with the phone's own Widevine, and the session that the lock screen reads. It
- * plays one song and has at most the next one ready. All of it is for the UI thread.
+ * Where it sounds: Deezer's own site in a web view that nobody sees, which the engine drives, and the session that the lock
+ * screen reads. All of it is for the UI thread.
  */
 @OptIn(markerClass = UnstableApi.class)
-final class Sound implements Player.Listener {
-    // What it says of a song. The numbers are those of musicHeard.
-    private static final int BUFFERING = 0, READY = 1, PLAYING = 2, PAUSED = 3, POSITION = 4, ADVANCED = 5,
-            ENDED = 6, FAILED = 7, NEXT = 8, PREVIOUS = 9;
+final class Sound {
+    /** Those of MusicAction. */
+    private static final int TOGGLE = 0, NEXT = 1, PREVIOUS = 2, SEEK = 3;
 
     private static Sound only;
 
     final MediaSession session;
-    private final ExoPlayer player;
     private final Context app;
+    private final Controls controls = new Controls();
+    private final PowerManager.WakeLock awake;
     private ListenableFuture<MediaController> bound;
-    private final Runnable tick = this::tick;
+    private WebView web;
 
     static Sound of(Context app) {
         if (only == null) only = new Sound(app);
@@ -56,18 +62,17 @@ final class Sound implements Player.Listener {
 
     private Sound(Context app) {
         this.app = app;
-        AudioAttributes music = new AudioAttributes.Builder().setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).setUsage(C.USAGE_MEDIA).build();
-        OkHttpDataSource.Factory web = new OkHttpDataSource.Factory(new Families(Dns.SYSTEM));
-        player = new ExoPlayer.Builder(app)
-                .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(app, web)))
-                .setAudioAttributes(music, true)
-                .setHandleAudioBecomingNoisy(true)
-                // The next song has to come with the screen off.
-                .setWakeMode(C.WAKE_MODE_NETWORK)
-                .build();
-        player.addListener(this);
         PendingIntent open = PendingIntent.getActivity(app, 0, new Intent(app, MusicActivity.class), PendingIntent.FLAG_IMMUTABLE);
-        session = new MediaSession.Builder(app, new Buttons(player)).setSessionActivity(open).build();
+        session = new MediaSession.Builder(app, controls).setSessionActivity(open).build();
+        awake = app.getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "surco:sound");
+        awake.setReferenceCounted(false);
+        // The headphones were taken out.
+        app.registerReceiver(new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent intent) {
+                controls.pause();
+            }
+        }, new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY));
     }
 
     /** The service lives as long as something is connected to it, and comes to the front as it plays. */
@@ -85,161 +90,192 @@ final class Sound implements Player.Listener {
 
     /** The listener threw the app away. */
     void leave() {
-        player.pause();
+        controls.pause();
         if (bound != null) MediaController.releaseFuture(bound);
         bound = null;
     }
 
-    void load(long id, boolean next, String url, String license, String headers, String name, String artist,
-            String album, String cover, long position, boolean play) {
-        Map<String, String> with = new HashMap<>();
-        String[] parts = headers.split("\n");
-        for (int i = 0; i + 1 < parts.length; i += 2) with.put(parts[i], parts[i + 1]);
-        // Nothing locks what comes without a license.
-        MediaItem.DrmConfiguration lock = license.isEmpty() ? null
-                : new MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
-                        .setLicenseUri(license)
-                        .setLicenseRequestHeaders(with)
-                        .build();
-        MediaItem song = new MediaItem.Builder()
-                .setMediaId(Long.toString(id))
-                .setUri(url)
-                .setDrmConfiguration(lock)
-                .setMediaMetadata(new MediaMetadata.Builder()
-                        .setTitle(name)
-                        .setArtist(artist)
-                        .setAlbumTitle(album)
-                        .setArtworkUri(cover.isEmpty() ? null : Uri.parse(cover))
-                        .build())
-                .build();
-        if (next) {
-            order(0, 0);
-            // Without a song there is nothing to follow.
-            if (player.getMediaItemCount() == 1) player.addMediaItem(song);
+    boolean isPlaying() {
+        return controls.playing;
+    }
+
+    /** What plays, which is the engine's to say. */
+    @SuppressLint("WakelockTimeout")
+    void show(String address, String title, String artist, String album, String cover, long position, long duration,
+            boolean playing, boolean buffering) {
+        if (playing) serve();
+        // What comes after this song has to come with the screen off.
+        if (playing || buffering) awake.acquire();
+        else awake.release();
+        controls.show(address, title, artist, album, cover, position, duration, playing, buffering);
+    }
+
+    /** With 0 for its number, only closes the one that there is. */
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    void open(long number, String address, String script, String login) {
+        if (web != null) web.destroy();
+        web = null;
+        WebStorage.getInstance().deleteAllData();
+        CookieManager cookies = CookieManager.getInstance();
+        if (number == 0) {
+            cookies.removeAllCookies(null);
             return;
         }
-        serve();
-        player.setMediaItem(song, position);
-        player.setPlayWhenReady(play);
-        player.prepare();
-    }
+        WebView page = new WebView(app);
+        web = page;
+        // As a computer: a phone is told to get Deezer's app.
+        page.layout(0, 0, 1280, 800);
+        WebSettings settings = page.getSettings();
+        settings.setUserAgentString("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) "
+                + settings.getUserAgentString().replaceFirst(".*(Chrome/\\d+).*", "$1") + ".0.0.0 Safari/537.36");
+        settings.setUseWideViewPort(true);
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setAllowFileAccess(false);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        page.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public void tell(String text) {
+                Native.said(number, Native.utf8(text));
+            }
+        }, "surcoHost");
+        page.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                return !"https".equals(request.getUrl().getScheme());
+            }
 
-    boolean isPlaying() {
-        return player.isPlaying();
-    }
+            @Override
+            public void doUpdateVisitedHistory(WebView view, String url, boolean again) {
+                put();
+            }
 
-    void order(int what, long number) {
-        switch (what) {
-            case 0:
-                int after = player.getCurrentMediaItemIndex() + 1;
-                if (player.getMediaItemCount() > after) player.removeMediaItems(after, player.getMediaItemCount());
-                break;
-            case 1:
-                serve();
-                player.play();
-                break;
-            case 2:
-                player.pause();
-                break;
-            case 3:
-                player.seekTo(number);
-                say(POSITION, number);
-                break;
-            case 4:
-                player.setVolume(number / 1000f);
-                break;
-            default:
-                break;
-        }
-    }
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                put();
+            }
 
-    private void say(int what, long number) {
-        MediaItem song = player.getCurrentMediaItem();
-        if (song != null) Native.heard(Long.parseLong(song.mediaId), what, number, null);
-    }
+            // Once is enough for the script, which knows it.
+            private void put() {
+                page.evaluateJavascript("window.surcoTell = (text) => surcoHost.tell(text);\n" + script, null);
+            }
 
-    private void tick() {
-        Native.MAIN.removeCallbacks(tick);
-        if (!player.isPlaying()) return;
-        say(POSITION, player.getCurrentPosition());
-        Native.MAIN.postDelayed(tick, 500);
-    }
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) gone();
+            }
 
-    private void ready() {
-        say(READY, player.getDuration() == C.TIME_UNSET ? 0 : player.getDuration());
-    }
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                gone();
+                return true;
+            }
 
-    @Override
-    public void onPlaybackStateChanged(int state) {
-        if (state == Player.STATE_BUFFERING) say(BUFFERING, 0);
-        else if (state == Player.STATE_READY) ready();
-        else if (state == Player.STATE_ENDED) say(ENDED, 0);
-    }
-
-    @Override
-    public void onIsPlayingChanged(boolean playing) {
-        if (playing) say(PLAYING, 0);
-        // Waiting for more of the song is no pause.
-        else if (player.getPlaybackState() == Player.STATE_READY) say(PAUSED, 0);
-        tick();
-    }
-
-    @Override
-    public void onMediaItemTransition(MediaItem song, int reason) {
-        if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return;
-        say(ADVANCED, 0);
-        ready();
-        if (player.isPlaying()) say(PLAYING, 0);
-        int before = player.getCurrentMediaItemIndex();
-        // Not from inside of the call that tells it.
-        Native.MAIN.post(() -> {
-            if (before > 0 && player.getMediaItemCount() > before) player.removeMediaItems(0, before);
+            private void gone() {
+                Native.said(number, null);
+                // Not from inside of the call that tells it.
+                Native.MAIN.post(() -> {
+                    if (web != page) return;
+                    web = null;
+                    page.destroy();
+                });
+            }
+        });
+        cookies.removeAllCookies(old -> {
+            if (web != page) return;
+            if (login.isEmpty()) page.loadUrl(address);
+            else cookies.setCookie("https://www.deezer.com/", "arl=" + login + "; Domain=.deezer.com; Path=/; Secure; HttpOnly",
+                    set -> {
+                        if (web == page) page.loadUrl(address);
+                    });
         });
     }
 
-    @Override
-    public void onPlayerError(PlaybackException error) {
-        MediaItem song = player.getCurrentMediaItem();
-        android.util.Log.w("Music", "sound", error);
-        if (song != null) Native.heard(Long.parseLong(song.mediaId), FAILED, 0, error.getErrorCodeName().getBytes(StandardCharsets.UTF_8));
+    void run(String code) {
+        if (web != null) web.evaluateJavascript(code, null);
     }
 
-    /** What follows is the app's to know, so its buttons ask the app. */
-    private static final class Buttons extends ForwardingPlayer {
-        Buttons(Player player) {
-            super(player);
+    /** What the system shows and presses. What follows is the app's to know, so its buttons ask the app. */
+    private static final class Controls extends SimpleBasePlayer {
+        private static final Player.Commands COMMANDS = new Player.Commands.Builder()
+                .addAll(COMMAND_PLAY_PAUSE, COMMAND_PREPARE, COMMAND_STOP, COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM, COMMAND_SEEK_TO_NEXT,
+                        COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                        COMMAND_GET_CURRENT_MEDIA_ITEM, COMMAND_GET_METADATA, COMMAND_GET_TIMELINE)
+                .build();
+
+        private State state = new State.Builder().setAvailableCommands(COMMANDS).build();
+        boolean playing;
+
+        Controls() {
+            super(Looper.getMainLooper());
+        }
+
+        void show(String address, String title, String artist, String album, String cover, long position, long duration,
+                boolean playing, boolean buffering) {
+            this.playing = playing;
+            State.Builder shown = new State.Builder().setAvailableCommands(COMMANDS);
+            if (!address.isEmpty()) {
+                MediaItem song = new MediaItem.Builder().setMediaId(address).setMediaMetadata(new MediaMetadata.Builder()
+                        .setTitle(title)
+                        .setArtist(artist)
+                        .setAlbumTitle(album)
+                        .setArtworkUri(cover.isEmpty() ? null : Uri.parse(cover))
+                        .build()).build();
+                shown.setPlaylist(Collections.singletonList(new MediaItemData.Builder(address)
+                                .setMediaItem(song)
+                                .setIsSeekable(true)
+                                .setDurationUs(duration > 0 ? duration * 1000 : C.TIME_UNSET)
+                                .build()))
+                        .setPlayWhenReady(playing, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
+                        .setPlaybackState(buffering ? STATE_BUFFERING : STATE_READY)
+                        .setContentPositionMs(playing && !buffering ? PositionSupplier.getExtrapolating(position, 1)
+                                : PositionSupplier.getConstant(position));
+            }
+            state = shown.build();
+            invalidateState();
         }
 
         @Override
-        public Commands getAvailableCommands() {
-            return super.getAvailableCommands().buildUpon()
-                    .addAll(COMMAND_SEEK_TO_NEXT, COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, COMMAND_SEEK_TO_PREVIOUS, COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
-                    .build();
+        protected State getState() {
+            return state;
         }
 
         @Override
-        public boolean isCommandAvailable(int command) {
-            return getAvailableCommands().contains(command);
+        protected ListenableFuture<?> handleSetPlayWhenReady(boolean play) {
+            if (play != playing) {
+                // Known at once: what is pressed twice is not undone.
+                playing = play;
+                state = state.buildUpon().setPlayWhenReady(play, PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST).build();
+                Native.order(TOGGLE, 0);
+            }
+            return Futures.immediateVoidFuture();
         }
 
         @Override
-        public void seekToNext() {
-            Native.heard(0, NEXT, 0, null);
+        protected ListenableFuture<?> handlePrepare() {
+            return Futures.immediateVoidFuture();
         }
 
         @Override
-        public void seekToNextMediaItem() {
-            seekToNext();
+        protected ListenableFuture<?> handleStop() {
+            return handleSetPlayWhenReady(false);
         }
 
         @Override
-        public void seekToPrevious() {
-            Native.heard(0, PREVIOUS, 0, null);
-        }
-
-        @Override
-        public void seekToPreviousMediaItem() {
-            seekToPrevious();
+        protected ListenableFuture<?> handleSeek(int item, long position, int command) {
+            switch (command) {
+                case COMMAND_SEEK_TO_NEXT:
+                case COMMAND_SEEK_TO_NEXT_MEDIA_ITEM:
+                    Native.order(NEXT, 0);
+                    break;
+                case COMMAND_SEEK_TO_PREVIOUS:
+                case COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM:
+                    Native.order(PREVIOUS, 0);
+                    break;
+                default:
+                    Native.order(SEEK, position == C.TIME_UNSET ? 0 : position);
+            }
+            return Futures.immediateVoidFuture();
         }
     }
 }

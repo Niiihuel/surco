@@ -32,16 +32,14 @@ std::string start() {
     music::Engine::Options options;
     // In a folder of its own: Surco 1 had its library in a file of the same name.
     options.dataDirectory = [folder URLByAppendingPathComponent:@"Music"].path.UTF8String ?: "";
-    options.deviceName = UIDevice.currentDevice.name.UTF8String;
-    options.timeZone = NSTimeZone.localTimeZone.name.UTF8String;
     options.translation = NSLocale.preferredLanguages.firstObject.UTF8String ?: "";
     options.dispatch = [](std::function<void()> work) {
         dispatch_async(dispatch_get_main_queue(), ^{
           work();
         });
     };
-    options.load = phoneLoad;
-    options.order = phoneOrder;
+    options.open = phoneOpen;
+    options.run = phoneRun;
     options.signIn = [] { phoneSignIn(front()); };
     options.share = [](const std::string &text) {
         UIViewController *over = front();

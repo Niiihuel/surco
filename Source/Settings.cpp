@@ -58,7 +58,7 @@ class SettingsController final : public ViewController {
         Engine::shared().observe(self(), [weak] {
             const auto controller = weak.lock();
             const auto &state = Engine::shared().state();
-            if (controller && (controller->library_ != state.library || controller->youtube_ != state.youtube)) {
+            if (controller && controller->library_ != state.library) {
                 controller->update();
             }
         });
@@ -96,26 +96,18 @@ class SettingsController final : public ViewController {
 
     void update() {
         library_ = Engine::shared().state().library;
-        youtube_ = Engine::shared().state().youtube;
-        std::vector<FormSection> sections;
-        sections.push_back({tr("Music"), {FormRow::picker(tr("Source"), {{"Spotify"}, {"YouTube"}}, youtube_, [](size_t chosen) {
-            Engine::shared().perform(MusicActionYouTube, double(chosen));
-        })}, youtube_ ? tr("Without an account: your library is only on this device.") : ""});
-        // YouTube takes none. Whoever signed in to Spotify still is when it is chosen again.
-        if (!youtube_) {
-            FormSection account{tr("Account"), {}, {}};
-            if (library_) {
-                account.rows.push_back(FormRow::content(account_));
-                account.rows.push_back(
-                    FormRow::button(tr("Sign Out"), [] { Engine::shared().perform(MusicActionSignOut); }, true)
-                );
-                readAccount();
-            } else {
-                account.rows.push_back(FormRow::button(tr("Sign In…"), [] { Engine::shared().signIn(); }));
-                account.footer = tr("Your library, your playlists and full songs need a Spotify account.");
-            }
-            sections.push_back(std::move(account));
+        FormSection account{tr("Account"), {}, {}};
+        if (library_) {
+            account.rows.push_back(FormRow::content(account_));
+            account.rows.push_back(
+                FormRow::button(tr("Sign Out"), [] { Engine::shared().perform(MusicActionSignOut); }, true)
+            );
+            readAccount();
+        } else {
+            account.rows.push_back(FormRow::button(tr("Sign In…"), [] { Engine::shared().signIn(); }));
+            account.footer = tr("Your library, your playlists and full songs need a Deezer account.");
         }
+        std::vector<FormSection> sections{std::move(account)};
 
         // A phone looks as its owner told it to.
         if (isOnDesktop()) {
@@ -152,7 +144,7 @@ class SettingsController final : public ViewController {
     void readAccount() {
         Engine::shared().page("account", [weak = std::weak_ptr(self())](const Page &page) {
             if (const auto controller = weak.lock()) {
-                controller->account_->configure(page.title.empty() ? tr("Your Account") : page.title, "Spotify");
+                controller->account_->configure(page.title.empty() ? tr("Your Account") : page.title, "Deezer");
                 controller->picture_->setURL(page.cover);
             }
         });
@@ -164,7 +156,6 @@ class SettingsController final : public ViewController {
     std::shared_ptr<Label> heading_;
     std::shared_ptr<Button> done_;
     bool library_ = false;
-    bool youtube_ = false;
 };
 } // namespace
 

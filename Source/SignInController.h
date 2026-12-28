@@ -11,8 +11,8 @@ namespace music {
 // Says that somebody is signing in, and then who did or why nobody could.
 class SignInController final : public morphglass::ViewController {
     public:
-    // With the cookies of Spotify's page, or without them where it opens in a window of the browser.
-    static std::shared_ptr<SignInController> create(std::string cookies);
+    // With the login of Deezer's page, or without it where that opens in a window of the browser.
+    static std::shared_ptr<SignInController> create(std::string login);
 
     protected:
     void viewDidLoad() override;
@@ -26,7 +26,7 @@ class SignInController final : public morphglass::ViewController {
     void close();
     std::shared_ptr<SignInController> self();
 
-    std::string cookies_;
+    std::string login_;
     Step step_ = Step::Waiting;
     // Tells an answer of the try before from that of this one.
     unsigned try_ = 0;

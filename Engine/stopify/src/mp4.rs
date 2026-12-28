@@ -1,4 +1,4 @@
-//! The little of MP4 that a file in pieces needs: where they are, as an HLS list, and some of them as another file.
+//! The little of MP4 that a file in pieces needs: where they are, and some of them as another file.
 
 /// A part of a file that can be read by itself: its first and last byte, and its time in seconds.
 #[derive(Clone, Debug, PartialEq)]
@@ -63,21 +63,6 @@ pub fn pieces(head: &[u8]) -> Option<Vec<Piece>> {
     (!pieces.is_empty()).then_some(pieces)
 }
 
-/// The pieces of a file as an HLS list, which is what Apple's player opens. `key` is the line of the key, if any.
-pub fn playlist(url: &str, pieces: &[Piece], key: &str) -> String {
-    let longest = pieces.iter().map(|piece| piece.end - piece.start).fold(0.0, f64::max);
-    let rows: String = pieces
-        .iter()
-        .map(|piece| format!("#EXTINF:{:.6},\n#EXT-X-BYTERANGE:{}@{}\n{url}\n", piece.end - piece.start, piece.to + 1 - piece.from, piece.from))
-        .collect();
-    format!(
-        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{}\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n\
-         {key}#EXT-X-MAP:URI=\"{url}\",BYTERANGE=\"{}@0\"\n{rows}#EXT-X-ENDLIST\n",
-        longest.ceil(),
-        pieces.first().map_or(0, |piece| piece.from)
-    )
-}
-
 /// Some pieces of a file of one track as another file, that begins at zero and lasts what they do. `head` is what the
 /// file has before them.
 pub fn cut(head: &[u8], pieces: &[u8], seconds: f64) -> Option<Vec<u8>> {
@@ -135,7 +120,7 @@ mod tests {
     }
 
     #[test]
-    fn an_index_says_where_each_piece_is_and_becomes_a_list() {
+    fn an_index_says_where_each_piece_is() {
         let start = [boxed(b"ftyp", b"dash"), boxed(b"moov", b"")].concat();
         // Two pieces of 2 and 1.5 seconds.
         let index = boxed(b"sidx", &numbers(&[0, 1, 1000, 0, 0, 2, 100, 2000, 0, 50, 1500, 0]));
@@ -143,8 +128,6 @@ mod tests {
         let at = head.len() as u64;
         let found = pieces(&head).unwrap();
         assert_eq!(found, [Piece { from: at, to: at + 99, start: 0.0, end: 2.0 }, Piece { from: at + 100, to: at + 149, start: 2.0, end: 3.5 }]);
-        let list = playlist("https://a/b", &found, "");
-        assert!(list.contains(&format!("#EXT-X-MAP:URI=\"https://a/b\",BYTERANGE=\"{at}@0\"\n#EXTINF:2.000000,\n#EXT-X-BYTERANGE:100@{at}\n")), "{list}");
         assert!(pieces(&head[..head.len() - 1]).is_none() && pieces(b"nothing").is_none());
     }
 

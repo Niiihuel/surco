@@ -21,7 +21,7 @@ import android.widget.FrameLayout;
 
 import io.github.niiihuel.morphglass.MorphglassHostView;
 
-/** The window: Morphglass's view, and Spotify's page over it while the listener signs in. */
+/** The window: Morphglass's view, and Deezer's page over it while the listener signs in. */
 public final class MusicActivity extends Activity implements MorphglassHostView.HostDelegate {
     private FrameLayout all;
     private MorphglassHostView view;

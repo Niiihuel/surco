@@ -2,21 +2,12 @@
 #include "Engine.h"
 #include "MorphglassSDLHost.h"
 #include <SDL3/SDL.h>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <string_view>
 
 namespace {
-
-std::string timeZone() {
-    try {
-        return std::string(std::chrono::current_zone()->name());
-    } catch (const std::exception &) {
-        return "UTC";
-    }
-}
 
 // MUSIC_SIZE=402x874 opens the window as large as a phone.
 lightmorph::Size windowSize() {
@@ -67,8 +58,6 @@ int main() {
         options.dataDirectory = path;
         SDL_free(path);
     }
-    options.deviceName = "Surco";
-    options.timeZone = timeZone();
     // MUSIC_LANGUAGE=es, instead of the system's.
     if (const char *language = std::getenv("MUSIC_LANGUAGE")) {
         options.translation = language;

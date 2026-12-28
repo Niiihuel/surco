@@ -11,7 +11,7 @@ namespace music {
 void setFavorite(const Item &song, bool favorite);
 void playNext(const Item &song);
 void enqueue(const Item &song);
-// Puts an album, a playlist, an artist or a podcast in the library, or takes it out.
+// Puts an album, a playlist or an artist in the library, or takes it out.
 void setSaved(const Item &item, bool saved);
 
 // Songs, and what has them.
@@ -30,10 +30,7 @@ void chooseSongs(const Item &playlist);
 void deletePlaylist(
     const Item &playlist, std::weak_ptr<morphglass::View> source, std::weak_ptr<morphglass::BarButtonItem> button = {}
 );
-// Offers a link with which others can add songs.
-void invite(const Item &playlist, std::weak_ptr<morphglass::View> source);
-
-// Its address in the site of Spotify or of YouTube, or nothing where it has none.
+// Its address in Deezer's site, or nothing where it has none.
 std::string linkOf(const std::string &address);
 // Offers the link of the item.
 void share(const Item &item, std::weak_ptr<morphglass::View> source);

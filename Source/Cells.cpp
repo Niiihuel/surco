@@ -116,38 +116,22 @@ std::string timeText(uint64_t milliseconds) {
 }
 
 namespace {
-// Spotify names the copies of a cover, and YouTube says how large it is. Any other address stays.
-std::string otherCover(std::string url, std::string_view copy, std::string_view size) {
-    constexpr std::array usual{std::string_view("/ab67616d0000b273"), std::string_view("=w544-h544-")};
-    for (size_t i = 0; i < usual.size(); ++i) {
-        if (const auto at = url.find(usual[i]); at != std::string::npos) {
-            url.replace(at, usual[i].size(), i == 0 ? copy : size);
-        }
+// Deezer says in the address of a cover how large it is. Any other address stays.
+std::string sized(std::string url, std::string_view size) {
+    constexpr std::string_view usual = "/500x500-";
+    if (const auto at = url.find(usual); at != std::string::npos) {
+        url.replace(at, usual.size(), size);
     }
     return url;
 }
 } // namespace
 
 std::string smallCover(std::string url) {
-    return otherCover(std::move(url), "/ab67616d00001e02", "=w300-h300-");
+    return sized(std::move(url), "/250x250-");
 }
 
 std::string largeCover(std::string url) {
-    return otherCover(std::move(url), "/ab67616d000082c1", "=w1200-h1200-");
-}
-
-std::string deviceSymbol(std::string kind) {
-    std::ranges::transform(kind, kind.begin(), [](unsigned char letter) { return std::tolower(letter); });
-    if (kind.find("phone") != std::string::npos || kind.find("tablet") != std::string::npos) {
-        return "iphone";
-    }
-    if (kind.find("computer") != std::string::npos) {
-        return "laptopcomputer";
-    }
-    if (kind.find("tv") != std::string::npos || kind.find("cast") != std::string::npos) {
-        return "airplay.video";
-    }
-    return "speaker.wave.3.fill";
+    return sized(std::move(url), "/1000x1000-");
 }
 
 std::string sentence(std::string reason) {
@@ -297,16 +281,12 @@ const char *kindName(MusicKind kind) {
     switch (kind) {
         case MusicKindTrack:
             return tr("Song");
-        case MusicKindEpisode:
-            return tr("Episode");
         case MusicKindAlbum:
             return tr("Album");
         case MusicKindArtist:
             return tr("Artist");
         case MusicKindPlaylist:
             return "Playlist";
-        case MusicKindShow:
-            return "Podcast";
         default:
             return "";
     }
@@ -433,7 +413,7 @@ pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonIt
     }
     const bool own = Engine::shared().isOwn(item.address);
     std::vector<std::shared_ptr<MenuElement>> library;
-    if (!own) {
+    if (!own && !isPassing(item.address)) {
         library.push_back(Action::create(tr("Add to Library"), symbol("plus.circle"), {}, [item](Action &) {
             setSaved(item, true);
         }));
@@ -445,15 +425,7 @@ pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonIt
         groups.push_back(group(std::move(library)));
     }
     if (own) {
-        std::vector<std::shared_ptr<MenuElement>> change{
-            Action::create(tr("Edit"), symbol("pencil"), {}, [item](Action &) { editPlaylist(item); })
-        };
-        // One of this device is nobody else's.
-        if (item.address.starts_with("spotify:")) {
-            const auto image = symbol("person.crop.circle.badge.plus");
-            change.push_back(Action::create(tr("Invite Others"), image, {}, [item, source](Action &) { invite(item, source); }));
-        }
-        groups.push_back(group(std::move(change)));
+        groups.push_back(group({Action::create(tr("Edit"), symbol("pencil"), {}, [item](Action &) { editPlaylist(item); })}));
         auto remove = Action::create(tr("Delete from Library"), symbol("trash"), {}, [item, source, button](Action &) {
             deletePlaylist(item, source, button);
         });
@@ -1114,9 +1086,8 @@ void SectionFooter::configure(const Section &section) {
         return tr(std::to_string(count) + " " + one + (count == 1 ? "" : "s"));
     };
     const auto minutes = std::max<uint64_t>(1, milliseconds / 60'000);
-    const bool song = section.items.front().kind == MusicKindTrack;
     label_->setText(
-        counted(section.items.size(), song ? "song" : "episode") + ", " +
+        counted(section.items.size(), "song") + ", " +
         (minutes >= 60 ? counted(minutes / 60, "hour") + (minutes % 60 ? " " + counted(minutes % 60, "minute") : "")
                        : counted(minutes, "minute"))
     );

@@ -80,10 +80,10 @@ set(musicDemo $<$<BOOL:${MUSIC_DEMO}>:${CMAKE_CURRENT_SOURCE_DIR}/Tests/DemoEngi
 if(APPLE)
     if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
         set(MUSIC_BUILD 1 CACHE STRING "Which build of this version it is, for TestFlight")
-        add_executable(Music MACOSX_BUNDLE Platform/iOS/main.mm Platform/iOS/Sound.mm Platform/iOS/Film.mm
+        add_executable(Music MACOSX_BUNDLE Platform/iOS/main.mm Platform/iOS/Sound.mm
             Platform/iOS/SignIn.mm Platform/iOS/Keyboard.mm ${musicDemo})
         target_link_libraries(Music PRIVATE MusicApp Morphglass::UIKit "-framework UIKit" "-framework AVFoundation"
-            "-framework CoreMedia" "-framework CoreVideo" "-framework MediaPlayer" "-framework WebKit")
+            "-framework WebKit")
         set_target_properties(Music PROPERTIES
             MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Platform/iOS/Info.plist"
             XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER io.github.niiihuel.surco

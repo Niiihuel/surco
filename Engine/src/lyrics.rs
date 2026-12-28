@@ -67,15 +67,10 @@ impl From<&Lyrics> for Words {
     }
 }
 
-/// The words of a song: those timed one by one before any other. Spotify has the translation of either.
-pub async fn find(engine: &Engine, track: &Track, language: &str) -> Option<Words> {
-    let (mut plus, own) = tokio::join!(plus(engine, track), engine.lyrics(track));
-    let own = own.ok();
-    let translated = own.as_deref().map(|lyrics| translated(lyrics, language)).unwrap_or_default();
-    let mut own = own.map(|lyrics| Words::from(&*lyrics)).filter(|words| !words.lines.is_empty());
-    for words in [&mut plus, &mut own].into_iter().flatten() {
-        translate(&mut words.lines, &translated);
-    }
+/// The words of a song: those timed one by one before any other.
+pub async fn find(engine: &Engine, track: &Track) -> Option<Words> {
+    let (plus, own) = tokio::join!(plus(engine, track), engine.lyrics(track));
+    let own = own.ok().map(|lyrics| Words::from(&*lyrics)).filter(|words| !words.lines.is_empty());
     match (plus, own) {
         (Some(plus), _) if plus.by_word() => Some(plus),
         (Some(plus), Some(own)) => Some(if own.synced { own } else { plus }),
@@ -137,30 +132,9 @@ fn parts(lengths: &[usize]) -> Vec<usize> {
     parts
 }
 
-/// Each line that has a translation to a language, when it begins, and what it is there.
-fn translated(lyrics: &Lyrics, language: &str) -> Vec<(u64, String, String)> {
-    let wanted = short(language);
-    let found = lyrics.translations.iter().find(|translation| !wanted.is_empty() && short(&translation.language) == wanted);
-    let Some(translation) = found else { return Vec::new() };
-    let lines = lyrics.lines.iter().zip(&translation.lines);
-    let lines = lines.map(|(line, there)| (line.start_ms, letters(&line.words), there.trim().to_owned()));
-    lines.filter(|(_, line, there)| ![String::new(), letters(there)].contains(line) && !there.is_empty()).collect()
-}
-
 /// What two writings of the same line share.
 fn letters(line: &str) -> String {
     line.chars().filter(|letter| letter.is_alphanumeric()).flat_map(char::to_lowercase).collect()
-}
-
-/// Whoever timed the words may have cut the lines in another way, and those have none.
-fn translate(lines: &mut [Line], translated: &[(u64, String, String)]) {
-    for line in lines {
-        let own = letters(&line.text);
-        let near = translated.iter().filter(|(_, there, _)| *there == own);
-        if let Some((_, _, there)) = near.min_by_key(|(start, _, _)| start.abs_diff(line.start)) {
-            line.translation.clone_from(there);
-        }
-    }
 }
 
 async fn plus(engine: &Engine, track: &Track) -> Option<Words> {
@@ -295,7 +269,6 @@ fn with_rests(mut lines: Vec<Line>) -> Vec<Line> {
 
 #[cfg(test)]
 mod tests {
-    use stopify_engine::models::{LyricLine, Translation};
 
     use super::*;
 
@@ -334,36 +307,6 @@ mod tests {
         let first = &words.lines[1].words;
         assert_eq!((first[0].text.as_str(), first[0].start, first[0].end), ("Paper", 5000, 5500));
         assert_eq!(first.len(), 2);
-    }
-
-    #[test]
-    fn each_line_gets_its_own_translation() {
-        let line = |start_ms, words: &str| LyricLine { start_ms, end_ms: 0, words: words.into() };
-        let there = |language: &str, lines: &[&str]| Translation {
-            language: language.into(),
-            lines: lines.iter().map(|line| (*line).to_owned()).collect(),
-        };
-        let lyrics = Lyrics {
-            synced: true,
-            lines: [(1000, "Hold on,"), (5000, "Hold on"), (9000, "La la"), (12000, "Home"), (15000, "♪")]
-                .map(|(start, words)| line(start, words))
-                .to_vec(),
-            translations: vec![
-                there("pt", &["Espera"]),
-                there("es-419", &["Aguanta", "Resiste", "La la", "Casa", "Música"]),
-                there("fi", &["Odota"]),
-            ],
-            background: 0,
-            text: 0,
-            highlight: 0,
-            provider: String::new(),
-        };
-        let row = |start, text: &str| Line { start, text: text.into(), ..Line::default() };
-        let mut lines =
-            [row(0, ""), row(900, "hold on"), row(5200, "Hold on!"), row(9000, "La la"), row(12000, "At home")];
-        translate(&mut lines, &translated(&lyrics, "es-AR"));
-        assert_eq!(lines.map(|line| line.translation), ["", "Aguanta", "Resiste", "", ""]);
-        assert!(["de", "fil", ""].iter().all(|language| translated(&lyrics, language).is_empty()));
     }
 
     #[test]

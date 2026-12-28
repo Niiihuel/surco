@@ -139,10 +139,9 @@ class PageController final : public morphglass::ViewController,
     Hero hero() const;
     // Whether it can be kept in the library.
     bool canSave() const {
-        return isCatalog(address_) && library_ && !own_;
+        return isCatalog(address_) && !isPassing(address_) && library_ && !own_;
     }
     // The search says where it looks.
-    void updateService();
     void updatePicture();
     // How far the content is from where it rests, with the field over it hidden.
     double scrolled() const;
@@ -211,7 +210,6 @@ class PageController final : public morphglass::ViewController,
     bool loaded_ = false;
     double messageTop_ = 0;
     bool library_ = false;
-    bool youtube_ = false;
     // The button that leads to a later version of the app is there.
     bool updates_ = false;
     // A playlist that can be changed.

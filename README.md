@@ -25,14 +25,12 @@
 in `Platform`. Windows waits for the kit's text and pictures there.
 
 - **Covers that melt into their own color**, in the pages, in the player and on the lock screen.
-- **Lyrics that follow the voice**, word by word, and their translation: that of Spotify or, where it has none, that of
-  Google, which only gets the words once the translation is turned on.
-- **Two sources**: Spotify, with an account, or YouTube, without one. The settings choose, and the pages and the search
-  follow. With YouTube the library is only on the device.
-- **The video of a song behind its player**, where it has one: Spotify's loop, or a stretch of the official video in
-  YouTube. Not on Android yet.
-- **Playlists** to make, edit, fill with suggestions, share and delete, beside the queue, the library and the devices of
-  the account.
+- **Lyrics that follow the voice**, word by word, and their translation, by Google, which only gets the words once the
+  translation is turned on.
+- **The music of Deezer**, with an account: its pages, its search and your library.
+- **The video of a song behind its player**, where it has one: a stretch of the official one in YouTube, without its sound.
+  Where YouTube refuses it the cover stays. Not on Android yet.
+- **Playlists** to make, edit, fill with suggestions, share and delete, beside the queue and the library.
 - **The controls of each system**: the lock screen, the control panel, the Dynamic Island and the media keys.
 - **Updates** to the next version from the app itself, on Linux and macOS.
 - **English and Spanish**: the one of the system.
@@ -74,23 +72,25 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
 
 ## Before using it
 
-- It is an experiment to learn from and to try Morphglass, **not an official app**. It is not affiliated with Spotify,
+- It is an experiment to learn from and to try Morphglass, **not an official app**. It is not affiliated with Deezer,
   YouTube, Google or Apple, nor endorsed by them, and all trademarks belong to their owners.
-- Spotify takes your own account, with Premium to play whole songs. It signs in on Spotify's own page, and the
-  session stays on your device. On a computer that page opens in a browser of the app's own, which remembers you for the
-  next time, Google account included, until you sign out in the app.
-- It uses interfaces of Spotify and of YouTube that are not public, so it can stop working at any time, and using it may
-  go against [Spotify's terms](https://www.spotify.com/legal/end-user-agreement/) or
-  [YouTube's](https://www.youtube.com/t/terms). That is up to you, and at your own risk.
-- YouTube refuses some devices for a while. The app says so then, and does nothing to get around it.
-- Songs of Spotify are only decrypted by the DRM of each system, and nothing here breaks it. Stopify's engine can keep songs on
-  disk, still encrypted; this app does not use that.
+- It takes your own account of Deezer. It signs in on Deezer's own page, and the session stays on your device. On a
+  computer that page opens in a browser of the app's own, which remembers you for the next time, Google account included,
+  until you sign out in the app.
+- Songs play in Deezer's web player, in a hidden Chromium or Chrome window on a computer and in the system's web view on
+  a phone. Your account determines how much of each song plays. Without one, previews last thirty seconds.
+- Surco filters audio ads in that player. If a break was already queued, Surco tries to mute it and return to the song.
+  The filter depends on Deezer's web player and may stop working if it changes.
+- It uses interfaces of Deezer and of YouTube that are not public, so it can stop working at any time, and using it may go
+  against [Deezer's terms](https://www.deezer.com/legal/cgu) or [YouTube's](https://www.youtube.com/t/terms). That is up to
+  you, and at your own risk.
 
 ## Tests
 
 `ninja -C .build/linux MusicTests && .build/linux/MusicTests` checks the colors taken from the covers, the picture of
-the lock screen, the favorites, the playlists, the links and the settings. `cargo test` in `Engine` and in `Engine/stopify` checks the
-engine, and `./gradlew testDebugUnitTest` in `Platform/Android` how a phone with Android asks for the songs.
+the lock screen, the favorites, the playlists, the links and the settings. In `Engine`, run `cargo test --workspace --locked`
+for the engine and `node --test stopify/tests/deck.test.mjs` for the web player bridge. The latter uses Node.js with no
+extra packages, account or network connection.
 
 ## Support
 

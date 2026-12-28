@@ -4,7 +4,6 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Surface;
@@ -13,7 +12,6 @@ import io.github.niiihuel.morphglass.MorphglassHostView;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
-import java.util.TimeZone;
 
 /** The app in C++ ({@code MusicAndroid.cpp}), and what it asks of the phone. Texts go between them in UTF-8. */
 final class Native {
@@ -33,8 +31,7 @@ final class Native {
         if (app != null) return;
         app = context.getApplicationContext();
         // In a folder of its own: Surco 1 had its library in a file of the same name.
-        byte[] failure = start(utf8(app.getFilesDir().getPath() + "/music"), utf8(Build.MODEL), utf8(TimeZone.getDefault().getID()),
-            utf8(Locale.getDefault().toLanguageTag()));
+        byte[] failure = start(utf8(app.getFilesDir().getPath() + "/music"), utf8(Locale.getDefault().toLanguageTag()));
         if (failure.length > 0) throw new IllegalStateException(text(failure));
     }
 
@@ -46,16 +43,20 @@ final class Native {
         return new String(utf8, StandardCharsets.UTF_8);
     }
 
-    // All of these are for the UI thread, but for `heard`.
+    // All of these are for the UI thread, but for `said`.
 
-    private static native byte[] start(byte[] files, byte[] name, byte[] zone, byte[] language);
+    private static native byte[] start(byte[] files, byte[] language);
 
     /** What `run` was given. */
     private static native void perform(long work);
 
-    static native void heard(long song, int what, long number, byte[] text);
+    /** What the script says in the page with this number, or null when that is gone. */
+    static native void said(long page, byte[] text);
 
-    static native void signedIn(byte[] cookies);
+    /** One of the actions of {@link Sound}. */
+    static native void order(int action, double number);
+
+    static native void signedIn(byte[] login);
 
     static native long open(MorphglassHostView view, byte[] cache);
 
@@ -104,13 +105,18 @@ final class Native {
         });
     }
 
-    private static void load(long id, boolean next, byte[][] texts, long position, boolean play) {
-        MAIN.post(() -> Sound.of(app).load(id, next, text(texts[0]), text(texts[1]), text(texts[2]), text(texts[3]),
-                text(texts[4]), text(texts[5]), text(texts[6]), position, play));
+    private static void page(long number, byte[] address, byte[] script, byte[] login) {
+        MAIN.post(() -> Sound.of(app).open(number, text(address), text(script), text(login)));
     }
 
-    private static void order(int what, long number) {
-        MAIN.post(() -> Sound.of(app).order(what, number));
+    private static void script(long none, byte[] code) {
+        MAIN.post(() -> Sound.of(app).run(text(code)));
+    }
+
+    /** On the UI thread, as what C++ observes. */
+    private static void state(byte[] address, byte[] title, byte[] artist, byte[] album, byte[] cover, long position,
+            long duration, boolean playing, boolean buffering) {
+        Sound.of(app).show(text(address), text(title), text(artist), text(album), text(cover), position, duration, playing, buffering);
     }
 
     private static void playerShown(boolean shown) {

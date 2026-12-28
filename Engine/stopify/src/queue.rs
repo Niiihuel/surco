@@ -133,7 +133,7 @@ impl Queue {
 
     /// Whether autoplay should add songs now, and after which.
     pub fn low(&self) -> Option<&Track> {
-        self.current.as_ref().filter(|track| self.autoplay && !track.is_episode() && self.upcoming.len() < LOW)
+        self.current.as_ref().filter(|_| self.autoplay && self.upcoming.len() < LOW)
     }
 
     pub fn add_auto(&mut self, tracks: Vec<Track>) {
@@ -155,7 +155,7 @@ mod tests {
     use super::*;
 
     fn song(id: &str) -> Track {
-        Track { id: id.into(), uri: format!("spotify:track:{id}"), playable: true, ..Track::default() }
+        Track { id: id.into(), uri: format!("deezer:track:{id}"), playable: true, ..Track::default() }
     }
 
     fn songs(ids: &str) -> Vec<Track> {

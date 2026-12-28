@@ -35,7 +35,6 @@ constexpr Place recent{"library", "Recently Added", "clock", nullptr};
 constexpr Place artists{"library:artists", "Artists", "music.mic", nullptr};
 constexpr Place albums{"library:albums", "Albums", "rectangle.stack", nullptr};
 constexpr Place songs{"liked", "Songs", "music.note", nullptr};
-constexpr Place podcasts{"library:podcasts", "Podcasts", "mic", nullptr};
 constexpr Place playlists{"library:playlists", "Playlists", "music.note.list", nullptr};
 constexpr Place history{"recent", "Recently Played", "clock", nullptr};
 
@@ -50,7 +49,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         radio_ = tab(radio);
         recent_ = std::make_shared<Tab>(tr(recent.name), symbol(recent.symbol), recent.address, [](Tab &) {
             std::vector<Item> links;
-            for (const auto &place : {playlists, artists, albums, songs, podcasts, history}) {
+            for (const auto &place : {playlists, artists, albums, songs, history}) {
                 Item link;
                 link.address = place.address;
                 link.name = tr(place.name);
@@ -60,12 +59,11 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             }
             return makeNavigation(PageController::create(recent.address, tr("Library"), links));
         });
-        podcasts_ = tab(podcasts);
         library_ = std::make_shared<TabGroup>(
             tr("Library"),
             symbol("rectangle.stack.fill"),
             "group:library",
-            std::vector{recent_, tab(artists), tab(albums), tab(songs), podcasts_, tab(history)}
+            std::vector{recent_, tab(artists), tab(albums), tab(songs), tab(history)}
         );
         search_ = std::make_shared<SearchTab>([](Tab &) { return makeNavigation(PageController::createSearch()); });
         search_->setTitle(tr("Search"));
@@ -97,8 +95,8 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         shell().front = [weak] { return weak.lock()->front(); };
         shell().open = [weak](const Item &item) { weak.lock()->openFromAnywhere(item); };
         shell().transport = [weak] { return weak.lock()->transportPoint(); };
-        Engine::shared().setSigningIn([weak](const std::string &cookies) {
-            weak.lock()->front()->present(SignInController::create(cookies));
+        Engine::shared().setSigningIn([weak](const std::string &login) {
+            weak.lock()->front()->present(SignInController::create(login));
         });
         Engine::shared().observe(self(), [weak] { weak.lock()->stateChanged(); });
         stateChanged();
@@ -263,14 +261,8 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     void stateChanged() {
         updateAppearance();
         const auto &state = Engine::shared().state();
-        if (state.library != hasLibrary_ || state.youtube != youtube_) {
+        if (state.library != hasLibrary_) {
             hasLibrary_ = state.library;
-            youtube_ = state.youtube;
-            // YouTube Music has none that can be kept here.
-            if (youtube_ && selectedTab() == podcasts_) {
-                setSelectedTab(home_);
-            }
-            podcasts_->setHidden(youtube_);
             setPlaylists({});
             Engine::shared().setPlaylists({});
             if (hasLibrary_) {
@@ -293,9 +285,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     }
 
     void readPlaylists() {
-        Engine::shared().page(playlists.address, [weak = std::weak_ptr(self()), youtube = youtube_](Page page) {
+        Engine::shared().page(playlists.address, [weak = std::weak_ptr(self())](Page page) {
             const auto app = weak.lock();
-            if (app && app->hasLibrary_ && app->youtube_ == youtube && page.error.empty()) {
+            if (app && app->hasLibrary_ && page.error.empty()) {
                 auto items = page.sections.empty() ? std::vector<Item>() : std::move(page.sections[0].items);
                 app->setPlaylists(items);
                 Engine::shared().setPlaylists(std::move(items));
@@ -358,81 +350,48 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     }
 
     void openRoutes(const std::shared_ptr<View> &source) {
-        Engine::shared().page("devices", [weak = std::weak_ptr(self()), source](Page page) {
-            const auto app = weak.lock();
-            if (!app || page.sections.empty()) {
-                return;
+        const auto front = this->front();
+        // Over the player, whose picture is dark.
+        const bool dark = front.get() != this;
+        if (isOnDesktop()) {
+            const auto devices = DevicesController::create(source);
+            if (dark) {
+                devices->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
             }
-            const auto front = app->front();
-            if (isOnDesktop()) {
-                const auto devices = DevicesController::create(std::move(page.sections[0].items), source);
-                // Over the player, whose picture is dark.
-                if (front != app) {
-                    devices->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
-                }
-                front->present(devices);
-                return;
+            front->present(devices);
+            return;
+        }
+        const auto &state = Engine::shared().state();
+        const auto picker = RoutePickerController::create(
+            {AudioRoute{tr("This Device"), symbol("iphone", 20), std::nullopt, state.volume}}, 0
+        );
+        picker->setSourceView(source);
+        closeWithEscape(*picker);
+        picker->setPlaying(state.playing);
+        picker->setVolumeHandler([](size_t, double volume) { Engine::shared().perform(MusicActionVolume, volume); });
+        const auto show = [front, picker, dark, title = state.heading(), artist = state.artist](
+                              std::shared_ptr<const Image> image
+                          ) {
+            picker->setNowPlaying(std::move(image), title, artist);
+            Engine::shared().observe(picker, [raw = picker.get()] { raw->setPlaying(Engine::shared().state().playing); });
+            if (dark) {
+                picker->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
             }
-            const auto &state = Engine::shared().state();
-            std::vector<AudioRoute> routes;
-            std::vector<std::string> devices;
-            size_t selected = 0;
-            for (const auto &item : page.sections[0].items) {
-                if (item.enabled) {
-                    selected = routes.size();
-                }
-                routes.push_back({item.name, symbol(deviceSymbol(item.subtitle), 20), std::nullopt, state.volume});
-                devices.push_back(item.address);
-            }
-            const auto picker = RoutePickerController::create(routes, selected);
-            picker->setSourceView(source);
-            closeWithEscape(*picker);
-            picker->setPlaying(state.playing);
-            picker->setSelectionHandler([devices](size_t index) {
-                Engine::shared().perform(MusicActionDevice, 0, devices[index]);
-            });
-            picker->setVolumeHandler([](size_t, double volume) {
-                Engine::shared().perform(MusicActionVolume, volume);
-            });
-            const auto show = [app, front, picker, title = state.title, artist = state.artist](
-                                  std::shared_ptr<const Image> image
-                              ) {
-                picker->setNowPlaying(std::move(image), title.empty() ? tr("Not Playing") : title, artist);
-                Engine::shared().observe(picker, [raw = picker.get()] {
-                    const auto &state = Engine::shared().state();
-                    raw->setPlaying(state.playing);
-                    if (state.error.empty()) {
-                        return;
-                    }
-                    // The one that was chosen did not answer: back to the one that sounds.
-                    const auto &name = state.device.empty() ? tr("This Device") : state.device;
-                    const auto routes = raw->routes();
-                    const auto at = std::ranges::find(routes, name, &AudioRoute::name);
-                    if (at != routes.end()) {
-                        raw->setRoutes(routes, size_t(at - routes.begin()));
-                    }
-                });
-                if (front != app) {
-                    picker->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
-                }
-                front->present(picker);
-            };
-            state.cover.empty() ? show(nullptr) : Engine::shared().picture(state.cover, show);
-        });
+            front->present(picker);
+        };
+        state.cover.empty() ? show(nullptr) : Engine::shared().picture(state.cover, show);
     }
 
     std::shared_ptr<Tab> home_;
     std::shared_ptr<Tab> new_;
     std::shared_ptr<Tab> radio_;
     std::shared_ptr<Tab> recent_;
-    std::shared_ptr<Tab> podcasts_;
     std::shared_ptr<TabGroup> library_;
     std::shared_ptr<TabGroup> playlists_;
     std::shared_ptr<SearchTab> search_;
     std::shared_ptr<Transport> transport_;
     std::string error_;
     bool hasLibrary_ = false;
-    bool youtube_ = false;
     unsigned change_ = 0;
     bool watches_ = false;
 };

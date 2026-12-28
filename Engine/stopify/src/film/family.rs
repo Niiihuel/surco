@@ -33,8 +33,8 @@ impl Families {
     }
 }
 
-/// The IP that a file of YouTube is for. Those of Spotify are for anybody.
-pub(super) fn tied(url: &str) -> Option<IpAddr> {
+/// The IP that a file of YouTube is for.
+fn tied(url: &str) -> Option<IpAddr> {
     let url = Url::parse(url).ok()?;
     let own = url.host_str()?.ends_with(".googlevideo.com");
     url.query_pairs().find(|(key, _)| own && key == "ip")?.1.parse().ok()
@@ -54,7 +54,7 @@ mod tests {
         assert!(tied("https://r1.googlevideo.com/videoplayback?expire=9&ip=2001%3Adb8%3A%3A1&id=a").unwrap().is_ipv6());
         assert!(tied("https://r1.googlevideo.com/videoplayback?ip=203.0.113.7").unwrap().is_ipv4());
         assert_eq!(tied("https://r1.googlevideo.com/videoplayback?ip=0&id=a"), None);
-        assert_eq!(tied("https://audio.spotifycdn.com/audio/a?ip=203.0.113.7"), None);
+        assert_eq!(tied("https://cdn.example/a?ip=203.0.113.7"), None);
         assert_eq!(tied("file:///songs/a.mp4"), None);
     }
 

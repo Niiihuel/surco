@@ -16,12 +16,12 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import java.nio.charset.StandardCharsets;
-
-/** Spotify's own page, which closes once it has a login. The account is not left signed in there. */
+/** Deezer's own page, which closes once it has a login. The account is not left signed in there. */
 @SuppressLint("ViewConstructor")
 final class SignIn extends LinearLayout {
-    private static final String PAGE = "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
+    private static final String PAGE = "https://www.deezer.com/login?redirect_type=page&redirect_link=%2F%3Ffrom%3Dsign-in";
+    /** The cookie that is the login. */
+    private static final String LOGIN = "arl=";
 
     private final Runnable close;
     private final WebView web;
@@ -101,15 +101,22 @@ final class SignIn extends LinearLayout {
     }
 
     private void look() {
-        String cookies = CookieManager.getInstance().getCookie("https://open.spotify.com/");
-        if (cookies != null && cookies.contains("sp_dc=")) answer(cookies.getBytes(StandardCharsets.UTF_8));
+        String cookies = CookieManager.getInstance().getCookie("https://www.deezer.com/");
+        if (cookies == null) return;
+        for (String cookie : cookies.split("; ")) {
+            if (cookie.startsWith(LOGIN) && cookie.length() > LOGIN.length()) {
+                answer(cookie.substring(LOGIN.length()));
+                return;
+            }
+        }
     }
 
-    private void answer(byte[] cookies) {
+    private void answer(String login) {
         if (answered) return;
         answered = true;
-        if (cookies != null) Native.signedIn(cookies);
+        // The page that plays has the same cookies: the engine opens it again with this login, once these are gone.
         close.run();
+        if (login != null) Native.signedIn(Native.utf8(login));
     }
 
     void back() {

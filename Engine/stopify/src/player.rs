@@ -1,16 +1,15 @@
-//! The player: takes what the user asks, drives the platform's audio and tells Spotify.
+//! The player: takes what the user asks and drives the audio.
 
 use std::collections::HashSet;
-use std::sync::{Arc, Mutex, Weak};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{oneshot, watch};
 use tokio::task::AbortHandle;
 
-use crate::connect::{Command, Moment, NowPlaying, Repeat, Source};
 use crate::models::Track;
 use crate::queue::Queue;
-use crate::{Engine, Error, Result};
+use crate::Engine;
 
 /// How long before the end the next song is loaded.
 const PRELOAD_MS: u64 = 30_000;
@@ -18,18 +17,16 @@ const PRELOAD_MS: u64 = 30_000;
 const MENDED_MS: u64 = 10_000;
 /// A song still loading after this is tried again.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
-/// Spotify can still name the device that played before for this long after one starts here.
-const TAKEOVER_GRACE: Duration = Duration::from_secs(6);
 
-/// The platform's audio, with its DRM module: ExoPlayer on Android, for one.
+/// What makes the sound: a [`crate::deck::Deck`].
 ///
 /// It tells what happens through [`Player::on_audio`], and must not call it from inside these.
 pub trait AudioOutput: Send + Sync + 'static {
     /// Replaces whatever is there with this song, from `position_ms`, and plays it once it can if
     /// `play`. Every later event is of this song.
-    fn load(&self, source: Source, track: &Track, position_ms: u64, play: bool);
+    fn load(&self, track: &Track, position_ms: u64, play: bool);
     /// Has a song ready to follow the current one without a gap.
-    fn preload(&self, source: Source, track: &Track);
+    fn preload(&self, track: &Track);
     fn clear_preload(&self);
     fn play(&self);
     fn pause(&self);
@@ -38,33 +35,9 @@ pub trait AudioOutput: Send + Sync + 'static {
     fn set_volume(&self, volume: f32);
 }
 
-/// So that the app can keep it too, for what else it does.
-impl<T: AudioOutput + ?Sized> AudioOutput for Arc<T> {
-    fn load(&self, source: Source, track: &Track, position_ms: u64, play: bool) {
-        (**self).load(source, track, position_ms, play);
-    }
-    fn preload(&self, source: Source, track: &Track) {
-        (**self).preload(source, track);
-    }
-    fn clear_preload(&self) {
-        (**self).clear_preload();
-    }
-    fn play(&self) {
-        (**self).play();
-    }
-    fn pause(&self) {
-        (**self).pause();
-    }
-    fn seek(&self, position_ms: u64) {
-        (**self).seek(position_ms);
-    }
-    fn set_volume(&self, volume: f32) {
-        (**self).set_volume(volume);
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub enum AudioEvent {
+    /// Playback is interrupted. Keep the song and its position until it is ready again.
     Buffering,
     /// The song can play; its length, when the audio tells it.
     Ready { duration_ms: Option<u64> },
@@ -102,8 +75,9 @@ pub struct PlayerState {
 #[derive(Default)]
 struct Tasks {
     load: Option<AbortHandle>,
-    preload: Option<AbortHandle>,
     fill: Option<AbortHandle>,
+    /// The output has the next song too.
+    preloaded: bool,
 }
 
 enum Phase {
@@ -121,7 +95,6 @@ struct Progress {
     /// Milliseconds really heard of this song: a jump forward does not count.
     heard: u64,
     last: u64,
-    started: Instant,
 }
 
 pub struct Player {
@@ -131,42 +104,27 @@ pub struct Player {
     queue: Mutex<Queue>,
     tasks: Mutex<Tasks>,
     progress: Mutex<Progress>,
-    /// Sent one at a time and in order, as each answer changes what the next one says.
-    reports: mpsc::UnboundedSender<(Track, u64, Moment)>,
 }
 
 impl Player {
     pub fn new(engine: Arc<Engine>, output: impl AudioOutput) -> Arc<Self> {
-        let (reports, mut pending) = mpsc::unbounded_channel::<(Track, u64, Moment)>();
-        let reporter = engine.clone();
-        tokio::spawn(async move {
-            while let Some((track, position, moment)) = pending.recv().await {
-                if let Err(error) = reporter.report(&track, position, moment).await {
-                    log::warn!("{moment:?} not reported: {error}");
-                }
-            }
-        });
         let mut queue = Queue::default();
         queue.autoplay = true;
-        let player = Arc::new(Self {
+        Arc::new(Self {
             output: Box::new(output),
             state: watch::Sender::new(PlayerState { volume: 1.0, autoplay: true, ..PlayerState::default() }),
             queue: Mutex::new(queue),
             tasks: Mutex::default(),
-            progress: Mutex::new(Progress { phase: Phase::Waiting, mended: false, heard: 0, last: 0, started: Instant::now() }),
-            reports,
+            progress: Mutex::new(Progress { phase: Phase::Waiting, mended: false, heard: 0, last: 0 }),
             engine,
-        });
-        tokio::spawn(Self::obey(Arc::downgrade(&player), player.engine.commands()));
-        tokio::spawn(Self::yield_to_others(Arc::downgrade(&player), player.engine.cluster()));
-        player
+        })
     }
 
     pub fn state(&self) -> watch::Receiver<PlayerState> {
         self.state.subscribe()
     }
 
-    // What the user asks. While another device plays, the ones it understands go to it.
+    // What the user asks.
 
     /// Plays a song on its own; similar ones follow.
     pub fn play_track(self: &Arc<Self>, track: Track) {
@@ -183,21 +141,15 @@ impl Player {
     }
 
     pub fn toggle(self: &Arc<Self>) {
-        let elsewhere = self.elsewhere();
-        let playing = elsewhere.as_ref().map_or_else(|| self.state.borrow().playing, |(_, now)| now.as_ref().is_some_and(|now| now.playing));
+        let playing = self.state.borrow().playing;
         if playing { self.pause() } else { self.resume() }
     }
 
-    pub fn pause(self: &Arc<Self>) {
-        if !self.tell(Command::Pause) {
-            self.want(false);
-        }
+    pub fn pause(&self) {
+        self.want(false);
     }
 
     pub fn resume(self: &Arc<Self>) {
-        if self.tell(Command::Resume) {
-            return;
-        }
         // A song that failed to load has nothing to go on with.
         let failed = {
             let state = self.state.borrow();
@@ -214,7 +166,7 @@ impl Player {
             let progress = self.progress.lock().unwrap();
             (matches!(progress.phase, Phase::On), matches!(progress.phase, Phase::Waiting))
         };
-        if !on {
+        if !on || self.state.borrow().buffering {
             self.state.send_modify(|state| state.playing = play);
         }
         if !waiting {
@@ -222,17 +174,8 @@ impl Player {
         }
     }
 
-    pub fn next(self: &Arc<Self>) {
-        if !self.tell(Command::Next) {
-            self.advance();
-        }
-    }
-
     /// The previous song, or the start of this one when it is past its third second.
     pub fn previous(self: &Arc<Self>) {
-        if self.tell(Command::Previous) {
-            return;
-        }
         let back = if self.state.borrow().position_ms > 3000 { None } else { self.queue.lock().unwrap().back() };
         match back {
             Some(track) => self.start(track, 0),
@@ -240,36 +183,31 @@ impl Player {
         }
     }
 
-    pub fn seek(self: &Arc<Self>, position_ms: u64) {
-        if !self.tell(Command::Seek(position_ms)) {
-            self.jump(position_ms);
+    pub fn seek(&self, position_ms: u64) {
+        let waiting = {
+            let mut progress = self.progress.lock().unwrap();
+            progress.last = position_ms;
+            matches!(progress.phase, Phase::Waiting)
+        };
+        self.state.send_modify(|state| state.position_ms = position_ms);
+        if !waiting {
+            self.output.seek(position_ms);
         }
     }
 
-    pub fn set_volume(self: &Arc<Self>, volume: f32) {
-        if !self.tell(Command::Volume(volume)) {
-            self.sound_at(volume);
-        }
-    }
-
-    fn sound_at(&self, volume: f32) {
+    pub fn set_volume(&self, volume: f32) {
         let volume = volume.clamp(0.0, 1.0);
         self.output.set_volume(volume);
-        self.engine.set_own_volume(volume);
         self.state.send_modify(|state| state.volume = volume);
     }
 
     pub fn set_shuffle(self: &Arc<Self>, on: bool) {
-        if !self.tell(Command::Shuffle(on)) {
-            self.edit(|queue| queue.set_shuffle(on));
-        }
+        self.edit(|queue| queue.set_shuffle(on));
     }
 
     /// Repeats the current song.
     pub fn set_repeat(self: &Arc<Self>, on: bool) {
-        if !self.tell(Command::Repeat(if on { Repeat::Track } else { Repeat::Off })) {
-            self.edit(|queue| queue.repeat = on);
-        }
+        self.edit(|queue| queue.repeat = on);
     }
 
     /// Whether similar songs follow when the queue runs out.
@@ -282,9 +220,7 @@ impl Player {
     }
 
     pub fn enqueue(self: &Arc<Self>, track: Track) {
-        if !self.tell(Command::Enqueue(track.uri.clone())) {
-            self.edit(|queue| queue.enqueue(track));
-        }
+        self.edit(|queue| queue.enqueue(track));
     }
 
     /// Plays the song at this place of `upcoming`, leaving out those before it.
@@ -304,39 +240,7 @@ impl Player {
         self.edit(|queue| queue.move_to(from, to));
     }
 
-    /// Moves playback to a device of [`Engine::cluster`], this one included.
-    pub async fn play_on(self: &Arc<Self>, device: &str) -> Result<()> {
-        let elsewhere = self.elsewhere();
-        if device != self.engine.device_id() {
-            let playing = elsewhere.as_ref().map_or_else(|| self.state.borrow().playing, |(_, now)| now.as_ref().is_some_and(|now| now.playing));
-            self.engine.transfer(device, playing).await?;
-            self.engine.unclaim();
-            self.want(false);
-            return Ok(());
-        }
-        let Some((other, now)) = elsewhere else { return Ok(()) };
-        let Some(now) = now else { return Ok(()) };
-        let position = now.position_ms();
-        if now.playing {
-            self.engine.command(&other, &Command::Pause).await?;
-        }
-        let track = self.look_up(&now.uri).await.unwrap_or_else(|_| Track {
-            id: crate::parse::id(&now.uri).to_owned(),
-            uri: now.uri,
-            name: now.title,
-            artist: now.artist,
-            cover_url: now.cover_url,
-            duration_ms: now.duration_ms,
-            playable: true,
-            ..Track::default()
-        });
-        self.engine.unclaim();
-        self.queue.lock().unwrap().choose(track.clone());
-        self.start(track, position);
-        Ok(())
-    }
-
-    // What the platform's audio tells.
+    // What the audio tells.
 
     pub fn on_audio(self: &Arc<Self>, event: AudioEvent) {
         let attempt = {
@@ -365,9 +269,6 @@ impl Player {
             AudioEvent::Next => self.next(),
             AudioEvent::Previous => self.previous(),
             AudioEvent::Failed(error) => {
-                if let Some(track) = self.state.borrow().track.as_ref().filter(|track| crate::youtube::owns(&track.uri)) {
-                    self.engine.streams.forget(&track.id);
-                }
                 if let Some(Phase::Loading(done)) = attempt {
                     let _ = done.send(Some(error));
                 } else if !self.mend() {
@@ -375,7 +276,6 @@ impl Player {
                 }
             }
             AudioEvent::Ended => {
-                self.finished();
                 let (repeat, current) = {
                     let queue = self.queue.lock().unwrap();
                     (queue.repeat, queue.current.clone())
@@ -384,15 +284,14 @@ impl Player {
                     Some(track) => self.start(track, 0),
                     None => {
                         self.state.send_modify(|state| state.playing = false);
-                        self.advance();
+                        self.next();
                     }
                 }
             }
             AudioEvent::Advanced => {
-                self.finished();
                 let next = self.queue.lock().unwrap().advance();
                 if let Some(track) = next {
-                    self.tasks.lock().unwrap().preload = None;
+                    self.tasks.lock().unwrap().preloaded = false;
                     self.show(&track, 0, Phase::On);
                     self.begun(track);
                 }
@@ -400,8 +299,8 @@ impl Player {
         }
     }
 
-    /// Loads the song again from where it was, with a new address: the old one may have expired during a long pause, or the
-    /// network changed. Not over and over: before the next time some of it has to be heard.
+    /// Loads the song again from where it was, as the network may have changed. Not over and over: before the next time some
+    /// of it has to be heard.
     fn mend(self: &Arc<Self>) -> bool {
         let can = {
             let progress = self.progress.lock().unwrap();
@@ -415,52 +314,31 @@ impl Player {
     }
 
     fn set_playing(&self, playing: bool) {
-        let was = self.state.send_replace_playing(playing);
-        let state = self.state.borrow();
-        // The start of a song is reported when it loads.
-        if let Some(track) = state.track.clone().filter(|_| was != playing && self.progress.lock().unwrap().heard > 0) {
-            let moment = if playing { Moment::Resumed } else { Moment::Paused };
-            let _ = self.reports.send((track, state.position_ms, moment));
-        }
+        self.state.send_modify(|state| {
+            state.playing = playing;
+            state.buffering &= !playing;
+        });
     }
 
     fn moved(self: &Arc<Self>, position: u64) {
         self.state.send_modify(|state| state.position_ms = position);
-        let (before, heard) = {
+        {
             let mut progress = self.progress.lock().unwrap();
             let step = position.saturating_sub(progress.last);
-            let before = progress.heard;
             progress.last = position;
             if step <= 2000 {
                 progress.heard += step;
             }
-            (before, progress.heard)
-        };
-        let (track, duration) = {
-            let state = self.state.borrow();
-            (state.track.clone(), state.duration_ms)
-        };
-        let Some(track) = track else { return };
-        for (point, moment) in [(1000, Moment::Started), (30_000, Moment::Counted)] {
-            if before < point && point <= heard {
-                let _ = self.reports.send((track.clone(), position, moment));
-            }
         }
+        let duration = self.state.borrow().duration_ms;
         if duration > 0 && position + PRELOAD_MS >= duration {
             self.preload();
         }
     }
 
-    fn finished(&self) {
-        let state = self.state.borrow();
-        if let Some(track) = state.track.clone() {
-            let _ = self.reports.send((track, state.duration_ms, Moment::Finished));
-        }
-    }
-
     // How a song starts.
 
-    fn advance(self: &Arc<Self>) {
+    pub fn next(self: &Arc<Self>) {
         let next = self.queue.lock().unwrap().advance();
         if let Some(track) = next {
             return self.start(track, 0);
@@ -489,7 +367,7 @@ impl Player {
 
     fn show(&self, track: &Track, position_ms: u64, phase: Phase) {
         let buffering = !matches!(phase, Phase::On);
-        *self.progress.lock().unwrap() = Progress { phase, mended: false, heard: 0, last: position_ms, started: Instant::now() };
+        *self.progress.lock().unwrap() = Progress { phase, mended: false, heard: 0, last: position_ms };
         let queue = self.queue.lock().unwrap();
         self.state.send_modify(|state| {
             state.track = Some(track.clone());
@@ -504,22 +382,10 @@ impl Player {
 
     async fn load(self: Arc<Self>, track: Track) {
         let mut failure = String::new();
-        let youtube = crate::youtube::owns(&track.uri);
-        let attempts = if youtube { 2 } else { 3 };
-        for attempt in 0..attempts {
+        for attempt in 0..3 {
             if attempt > 0 {
                 tokio::time::sleep(Duration::from_millis(600)).await;
             }
-            let source = match self.engine.source(&track).await {
-                Ok(source) => source,
-                Err(error) => {
-                    failure = error.to_string();
-                    if matches!(error, Error::Auth(_)) || (youtube && !crate::youtube::retryable(&error)) {
-                        break;
-                    }
-                    continue;
-                }
-            };
             self.state.send_modify(|state| (state.buffering, state.error) = (true, None));
             // Read now, as the user may have paused or moved meanwhile.
             let (play, from) = {
@@ -528,7 +394,7 @@ impl Player {
             };
             let (done, result) = oneshot::channel();
             self.progress.lock().unwrap().phase = Phase::Loading(done);
-            self.output.load(source, &track, from, play);
+            self.output.load(&track, from, play);
             failure = match tokio::time::timeout(LOAD_TIMEOUT, result).await {
                 Ok(Ok(None)) => return self.begun(track),
                 Ok(Ok(Some(error))) => error,
@@ -536,9 +402,6 @@ impl Player {
                 Ok(Err(_)) => return,
                 Err(_) => {
                     self.progress.lock().unwrap().phase = Phase::Waiting;
-                    if youtube {
-                        self.engine.streams.forget(&track.id);
-                    }
                     "the song took too long to load".into()
                 }
             };
@@ -547,25 +410,12 @@ impl Player {
         self.state.send_modify(|state| (state.playing, state.buffering, state.error) = (false, false, Some(failure)));
     }
 
-    /// A song is on: it goes into the history, Spotify is told and the queue is kept full.
+    /// A song is on: it goes into the history, and the queue is kept full.
     fn begun(self: &Arc<Self>, track: Track) {
         if let Err(error) = self.engine.record_play(&track) {
             log::warn!("history not saved: {error}");
         }
-        let _ = self.reports.send((track, 0, Moment::Loading));
         self.keep_full();
-    }
-
-    fn jump(&self, position_ms: u64) {
-        let waiting = {
-            let mut progress = self.progress.lock().unwrap();
-            progress.last = position_ms;
-            matches!(progress.phase, Phase::Waiting)
-        };
-        self.state.send_modify(|state| state.position_ms = position_ms);
-        if !waiting {
-            self.output.seek(position_ms);
-        }
     }
 
     // The queue.
@@ -616,138 +466,22 @@ impl Player {
         }
     }
 
-    fn preload(self: &Arc<Self>) {
+    fn preload(&self) {
         let mut tasks = self.tasks.lock().unwrap();
-        if tasks.preload.is_some() || self.elsewhere().is_some() {
-            return;
-        }
         let mut queue = self.queue.lock().unwrap();
-        if queue.repeat {
+        if tasks.preloaded || queue.repeat {
             return;
         }
-        let Some(track) = queue.next().cloned() else { return };
-        let player = self.clone();
-        tasks.preload = Some(
-            tokio::spawn(async move {
-                match player.engine.source(&track).await {
-                    Ok(source) => player.output.preload(source, &track),
-                    // It is loaded again when its turn comes.
-                    Err(error) => log::warn!("next song not ready: {error}"),
-                }
-            })
-            .abort_handle(),
-        );
+        if let Some(track) = queue.next() {
+            self.output.preload(track);
+            tasks.preloaded = true;
+        }
     }
 
     fn drop_preload(&self) {
-        if let Some(task) = self.tasks.lock().unwrap().preload.take() {
-            task.abort();
+        if std::mem::take(&mut self.tasks.lock().unwrap().preloaded) {
             self.output.clear_preload();
         }
-    }
-
-    // The other devices.
-
-    /// The device that plays, when it is another, and what it plays.
-    fn elsewhere(&self) -> Option<(String, Option<NowPlaying>)> {
-        let cluster = self.engine.cluster();
-        let cluster = cluster.borrow();
-        cluster.elsewhere().map(|device| (device.id.clone(), cluster.now.clone()))
-    }
-
-    /// Sends a command to the device that plays. False when that is this one.
-    fn tell(self: &Arc<Self>, command: Command) -> bool {
-        let Some((device, _)) = self.elsewhere() else { return false };
-        let engine = self.engine.clone();
-        tokio::spawn(async move {
-            if let Err(error) = engine.command(&device, &command).await {
-                log::warn!("{command:?} not sent: {error}");
-            }
-        });
-        true
-    }
-
-    async fn look_up(&self, uri: &str) -> Result<Track> {
-        self.engine.tracks(&[uri.to_owned()]).await?.pop().ok_or_else(|| Error::Data("song not found".into()))
-    }
-
-    /// Stops here when another device starts, so two never play at once.
-    async fn yield_to_others(player: Weak<Self>, mut cluster: watch::Receiver<crate::connect::Cluster>) {
-        while cluster.changed().await.is_ok() {
-            let other = cluster.borrow_and_update().elsewhere().is_some();
-            let Some(player) = player.upgrade() else { return };
-            let settled = player.progress.lock().unwrap().started.elapsed() > TAKEOVER_GRACE;
-            if other && settled && player.state.borrow().playing {
-                player.want(false);
-            }
-        }
-    }
-
-    /// Does what other devices ask of this one.
-    async fn obey(player: Weak<Self>, mut commands: broadcast::Receiver<Command>) {
-        loop {
-            let command = match commands.recv().await {
-                Ok(command) => command,
-                Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(broadcast::error::RecvError::Closed) => return,
-            };
-            let Some(player) = player.upgrade() else { return };
-            match command {
-                Command::Pause => player.want(false),
-                Command::Resume => player.want(true),
-                Command::Next => player.advance(),
-                Command::Previous => {
-                    // Taken out first: `start` locks the queue too.
-                    let back = player.queue.lock().unwrap().back();
-                    match back {
-                        Some(track) => player.start(track, 0),
-                        None => player.jump(0),
-                    }
-                }
-                Command::Seek(position) => player.jump(position),
-                Command::Volume(volume) => player.sound_at(volume),
-                Command::Play { context, track, position_ms } => {
-                    if let Err(error) = player.play_context(&context, track.as_deref(), position_ms).await {
-                        log::warn!("could not play what another device asked: {error}");
-                    }
-                }
-                // Not sent to a device like this one.
-                Command::Shuffle(_) | Command::Repeat(_) | Command::Enqueue(_) => {}
-            }
-        }
-    }
-
-    async fn play_context(self: &Arc<Self>, context: &str, track: Option<&str>, position_ms: u64) -> Result<()> {
-        let tracks = if context.contains(":album:") {
-            self.engine.album(context).await?.tracks
-        } else if context.contains(":playlist:") {
-            self.engine.playlist(context).await?.tracks
-        } else {
-            vec![self.look_up(track.unwrap_or(context)).await?]
-        };
-        self.engine.unclaim();
-        let start = track.and_then(|uri| tracks.iter().position(|track| track.uri == uri)).unwrap_or(0);
-        let first = self.queue.lock().unwrap().set(tracks, Some(start));
-        if let Some(first) = first {
-            self.start(first, position_ms);
-        }
-        Ok(())
-    }
-}
-
-trait SetPlaying {
-    fn send_replace_playing(&self, playing: bool) -> bool;
-}
-
-impl SetPlaying for watch::Sender<PlayerState> {
-    /// Gives whether it played before.
-    fn send_replace_playing(&self, playing: bool) -> bool {
-        let mut was = false;
-        self.send_modify(|state| {
-            was = std::mem::replace(&mut state.playing, playing);
-            state.buffering &= !playing;
-        });
-        was
     }
 }
 
@@ -776,11 +510,10 @@ mod tests {
     }
 
     impl AudioOutput for Fake {
-        fn load(&self, source: Source, track: &Track, position_ms: u64, play: bool) {
-            assert!(source.url.starts_with("file://") && source.url.ends_with("audio.mp4"));
+        fn load(&self, track: &Track, position_ms: u64, play: bool) {
             self.note(format!("load {} {position_ms} {play}", track.id));
         }
-        fn preload(&self, _: Source, track: &Track) {
+        fn preload(&self, track: &Track) {
             self.note(format!("preload {}", track.id));
         }
         fn clear_preload(&self) {
@@ -798,23 +531,15 @@ mod tests {
         fn set_volume(&self, _: f32) {}
     }
 
-    /// A player whose songs `a`, `b` and `c` are downloaded, so nothing goes to the network.
+    /// A player of the songs `a`, `b` and `c`, that asks nothing of the network.
     fn player(name: &str) -> (Arc<Player>, Fake, Vec<Track>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!("stopify-player-{name}-{}", std::process::id()));
         let tracks: Vec<Track> = ["a", "b", "c"]
             .iter()
-            .map(|id| Track { id: (*id).into(), uri: format!("spotify:track:{id}"), name: (*id).into(), duration_ms: 100_000, playable: true, ..Track::default() })
+            .map(|id| Track { id: (*id).into(), uri: format!("deezer:track:{id}"), name: (*id).into(), duration_ms: 100_000, playable: true, ..Track::default() })
             .collect();
-        for track in &tracks {
-            let folder = dir.join("downloads").join(&track.id);
-            std::fs::create_dir_all(&folder).unwrap();
-            std::fs::write(folder.join("audio.mp4"), "x").unwrap();
-        }
-        let config = crate::Config { data_dir: dir.clone(), device_name: "Test".into(), language: "en".into(), time_zone: "UTC".into(), plays: true };
+        let config = crate::Config { data_dir: dir.clone(), language: "en".into() };
         let engine = Engine::new(config).unwrap();
-        // Anonymous, so reports end before the network too.
-        let session = crate::session::Session { access: "a".into(), client: "c".into(), expires_ms: u64::MAX, anonymous: true, retry_ms: 0 };
-        *engine.session.try_lock().unwrap() = Some(session);
         let fake = Fake::default();
         let player = Player::new(engine, fake.clone());
         player.set_autoplay(false);
@@ -897,6 +622,37 @@ mod tests {
         let state = player.state().borrow().clone();
         assert!(!state.buffering && !state.playing);
         assert_eq!(state.error.as_deref(), Some("stopped"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_break_keeps_the_song_and_the_controls_until_audio_resumes() {
+        let (player, fake, tracks, dir) = player("buffering");
+        player.play_list(tracks, Some(0));
+        fake.until("load a 0 true").await;
+        on(&player).await;
+        player.on_audio(AudioEvent::Position(12500));
+        player.on_audio(AudioEvent::Buffering);
+        assert_eq!(player.state().borrow().track.as_ref().unwrap().id, "a");
+        assert_eq!(player.state().borrow().position_ms, 12500);
+        assert!(player.state().borrow().buffering);
+        player.pause();
+        player.seek(5000);
+        fake.until("seek 5000").await;
+        ready(&player).await;
+        assert!(!player.state().borrow().playing);
+        assert!(!player.state().borrow().buffering);
+        assert_eq!(player.state().borrow().position_ms, 5000);
+        assert_eq!(player.engine.history().len(), 1);
+
+        player.on_audio(AudioEvent::Buffering);
+        player.previous();
+        fake.until("seek 0").await;
+        player.next();
+        fake.until("load b 0 true").await;
+        on(&player).await;
+        assert_eq!(player.state().borrow().track.as_ref().unwrap().id, "b");
+        assert_eq!(player.state().borrow().upcoming[0].id, "c");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

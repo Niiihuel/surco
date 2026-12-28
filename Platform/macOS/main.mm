@@ -42,8 +42,6 @@
     // It plays through Chromium, which also tells the system's Now Playing.
     music::Engine::Options options;
     options.dataDirectory = folder.path.UTF8String ?: "";
-    options.deviceName = "Surco";
-    options.timeZone = NSTimeZone.localTimeZone.name.UTF8String;
     options.translation = language;
     options.dispatch = [](std::function<void()> work) {
         dispatch_async(dispatch_get_main_queue(), ^{

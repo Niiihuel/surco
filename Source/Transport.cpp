@@ -70,8 +70,8 @@ void Transport::update() {
     const auto &state = Engine::shared().state();
     const bool empty = state.address.empty();
     cover_->setURL(smallCover(state.cover));
-    title_->setText(empty ? tr("Not Playing") : state.title);
-    artist_->setText(state.device.empty() ? state.artist : state.artist + " — " + state.device);
+    title_->setText(state.heading());
+    artist_->setText(state.artist);
     play_->setImage(symbol(state.playing ? "pause.fill" : "play.fill", 22));
     setToolTip(play_, state.playing ? tr("Pause") : tr("Play"));
     shuffle_->setTintColor(state.shuffle ? accentColor() : Color::label());

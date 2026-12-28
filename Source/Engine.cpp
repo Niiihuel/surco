@@ -54,10 +54,10 @@ Page copy(const MusicPage &page) {
 State copy(const MusicState &state) {
     return {
         state.address,      state.title,         state.artist,  state.cover,    tr(state.error),
-        tr(state.device),       state.position,      state.duration, state.queue,   state.album,
+        state.position,     state.duration,      state.queue,   state.album,
         state.albumAddress, state.artistAddress, state.volume,  state.playing,  state.buffering,
         state.shuffle,      state.repeat,        state.autoplay, state.favorite, state.library,
-        state.youtube,      state.plays,         state.update
+        state.update
     };
 }
 } // namespace
@@ -71,10 +71,14 @@ Item State::song() const {
     item.detail = album;
     item.albumAddress = albumAddress;
     item.artistAddress = artistAddress;
-    item.kind = address.find(":episode:") == std::string::npos ? MusicKindTrack : MusicKindEpisode;
+    item.kind = MusicKindTrack;
     item.milliseconds = duration;
     item.favorite = favorite;
     return item;
+}
+
+std::string State::heading() const {
+    return address.empty() ? tr("Not Playing") : title;
 }
 
 Engine &Engine::shared() {
@@ -89,9 +93,7 @@ std::string Engine::start(Options options) {
     readSettings();
     MusicConfiguration configuration{};
     configuration.dataDirectory = options_.dataDirectory.c_str();
-    configuration.deviceName = options_.deviceName.c_str();
     configuration.language = catalogLanguage();
-    configuration.timeZone = options_.timeZone.c_str();
     configuration.translation = options_.translation.c_str();
     configuration.context = this;
     configuration.page = [](void *context, uint64_t request, const MusicPage *page) {
@@ -132,8 +134,8 @@ std::string Engine::start(Options options) {
         const auto self = static_cast<Engine *>(context);
         self->options_.dispatch([self, state = copy(*state)]() mutable { self->take(std::move(state)); });
     };
-    configuration.load = options_.load;
-    configuration.order = options_.order;
+    configuration.open = options_.open;
+    configuration.run = options_.run;
     // Called before musicOpen returns.
     static std::string reason;
     reason.clear();
@@ -204,8 +206,8 @@ void Engine::perform(MusicAction action, double number, const std::string &text,
     musicPerform(music_, requests_, action, number, text.c_str());
 }
 
-void Engine::signIn(const std::string &cookies) {
-    cookies.empty() && options_.signIn ? options_.signIn() : signingIn_(cookies);
+void Engine::signIn(const std::string &login) {
+    login.empty() && options_.signIn ? options_.signIn() : signingIn_(login);
 }
 
 bool Engine::isFavorite(const Item &song) const {
@@ -252,12 +254,6 @@ void Engine::changed(const std::string &address, bool gone) {
 static constexpr std::array searchParts{&Item::address, &Item::name,         &Item::subtitle,     &Item::cover,
                                         &Item::detail,  &Item::albumAddress, &Item::artistAddress};
 
-std::vector<Item> Engine::searches() const {
-    auto found = searches_;
-    std::erase_if(found, [&](const Item &item) { return item.address.starts_with("youtube:") != state_.youtube; });
-    return found;
-}
-
 void Engine::rememberSearch(const Item &item) {
     std::erase_if(searches_, [&](const Item &other) { return other.address == item.address; });
     searches_.insert(searches_.begin(), item);
@@ -267,7 +263,7 @@ void Engine::rememberSearch(const Item &item) {
 }
 
 void Engine::forgetSearches() {
-    std::erase_if(searches_, [&](const Item &item) { return item.address.starts_with("youtube:") == state_.youtube; });
+    searches_.clear();
     writeSearches();
     notify();
 }
@@ -284,7 +280,8 @@ void Engine::readSearches() {
         for (const auto part : searchParts) {
             std::getline(parts, item.*part, '\t');
         }
-        if (kind >= MusicKindTrack && kind <= MusicKindShow && !item.address.empty()) {
+        // Older versions also searched in other services.
+        if (kind >= MusicKindTrack && kind <= MusicKindPlaylist && isCatalog(item.address)) {
             item.kind = static_cast<MusicKind>(kind);
             searches_.push_back(std::move(item));
         }
@@ -336,9 +333,9 @@ void Engine::setSettings(const Settings &settings) {
     notify();
 }
 
-void Engine::heard(int64_t song, int32_t what, int64_t number, const char *text) {
+void Engine::said(int64_t page, const char *text) {
     if (music_) {
-        musicHeard(music_, song, what, number, text);
+        musicSaid(music_, page, text);
     }
 }
 
@@ -357,10 +354,9 @@ void Engine::observe(const std::shared_ptr<void> &owner, std::function<void()> c
 }
 
 void Engine::take(State state) {
-    if (state.library != state_.library || state.youtube != state_.youtube) {
+    if (state.library != state_.library) {
         favorites_.clear();
     } else if (state.address == state_.address && state.favorite != state_.favorite) {
-        // On another device too.
         favorites_[state.address] = state.favorite;
     }
     state_ = std::move(state);

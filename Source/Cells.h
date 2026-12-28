@@ -43,9 +43,6 @@ std::string smallCover(std::string url);
 // That of the largest one, for where it goes from edge to edge.
 std::string largeCover(std::string url);
 
-// What the kinds of devices look like.
-std::string deviceSymbol(std::string kind);
-
 // A reason of the engine, which begins in lower case.
 std::string sentence(std::string reason);
 
@@ -104,7 +101,7 @@ class PlayingMenu {
     std::string said_;
 };
 
-// What can be done with an album, a playlist, an artist or a podcast, from the button of a bar if there is one.
+// What can be done with an album, a playlist or an artist, from the button of a bar if there is one.
 std::shared_ptr<morphglass::Menu> pageMenu(
     const Item &item, std::weak_ptr<morphglass::View> source, std::weak_ptr<morphglass::BarButtonItem> button = {}
 );

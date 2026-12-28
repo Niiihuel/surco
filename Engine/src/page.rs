@@ -2,35 +2,28 @@
 
 use std::collections::HashSet;
 
-use stopify_engine::models::{Category, Home, Item, Kind, LibraryEntry, Look, Section, Track};
-use stopify_engine::youtube::Sheet;
+use stopify_engine::models::{Category, Item, Kind, LibraryEntry, Section, Sheet, Track};
 
 use crate::lyrics::Words;
 
-/// The songs an artist's page shows, as Spotify does.
+/// The songs an artist's page shows.
 const TOP: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum What {
-    Track,
-    Episode,
-    Album,
-    Artist,
-    Playlist,
-    Show,
-    Other,
-    Category,
-    Device,
-    Line,
+    Track = 0,
+    Album = 2,
+    Artist = 3,
+    Playlist = 4,
+    Category = 7,
+    Line = 9,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Shape {
     Shelf,
-    Tiles,
-    Feature,
     Songs,
     Grid,
     Categories,
@@ -82,10 +75,8 @@ impl Page {
         Self { parts: vec![Part::songs("", &tracks)], tracks, ..Self::default() }
     }
 
-    pub fn home(home: Home) -> Self {
-        let title = home.greeting;
-        let parts = home.sections.into_iter().map(Part::from).collect();
-        Self { title, ..Self::of(parts) }
+    pub fn shelves(sections: Vec<Section>) -> Self {
+        Self::of(sections.into_iter().map(Part::from).collect())
     }
 
     /// What of the library has the words in its name or its artist's.
@@ -113,19 +104,8 @@ impl Page {
                 shelf("Artists", Kind::Artist),
                 shelf("Albums", Kind::Album),
                 shelf("Playlists", Kind::Playlist),
-                shelf("Podcasts", Kind::Show),
-                shelf("Episodes", Kind::Episode),
             ])
         }
-    }
-
-    /// What was found in YouTube, where some songs are only in a video.
-    pub fn found_in_youtube([songs, videos, artists, albums, playlists]: [Vec<Item>; 5]) -> Self {
-        let tracks = songs.iter().chain(&videos).filter_map(|item| item.track.clone()).collect();
-        let songs = Part { shape: Shape::Songs, ..Part::shelf("Songs", songs) };
-        let shelves = [("Videos", videos), ("Artists", artists), ("Albums", albums), ("Playlists", playlists)];
-        let shelves = shelves.into_iter().map(|(title, items)| Part::shelf(title, items));
-        Self { tracks, ..Self::of(std::iter::once(songs).chain(shelves).collect()) }
     }
 
     pub fn categories(categories: Vec<Category>) -> Self {
@@ -138,7 +118,7 @@ impl Page {
 
     /// The library, the last added first, or only one kind of it.
     pub fn library(mut entries: Vec<LibraryEntry>, only: Option<Kind>) -> Self {
-        entries.retain(|entry| only.map_or(entry.item.kind != Kind::Folder, |kind| entry.item.kind == kind));
+        entries.retain(|entry| only.is_none_or(|kind| entry.item.kind == kind));
         entries.sort_by_key(|entry| std::cmp::Reverse(entry.added_at));
         let title = if only.is_none() { "Recently Added" } else { "" };
         let rows = entries.into_iter().map(|entry| Row { enabled: entry.editable, ..entry.item.into() }).collect();
@@ -146,7 +126,7 @@ impl Page {
     }
 
     /// The radios of what plays, and of the artists that were heard or that Home shows, each once.
-    pub fn radio(now: Option<Track>, history: &[Track], home: &Home) -> Self {
+    pub fn radio(now: Option<Track>, history: &[Track], home: &[Section]) -> Self {
         let station = |seed: &str, name: &str, subtitle: &str, cover: Option<String>| {
             Row::new(format!("radio:{seed}"), format!("{name} Radio"), subtitle.into(), cover, What::Playlist)
         };
@@ -154,23 +134,18 @@ impl Page {
             let name = track.artist.split(',').next()?.trim();
             Some(station(track.artist_uri.as_ref()?, name, "Artist", track.cover_url.clone()))
         };
-        let playing = now.filter(|track| !track.is_episode()).map(|track| {
+        let playing = now.map(|track| {
             let song = station(&track.uri, &track.name, &track.artist, track.cover_url.clone());
             std::iter::once(song).chain(by(&track)).collect()
         });
-        let shown = home.sections.iter().flat_map(|section| &section.items).filter(|item| item.kind == Kind::Artist);
+        let shown = home.iter().flat_map(|section| &section.items).filter(|item| item.kind == Kind::Artist);
         let shown = shown.map(|item| station(&item.uri, &item.name, "Artist", item.cover_url.clone()));
-        // Spotify names each one after its artist or song: "Ana Radio", or "Radio de Ana" in Spanish.
-        let named = |item: &Item| item.name.ends_with("Radio") || item.name.starts_with("Radio ");
-        let radios = |section: &&Section| section.items.iter().all(named);
-        let offered = home.sections.iter().filter(|section| !section.items.is_empty()).filter(radios);
         let mut seen = HashSet::new();
         let artists = shown.chain(history.iter().filter_map(by)).filter(|row| seen.insert(row.address.clone()));
-        let mut parts =
-            vec![Part { title: "From What Plays".into(), shape: Shape::Shelf, rows: playing.unwrap_or_default() }];
-        parts.extend(offered.cloned().map(Part::from));
-        parts.push(Part { title: "Artists".into(), shape: Shape::Grid, rows: artists.collect() });
-        Self::of(parts)
+        Self::of(vec![
+            Part { title: "From What Plays".into(), shape: Shape::Shelf, rows: playing.unwrap_or_default() },
+            Part { title: "Artists".into(), shape: Shape::Grid, rows: artists.collect() },
+        ])
     }
 
     /// `detail` says whether its lines have a time, and that of a line when each of its words is sung: where it
@@ -228,12 +203,7 @@ impl From<Sheet> for Page {
 
 impl From<Section> for Part {
     fn from(section: Section) -> Self {
-        let shape = match section.look {
-            Look::Shelf => Shape::Shelf,
-            Look::Tiles => Shape::Tiles,
-            Look::Feature => Shape::Feature,
-        };
-        Self { shape, ..Self::shelf(&section.title, section.items) }
+        Self::shelf(&section.title, section.items)
     }
 }
 
@@ -258,14 +228,13 @@ impl Row {
 
 impl From<Track> for Row {
     fn from(track: Track) -> Self {
-        let kind = if track.is_episode() { What::Episode } else { What::Track };
         Self {
             detail: track.album,
             album: track.album_uri.unwrap_or_default(),
             artist: track.artist_uri.unwrap_or_default(),
             milliseconds: track.duration_ms,
             enabled: track.playable,
-            ..Self::new(track.uri, track.name, track.artist, track.cover_url, kind)
+            ..Self::new(track.uri, track.name, track.artist, track.cover_url, What::Track)
         }
     }
 }
@@ -274,12 +243,9 @@ impl From<Item> for Row {
     fn from(item: Item) -> Self {
         let kind = match item.kind {
             Kind::Track => What::Track,
-            Kind::Episode => What::Episode,
             Kind::Album => What::Album,
             Kind::Artist => What::Artist,
             Kind::Playlist => What::Playlist,
-            Kind::Show => What::Show,
-            Kind::Audiobook | Kind::Folder => What::Other,
         };
         let song = item.track.map(Self::from);
         let own = Self::new(item.uri, item.name, item.subtitle, item.cover_url, kind);
@@ -300,7 +266,6 @@ mod tests {
             name: uri.into(),
             subtitle: String::new(),
             cover_url: None,
-            wide_url: None,
             kind,
             track: (kind == Kind::Track).then(|| Track { uri: uri.into(), ..Track::default() }),
         }
@@ -315,16 +280,9 @@ mod tests {
     }
 
     #[test]
-    fn the_library_has_no_folders_and_begins_with_the_last_added() {
-        let entry = |uri, kind, added_at| LibraryEntry {
-            item: item(uri, kind),
-            owner_uri: None,
-            editable: false,
-            track_count: 0,
-            added_at,
-            pinned: false,
-        };
-        let all = || vec![entry("old", Kind::Album, 1), entry("folder", Kind::Folder, 9), entry("new", Kind::Playlist, 5)];
+    fn the_library_begins_with_the_last_added() {
+        let entry = |uri, kind, added_at| LibraryEntry { item: item(uri, kind), editable: false, added_at };
+        let all = || vec![entry("old", Kind::Album, 1), entry("new", Kind::Playlist, 5)];
         let names = |page: Page| page.parts.into_iter().flat_map(|part| part.rows).map(|row| row.address).collect::<Vec<_>>();
         assert_eq!(names(Page::library(all(), None)), ["new", "old"]);
         assert_eq!(names(Page::library(all(), Some(Kind::Album))), ["old"]);
@@ -346,8 +304,7 @@ mod tests {
     #[test]
     fn each_artist_has_one_radio() {
         let track = Track { uri: "t".into(), artist: "Ana, Luis".into(), artist_uri: Some("x".into()), ..Track::default() };
-        let home = Home { filters: Vec::new(), greeting: String::new(), sections: Vec::new() };
-        let page = Page::radio(Some(track.clone()), &[track.clone(), track], &home);
+        let page = Page::radio(Some(track.clone()), &[track.clone(), track], &[]);
         assert_eq!(page.parts[0].rows.iter().map(|row| row.address.as_str()).collect::<Vec<_>>(), ["radio:t", "radio:x"]);
         assert_eq!(page.parts[1].rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["Ana Radio"]);
     }

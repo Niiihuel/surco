@@ -70,7 +70,6 @@ pub struct State {
     pub artist: *const c_char,
     pub cover: *const c_char,
     pub error: *const c_char,
-    pub device: *const c_char,
     pub position: u64,
     pub duration: u64,
     pub queue: u64,
@@ -85,41 +84,29 @@ pub struct State {
     pub autoplay: bool,
     pub favorite: bool,
     pub library: bool,
-    pub youtube: bool,
-    pub plays: bool,
     pub update: f32,
 }
 
 #[repr(C)]
-pub struct Song {
-    pub song: i64,
-    pub next: bool,
-    pub play: bool,
-    pub position: u64,
-    pub url: *const c_char,
-    pub license_url: *const c_char,
-    pub license_headers: *const c_char,
-    pub playlist: *const c_char,
-    pub title: *const c_char,
-    pub artist: *const c_char,
-    pub album: *const c_char,
-    pub cover: *const c_char,
+pub struct Site {
+    pub page: i64,
+    pub address: *const c_char,
+    pub script: *const c_char,
+    pub login: *const c_char,
 }
 
 #[repr(C)]
 pub struct Configuration {
     pub data_directory: *const c_char,
-    pub device_name: *const c_char,
     pub language: *const c_char,
-    pub time_zone: *const c_char,
     pub translation: *const c_char,
     pub context: *mut c_void,
     pub page: extern "C" fn(*mut c_void, u64, *const FfiPage),
     pub picture: extern "C" fn(*mut c_void, u64, *const u8, usize),
     pub done: extern "C" fn(*mut c_void, u64, *const c_char, *const c_char),
     pub state: extern "C" fn(*mut c_void, *const State),
-    pub load: Option<crate::sound::Load>,
-    pub order: Option<crate::sound::Order>,
+    pub open: Option<crate::sound::Open>,
+    pub run: Option<crate::sound::Run>,
 }
 
 /// The callbacks, for any thread.

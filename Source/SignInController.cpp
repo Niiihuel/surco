@@ -18,9 +18,9 @@ constexpr double buttonHeight = 50;
 constexpr double greeting = 2.4;
 } // namespace
 
-std::shared_ptr<SignInController> SignInController::create(std::string cookies) {
+std::shared_ptr<SignInController> SignInController::create(std::string login) {
     auto controller = std::make_shared<SignInController>();
-    controller->cookies_ = std::move(cookies);
+    controller->login_ = std::move(login);
     controller->setModalPresentationStyle(PresentationStyle::FormSheet);
     controller->setPreferredContentSize(sheetSize);
     controller->sheetPresentationController()->setDetents({SheetPresentationController::Detent::custom(
@@ -69,19 +69,19 @@ void SignInController::viewDidLoad() {
 }
 
 void SignInController::start() {
-    if (step_ == Step::Failed && !cookies_.empty()) {
-        // Those did not work: from Spotify's page again.
+    if (step_ == Step::Failed && !login_.empty()) {
+        // It did not work: from Deezer's page again.
         dismiss(true, [](bool) { Engine::shared().signIn(); });
         return;
     }
-    const bool browser = cookies_.empty();
+    const bool browser = login_.empty();
     show(
-        Step::Waiting, browser ? tr("Sign In to Spotify") : tr("Signing In…"),
+        Step::Waiting, browser ? tr("Sign In to Deezer") : tr("Signing In…"),
         browser ? tr("Finish in the window that just opened. This one will tell you when you are in.")
                 : tr("Checking your account. It only takes a moment.")
     );
     Engine::shared().perform(
-        MusicActionSignIn, 0, cookies_,
+        MusicActionSignIn, 0, login_,
         [weak = std::weak_ptr(self()), now = ++try_](const std::string &error, const std::string &name) {
             const auto controller = weak.lock();
             if (!controller || controller->try_ != now) {

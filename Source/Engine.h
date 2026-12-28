@@ -14,7 +14,7 @@
 namespace music {
 
 // The engine's, and those that only the interface makes.
-enum class Look { Shelf, Tiles, Feature, Songs, Grid, Categories, Links, Header, Mixed, Add, Suggested, Kinds };
+enum class Look { Shelf, Songs, Grid, Categories, Feature, Links, Header, Mixed, Add, Suggested, Kinds };
 
 struct Item {
     std::string address;
@@ -33,13 +33,18 @@ struct Item {
     bool favorite = false;
 
     bool isSong() const {
-        return kind == MusicKindTrack || kind == MusicKindEpisode;
+        return kind == MusicKindTrack;
     }
 };
 
-// Whether an address is of Spotify or of YouTube, and not of a page that only this app has.
+// Whether an address is of Deezer, and not of a page that only this app has.
 inline bool isCatalog(const std::string &address) {
-    return address.starts_with("spotify:") || address.starts_with("youtube:");
+    return address.starts_with("deezer:");
+}
+
+// Whether it is one of Deezer's radios, which are others each time: there is nothing to keep or to share.
+inline bool isPassing(const std::string &address) {
+    return address.starts_with("deezer:flow:") || address.starts_with("deezer:mix:");
 }
 
 struct Section {
@@ -66,7 +71,6 @@ struct State {
     std::string artist;
     std::string cover;
     std::string error;
-    std::string device;
     uint64_t position = 0;
     uint64_t duration = 0;
     // Changes with what follows.
@@ -81,16 +85,15 @@ struct State {
     bool repeat = false;
     bool autoplay = false;
     bool favorite = false;
-    // Whether there is a library: an account of Spotify, or YouTube, whose library is only on this device.
+    // Whether there is a library: somebody signed in.
     bool library = false;
-    // Whether music comes from YouTube, and not from Spotify.
-    bool youtube = false;
-    bool plays = false;
     // How much of the version that is downloading is here, from 0 to 1.
     double update = 0;
 
     // What plays, as a page would have it.
     Item song() const;
+    // The song title or the label for an empty player.
+    std::string heading() const;
 };
 
 // What was chosen for the app. It outlives it.
@@ -107,16 +110,14 @@ class Engine {
     public:
     struct Options {
         std::string dataDirectory;
-        std::string deviceName;
-        std::string timeZone;
         // The language of the system, such as "es-AR", which the app speaks if it can and lyrics are translated to.
         std::string translation;
         // Runs it later on the thread of the interface. Called from any thread.
         std::function<void(std::function<void()>)> dispatch;
-        // The player of a phone. Without it the engine plays by itself.
-        void (*load)(void *context, const MusicSong *song) = nullptr;
-        void (*order)(void *context, int32_t what, int64_t number) = nullptr;
-        // Shows Spotify's page, whose cookies go to MusicActionSignIn. Without it the engine opens a browser.
+        // The web view of a phone where Deezer plays. Without it the engine opens a Chromium.
+        void (*open)(void *context, const MusicSite *site) = nullptr;
+        void (*run)(void *context, const char *code) = nullptr;
+        // Shows Deezer's page, whose login goes to MusicActionSignIn. Without it the engine opens a browser.
         std::function<void()> signIn;
         // The full-screen player came or went. A phone can have it over its lock screen.
         std::function<void(bool shown)> playerShown;
@@ -143,10 +144,10 @@ class Engine {
     // Gets why it was not done, or nothing, and what it made.
     using Done = std::function<void(const std::string &error, const std::string &answer)>;
     void perform(MusicAction action, double number, const std::string &text, Done done);
-    // With the cookies of Spotify's page, or without them where that page is still to show.
-    void signIn(const std::string &cookies = {});
-    // Shows that somebody is signing in, with the cookies or, without them, in a window of the browser.
-    void setSigningIn(std::function<void(const std::string &cookies)> handler) {
+    // With the login of Deezer's page, or without it where that page is still to show.
+    void signIn(const std::string &login = {});
+    // Shows that somebody is signing in, with the login or, without it, in a window of the browser.
+    void setSigningIn(std::function<void(const std::string &login)> handler) {
         signingIn_ = std::move(handler);
     }
     const std::function<void(const std::string &text)> &systemShare() const {
@@ -185,8 +186,10 @@ class Engine {
     }
     void changed(const std::string &address, bool gone = false);
 
-    // What was opened from a search of where music comes from, the last first. It outlives the app.
-    std::vector<Item> searches() const;
+    // What was opened from a search, the last first. It outlives the app.
+    const std::vector<Item> &searches() const {
+        return searches_;
+    }
     void rememberSearch(const Item &item);
     void forgetSearches();
 
@@ -197,8 +200,8 @@ class Engine {
     // Those that observe look again.
     void notify();
 
-    // From any thread: what musicHeard says.
-    void heard(int64_t song, int32_t what, int64_t number, const char *text);
+    // From any thread: what musicSaid says.
+    void said(int64_t page, const char *text);
 
     const State &state() const {
         return state_;
