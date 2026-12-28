@@ -102,6 +102,8 @@ struct Settings {
     morphglass::UserInterfaceStyle appearance = morphglass::UserInterfaceStyle::Unspecified;
     bool autoplay = true;
     bool checksForUpdates = true;
+    // Whether it says when the artists of the library have a new album.
+    bool tellsAlbums = true;
     bool translatesLyrics = false;
     // Whether the first screens were seen.
     bool welcomed = false;
@@ -154,6 +156,9 @@ class Engine {
     }
     const std::function<void(const std::string &title, const std::string &url)> &systemShare() const {
         return options_.share;
+    }
+    const std::string &dataDirectory() const {
+        return options_.dataDirectory;
     }
     bool canRestart() const {
         return bool(options_.restart);

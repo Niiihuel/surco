@@ -9,7 +9,7 @@ class Window;
 
 namespace music {
 
-// Whether the app can put a later version in its own place. A phone gets them from its store.
+// Whether the app looks for later versions of itself. An iPhone gets them from its store.
 bool canUpdate();
 // Whether there is a later version, which stays said until it is here.
 bool hasUpdate();

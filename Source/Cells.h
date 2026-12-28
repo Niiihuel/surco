@@ -19,6 +19,9 @@ namespace music {
 
 morphglass::Color accentColor();
 
+// One of the pictures of the app, in Resources/System.
+std::shared_ptr<const morphglass::Image> picture(const std::string &name);
+
 // One of Morphglass's symbols, or of those in Resources.
 std::shared_ptr<const morphglass::Image> symbol(
     const std::string &name,
@@ -86,6 +89,8 @@ class LeadRow final : public morphglass::View {
 
 // The icon of the app, a square of that side.
 std::shared_ptr<morphglass::View> makeAppIcon(double side);
+// Only its bars, as they are in one of that side.
+std::shared_ptr<morphglass::View> makeAppBars(double side);
 
 // Escape takes away what was presented.
 void closeWithEscape(morphglass::ViewController &controller);

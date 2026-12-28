@@ -17,6 +17,9 @@ constexpr double height = 52;
 constexpr double inset = 10;
 constexpr double gap = 16;
 constexpr double widest = 320;
+// From the right side, and from the top to where the buttons of a page end.
+constexpr double corner = 20;
+constexpr double bar = 76;
 
 class NoticeView final : public Control {
     public:
@@ -180,10 +183,13 @@ void showNotice(const Notice &notice) {
     const double width = std::min(view->fittingWidth(), size.width - 2 * gap);
     const auto transport = shell().transport();
     // At the top of the player, whose buttons are at the bottom and whose picture is dark.
-    const auto middle = transport ? lightmorph::Point{transport->x, transport->y - gap - height / 2}
+    auto middle = transport ? lightmorph::Point{transport->x, transport->y - gap - height / 2}
                                   : lightmorph::Point{size.width / 2, window->safeAreaInsets().top + 26 + height / 2};
     if (!transport) {
         view->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
+    }
+    if (notice.isNews && transport && isOnDesktop()) {
+        middle = {size.width - corner - width / 2, window->safeAreaInsets().top + bar + height / 2};
     }
     view->setFrame({middle.x - width / 2, middle.y - height / 2, width, height});
     window->addSubview(view);

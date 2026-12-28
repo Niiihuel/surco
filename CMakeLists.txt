@@ -39,11 +39,12 @@ endif()
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(musicResources "${CMAKE_CURRENT_BINARY_DIR}/MusicResources.cpp")
 file(GLOB musicSymbols CONFIGURE_DEPENDS Resources/Symbols/*.json)
+file(GLOB musicPictures CONFIGURE_DEPENDS Resources/System/*)
 add_custom_command(OUTPUT "${musicResources}"
     COMMAND "${Python3_EXECUTABLE}" "${MUSIC_MORPHGLASS}/script/resources/build_resources.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/Resources/System.json" --symbols "${CMAKE_CURRENT_SOURCE_DIR}/Resources/Symbols"
         --symbol musicResourceArchive --embed "${musicResources}"
-    DEPENDS Resources/System.json ${musicSymbols}
+    DEPENDS Resources/System.json ${musicPictures} ${musicSymbols}
     VERBATIM)
 
 add_library(MusicApp OBJECT
@@ -52,9 +53,12 @@ add_library(MusicApp OBJECT
     Source/Artwork.cpp
     Source/Portrait.cpp
     Source/Cells.cpp
+    Source/News.cpp
     Source/Notice.cpp
+    Source/Offer.cpp
     Source/Actions.cpp
     Source/PlaylistEditor.cpp
+    Source/Record.cpp
     Source/Settings.cpp
     Source/SignInController.cpp
     Source/Updates.cpp

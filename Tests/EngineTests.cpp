@@ -1,5 +1,6 @@
 #include "Actions.h"
 #include "Engine.h"
+#include "News.h"
 #include "Words.h"
 #include <algorithm>
 #include <cstdio>
@@ -89,10 +90,11 @@ int testEngine() {
     // As an older version left it.
     std::ofstream(data / "searches.txt", std::ios::app) << "0\tspotify:track:a\tA\n4\tdeezer:playlist:2\tB\n";
     auto settings = engine.settings();
-    check(settings.autoplay && settings.checksForUpdates, "the settings do not begin on");
+    check(settings.autoplay && settings.checksForUpdates && settings.tellsAlbums, "the settings do not begin on");
     check(!settings.welcomed, "the first screens do not show the first time");
     settings.appearance = morphglass::UserInterfaceStyle::Dark;
     settings.checksForUpdates = false;
+    settings.tellsAlbums = false;
     settings.translatesLyrics = true;
     settings.welcomed = true;
     engine.setSettings(settings);
@@ -102,13 +104,17 @@ int testEngine() {
     finish();
     check(
         engine.settings().appearance == morphglass::UserInterfaceStyle::Dark && !engine.settings().checksForUpdates && engine.settings().translatesLyrics &&
-            engine.settings().welcomed &&
+            engine.settings().welcomed && !engine.settings().tellsAlbums &&
             !engine.settings().autoplay && !engine.state().autoplay,
         "the settings are not kept"
     );
     check(
         engine.searches().size() == 2 && engine.searches()[0].address == "deezer:track:1" && engine.searches()[1].name == "B",
         "the searches are not kept, or those of other services are"
+    );
+    check(
+        music::tellsVersion("0.0.2") && !music::tellsVersion("0.0.2") && music::tellsVersion("0.0.3"),
+        "a version is told again, or the next one is not"
     );
     engine.stop();
     std::filesystem::remove_all(data);

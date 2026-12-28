@@ -319,6 +319,8 @@ void Engine::readSettings() {
             settings_.autoplay = number != 0;
         } else if (name == "updates") {
             settings_.checksForUpdates = number != 0;
+        } else if (name == "albums") {
+            settings_.tellsAlbums = number != 0;
         } else if (name == "translation") {
             settings_.translatesLyrics = number != 0;
         } else if (name == "welcomed") {
@@ -331,7 +333,7 @@ void Engine::setSettings(const Settings &settings) {
     settings_ = settings;
     std::ofstream file(std::filesystem::path(options_.dataDirectory) / "settings.txt", std::ios::trunc);
     file << "appearance " << int(settings.appearance) << "\nautoplay " << settings.autoplay << "\nupdates "
-         << settings.checksForUpdates << "\ntranslation " << settings.translatesLyrics
+         << settings.checksForUpdates << "\nalbums " << settings.tellsAlbums << "\ntranslation " << settings.translatesLyrics
          << "\nwelcomed " << settings.welcomed << '\n';
     if (options_.appearance) {
         options_.appearance(settings.appearance);

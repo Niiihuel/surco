@@ -367,6 +367,10 @@ void musicPage(Music *music, uint64_t request, const char *text) {
         page.add("", others, *music);
     } else if (address == "library" || address == "library:albums") {
         page.add(address == "library" ? "Recently Added" : "", MusicLookGrid, MusicKindAlbum, "deezer:album:", 0, 12);
+    } else if (address == "news") {
+        // MUSIC_NEWS=3 has as many new albums.
+        const char *news = std::getenv("MUSIC_NEWS");
+        page.add("", MusicLookGrid, MusicKindAlbum, "deezer:album:", 0, news ? std::stoul(news) : 0);
     } else if (address == "library:artists") {
         // The first to ask is the welcome, about an account that has none yet. MUSIC_ARTISTS=chosen has them.
         const char *given = std::getenv("MUSIC_ARTISTS");

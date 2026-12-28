@@ -9,6 +9,7 @@
 #include "Morphglass/Controllers/Presentation/SheetPresentationController.h"
 #include "Morphglass/Controllers/RoutePickerController/RoutePickerController.h"
 #include "Morphglass/Controllers/TabBarController/TabBarController.h"
+#include "News.h"
 #include "PageController.h"
 #include "PlayerController.h"
 #include "Settings.h"
@@ -129,6 +130,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
                 const auto app = weak.lock();
                 if (const auto window = app ? app->view()->window() : nullptr) {
                     watchForUpdates(*window);
+                    watchForNews(*window);
                 }
             };
             Engine::shared().settings().welcomed ? watch() : welcome(app, watch);

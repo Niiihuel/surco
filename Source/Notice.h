@@ -23,6 +23,8 @@ struct Notice {
     double seconds = 3.2;
     // In place of both, as tall as noticeSide.
     std::shared_ptr<morphglass::View> picture;
+    // Something that nobody asked for, which a computer has in the corner where a Mac has its own.
+    bool isNews = false;
 };
 
 // In place of the one before.

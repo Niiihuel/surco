@@ -125,6 +125,15 @@ class SettingsController final : public ViewController {
         sections.push_back({tr("Playback"), {FormRow::toggle(tr("Autoplay"), Engine::shared().state().autoplay, [](bool on) {
             Engine::shared().perform(MusicActionAutoplay, on);
         })}, {}});
+        if (library_) {
+            sections.push_back({tr("New Music"), {FormRow::toggle(
+                tr("Tell Me About New Albums"), Engine::shared().settings().tellsAlbums, [](bool on) {
+                    auto settings = Engine::shared().settings();
+                    settings.tellsAlbums = on;
+                    Engine::shared().setSettings(settings);
+                }
+            )}, tr("When one of the artists of your library has one.")});
+        }
         if (canUpdate()) {
             sections.push_back({tr("Updates"), {
                 FormRow::toggle(tr("Check Automatically"), Engine::shared().settings().checksForUpdates, [](bool on) {

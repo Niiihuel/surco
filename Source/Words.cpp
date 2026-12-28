@@ -190,13 +190,28 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Source Code", "Código fuente"},
     {"Licenses", "Licencias"},
 
+    // What is new.
+    {"New Music", "Música nueva"},
+    {"Tell Me About New Albums", "Avisar de álbumes nuevos"},
+    {"When one of the artists of your library has one.", "Cuando un artista de tu biblioteca saque uno."},
+    {"New Albums", "Álbumes nuevos"},
+    {" New Albums", " álbumes nuevos"},
+    {"New Album from ", "Nuevo álbum de "},
+    {"The new album from ", "El nuevo álbum de "},
+    {" is here.", " ya está aquí."},
+    {"From ", "De "},
+    {" and ", " y "},
+    {"View Album", "Ver el álbum"},
+    {"View Them", "Verlos"},
+
     // The updates.
     {"Updates", "Actualizaciones"},
     {"Check Automatically", "Buscar automáticamente"},
     {"Check for Updates…", "Buscar actualizaciones…"},
     {"Checking for updates…", "Buscando actualizaciones…"},
     {"Surco is up to date.", "Surco está actualizado."},
-    {"You have ", "Tienes la "},
+    {"You have the latest version, ", "Tienes la última versión, la "},
+    {"A new version is here. You have ", "Ya está la versión nueva. Tienes la "},
     {"Downloading. The music goes on, and you can close this.",
      "Descargando. La música sigue, y puedes cerrar esto."},
     {"Ready. The music stops while Surco opens again.", "Lista. La música se detiene mientras Surco se vuelve a abrir."},
@@ -211,6 +226,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Restart Now", "Reiniciar ahora"},
     {"Restart to Update", "Reinicia para actualizar"},
     {"Could Not Update", "No se pudo actualizar"},
+    {"Download", "Descargar"},
     {"Quit Surco", "Salir de Surco"},
     {"Surco cannot start", "Surco no puede iniciar"},
 

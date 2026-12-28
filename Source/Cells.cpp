@@ -59,13 +59,21 @@ Color accentColor() {
     });
 }
 
-std::shared_ptr<const Image> symbol(const std::string &name, double size, ImageSymbolWeight weight) {
+static const std::shared_ptr<const ResourceBundle> &ownResources() {
     static const auto bundle = [] {
         const auto data = morphglass::detail::musicResourceArchive();
         return ResourceBundle::fromData({data.begin(), data.end()});
     }();
+    return bundle;
+}
+
+std::shared_ptr<const Image> picture(const std::string &name) {
+    return ownResources() ? Image::named(name, *ownResources()) : nullptr;
+}
+
+std::shared_ptr<const Image> symbol(const std::string &name, double size, ImageSymbolWeight weight) {
     const auto configuration = ImageSymbolConfiguration::withPointSize(size, weight);
-    const auto image = bundle ? Image::named(name, *bundle, configuration) : nullptr;
+    const auto image = ownResources() ? Image::named(name, *ownResources(), configuration) : nullptr;
     return image ? image : Image::systemNamed(name, configuration);
 }
 
@@ -247,12 +255,9 @@ void LeadRow::layoutSubviews() {
     }
 }
 
-std::shared_ptr<View> makeAppIcon(double side) {
-    const auto icon = std::make_shared<View>();
-    icon->setBackgroundColor(Color(0.07f, 0.07f, 0.07f));
-    icon->layer()->setCornerRadius(side * 0.225);
-    icon->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-    icon->setUserInteractionEnabled(false);
+std::shared_ptr<View> makeAppBars(double side) {
+    const auto bars = std::make_shared<View>();
+    bars->setUserInteractionEnabled(false);
     // As in Resources/icon.png, which is 512 wide: the middle of each bar, its width and its height.
     for (const auto [middle, width, height] :
          {std::array{75., 38., 80.}, {129., 45., 150.}, {190., 50., 224.}, {255., 54., 332.}, {321., 50., 224.},
@@ -262,8 +267,16 @@ std::shared_ptr<View> makeAppIcon(double side) {
         bar->setFrame({(middle - width / 2) * part, (256 - height / 2) * part, width * part, height * part});
         bar->layer()->setCornerRadius(width * part / 2);
         bar->setClipsToBounds(true);
-        icon->addSubview(bar);
+        bars->addSubview(bar);
     }
+    return bars;
+}
+
+std::shared_ptr<View> makeAppIcon(double side) {
+    const auto icon = makeAppBars(side);
+    icon->setBackgroundColor(Color(0.07f, 0.07f, 0.07f));
+    icon->layer()->setCornerRadius(side * 0.225);
+    icon->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
     return icon;
 }
 
