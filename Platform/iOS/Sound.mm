@@ -25,9 +25,12 @@
 - (instancetype)init {
     self = [super init];
     _hold = UIBackgroundTaskInvalid;
-    // It sounds with the screen off, and whatever the switch of the phone says.
+    // WebKit has a session of its own for the music, which goes on with the screen off. This one is only of the silent video
+    // behind a song: one that does not mix would stop the music.
     NSError *error = nil;
-    if (![AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:&error]) NSLog(@"sound: %@", error);
+    if (![AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback
+                                        withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                                              error:&error]) NSLog(@"sound: %@", error);
     static const auto always = std::make_shared<int>();
     music::Engine::shared().observe(always, [] { [Sound.only hold]; });
     return self;
