@@ -66,6 +66,7 @@ add_library(MusicApp OBJECT
     Source/Settings.cpp
     Source/SignInController.cpp
     Source/Updates.cpp
+    Source/Water.cpp
     Source/Welcome.cpp
     Source/LyricsView.cpp
     Source/PageController.cpp

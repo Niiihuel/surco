@@ -12,11 +12,11 @@
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/CollectionViewCompositionalLayout/CollectionViewCompositionalLayout.h"
 #include "Morphglass/Views/CollectionViewDiffableDataSource/CollectionViewDiffableDataSource.h"
-#include "Morphglass/Views/MeshGradientView/MeshGradientView.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Morphglass/Views/SearchTextField/SearchTextField.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Scene/GradientLayer.h"
+#include "Water.h"
 #include "Words.h"
 #include <algorithm>
 #include <map>
@@ -48,17 +48,9 @@ constexpr bool isComputer = false;
 constexpr bool isComputer = true;
 #endif
 
-// The same behind the greeting and the pages that follow, so that only what is over it changes.
-std::shared_ptr<View> makeColors() {
-    const auto color = [](uint32_t rgb) {
-        const auto part = [&](int shift) { return float((rgb >> shift) & 0xff) / 255; };
-        return Color(part(16), part(8), part(0));
-    };
-    return MeshGradientView::create(
-        3, 3, {{0, 0}, {0.55, 0}, {1, 0}, {0, 0.42}, {0.42, 0.5}, {1, 0.36}, {0, 1}, {0.6, 1}, {1, 1}},
-        {color(0x2a1048), color(0x8e1f56), color(0xe2475a), color(0x101a45), color(0x4a1650), color(0x8c2352),
-         color(0x05060e), color(0x0b1230), color(0x1d0c2c)}
-    );
+// Of the lines about something. The usual one is too faint over the water.
+Color softColor() {
+    return Color::white().withAlphaComponent(0.8f);
 }
 
 ButtonConfiguration buttonNamed(const std::string &title, bool prominent) {
@@ -87,11 +79,11 @@ class Stage : public ViewController {
     void viewDidLoad() override {
         ViewController::viewDidLoad();
         view()->setTintColor(accentColor());
-        colors_ = makeColors();
-        colors_->setUserInteractionEnabled(false);
+        // The same behind the greeting and the pages that follow, so that only what is over it changes.
+        colors_ = WaterView::create();
         title_ = makeLabel(32, FontWeight::Bold);
         title_->setNumberOfLines(2);
-        text_ = makeLabel(17, FontWeight::Regular, Color::secondaryLabel());
+        text_ = makeLabel(17, FontWeight::Regular, softColor());
         text_->setNumberOfLines(3);
         for (const auto &label : {title_, text_}) {
             label->setTextAlignment(TextAlignment::Center);
@@ -294,7 +286,7 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
         genres_ = std::make_shared<ScrollView>();
         genres_->setShowsHorizontalScrollIndicator(false);
         genres_->setAlwaysBounceHorizontal(true);
-        message_ = makeLabel(17, FontWeight::Regular, Color::secondaryLabel());
+        message_ = makeLabel(17, FontWeight::Regular, softColor());
         message_->setTextAlignment(TextAlignment::Center);
         message_->setNumberOfLines(3);
         wheel_ = std::make_shared<ActivityIndicatorView>(ActivityIndicatorViewStyle::Large);
@@ -652,7 +644,7 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
             count == 0 ? tr("Choose up to 10. Deezer adds them to your library and recommends music by them.")
                        : std::to_string(count) + tr(" of ") + std::to_string(mostArtists)
         );
-        text_->setTextColor(Color::secondaryLabel());
+        text_->setTextColor(softColor());
         navigationItem()->setSubtitle(count == 0 ? tr("Choose up to 10") : text_->text());
         const auto next = failed_ ? tr("Try Again") : tr("Continue");
         const bool goes = failed_ || (count > 0 && !saving_);
@@ -906,7 +898,7 @@ void welcome(const std::shared_ptr<ViewController> &app, std::function<void()> f
             account->begin();
         }
     });
-    greeting->setBackgroundView(makeColors());
+    greeting->setBackgroundView(WaterView::create());
     if (isComputer) {
         TraitCollection computer;
         computer.userInterfaceIdiom = UserInterfaceIdiom::Mac;
