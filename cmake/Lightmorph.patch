@@ -37,6 +37,19 @@ index 29fa707..400cc89 100644
  
      bool isEmpty() const { return rects_.empty(); }
      /// Whether the region collapsed to one bounding rectangle.
+diff --git a/Source/Core/Rendering/FrameBuilder.h b/Source/Core/Rendering/FrameBuilder.h
+index 4318325..8bef3d1 100644
+--- a/Source/Core/Rendering/FrameBuilder.h
++++ b/Source/Core/Rendering/FrameBuilder.h
+@@ -169,6 +169,8 @@ public:
+     /// The blur forms and limits the backend executes (`createBlurPassSequence`'s capabilities). A
+     /// backend without image blocks reports the render form, the general pipeline.
+     virtual BlurCapabilities blurCapabilities() const = 0;
++    /// Whether what reads a field filters its texels, and so may read one with fewer than its target has pixels.
++    virtual bool readsReducedFields() const { return false; }
+     /// Copies the input region to a pooled surface, with transparent padding around it.
+     /// Its first texel maps to the origin of bounds in target pixels.
+     virtual SurfaceRef prepareBlurSource(const RenderContent &input, const PixelBounds &bounds) = 0;
 diff --git a/Source/Core/Rendering/FrameProjection.cpp b/Source/Core/Rendering/FrameProjection.cpp
 index 1f78034..c303e17 100644
 --- a/Source/Core/Rendering/FrameProjection.cpp
@@ -81,8 +94,183 @@ index 1f78034..c303e17 100644
  }
  
  std::optional<std::array<float, 4>> accumulatorRegion(const DeferredGroup &group, const CaptureTarget &capture, double renderScale) {
+diff --git a/Source/Core/Rendering/FrameSDF.cpp b/Source/Core/Rendering/FrameSDF.cpp
+index b59220f..5cc9a19 100644
+--- a/Source/Core/Rendering/FrameSDF.cpp
++++ b/Source/Core/Rendering/FrameSDF.cpp
+@@ -65,6 +65,12 @@ std::optional<std::array<uint32_t, 4>> blurredFieldPixels(
+     };
+ }
+ 
++// How many target pixels a texel of a blurred field spans. The field bends over no less than its blur, so
++// bilinear reads of texels h pixels wide stray h² / (8 σ) pixels from it: kept under a twentieth of one.
++uint32_t blurredFieldReduction(double sigma) {
++    return sigma >= 48 ? 4 : (sigma >= 12 ? 2 : 1);
++}
++
+ } // namespace
+ 
+ void FrameBuilder::prepareSDFStates(const Size &drawablePixelSize, double renderScale, FrameBuildBackend &backend) {
+@@ -374,14 +380,32 @@ std::shared_ptr<RenderContent> FrameBuilder::renderSDFLayer(size_t node, const R
+             (uint32_t)(size_t)(maxY - minY)};
+     } else {
+         const int border = !isOutput && !(model.gaussianRadius() > 0) ? kSDFEffectInputPadding : 0;
++        // A layer output and a field drawn as content read its pixels one to one.
++        const uint32_t reduction = execution.readsReducedFields() && !publishesOutput && (!isOutput || readByFilter)
++            ? blurredFieldReduction(
++                  model.gaussianRadius() * context.renderScale *
++                  std::min(std::fabs(context.mapping.scaleX), std::fabs(context.mapping.scaleY))
++              )
++            : 1;
+         RenderContext inputContext = context;
+-        inputContext.mapping = context.mapping.offsetBy({border / context.renderScale, border / context.renderScale});
+-        inputContext.drawablePixelSize = {(double)width + 2 * border, (double)height + 2 * border};
+-        inputContext.targetSize = {
+-            inputContext.drawablePixelSize.width / context.renderScale, inputContext.drawablePixelSize.height / context.renderScale
++        inputContext.renderScale = context.renderScale / reduction;
++        const double scale = inputContext.renderScale;
++        inputContext.mapping = context.mapping.offsetBy({border / scale, border / scale});
++        inputContext.drawablePixelSize = {
++            std::ceil((double)width / reduction) + 2 * border, std::ceil((double)height / reduction) + 2 * border
++        };
++        inputContext.targetSize = {inputContext.drawablePixelSize.width / scale, inputContext.drawablePixelSize.height / scale};
++        const auto fieldWidth = static_cast<uint32_t>(inputContext.drawablePixelSize.width);
++        const auto fieldHeight = static_cast<uint32_t>(inputContext.drawablePixelSize.height);
++        const auto anchor = inputContext.targetPixelGridAnchor();
++        // The target pixels a rectangle of the field's covers.
++        const auto targetPixels = [&](const std::array<uint32_t, 4> &pixels) {
++            const uint32_t x = std::min(pixels[0] * reduction, width);
++            const uint32_t y = std::min(pixels[1] * reduction, height);
++            return std::array<uint32_t, 4>{
++                x, y, std::min(pixels[2] * reduction, width - x), std::min(pixels[3] * reduction, height - y)
++            };
+         };
+-        const auto anchor = context.targetPixelGridAnchor();
+-        const double scale = context.renderScale;
+         const double absScaleX = std::fabs(inputContext.mapping.scaleX);
+         const double absScaleY = std::fabs(inputContext.mapping.scaleY);
+         const double sigmaX = model.gaussianRadius() * scale * absScaleX;
+@@ -393,14 +417,14 @@ std::shared_ptr<RenderContent> FrameBuilder::renderSDFLayer(size_t node, const R
+         const PixelBounds sourceGlobalBounds{
+             anchor[0] - border,
+             anchor[1] - border,
+-            static_cast<int32_t>(width + 2 * border),
+-            static_cast<int32_t>(height + 2 * border),
++            static_cast<int32_t>(fieldWidth),
++            static_cast<int32_t>(fieldHeight),
+         };
+         std::optional<std::array<uint32_t, 4>> requestedPixels;
+         if (model.gaussianRadius() > 0) {
+             requestedPixels = blurredFieldPixels(*field, model.gaussianRadius(), inputContext);
+         } else {
+-            requestedPixels = std::array<uint32_t, 4>{0, 0, width + 2 * border, height + 2 * border};
++            requestedPixels = std::array<uint32_t, 4>{0, 0, fieldWidth, fieldHeight};
+         }
+ 
+         std::vector<FrameSDFFieldElement> fieldElements;
+@@ -571,11 +595,11 @@ std::shared_ptr<RenderContent> FrameBuilder::renderSDFLayer(size_t node, const R
+                     reusedField->renderedExtent.height / allocatedHeight,
+                 };
+             }
+-            scissor = border ? std::array<uint32_t, 4>{0, 0, width, height} : *requestedPixels;
++            scissor = border ? std::array<uint32_t, 4>{0, 0, width, height} : targetPixels(*requestedPixels);
+         } else {
+             SurfaceRef surface = drawFieldSurface(*field, model, inputContext, execution);
+             // The surface's pixels the field covers (x, y, width, height).
+-            std::array<uint32_t, 4> pixels{0, 0, width + 2 * border, height + 2 * border};
++            std::array<uint32_t, 4> pixels{0, 0, fieldWidth, fieldHeight};
+             if (surface && model.gaussianRadius() > 0) {
+                 SurfaceRef blurred = blurredField(surface, *field, model.gaussianRadius(), inputContext, pixels, execution);
+                 execution.releaseSurface(surface);
+@@ -630,7 +654,7 @@ std::shared_ptr<RenderContent> FrameBuilder::renderSDFLayer(size_t node, const R
+                 frameSDFFieldCache_.push_back(std::move(cached));
+             }
+             // Clip the effect quad to the field surface pixels unless a border extends it.
+-            scissor = border ? std::array<uint32_t, 4>{0, 0, width, height} : pixels;
++            scissor = border ? std::array<uint32_t, 4>{0, 0, width, height} : targetPixels(pixels);
+         }
+     }
+     if (std::holds_alternative<SDFOutputEffect>(model.effect())) {
+diff --git a/Source/Core/Rendering/LayerGeometry.cpp b/Source/Core/Rendering/LayerGeometry.cpp
+index 93b75ee..99e4621 100644
+--- a/Source/Core/Rendering/LayerGeometry.cpp
++++ b/Source/Core/Rendering/LayerGeometry.cpp
+@@ -254,7 +254,8 @@ std::optional<Rect> opticalOutputRegion(const Layer &layer, double scale, const
+     }
+     const auto *glass = dynamic_cast<const GlassBackgroundFilter *>(layer.filters()[0].get());
+     if (!glass || !layer.capturesBackdrop() || glass->visualization() != GlassVisualization::None ||
+-        layer.content() || layer.sublayers().size() != 1 || glass->shape() != layer.sublayers()[0]) {
++        layer.content() || layer.sublayers().size() > 1 ||
++        (layer.sublayers().size() == 1 && glass->shape() != layer.sublayers()[0])) {
+         return std::nullopt;
+     }
+     const std::shared_ptr<SDFLayer> shape = glass->shape();
+@@ -263,8 +264,10 @@ std::optional<Rect> opticalOutputRegion(const Layer &layer, double scale, const
+     }
+     Point origin = shape->layoutOrigin();
+     if (shape->superlayer() != &layer) {
+-        const auto sourceOrigin = originInScope(*shape, scopeRoot);
+-        const auto consumerOrigin = originInScope(layer, scopeRoot);
++        // Siblings share whatever transforms their superlayers have.
++        const Layer *scope = &layer != scopeRoot && shape->superlayer() == layer.superlayer() ? layer.superlayer() : scopeRoot;
++        const auto sourceOrigin = originInScope(*shape, scope);
++        const auto consumerOrigin = originInScope(layer, scope);
+         if (!sourceOrigin || !consumerOrigin) {
+             return std::nullopt;
+         }
+diff --git a/Source/Core/Rendering/RenderContentRegion.h b/Source/Core/Rendering/RenderContentRegion.h
+index 362631a..456dc82 100644
+--- a/Source/Core/Rendering/RenderContentRegion.h
++++ b/Source/Core/Rendering/RenderContentRegion.h
+@@ -54,6 +54,11 @@ struct SDFFieldRead {
+     int32_t inlined = 0;
+     /// Zero when the reader has no field: every texel reads (0, 0, 0, 0).
+     int32_t present = 0;
++
++    /// Whether the field has fewer texels than the pixels it covers: its reads fall between them.
++    bool reduced() const {
++        return present && !inlined && atlasRectPx[2] - atlasRectPx[0] < 0.75f * (frameMax[0] - frameMin[0]);
++    }
+ };
+ 
+ /// `content` read as a field at `renderScale`; not present for a content that is not a ready, non-empty
+diff --git a/Source/Core/Rendering/SceneSnapshot.cpp b/Source/Core/Rendering/SceneSnapshot.cpp
+index d46cda5..415345f 100644
+--- a/Source/Core/Rendering/SceneSnapshot.cpp
++++ b/Source/Core/Rendering/SceneSnapshot.cpp
+@@ -204,19 +204,21 @@ bool SceneSnapshot::appliesRoundedClipAfterContents(NodeID node) const {
+ namespace {
+ 
+ /// A field referenced by one of `layer`'s filters is consumed as filter input rather than composited
+-/// as layer content, so its domain does not extend the layer.
++/// as layer content, so its domain does not extend the layer. Neither does that of a field `layer` does
++/// not draw and another of its sublayers reads: it shows through that sublayer, within its bounds.
+ bool isFilterField(const Layer &layer, const Layer &child) {
+     if (!dynamic_cast<const SDFLayer *>(&child)) {
+         return false;
+     }
+-    for (const auto &filter : layer.filters()) {
+-        for (const auto &source : filter->sourceLayers()) {
+-            if (source.get() == &child) {
+-                return true;
+-            }
+-        }
+-    }
+-    return false;
++    const auto reads = [&](const Layer &reader) {
++        return std::ranges::any_of(reader.filters(), [&](const auto &filter) {
++            const auto &sources = filter->sourceLayers();
++            return std::ranges::any_of(sources, [&](const auto &source) { return source.get() == &child; });
++        });
++    };
++    return reads(layer) || (!child.compositesInParent() && std::ranges::any_of(layer.sublayers(), [&](const auto &sibling) {
++        return reads(*sibling);
++    }));
+ }
+ 
+ } // namespace
 diff --git a/Source/Platform/Vulkan/Composite.cpp b/Source/Platform/Vulkan/Composite.cpp
-index cbd66b1..b302335 100644
+index cbd66b1..2e3a38b 100644
 --- a/Source/Platform/Vulkan/Composite.cpp
 +++ b/Source/Platform/Vulkan/Composite.cpp
 @@ -96,7 +96,8 @@ void fillColorBlendState(
@@ -185,7 +373,31 @@ index cbd66b1..b302335 100644
  
      VkPipeline created = VK_NULL_HANDLE;
      if (vkCreateGraphicsPipelines(device_.device(), device_.pipelineCache(), 1, &pipelineInfo, nullptr, &created) != VK_SUCCESS) {
-@@ -1774,6 +1775,12 @@ PreparedCompositeRun prepareCompositeRun(
+@@ -1408,12 +1409,8 @@ PreparedCompositeRun prepareCompositeRun(
+                 storageOffsetAlignment
+             );
+             bool encoded = static_cast<bool>(sizeData);
+-            const VkSampler nearestSampler = pipelines.sampler(
+-                ContentFilter::Nearest,
+-                ContentFilter::Nearest,
+-                false,
+-                sampledFormat
+-            );
++            const auto fieldFilter = effect->draws->field.reduced() ? ContentFilter::Linear : ContentFilter::Nearest;
++            const VkSampler fieldSampler = pipelines.sampler(fieldFilter, fieldFilter, false, sampledFormat);
+             for (size_t index = 0; encoded && index < effectDraws.size(); ++index) {
+                 const SDFEffectOperationData &operation = operations[index];
+                 const BufferAllocation uniformData = uploads.allocate(
+@@ -1429,7 +1426,7 @@ PreparedCompositeRun prepareCompositeRun(
+                 effectDraws[index].source = descriptors.allocate(
+                     pipelines.sdfEffectLayout(operation.kind),
+                     {
+-                        DescriptorBinding::combinedImageSampler(0, view, nearestSampler),
++                        DescriptorBinding::combinedImageSampler(0, view, fieldSampler),
+                         DescriptorBinding::storageBuffer(1, uniformData),
+                         DescriptorBinding::storageBuffer(2, sizeData),
+                     }
+@@ -1774,6 +1771,12 @@ PreparedCompositeRun prepareCompositeRun(
          }
      }
  
@@ -198,7 +410,7 @@ index cbd66b1..b302335 100644
      if (!instances.empty()) {
          draw->instances = uploads.allocate(
              instances.data(),
-@@ -1821,7 +1828,7 @@ PreparedCompositeRun prepareCompositeRun(
+@@ -1821,7 +1824,7 @@ PreparedCompositeRun prepareCompositeRun(
          }
  
          VkRect2D runScissor{{0, 0}, {width, height}};
@@ -207,7 +419,7 @@ index cbd66b1..b302335 100644
  
          const bool setsViewport = width != target.width || height != target.height;
          if (setsViewport) {
-@@ -1942,7 +1949,7 @@ PreparedCompositeRun prepareCompositeRun(
+@@ -1942,7 +1945,7 @@ PreparedCompositeRun prepareCompositeRun(
                  {static_cast<int32_t>(left), static_cast<int32_t>(top)},
                  {right - left, bottom - top}
              };
@@ -216,7 +428,7 @@ index cbd66b1..b302335 100644
  
              const VkBuffer vertexBuffers[2] = {batch.meshVertices.buffer, draw->instances.buffer};
              const VkDeviceSize vertexOffsets[2] = {batch.meshVertices.offset, draw->instances.offset};
-@@ -1951,7 +1958,7 @@ PreparedCompositeRun prepareCompositeRun(
+@@ -1951,7 +1954,7 @@ PreparedCompositeRun prepareCompositeRun(
              vkCmdDrawIndexed(cmd, batch.indexCount, batch.instanceCount, 0, 0, batch.firstInstance);
  
              vkCmdBindVertexBuffers(cmd, 0, 1, &instanceBuf, &instanceOff);
@@ -561,7 +773,7 @@ index 3fe72d6..af3ab0e 100644
              if (device_.capabilities().supportsIndependentBlend) {
                  vibrantCompositePipeline(format, RenderPassMode::cornerMaskAttachment);
 diff --git a/Source/Platform/Vulkan/FrameEncoder.cpp b/Source/Platform/Vulkan/FrameEncoder.cpp
-index 5c282f7..8b61753 100644
+index 5c282f7..5c27fc3 100644
 --- a/Source/Platform/Vulkan/FrameEncoder.cpp
 +++ b/Source/Platform/Vulkan/FrameEncoder.cpp
 @@ -6,6 +6,7 @@
@@ -668,7 +880,17 @@ index 5c282f7..8b61753 100644
  
      VkRenderPass created = VK_NULL_HANDLE;
      if (vkCreateRenderPass(device_.device(), &info, nullptr, &created) != VK_SUCCESS) {
-@@ -225,10 +269,44 @@ void FrameEncoder::markUsesCornerMaskAttachment(size_t operation) {
+@@ -206,7 +250,8 @@ size_t FrameEncoder::beginDraw(const DrawPassDescriptor &descriptor) {
+     operation.outputWidth = descriptor.width ? descriptor.width : (output ? output->width() : 0);
+     operation.outputHeight = descriptor.height ? descriptor.height : (output ? output->height() : 0);
+     operation.mipmapped = output && output->mipLevelCount() > 1;
+-    bodies_[index].restrictsClearArea = descriptor.restrictsClearArea;
++    // The levels below reduce the whole surface.
++    bodies_[index].restrictsClearArea = descriptor.restrictsClearArea && !operation.mipmapped;
+     bodies_[index].clearAreaWidth = descriptor.clearAreaWidth;
+     bodies_[index].clearAreaHeight = descriptor.clearAreaHeight;
+     bodies_[index].clearAreaMargin = descriptor.clearAreaMargin;
+@@ -225,10 +270,44 @@ void FrameEncoder::markUsesCornerMaskAttachment(size_t operation) {
      }
  }
  
@@ -714,7 +936,7 @@ index 5c282f7..8b61753 100644
  ) {
      FrameOperation &recorded = frame_.operation(operation);
      if (recorded.kind != FrameOperationKind::draw || recorded.ended) {
-@@ -241,6 +319,7 @@ void FrameEncoder::addDraw(
+@@ -241,6 +320,7 @@ void FrameEncoder::addDraw(
          }
      }
      bodies_[operation].draws.push_back(std::move(draw));
@@ -722,7 +944,7 @@ index 5c282f7..8b61753 100644
      frame_.appendNativeDrawStep(operation);
  }
  
-@@ -248,7 +327,8 @@ void FrameEncoder::addCompositeRun(
+@@ -248,7 +328,8 @@ void FrameEncoder::addCompositeRun(
      size_t operation,
      const rendering::CompositeRun &run,
      std::span<const rendering::SurfaceRef> reads,
@@ -732,7 +954,7 @@ index 5c282f7..8b61753 100644
  ) {
      FrameOperation &recorded = frame_.operation(operation);
      if (recorded.kind != FrameOperationKind::draw || recorded.ended) {
-@@ -266,6 +346,7 @@ void FrameEncoder::addCompositeRun(
+@@ -266,6 +347,7 @@ void FrameEncoder::addCompositeRun(
          }
      }
      bodies_[operation].draws.push_back(std::move(draw));
@@ -740,7 +962,7 @@ index 5c282f7..8b61753 100644
      frame_.appendCompositeRun(operation, run);
  }
  
-@@ -809,6 +890,52 @@ void FrameEncoder::encodePass(const ScheduledPass &pass) {
+@@ -809,6 +891,52 @@ void FrameEncoder::encodePass(const ScheduledPass &pass) {
      }
  }
  
@@ -793,7 +1015,7 @@ index 5c282f7..8b61753 100644
  void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode, AuditRecord *audit) {
      const FrameOperation &operation = frame_.operation(pass.firstOperation);
      Image *output = image(operation.output);
-@@ -990,8 +1117,20 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
+@@ -990,8 +1118,20 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
      beginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
      beginInfo.renderPass = vkPass;
      beginInfo.framebuffer = framebuffer;
@@ -816,7 +1038,7 @@ index 5c282f7..8b61753 100644
      if (loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) {
          if (device_.capabilities().clearsWaitForShading) {
              vkCmdPipelineBarrier(
-@@ -1003,9 +1142,7 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
+@@ -1003,9 +1143,7 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
          beginInfo.pClearValues = clearValues;
      }
  
@@ -827,7 +1049,7 @@ index 5c282f7..8b61753 100644
          0.0f,
          0.0f,
          static_cast<float>(targetWidth),
-@@ -1013,11 +1150,7 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
+@@ -1013,11 +1151,7 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
          0.0f,
          1.0f
      };
@@ -840,7 +1062,7 @@ index 5c282f7..8b61753 100644
          output,
          output->format(),
          vkPass,
-@@ -1026,14 +1159,33 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
+@@ -1026,14 +1160,33 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
          passMode,
          programmable ? view : VK_NULL_HANDLE,
          auxiliary ? auxiliary->mipView(0) : VK_NULL_HANDLE,
@@ -880,7 +1102,7 @@ index 5c282f7..8b61753 100644
          auxiliary->setMipState(
              0,
 diff --git a/Source/Platform/Vulkan/FrameEncoder.h b/Source/Platform/Vulkan/FrameEncoder.h
-index 30aefdb..5cd8878 100644
+index 30aefdb..147cd8f 100644
 --- a/Source/Platform/Vulkan/FrameEncoder.h
 +++ b/Source/Platform/Vulkan/FrameEncoder.h
 @@ -5,9 +5,11 @@
@@ -933,7 +1155,17 @@ index 30aefdb..5cd8878 100644
  };
  
  using RenderDraw = std::function<void(VkCommandBuffer, const DrawTarget &, AuditRecord *)>;
-@@ -108,6 +134,10 @@ public:
+@@ -58,7 +84,8 @@ struct DrawPassDescriptor {
+     rendering::ClearColor clearColor;
+     uint32_t width = 0;
+     uint32_t height = 0;
+-    bool restrictsClearArea = false;
++    /// A pooled surface can be larger than what was asked of it: a clear leaves what is past that and the margin.
++    bool restrictsClearArea = true;
+     uint32_t clearAreaWidth = 0;
+     uint32_t clearAreaHeight = 0;
+     /// A blur reads a pass's output directly, this far past it, and takes what it finds there as transparent.
+@@ -108,6 +135,10 @@ public:
  
      /// Returns a cached `VkRenderPass` compatible with graphics pipelines for `format` and `mode`.
      VkRenderPass compatibleRenderPass(VkFormat format, RenderPassMode mode = RenderPassMode::standard);
@@ -944,7 +1176,7 @@ index 30aefdb..5cd8878 100644
  
      // MARK: Recording
  
-@@ -115,16 +145,34 @@ public:
+@@ -115,16 +146,34 @@ public:
      void markUsesProgrammableBlend(size_t operation);
      void markUsesCornerMaskAttachment(size_t operation);
  
@@ -983,7 +1215,7 @@ index 30aefdb..5cd8878 100644
      );
  
      void endDraw(size_t operation);
-@@ -234,6 +282,8 @@ public:
+@@ -234,6 +283,8 @@ public:
  private:
      struct OperationBody {
          std::vector<RenderDraw> draws;
@@ -993,7 +1225,7 @@ index 30aefdb..5cd8878 100644
          NativeBlit blit;
          std::function<void()> accessRecord;
 diff --git a/Source/Platform/Vulkan/LayerRenderer.cpp b/Source/Platform/Vulkan/LayerRenderer.cpp
-index 81988d8..ecb4f73 100644
+index 81988d8..64c340e 100644
 --- a/Source/Platform/Vulkan/LayerRenderer.cpp
 +++ b/Source/Platform/Vulkan/LayerRenderer.cpp
 @@ -202,7 +202,15 @@ public:
@@ -1022,7 +1254,18 @@ index 81988d8..ecb4f73 100644
              return false;
          }
          const Image *target = image(target_);
-@@ -2122,7 +2130,7 @@ public:
+@@ -1231,6 +1239,10 @@ public:
+         return {};
+     }
+ 
++    bool readsReducedFields() const override {
++        return renderer_.device_->capabilities().supportsLinearFiltering(VK_FORMAT_R16G16B16A16_SFLOAT);
++    }
++
+     SurfaceRef drawVariableBlur(const VariableBlurDraw &draw) override {
+         BlurContext context = renderer_.blurContext();
+         std::string failure;
+@@ -2122,7 +2134,7 @@ public:
      }
  
      bool supportsProgrammableBlending() const override {
@@ -1031,7 +1274,7 @@ index 81988d8..ecb4f73 100644
      }
  
      SurfaceRef createGradientColorMapSurface(
-@@ -2489,7 +2497,7 @@ bool LayerRenderer::prepare(VkFormat format) {
+@@ -2489,7 +2501,7 @@ bool LayerRenderer::prepare(VkFormat format) {
                  projections_.pipeline(targetFormat);
                  meshes_.pipeline(targetFormat);
                  cornerMasks_.hasPipelines(targetFormat);
@@ -1099,7 +1342,7 @@ index dbf18cf..43c0452 100644
      }
      if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_SAMPLED_BIT) != 0) {
 diff --git a/Source/Platform/Vulkan/SDF/SDFFieldPass.cpp b/Source/Platform/Vulkan/SDF/SDFFieldPass.cpp
-index 8a7a753..3c20eb6 100644
+index 8a7a753..4c4450d 100644
 --- a/Source/Platform/Vulkan/SDF/SDFFieldPass.cpp
 +++ b/Source/Platform/Vulkan/SDF/SDFFieldPass.cpp
 @@ -277,7 +277,7 @@ VkPipeline SDFFieldPipelines::elementPipeline(ElementFragment kind) {
@@ -1153,6 +1396,30 @@ index 8a7a753..3c20eb6 100644
                      VkRect2D scissor{{0, 0}, {scissorWidth, scissorHeight}};
                      vkCmdSetScissor(cmd, 0, 1, &scissor);
                      vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
+@@ -665,12 +669,8 @@ SurfaceRef SDFFieldPipelines::drawEffect(
+         return nullptr;
+     }
+     const void *fieldRoot = fieldImage ? fieldImage->root() : nullptr;
+-    const VkSampler nearestSampler = device_.sampler(
+-        VK_FILTER_NEAREST,
+-        VK_FILTER_NEAREST,
+-        VK_SAMPLER_MIPMAP_MODE_NEAREST,
+-        true
+-    );
++    const VkFilter fieldFilter = draws.field.reduced() ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
++    const VkSampler fieldSampler = device_.sampler(fieldFilter, fieldFilter, VK_SAMPLER_MIPMAP_MODE_NEAREST, true);
+ 
+     struct EffectDraw {
+         VkPipeline pipeline = VK_NULL_HANDLE;
+@@ -693,7 +693,7 @@ SurfaceRef SDFFieldPipelines::drawEffect(
+         item.set = context.descriptors.allocate(
+             effectLayout_,
+             {
+-                DescriptorBinding::combinedImageSampler(0, fieldView, nearestSampler),
++                DescriptorBinding::combinedImageSampler(0, fieldView, fieldSampler),
+                 DescriptorBinding::storageBuffer(1, uniforms),
+             }
+         );
 diff --git a/Source/Platform/Vulkan/SDF/SDFFieldPass.h b/Source/Platform/Vulkan/SDF/SDFFieldPass.h
 index 4434f2f..b2e91b6 100644
 --- a/Source/Platform/Vulkan/SDF/SDFFieldPass.h

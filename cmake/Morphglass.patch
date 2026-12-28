@@ -29,6 +29,22 @@ index 0e6d652..71fe210 100644
              return true;
          }
  
+diff --git a/Source/Animation/Morph/LiquidMorphAnimation/LiquidMorphAnimation.cpp b/Source/Animation/Morph/LiquidMorphAnimation/LiquidMorphAnimation.cpp
+index 4be933c..01b78ed 100644
+--- a/Source/Animation/Morph/LiquidMorphAnimation/LiquidMorphAnimation.cpp
++++ b/Source/Animation/Morph/LiquidMorphAnimation/LiquidMorphAnimation.cpp
+@@ -490,7 +490,10 @@ void LiquidMorphAnimation::morph(
+             configureHierarchy(ItemKind::Pivot);
+             animate(menuBlob_, state(all, StateName::Pivot), absorb, host);
+             animate(groupBlob_, state(all, StateName::Source), absorb, host);
+-            configureReparentingView(ItemKind::Pivot, ItemKind::Group);
++            // Until it has shrunk the menu stays where it is: crossing over draws its glass twice.
++            schedule(s.groupKickReturnDelay * s.speed, [this] {
++                configureReparentingView(ItemKind::Pivot, ItemKind::Group);
++            });
+             write(menuBlob_.kickAmount, kickAmount(s.menuKickBase), stepWrite(s.kickRiseSpring));
+             write(groupBlob_.kickAmount, kickAmount(s.groupKickBase), absorb);
+             schedule(s.menuKickReturnDelay * s.speed, [this] {
 diff --git a/Source/Controllers/TabBarController/TabBarController.cpp b/Source/Controllers/TabBarController/TabBarController.cpp
 index 4c094c3..0047626 100644
 --- a/Source/Controllers/TabBarController/TabBarController.cpp

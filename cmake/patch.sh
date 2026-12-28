@@ -6,8 +6,8 @@ once() {
     git -C "$1" apply --reverse --check "$2" 2> /dev/null || git -C "$1" apply "$2"
 }
 # shortcut: without it a page or a row of covers that is at its end can take no touch any more, on screens of 1.5, 2.625
-# or 3 pixels a point; the small tab bar opens only at the top, and not on the way up; and Android's keyboard comes back
-# at any touch; remove it when Morphglass has them.
+# or 3 pixels a point; the small tab bar opens only at the top, and not on the way up; Android's keyboard comes back at
+# any touch; and a menu draws its glass twice while it is large and closing; remove it when Morphglass has them.
 once "$1" "$here/Morphglass.patch"
 # shortcut: without it the glass loses its corners on an Adreno, and neither scrolling nor the glass keeps up with 120 Hz
 # there; remove it when Morphglass has a Lightmorph with them.
