@@ -51,6 +51,23 @@ void turn(const std::shared_ptr<View> &view, bool shows, bool animated) {
     View::animate(shows ? 0.3 : 0.15, shows ? 0.15 : 0, {}, changes);
 }
 
+// How far each press of a remote goes along the song, in milliseconds.
+constexpr double seekStep = 10000;
+
+class Seeker final : public Control {
+    public:
+    std::function<void(bool)> focusChanged;
+
+    // The line itself grows, in place of a plate behind it.
+    std::optional<FocusEffect> focusEffect() const override {
+        return std::nullopt;
+    }
+    void focusDidChange(bool focused) override {
+        Control::focusDidChange(focused);
+        focusChanged(focused);
+    }
+};
+
 // Not its frame, which its transform is part of.
 void put(const std::shared_ptr<View> &view, const lightmorph::Rect &place) {
     view->setBounds({0, 0, place.size.width, place.size.height});
@@ -67,7 +84,8 @@ std::shared_ptr<PlayerController> PlayerController::create(
     std::function<void(const Item &)> open
 ) {
     auto controller = std::make_shared<PlayerController>();
-    controller->mode_ = mode;
+    // A television has the words from the beginning, if there are.
+    controller->mode_ = isOnTelevision() && mode == PlayerMode::Cover ? PlayerMode::Lyrics : mode;
     controller->openRoutes_ = std::move(openRoutes);
     controller->open_ = std::move(open);
     // Light words over the picture, whatever the system has.
@@ -175,7 +193,8 @@ void PlayerController::viewDidLoad() {
     });
     const auto toggle = [this](PlayerMode mode) {
         return [this, mode] {
-            const auto other = !isWide()                    ? PlayerMode::Cover
+            const auto other = isOnTelevision() && mode == PlayerMode::Queue ? PlayerMode::Lyrics
+                               : !isWide() || isOnTelevision() ? PlayerMode::Cover
                                : mode == PlayerMode::Lyrics ? PlayerMode::Queue
                                                             : PlayerMode::Lyrics;
             setMode(shown() == mode ? other : mode, true);
@@ -223,7 +242,20 @@ void PlayerController::viewDidLoad() {
     touch->addTarget(std::static_pointer_cast<PlayerController>(shared_from_this()), &PlayerController::touched);
     view()->addGestureRecognizer(touch);
     if (isOnTelevision()) {
-        // Its remote has a button to go back and those of the volume, and does not go over a line.
+        // It has the cover instead, whose colors this one says.
+        artwork_->setHidden(true);
+        title_->setTextAlignment(TextAlignment::Center);
+        artist_->setTextAlignment(TextAlignment::Center);
+        const auto seeker = std::make_shared<Seeker>();
+        seeker->setAccessibilityLabel(tr("Position"));
+        seeker->focusChanged = [this](bool focused) {
+            View::animate(0.2, [&] {
+                timeline_->setTransform(lightmorph::Transform3D::scale(1, focused ? 2 : 1));
+            });
+        };
+        seeker_ = seeker;
+        stage_->addSubview(seeker_);
+        // Its remote has a button to go back and those of the volume, and goes over the line with the seeker.
         for (const auto &view : std::initializer_list<std::shared_ptr<View>>{close_, volume_, routes_, timeline_}) {
             view->setUserInteractionEnabled(false);
         }
@@ -424,8 +456,9 @@ void PlayerController::updateRest() {
     const auto window = view()->window();
     // shortcut: they leave under a screen reader too, until something is touched; when Morphglass tells whether there
     // is one, keep them.
-    const bool rests = appeared_ && window && mode_ == PlayerMode::Lyrics && !isWide() && !isLow() && !wordless_ &&
-                       Engine::shared().state().playing && !isOnDesktop();
+    const bool over = isOnTelevision() ? shown() != PlayerMode::Queue
+                                       : mode_ == PlayerMode::Lyrics && !isWide() && !isLow() && !wordless_ && !isOnDesktop();
+    const bool rests = appeared_ && window && over && Engine::shared().state().playing;
     if (rest_) {
         std::exchange(rest_, nullptr)->invalidate();
     }
@@ -445,6 +478,34 @@ void PlayerController::updateRest() {
 void PlayerController::touched(LongPressGestureRecognizer &) {
     setAway(false);
     updateRest();
+}
+
+bool PlayerController::handleKeyEvent(const KeyEvent &event) {
+    if (!isOnTelevision() || !event.pressed || event.key == Key::Escape) {
+        return ViewController::handleKeyEvent(event);
+    }
+    const bool away = away_;
+    setAway(false);
+    updateRest();
+    const bool left = event.key == Key::Left;
+    const bool right = event.key == Key::Right;
+    if (away) {
+        // The first press only shows them, but that of the middle, which plays or pauses.
+        if (event.key == Key::Return) {
+            Engine::shared().perform(MusicActionToggle);
+        }
+        return left || right || event.key == Key::Up || event.key == Key::Down || event.key == Key::Return;
+    }
+    if (seeker_->isFocused() && (left || right)) {
+        // shortcut: one step for each press, also held; go faster when somebody misses it.
+        if (!event.repeats) {
+            const double to = double(Engine::shared().position()) + (left ? -seekStep : seekStep);
+            Engine::shared().perform(MusicActionSeek, std::clamp(to, 0.0, double(Engine::shared().state().duration)));
+            updateTime();
+        }
+        return true;
+    }
+    return ViewController::handleKeyEvent(event);
 }
 
 void PlayerController::setAway(bool away) {
@@ -494,7 +555,7 @@ void PlayerController::stateChanged() {
     }
     backdrop_->setURL(state.cover);
     artwork_->setURL(state.cover);
-    cover_->setURL(state.cover);
+    cover_->setURL(isOnTelevision() ? largeCover(state.cover) : state.cover);
     title_->setText(state.heading());
     artist_->setText(state.artist);
     favorite_->setEnabled(!state.address.empty());
@@ -627,6 +688,62 @@ void PlayerController::placeLow() {
     placeWords(begin, width, name + 56, last - 28, (last - 84 - name) * 0.17, name + 60, last - 28);
 }
 
+void PlayerController::placeOnTelevision() {
+    // Measured on pictures of tvOS 27, as parts of the screen.
+    const auto size = size_;
+    const auto mode = shown();
+    const bool alone = mode == PlayerMode::Cover;
+    const double edge = size.width * 0.077;
+    const double side = size.height * (alone ? 0.52 : 0.485);
+    const double left = alone ? (size.width - side) / 2 : edge;
+    const double top = size.height * (alone ? 0.15 : 0.2);
+    cover_->setFrame({left, top, side, side});
+    cover_->layoutIfNeeded();
+    artwork_->setMetrics(0, side, side, 1);
+    artwork_->setFrame({0, 0, side, side});
+    titlePlace_ = {left - 40, top + side + 14, side + 80, 25};
+    artistPlace_ = {left - 40, top + side + 39, side + 80, 24};
+    placeName();
+
+    // In one row, below the line.
+    const double away = away_ ? awayDistance : 0;
+    const double row = size.height - std::max(safeArea().bottom, 24.0) - 34 + away;
+    const double line = row - 66;
+    const double end = size.width - edge;
+    const auto middle = [row](const std::shared_ptr<Button> &button, double x, double width, double height) {
+        put(button, {x - width / 2, row - height / 2, width, height});
+    };
+    // Its transform is that of the focus.
+    put(timeline_, {edge, line - 14, end - edge, 28});
+    seeker_->setFrame({edge, line - 14, end - edge, 28});
+    elapsed_->setFrame({edge, line + 10, 80, 16});
+    remaining_->setFrame({end - 80, line + 10, 80, 16});
+    middle(backward_, size.width / 2 - 86, 60, 60);
+    middle(play_, size.width / 2, 68, 68);
+    middle(forward_, size.width / 2 + 86, 60, 60);
+    const double begin = size.width * 0.438;
+    const double room = size.width - begin - 90;
+    placeWords(begin, room, 0, away_ ? size.height : line - 16, size.height * 0.27, 0, size.height);
+    middle(lyricsButton_, edge + 20, 40, 40);
+    middle(queueButton_, edge + 74, 40, 40);
+    double x = edge + 142;
+    for (const auto &button : {shuffle_, repeat_, autoplay_}) {
+        middle(button, x, 56, 36);
+        x += 66;
+    }
+    middle(more_, end - 22, 44, 44);
+    middle(favorite_, end - 76, 44, 44);
+    middle(translate_, end - 130, 34, 34);
+    seeker_->setUserInteractionEnabled(!away_);
+    for (const auto &button : {favorite_, more_}) {
+        button->setAlpha(away_ ? 0 : 1);
+    }
+    // A row of covers, whose middle is that of the picture.
+    const double scale = pageScale();
+    const double list = left + side + 20;
+    put(queue_->view(), {list * scale, (top + 20) * scale, (size.width - list) * scale, (side + 60) * scale});
+}
+
 void PlayerController::placeWords(
     double begin, double room, double above, double below, double anchor, double options, double end
 ) {
@@ -672,6 +789,10 @@ void PlayerController::place() {
     }
     for (const auto &button : {lyricsButton_, routes_, queueButton_}) {
         button->setAlpha(away_ ? 0 : 1);
+    }
+    if (isOnTelevision()) {
+        placeOnTelevision();
+        return;
     }
     if (isLow()) {
         placeLow();

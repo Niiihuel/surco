@@ -25,6 +25,9 @@ using namespace morphglass;
 namespace music {
 namespace {
 constexpr double margin = 20;
+// Of an album on a television, in its points: the side of its picture, and how far from the top it is.
+constexpr double leadSide = 480;
+constexpr double leadTop = 170;
 // How far under the end of a picture from side to side its buttons go.
 constexpr double wholeBelow = 36;
 // How a picture melts that has the color of the page at its sides.
@@ -155,12 +158,39 @@ class VoiceControl final : public Control {
     std::shared_ptr<ImageView> picture_;
 };
 
+// In the bar of a television.
+class PlateButton final : public Button {
+    public:
+    lightmorph::Size sizeThatFits(lightmorph::Size size) const override {
+        return {Button::sizeThatFits(size).width, 60};
+    }
+};
+
+// On a television, in place of the tabs: where the app is, which opens the sidebar.
+std::shared_ptr<BarButtonItem> sidebarItem(const Tab &tab) {
+    const auto button = std::make_shared<PlateButton>();
+    ButtonConfiguration configuration;
+    configuration.title = tab.title();
+    configuration.titleFont = Font::systemFont(29, FontWeight::Semibold);
+    configuration.foregroundColor = Color::label();
+    configuration.image = tab.image()->withConfiguration(ImageSymbolConfiguration::withPointSize(26, ImageSymbolWeight::Medium));
+    configuration.imagePadding = 14;
+    configuration.contentInsets = {0, 24, 0, 26};
+    configuration.cornerRadius = ButtonConfiguration::capsule;
+    button->setConfiguration(configuration);
+    button->setAccessibilityLabel(tr("Sections"));
+    button->addAction([](const std::shared_ptr<Control> &) { shell().sidebar(); }, ControlEvent::PrimaryActionTriggered);
+    auto item = std::make_shared<BarButtonItem>(tab.title());
+    item->setCustomView(button);
+    item->setSharesBackground(false);
+    return item;
+}
+
 // On a television, in place of the small player: what plays, which opens the whole one.
 class PlayingButton final : public Button {
     public:
     lightmorph::Size sizeThatFits(lightmorph::Size size) const override {
-        // Beside the tabs, which are in the middle.
-        return {std::min(219.0, Button::sizeThatFits(size).width), 60};
+        return {std::min(420.0, Button::sizeThatFits(size).width), 60};
     }
 
     // Only its picture, where other buttons leave it no room.
@@ -185,6 +215,7 @@ class PlayingButton final : public Button {
         configuration.image = symbol("music.note", 26);
         configuration.imagePadding = 12;
         configuration.contentInsets = {0, 12, 0, small_ ? 12.0 : 20.0};
+        configuration.cornerRadius = ButtonConfiguration::capsule;
         setConfiguration(configuration);
         const auto weak = std::weak_ptr(std::static_pointer_cast<PlayingButton>(shared_from_this()));
         Engine::shared().picture(smallCover(state.cover), [weak, address = state.address](const auto &image) {
@@ -252,10 +283,6 @@ std::shared_ptr<PageController> PageController::createPicker(std::string address
 std::shared_ptr<ViewController> makeNavigation(const std::shared_ptr<PageController> &page) {
     auto navigation = std::make_shared<NavigationController>();
     navigation->navigationBar()->setPrefersLargeTitles(true);
-    if (isOnTelevision()) {
-        // shortcut: the kit has the middle of the tabs this much over that of a bar's buttons; remove it once they share it.
-        navigation->setAdditionalSafeAreaInsets({-17, 0, 0, 0});
-    }
     navigation->pushViewController(page, false);
     return navigation;
 }
@@ -306,6 +333,19 @@ void PageController::viewDidLoad() {
     collection_->setDelegate(self());
     collection_->setDragDelegate(self());
     if (hasHeader(address_)) {
+        if (isOnTelevision() && !isArtist() && address_ != "liked") {
+            backdrop_ = Backdrop::create();
+            backdrop_->setAlpha(0.45);
+            view()->addSubview(backdrop_);
+            cover_ = makeCover(12);
+            view()->addSubview(cover_);
+            lead_ = std::make_shared<HeaderCell>();
+            // A column of its own: up and down from its buttons are not the songs, which are at their side.
+            TraitCollection column;
+            column.splitViewControllerContext = SplitViewControllerContext::Primary;
+            lead_->setTraitOverrides(column);
+            view()->addSubview(lead_);
+        }
         artwork_ = Artwork::create();
         artwork_->setShadesHandler([weak](const Shades &shades) {
             const auto controller = weak.lock();
@@ -314,9 +354,7 @@ void PageController::viewDidLoad() {
             }
             controller->shades_ = shades;
             controller->view()->setBackgroundColor(shades.back);
-            if (const auto cell = std::dynamic_pointer_cast<HeaderCell>(
-                    controller->collection_->cellForItemAtIndexPath({.section = 0, .item = 0})
-                )) {
+            if (const auto cell = controller->header()) {
                 cell->setShades(shades);
             }
             if (controller->portrait_) {
@@ -325,7 +363,7 @@ void PageController::viewDidLoad() {
             }
         });
         coverName_ = std::make_shared<CoverName>();
-        artwork_->addSubview(coverName_);
+        (lead_ ? std::static_pointer_cast<View>(cover_) : artwork_)->addSubview(coverName_);
         view()->addSubview(artwork_);
         updatePicture();
     }
@@ -391,8 +429,8 @@ void PageController::placeTabs(bool animated) {
     const auto navigation = navigationController();
     if (tabs && navigation && tabs->selectedViewController() == navigation && navigation->topViewController().get() == this) {
         tabs->setTabBarHidden(
-            navigation->viewControllers().size() > 1 &&
-                traitCollection().verticalSizeClass == UserInterfaceSizeClass::Compact,
+            isOnTelevision() || (navigation->viewControllers().size() > 1 &&
+                                 traitCollection().verticalSizeClass == UserInterfaceSizeClass::Compact),
             animated
         );
     }
@@ -400,10 +438,11 @@ void PageController::placeTabs(bool animated) {
 
 void PageController::viewDidAppear(bool animated) {
     ViewController::viewDidAppear(animated);
-    if (isOnTelevision()) {
-        // shortcut: the kit leaves the tabs where the page before had scrolled them to, out of sight and with the focus
-        // of a remote; remove this when it puts them back itself.
-        placeTransport();
+    const auto cell = isOnTelevision() ? header() : nullptr;
+    if (cell && cell->title()) {
+        // shortcut: the kit draws the button that gets the remote while its page comes in as if it had not; remove this
+        // once the kit draws it again by itself.
+        cell->updateButtons();
     }
 }
 
@@ -416,7 +455,14 @@ void PageController::viewWillAppear(bool animated) {
     if (!chosen_ && navigation && navigation->viewControllers().front() == shared_from_this()) {
         // Its name in the row of the account.
         navigationItem()->setLargeTitleDisplayMode(LargeTitleDisplayMode::Inline);
-        items.push_back(accountItem());
+        const auto tabs = isOnTelevision() ? tabBarController() : nullptr;
+        if (tabs && tabs->selectedTab()) {
+            // The sidebar has the account.
+            navigationItem()->setTitle({});
+            navigationItem()->setLeftBarButtonItem(sidebarItem(*tabs->selectedTab()));
+        } else {
+            items.push_back(accountItem());
+        }
         if (updates_) {
             // As a Mac does it: a button that waits, and nothing that gets in the way.
             items.push_back(std::make_shared<BarButtonItem>(tr("Update"), showUpdate));
@@ -449,6 +495,9 @@ std::shared_ptr<View> PageController::firstToFocus() {
     if (!collection_ || !loaded_) {
         return nullptr;
     }
+    if (leads() && !lead_->play()->isHidden()) {
+        return lead_->play();
+    }
     collection_->layoutIfNeeded();
     for (size_t section = 0; section < sections_.size(); ++section) {
         const auto cell = collection_->cellForItemAtIndexPath({.section = section, .item = 0});
@@ -465,7 +514,7 @@ std::shared_ptr<View> PageController::firstToFocus() {
 
 // Only the first time: after that it is where it was. A search begins at its letters.
 std::shared_ptr<View> PageController::preferredFocusedView() {
-    const auto first = results_ || focused_ ? nullptr : firstToFocus();
+    const auto first = focused_ ? nullptr : results_ ? navigationItem()->searchController()->searchBar() : firstToFocus();
     focused_ = focused_ || first;
     return first;
 }
@@ -546,6 +595,12 @@ void PageController::updatePicture() {
     artwork_->setHidden(!hasPicture());
     collection_->setBackgroundColor(hasPicture() ? Color::clear() : Color::systemBackground());
     placeArtwork();
+    if (leads()) {
+        artwork_->setHidden(true);
+        cover_->setHidden(!hasPicture());
+        cover_->setURL(largeCover(page_.cover));
+        backdrop_->setURL(page_.cover);
+    }
     if (hasPicture()) {
         artwork_->setURL(page_.cover);
         coverName_->show({.address = address_, .name = page_.title, .cover = page_.cover});
@@ -581,9 +636,35 @@ PageController::Hero PageController::hero() const {
     return {safe.left + (width - side) / 2, side, end, -1, edge};
 }
 
+std::shared_ptr<HeaderCell> PageController::header() const {
+    return leads() ? lead_
+                   : std::dynamic_pointer_cast<HeaderCell>(collection_->cellForItemAtIndexPath({.section = 0, .item = 0}));
+}
+
+void PageController::placeLead() {
+    const auto size = view()->bounds().size;
+    const double left = view()->safeAreaInsets().left;
+    const double scale = pageScale();
+    backdrop_->setFrame({0, 0, size.width, size.height});
+    cover_->setFrame({left, leadTop, leadSide, leadSide});
+    cover_->layoutIfNeeded();
+    coverName_->setFrame({0, 0, leadSide, leadSide});
+    artwork_->setMetrics(0, leadSide, leadSide, 1);
+    artwork_->setFrame({0, 0, leadSide, leadSide});
+    const double height = HeaderCell::heightFor(page_, leadSide / scale, -1, leadSide / scale + 12) * scale;
+    lead_->setFrame({left, leadTop, leadSide, height});
+}
+
 void PageController::placeArtwork() {
     const double width = view()->bounds().size.width;
     if (!artwork_ || width <= 0) {
+        return;
+    }
+    if (lead_) {
+        // Never as below, also before the page is here: a frame cannot be set to what has a transform.
+        if (leads()) {
+            placeLead();
+        }
         return;
     }
     auto place = hero();
@@ -601,8 +682,7 @@ void PageController::placeArtwork() {
     artwork_->setCenter({width / 2, height * scale / 2 - std::max(0.0, moved)});
     // The sidebar came or went.
     if (std::exchange(beside_, place.beside) != place.beside) {
-        if (const auto cell =
-                std::dynamic_pointer_cast<HeaderCell>(collection_->cellForItemAtIndexPath({.section = 0, .item = 0}))) {
+        if (const auto cell = header()) {
             cell->setBeside(beside_ / pageScale());
         }
         collection_->collectionViewLayout()->invalidateLayout();
@@ -614,8 +694,7 @@ void PageController::placePortrait() {
     if (!portrait_) {
         return;
     }
-    const auto cell =
-        std::dynamic_pointer_cast<HeaderCell>(collection_->cellForItemAtIndexPath({.section = 0, .item = 0}));
+    const auto cell = header();
     if (cell && cell->title()) {
         cell->layoutIfNeeded();
         if (const auto begin = cell->title()->convertPointToView({}, collection_)) {
@@ -737,12 +816,15 @@ void PageController::viewDidLayoutSubviews() {
     // On past the window for as much as the sidebar takes: what moves in when it goes is already there, and what moves
     // out when it comes still is. The safe area leaves it out.
     const double beyond = view()->safeAreaInsets().left;
-    View::performWithoutAnimation([&] { collection_->setFrame({0, 0, size.width + beyond, size.height}); });
+    // Beside the picture of an album, if it has a place of its own.
+    const double begin = leads() ? beyond + leadSide + 60 : 0;
+    View::performWithoutAnimation([&] {
+        collection_->setFrame({begin, 0, size.width + (leads() ? 0 : beyond) - begin, size.height});
+    });
     placeArtwork();
     placeMessage();
     if (voice_) {
-        // As the kit's field, which may get its place after this, but only under the tabs: up from it are they, and not
-        // what plays or the account.
+        // As the kit's field, which may get its place after this, but not under what plays.
         voice_->setFrame({0, 0, size.width - beyond - view()->safeAreaInsets().right - 384, 70});
     }
 }
@@ -911,6 +993,9 @@ void PageController::show(Page page) {
     if (address_ == "queue" && !page_.sections.empty()) {
         page_.sections[0].title = tr("Playing Next");
     }
+    if (address_ == "queue" && isOnTelevision() && !page_.sections.empty()) {
+        page_.sections[0].look = Look::Shelf;
+    }
     // Home begins with large cards, as a shop window.
     if (address_ == "home" && !page_.sections.empty() && page_.sections[0].look == Look::Shelf) {
         page_.sections[0].look = Look::Feature;
@@ -961,7 +1046,15 @@ void PageController::rebuild() {
         sections_.push_back({tr(searchesTitle), Look::Shelf, found_});
     }
     const bool changes = own_ && loaded_;
-    if (hasHeader(address_) && (changes || !page_.sections.empty())) {
+    if (lead_) {
+        lead_->setHidden(!leads());
+        // The list gives it its place, or takes it.
+        view()->setNeedsLayout();
+    }
+    if (leads()) {
+        configureHeader(*lead_);
+        placeLead();
+    } else if (hasHeader(address_) && (changes || !page_.sections.empty())) {
         sections_.push_back({{}, Look::Header, {Item{}}});
     }
     if (changes && !isOnDesktop()) {
@@ -1091,15 +1184,34 @@ void PageController::open(const Item &item) {
     if (item.isSong()) {
         // A page's own songs follow it.
         const bool own = !(address_.empty() && from_.empty()) && std::ranges::any_of(sections_, [&](const Section &section) {
-            return section.look == Look::Songs &&
+            return (section.look == Look::Songs || address_ == "queue") &&
                    std::ranges::any_of(section.items, [&](const Item &other) { return other.address == item.address; });
         });
         own ? Engine::shared().play(from_.empty() ? address_ : from_, item.address) : Engine::shared().play(item.address);
+        if (isOnTelevision() && address_ != "queue") {
+            shell().player();
+        }
         return;
     }
     const auto navigation = navigationController();
     if (navigation && item.kind != MusicKindOther) {
         navigation->pushViewController(create(item.address, item.name));
+    }
+}
+
+void PageController::configureHeader(HeaderCell &cell) {
+    std::function<void(bool)> save;
+    if (canSave()) {
+        save = [weak = std::weak_ptr(self())](bool saved) {
+            if (const auto controller = weak.lock()) {
+                controller->page_.saved = saved;
+                setSaved(controller->subject(), saved);
+            }
+        };
+    }
+    cell.configure(page_, address_, leads() ? -1 : beside_ / pageScale(), std::move(save));
+    if (shades_ && hasPicture()) {
+        cell.setShades(*shades_);
     }
 }
 
@@ -1135,19 +1247,7 @@ PageController::cellForItemAtIndexPath(CollectionView &view, const IndexPath &pa
         }
         case Look::Header: {
             auto cell = view.dequeueReusableCell<HeaderCell>("header", path);
-            std::function<void(bool)> save;
-            if (canSave()) {
-                save = [weak = std::weak_ptr(self())](bool saved) {
-                    if (const auto controller = weak.lock()) {
-                        controller->page_.saved = saved;
-                        setSaved(controller->subject(), saved);
-                    }
-                };
-            }
-            cell->configure(page_, address_, beside_ / pageScale(), std::move(save));
-            if (shades_ && hasPicture()) {
-                cell->setShades(*shades_);
-            }
+            configureHeader(*cell);
             return cell;
         }
         case Look::Add: {
@@ -1227,8 +1327,8 @@ std::shared_ptr<CollectionReusableView> PageController::viewForSupplementaryElem
     );
     const auto &section = sections_[path.section];
     std::function<void()> open;
-    // The others show all they have.
-    if (section.look == Look::Shelf || section.look == Look::Feature) {
+    // The others show all they have, and so does the row of a television, where only the covers take the remote.
+    if (!isOnTelevision() && (section.look == Look::Shelf || section.look == Look::Feature)) {
         open = [weak = std::weak_ptr(self()), section] {
             const auto controller = weak.lock();
             if (const auto navigation = controller ? controller->navigationController() : nullptr) {
@@ -1618,6 +1718,8 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
     // All is in the points of the cells, which a television shows larger.
     const double scale = pageScale();
     const auto points = [scale](double value) { return Dimension::absolute(value * scale); };
+    // The edge that a television does not show for sure is already one.
+    const double margin = isOnTelevision() && collection_->safeAreaInsets().left > 0 ? 0 : music::margin;
     const double width = std::max(1.0, environment.container.effectiveContentSize().width / scale - 2 * margin);
     // What the remote is on comes closer without going over the others.
     const double spacing = compact ? 12 : isOnTelevision() ? 26 : 20;
@@ -1706,12 +1808,13 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
             break;
         case Look::Feature: {
             // Tall on a phone, with what it is about over the picture.
-            const double side = isLow() ? std::round(collection_->bounds().size.height * 0.42) : compact ? 253 : 280;
-            result = one(points(side), compact && !isLow() ? 342 : side);
+            const bool tall = isOnTelevision() || (compact && !isLow());
+            const double side = tall ? 253 : isLow() ? std::round(collection_->bounds().size.height * 0.42) : 280;
+            result = one(points(side), tall ? 342 : side);
             break;
         }
         default: {
-            const double side = compact || isLow() ? 160 : 190;
+            const double side = compact || isLow() || isOnTelevision() ? 160 : 190;
             result = one(points(side), side + CoverCell::textHeight);
             break;
         }
@@ -1722,7 +1825,9 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
         );
         result->setInterGroupSpacing(spacing * scale);
     }
-    result->setContentInsets({0, margin * scale, 0, margin * scale});
+    // Without a name over them, the first covers would come closer over the bar.
+    const double top = isOnTelevision() && section.look == Look::Grid && section.title.empty() ? 24 : 0;
+    result->setContentInsets({top * scale, margin * scale, 0, margin * scale});
     std::vector<std::shared_ptr<CollectionLayoutBoundarySupplementaryItem>> around;
     const auto add = [&](double height, const std::string &kind, RectAlignment edge) {
         around.push_back(CollectionLayoutBoundarySupplementaryItem::make(
@@ -1731,7 +1836,7 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
     };
     if (!section.title.empty()) {
         // With room for what comes closer below it.
-        add(SectionHeader::height + (isOnTelevision() ? 8 : 0), CollectionElementKindSectionHeader, RectAlignment::Top);
+        add(SectionHeader::height + (isOnTelevision() ? 16 : 0), CollectionElementKindSectionHeader, RectAlignment::Top);
     }
     if (section.look == Look::Songs && section.title.empty() && !chosen_ && (hasHeader(address_) || address_ == "recent")) {
         add(SectionFooter::height, CollectionElementKindSectionFooter, RectAlignment::Bottom);

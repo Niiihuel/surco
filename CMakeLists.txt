@@ -63,6 +63,7 @@ add_library(MusicApp OBJECT
     Source/PlaylistEditor.cpp
     Source/Record.cpp
     Source/Settings.cpp
+    Source/Sidebar.cpp
     Source/SignInController.cpp
     Source/Updates.cpp
     Source/Water.cpp

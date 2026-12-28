@@ -147,6 +147,10 @@ void CoverName::show(const Item &item, const std::function<void(double part)> &p
 void CoverName::layoutSubviews() {
     View::layoutSubviews();
     const auto size = bounds().size;
+    // Of a page without a picture. A font cannot have no size.
+    if (size.width <= 0) {
+        return;
+    }
     const double inset = size.width * 0.07;
     const double width = size.width - 2 * inset;
     label_->setFont(Font::systemFont(size.width * 0.115, FontWeight::Bold));
@@ -347,10 +351,26 @@ void setToolTip(const std::shared_ptr<Button> &button, const std::string &label)
     }
 }
 
+namespace {
+class SymbolButton final : public Button {
+    public:
+    using Button::Button;
+
+    // The plate that a remote puts behind it is a circle.
+    std::optional<FocusEffect> focusEffect() const override {
+        if (!isOnTelevision() || configuration()) {
+            return Button::focusEffect();
+        }
+        const auto size = bounds().size;
+        return FocusEffect{{0, 0, size.width, size.height}, std::min(size.width, size.height) / 2};
+    }
+};
+} // namespace
+
 std::shared_ptr<Button> makeSymbolButton(
     const std::string &name, double size, const std::string &label, std::function<void()> action
 ) {
-    auto button = std::make_shared<Button>(ButtonType::System);
+    auto button = std::make_shared<SymbolButton>(ButtonType::System);
     button->setImage(symbol(name, size));
     button->setTintColor(Color::label());
     button->addInteraction(std::make_shared<ToolTipInteraction>(label));
@@ -1062,6 +1082,9 @@ void HeaderCell::configure(
                 ->addAction(
                     [this, shuffled](const std::shared_ptr<Control> &) {
                         Engine::shared().play(address_, {}, shuffled);
+                        if (isOnTelevision()) {
+                            shell().player();
+                        }
                     },
                     ControlEvent::PrimaryActionTriggered
                 );
@@ -1114,7 +1137,10 @@ void HeaderCell::setBeside(double beside) {
 
 void HeaderCell::setShades(const Shades &shades) {
     shades_ = shades;
-    updateButtons();
+    // A picture that was already here says them before there are buttons, which get them then.
+    if (title_) {
+        updateButtons();
+    }
 }
 
 void HeaderCell::updateButtons() {
@@ -1282,7 +1308,8 @@ void SectionHeader::configure(
     const double scale = pageScale();
     configuration.titleFont =
         Font::systemFont((quiet ? 17 : 22) * scale, quiet ? FontWeight::Semibold : FontWeight::Bold);
-    configuration.foregroundColor = Color::label();
+    // On a television the covers say more, and are what a remote goes to.
+    configuration.foregroundColor = isOnTelevision() ? Color::secondaryLabel() : Color::label();
     configuration.contentInsets = {0, inset(), 0, inset()};
     configuration.imagePlacement = ButtonImagePlacement::Trailing;
     configuration.imagePadding = 6;

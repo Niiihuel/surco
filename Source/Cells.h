@@ -288,6 +288,11 @@ class HeaderCell final : public PageCell {
     void setBeside(double beside);
     // The colors of the picture that is behind.
     void setShades(const Shades &shades);
+    void updateButtons();
+    // Its buttons do, also where it is not in a list.
+    bool canBecomeFocused() const override {
+        return false;
+    }
     // Something else can show it, while it goes up.
     const std::shared_ptr<morphglass::Label> &title() const {
         return title_;
@@ -305,8 +310,6 @@ class HeaderCell final : public PageCell {
     void layoutSubviews() override;
 
     private:
-    void updateButtons();
-
     std::string address_;
     std::optional<Shades> shades_;
     bool hasCover_ = false;

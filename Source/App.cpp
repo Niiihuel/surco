@@ -13,6 +13,7 @@
 #include "PageController.h"
 #include "PlayerController.h"
 #include "Settings.h"
+#include "Sidebar.h"
 #include "SignInController.h"
 #include "Transport.h"
 #include "Updates.h"
@@ -85,8 +86,22 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         handlers.open = [weak](const Item &item) { weak.lock()->open(item); };
         transport_ = Transport::create(handlers);
         if (isOnTelevision()) {
-            // Its pages have what plays in their bar, where a remote gets to it, and all of the width.
+            // Its pages have what plays in their bar, where a remote gets to it, and what leads to the sidebar in place of
+            // the tabs. That is one of its own.
             setSidebarHidden(true);
+            setTabBarHidden(true);
+            shell().sidebar = [weak] { weak.lock()->openSidebar(); };
+            KeyCommand left;
+            left.key = Key::Left;
+            left.modifiers = 0;
+            left.handler = [weak] {
+                const auto app = weak.lock();
+                // From the first of a row there is nothing else at that side.
+                if (!app->view()->window()->focusSystem().moveFocus(FocusHeading::Left) && app->front() == app) {
+                    app->openSidebar();
+                }
+            };
+            addKeyCommand(left);
             KeyCommand play;
             play.key = Key::PlayPause;
             play.modifiers = 0;
@@ -173,9 +188,6 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     }
 
     void didSelectTab(TabBarController &, const std::shared_ptr<Tab> &, const std::shared_ptr<Tab> &) override {
-        if (isOnTelevision()) {
-            setSidebarHidden(true, true);
-        }
         view()->setNeedsLayout();
     }
 
@@ -243,9 +255,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         home_->setImage(symbol(compact ? home.filled : home.symbol));
         new_->setImage(symbol(compact ? fresh.filled : fresh.symbol));
         playlists_->setHidden(compact);
-        // The window of a computer is not black, as a phone's screen is: only what fills the screen is.
+        // The window of a computer is not black, as a phone's screen is: only what fills the screen is. Nor is a television.
         TraitCollection ground;
-        if (traitCollection().userInterfaceIdiom == UserInterfaceIdiom::Mac) {
+        if (traitCollection().userInterfaceIdiom == UserInterfaceIdiom::Mac || isOnTelevision()) {
             ground.userInterfaceLevel = UserInterfaceLevel::Elevated;
         }
         // A phone on its side has the tabs in one row at the top, as a tablet does. At the bottom, with the player over
@@ -310,6 +322,10 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     void stateChanged() {
         updateAppearance();
         const auto &state = Engine::shared().state();
+        if (waitsForSong_ && !state.address.empty()) {
+            waitsForSong_ = false;
+            openPlayer(PlayerMode::Cover);
+        }
         if (state.library != hasLibrary_) {
             hasLibrary_ = state.library;
             setPlaylists({});
@@ -376,8 +392,23 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         }
     }
 
+    void openSidebar() {
+        const auto weak = std::weak_ptr(self());
+        present(makeSidebar(tabs(), selectedTab(), [weak](const std::shared_ptr<Tab> &tab) {
+            const auto app = weak.lock();
+            const auto navigation = std::dynamic_pointer_cast<NavigationController>(app->selectedViewController());
+            if (tab != app->selectedTab()) {
+                app->setSelectedTab(tab);
+            } else if (navigation) {
+                navigation->popToRootViewController();
+            }
+        }), false);
+    }
+
     void openPlayer(PlayerMode mode) {
         if (Engine::shared().state().address.empty()) {
+            // On a television the first song that is chosen opens it, once it is known.
+            waitsForSong_ = isOnTelevision();
             return;
         }
         if (const auto writing = view()->window()->firstResponder()) {
@@ -444,6 +475,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     std::shared_ptr<Transport> transport_;
     std::string error_;
     bool hasLibrary_ = false;
+    bool waitsForSong_ = false;
     unsigned change_ = 0;
     bool watches_ = false;
 };

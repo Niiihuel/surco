@@ -17,6 +17,8 @@ struct Shell {
     std::function<void(const Item &item)> open;
     // Shows the whole player, if something plays.
     std::function<void()> player;
+    // Shows every part of the app, on a television.
+    std::function<void()> sidebar;
     // The middle of the top of what plays, in the window. Nothing while the player covers it.
     std::function<std::optional<lightmorph::Point>()> transport;
     // Only on a phone, which says it: the hole of the camera in the middle of the top of the screen, or nothing as large

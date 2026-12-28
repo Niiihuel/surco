@@ -1,8 +1,11 @@
+#include "Cells.h"
 #include "Portrait.h"
 #include <array>
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
+#include <exception>
+#include <memory>
 #include <vector>
 
 // Counts what is wrong with the favorites and the playlists.
@@ -32,6 +35,16 @@ int main() {
                 ++failures;
             }
         }
+    }
+
+    // A page without a picture has no room for the name over it, which is not an error.
+    try {
+        const auto name = std::make_shared<music::CoverName>();
+        name->setNeedsLayout();
+        name->layoutIfNeeded();
+    } catch (const std::exception &error) {
+        std::printf("the name over a picture without size: %s\n", error.what());
+        ++failures;
     }
 
     // The picture of a lock screen begins as the cover and ends in its color.

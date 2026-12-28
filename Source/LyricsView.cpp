@@ -1,4 +1,5 @@
 #include "LyricsView.h"
+#include "App.h"
 #include "Cells.h"
 #include "Morphglass/Text/StringLayout/StringLayout.h"
 #include "Scene/BlurFilter.h"
@@ -15,6 +16,8 @@ namespace {
 // Measured on a recording of an iPhone.
 constexpr double lineSize = 34;
 constexpr double lineSpacing = 23;
+// Measured on a picture of tvOS 27, for lines that are read from far away.
+constexpr double televisionSpacing = 45;
 constexpr double unsung = 0.38;
 constexpr double dim = 0.24;
 // The translation, below its line, and how much of it shows while the line is sung.
@@ -30,6 +33,10 @@ constexpr uint64_t lead = 250;
 constexpr double patience = 3;
 constexpr double restHeight = 30;
 constexpr double dot = 11;
+
+double spacing() {
+    return isOnTelevision() ? televisionSpacing : lineSpacing;
+}
 
 size_t utf16Length(std::string_view text) {
     size_t length = 0;
@@ -421,7 +428,7 @@ void LyricsView::layoutSubviews() {
     const double width = bounds().size.width;
     if (width != width_ && width > 2 * margin) {
         width_ = width;
-        scale_ = std::clamp((width - 2 * margin) / 480, 1.0, 1.4);
+        scale_ = isOnTelevision() ? 1.4 : std::clamp((width - 2 * margin) / 480, 1.0, 1.4);
         for (const auto &line : lines_) {
             line->fit(width - 2 * margin, scale_);
         }
@@ -445,7 +452,7 @@ double LyricsView::place() {
         // Not its frame, which its transform is part of.
         lines_[i]->setBounds({0, 0, width_ - 2 * margin, height});
         lines_[i]->setCenter({width_ / 2, top + height / 2});
-        top += height > 0 ? height + lineSpacing * scale_ : 0;
+        top += height > 0 ? height + spacing() * scale_ : 0;
     }
     // The last line can reach its place.
     setContentSize({width_, top + (synced_ ? std::max(0.0, bounds().size.height - anchor - 60) : 20)});
@@ -515,7 +522,8 @@ bool LyricsView::advanceAnimations(double timestamp) {
     const size_t center = current_ < lines_.size() ? current_ : 0;
     for (size_t i = 0; i < lines_.size(); ++i) {
         const double distance = i > center ? double(i - center) : double(center - i) * 1.5;
-        const double radius = looks || i == current_ ? 0 : std::min(0.9 + distance * 0.55, 4.0);
+        // Those of a television are all sharp.
+        const double radius = looks || i == current_ || isOnTelevision() ? 0 : std::min(0.9 + distance * 0.55, 4.0);
         moving = lines_[i]->blur(radius, elapsed) || moving;
     }
     return pending || moving || Engine::shared().state().playing;
@@ -524,7 +532,7 @@ bool LyricsView::advanceAnimations(double timestamp) {
 void LyricsView::tapped(TapGestureRecognizer &gesture) {
     const auto point = gesture.locationInView(shared_from_this());
     for (size_t i = 0; point && i < times_.size(); ++i) {
-        const double half = (lines_[i]->height() + lineSpacing * scale_) / 2;
+        const double half = (lines_[i]->height() + spacing() * scale_) / 2;
         if (lines_[i]->height() > 0 && std::abs(point->y - lines_[i]->center().y) <= half) {
             untouched_ = 1e9;
             Engine::shared().perform(MusicActionSeek, double(lines_[i]->start));

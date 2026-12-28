@@ -1,5 +1,6 @@
 #pragma once
 
+#include "App.h"
 #include "Cells.h"
 #include "LyricsView.h"
 #include "Morphglass/Controllers/ViewController.h"
@@ -34,6 +35,8 @@ class PlayerController final : public morphglass::ViewController {
     std::shared_ptr<morphglass::View> preferredFocusedView() override {
         return play_;
     }
+    // Any key of a remote brings the controls back.
+    bool handleKeyEvent(const morphglass::KeyEvent &event) override;
 
     protected:
     void viewDidLoad() override;
@@ -53,7 +56,8 @@ class PlayerController final : public morphglass::ViewController {
     void showTranslation();
     // Of lyrics that came without one. `asked` when somebody just did, who is told if there is none.
     void askTranslation(bool asked);
-    // Over the words of a phone the controls leave some time after the last touch, and any other brings them back.
+    // Over the words of a phone, and on a television, the controls leave some time after the last touch, and any other
+    // brings them back.
     void updateRest();
     void setAway(bool away);
     void touched(morphglass::LongPressGestureRecognizer &gesture);
@@ -61,6 +65,8 @@ class PlayerController final : public morphglass::ViewController {
     morphglass::EdgeInsets safeArea();
     // As the player of a phone on its side: the picture at the left, and all the rest beside it.
     void placeLow();
+    // As the player of an Apple TV: the picture over its name, the words large beside them, and the controls below.
+    void placeOnTelevision();
     // The name of the song leaves one place and comes to the other, and does not cross the cover on its way.
     void moveName(bool down);
     void placeName();
@@ -75,10 +81,14 @@ class PlayerController final : public morphglass::ViewController {
     }
     // Whether the picture is large, and not beside the name.
     bool isWhole() const {
-        return isWide() || isLow() || mode_ == PlayerMode::Cover;
+        return !isOnTelevision() && (isWide() || isLow() || mode_ == PlayerMode::Cover);
     }
-    // What shows. Beside the picture there is always something: the words or, for a song without them, what follows.
+    // What shows. Beside the picture there is always something: the words or, for a song without them, what follows. A
+    // television has the picture alone in the middle then.
     PlayerMode shown() const {
+        if (isOnTelevision()) {
+            return mode_ == PlayerMode::Lyrics && (wordless_ || address_.empty()) ? PlayerMode::Cover : mode_;
+        }
         if (!isWide()) {
             return mode_;
         }
@@ -132,6 +142,8 @@ class PlayerController final : public morphglass::ViewController {
     std::shared_ptr<morphglass::Button> more_;
     PlayingMenu menu_;
     std::shared_ptr<morphglass::Slider> timeline_;
+    // Of a television, over the line: with it a remote goes along the song.
+    std::shared_ptr<morphglass::Control> seeker_;
     std::shared_ptr<morphglass::Label> elapsed_;
     std::shared_ptr<morphglass::Label> remaining_;
     std::shared_ptr<morphglass::Button> shuffle_;

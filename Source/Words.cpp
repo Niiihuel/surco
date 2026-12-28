@@ -148,6 +148,8 @@ const std::unordered_map<std::string_view, const char *> spanish{
 
     // The account.
     {"Account", "Cuenta"},
+    {"Position", "Posición"},
+    {"Sections", "Secciones"},
     {"Your Account", "Tu cuenta"},
     {"Sign In", "Iniciar sesión"},
     {"Sign In…", "Iniciar sesión…"},

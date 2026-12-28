@@ -152,6 +152,14 @@ class PageController final : public morphglass::ViewController,
         bool whole = false;
     };
     Hero hero() const;
+    // The header, wherever it is. Null while it is out of sight.
+    std::shared_ptr<HeaderCell> header() const;
+    void configureHeader(HeaderCell &cell);
+    // On a television it stays at the left of the songs, below its picture, if there is something to say there.
+    bool leads() const {
+        return lead_ && !(page_.cover.empty() && page_.title.empty());
+    }
+    void placeLead();
     // Whether it can be kept in the library.
     bool canSave() const {
         return isCatalog(address_) && !isPassing(address_) && library_ && !own_;
@@ -189,6 +197,11 @@ class PageController final : public morphglass::ViewController,
     // The picture behind.
     std::shared_ptr<Artwork> artwork_;
     std::shared_ptr<CoverName> coverName_;
+    // Of an album or a playlist on a television, which has them out of the list: the header, its picture, and the
+    // colors of it behind all.
+    std::shared_ptr<HeaderCell> lead_;
+    std::shared_ptr<morphglass::AsyncImageView> cover_;
+    std::shared_ptr<Backdrop> backdrop_;
     double beside_ = -1;
     std::shared_ptr<Portrait> portrait_;
     std::shared_ptr<morphglass::Label> name_;
