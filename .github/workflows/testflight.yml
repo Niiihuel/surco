@@ -15,10 +15,10 @@ jobs:
     name: Upload
     runs-on: macos-26
     timeout-minutes: 90
-    env:
-      BUILD: ${{ github.run_number }}.${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
+      # The first 58 runs were for the app that this one took the place of.
+      - run: echo "BUILD=$((GITHUB_RUN_NUMBER - 58))" >> "$GITHUB_ENV"
       - name: Check the keys
         env: &keys
           IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}

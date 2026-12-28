@@ -37,7 +37,7 @@ case $kind in
             open -a Simulator 2> /dev/null || open -b com.apple.dt.Devices
         }
         xcrun simctl install booted "$build/Surco.app"
-        xcrun simctl launch booted io.github.niiihuel.surco
+        xcrun simctl launch booted io.github.niiihuel.surco.music
         ;;
     iphone)
         rustup target add aarch64-apple-ios

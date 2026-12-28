@@ -24,7 +24,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-BUNDLE = "io.github.niiihuel.surco"
+BUNDLE = "io.github.niiihuel.surco.music"
 NAMES = ("IOS_DISTRIBUTION_P12_BASE64", "IOS_DISTRIBUTION_P12_PASSWORD", "IOS_APP_STORE_PROFILE_BASE64", "APPLE_TEAM_ID",
          "APP_STORE_CONNECT_KEY_ID", "APP_STORE_CONNECT_ISSUER_ID", "APP_STORE_CONNECT_PRIVATE_KEY_BASE64")
 SECRET = {name: os.environ.pop(name, "").strip() for name in NAMES}

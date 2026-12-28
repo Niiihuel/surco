@@ -83,7 +83,10 @@ endif()
 set(musicDemo $<$<BOOL:${MUSIC_DEMO}>:${CMAKE_CURRENT_SOURCE_DIR}/Tests/DemoEngine.cpp>)
 
 if(APPLE)
+    set(musicIdentifier io.github.niiihuel.surco)
     if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        # Apple never gives again the one of an app that was removed, which was that of the Surco before this one.
+        set(musicIdentifier io.github.niiihuel.surco.music)
         set(MUSIC_BUILD 1 CACHE STRING "Which build of this version it is, for TestFlight")
         add_executable(Music MACOSX_BUNDLE Platform/iOS/main.mm Platform/iOS/Sound.mm
             Platform/iOS/SignIn.mm ${musicDemo})
@@ -91,7 +94,7 @@ if(APPLE)
             "-framework WebKit")
         set_target_properties(Music PROPERTIES
             MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Platform/iOS/Info.plist"
-            XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER io.github.niiihuel.surco
+            XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER ${musicIdentifier}
             MACOSX_BUNDLE_BUNDLE_VERSION "${MUSIC_BUILD}"
             XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon
             XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
@@ -108,7 +111,7 @@ if(APPLE)
         set_target_properties(Music PROPERTIES MACOSX_BUNDLE_ICON_FILE Surco)
         target_link_libraries(Music PRIVATE MusicApp Morphglass::AppKit "-framework AppKit")
     endif()
-    set_target_properties(Music PROPERTIES OBJCXX_STANDARD 20 MACOSX_BUNDLE_GUI_IDENTIFIER io.github.niiihuel.surco
+    set_target_properties(Music PROPERTIES OBJCXX_STANDARD 20 MACOSX_BUNDLE_GUI_IDENTIFIER ${musicIdentifier}
         OUTPUT_NAME Surco MACOSX_BUNDLE_BUNDLE_NAME Surco MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
     # For every language: with one of them named, Xcode does not get it.
     target_compile_options(Music PRIVATE -fobjc-arc)

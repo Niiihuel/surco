@@ -161,8 +161,8 @@ jobs:
           touch_at 250 89; see 1-menu 2
           # iOS asks before an app reads what another one copied.
           touch_at 64 136; sleep 3; touch_at 201 526; see 1-pasted 3
-          xcrun simctl terminate booted io.github.niiihuel.surco
-          xcrun simctl launch booted io.github.niiihuel.surco; sleep 8
+          xcrun simctl terminate booted io.github.niiihuel.surco.music
+          xcrun simctl launch booted io.github.niiihuel.surco.music; sleep 8
           touch_at 100 330; see 2-album 4
           touch_at 207 530; see 3-playing 4
           touch_at 130 765; see 4-player 5
