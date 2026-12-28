@@ -80,6 +80,7 @@ std::shared_ptr<PlayerController> PlayerController::create(
         auto &player = static_cast<PlayerController &>(zoomed);
         return player.isWide() ? std::optional(player.picture_) : std::nullopt;
     };
+    transition.dragsStraightDown = true;
     controller->setPreferredTransition(transition);
     closeWithEscape(*controller);
     return controller;

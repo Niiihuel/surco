@@ -141,6 +141,74 @@ index 4c094c3..0047626 100644
      }
      updateMinimized();
  }
+diff --git a/Source/Controllers/Transition/Internal/ZoomTransitionAnimator.cpp b/Source/Controllers/Transition/Internal/ZoomTransitionAnimator.cpp
+index 6f5fcd9..a03424c 100644
+--- a/Source/Controllers/Transition/Internal/ZoomTransitionAnimator.cpp
++++ b/Source/Controllers/Transition/Internal/ZoomTransitionAnimator.cpp
+@@ -211,12 +211,12 @@ void ZoomTransitionAnimator::apply(const Placement &placement) {
+     }
+ }
+ 
+-void ZoomTransitionAnimator::drag(lightmorph::Point translation) {
++void ZoomTransitionAnimator::drag(lightmorph::Point translation, bool shrinks) {
+     const auto whole = opened();
+     const auto size = whole.rect.size;
+     const double length = std::hypot(translation.x, translation.y);
+     const double part = std::min(length / std::max(size.height, 1.0), 1.0);
+-    const double scale = 1 - dragShrinking * part;
++    const double scale = shrinks ? 1 - dragShrinking * part : 1;
+     dragging_ = true;
+     Placement placement;
+     placement.rect = {
+@@ -338,7 +338,7 @@ bool ZoomInteraction::gestureRecognizerShouldBegin(const GestureRecognizer &) {
+         return false;
+     }
+     const bool vertical = std::abs(translation.y) >= std::abs(translation.x);
+-    if (vertical && translation.y <= 0) {
++    if (vertical ? translation.y <= 0 : transition->dragsStraightDown) {
+         return false;
+     }
+     // What scrolls under the finger goes to its start first.
+@@ -390,18 +390,23 @@ void ZoomInteraction::handlePan(PanGestureRecognizer &pan) {
+         return;
+     }
+     const auto container = context->containerView();
+-    const auto translation = pan.translationInView(container).value_or(lightmorph::Point{});
++    const bool straight = controller->preferredTransition() && controller->preferredTransition()->dragsStraightDown;
++    const auto down = [&](lightmorph::Point point) { return straight ? lightmorph::Point{0, point.y} : point; };
++    auto translation = down(pan.translationInView(container).value_or(lightmorph::Point{}));
++    if (straight) {
++        translation.y = std::max(translation.y, 0.0);
++    }
+     const double height = std::max(container->bounds().size.height, 1.0);
+     const double progress = std::clamp(std::hypot(translation.x, translation.y) / height * 0.5, 0.01, 0.6);
+     switch (pan.state()) {
+         case GestureState::Began:
+         case GestureState::Changed:
+-            animator->drag(translation);
++            animator->drag(translation, !straight);
+             context->updateInteractiveTransition(progress);
+             break;
+         case GestureState::Ended:
+         case GestureState::Cancelled: {
+-            const auto velocity = pan.velocityInView(container).value_or(lightmorph::Point{});
++            const auto velocity = down(pan.velocityInView(container).value_or(lightmorph::Point{}));
+             const lightmorph::Point reached{
+                 translation.x + velocity.x * decelerationTime, translation.y + velocity.y * decelerationTime
+             };
+diff --git a/Source/Controllers/Transition/Internal/ZoomTransitionAnimator.h b/Source/Controllers/Transition/Internal/ZoomTransitionAnimator.h
+index 25bce0e..86b5ac2 100644
+--- a/Source/Controllers/Transition/Internal/ZoomTransitionAnimator.h
++++ b/Source/Controllers/Transition/Internal/ZoomTransitionAnimator.h
+@@ -28,7 +28,7 @@ class ZoomTransitionAnimator final : public AnimatedTransitioning {
+     void animateTransition(const std::shared_ptr<TransitionContext> &context) override;
+ 
+     // The card goes with a finger.
+-    void drag(lightmorph::Point translation);
++    void drag(lightmorph::Point translation, bool shrinks = true);
+ 
+     // It goes on from there. Returns the speed that takes the spring's time from the progress of the context.
+     double release(bool finishes, double progress, lightmorph::Point velocity);
 diff --git a/Source/Controllers/ViewController/ViewControllerTransition.cpp b/Source/Controllers/ViewController/ViewControllerTransition.cpp
 index f8d688e..0aed3ad 100644
 --- a/Source/Controllers/ViewController/ViewControllerTransition.cpp
@@ -607,3 +675,15 @@ index 6908d25..cc061a5 100644
      std::optional<double> scrollTurn_;
      bool scrolledAway_ = false;
      bool searching_ = false;
+diff --git a/include/Morphglass/Controllers/Transition/ZoomTransition.h b/include/Morphglass/Controllers/Transition/ZoomTransition.h
+index fb026e4..9f75cff 100644
+--- a/include/Morphglass/Controllers/Transition/ZoomTransition.h
++++ b/include/Morphglass/Controllers/Transition/ZoomTransition.h
+@@ -28,5 +28,7 @@ struct ZoomTransition {
+     Color dimmingColor = Color::black().withAlphaComponent(0.2);
+     // Asked when a drag begins, at a point of the controller's view.
+     std::function<bool(lightmorph::Point location)> interactiveDismissShouldBegin;
++    // Whether a drag takes it straight down only, as wide as it is, for one that covers the screen as a sheet does.
++    bool dragsStraightDown = false;
+ };
+ } // namespace morphglass
