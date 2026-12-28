@@ -173,9 +173,10 @@ typedef enum {
     // The text is the playlist and the song, each in a line.
     MusicActionRemoveFromPlaylist,
     // The text is the version of this app. Answers with the later one, the address of its page and what it brings, the
-    // first two in a line each, or with nothing when there is none. Not on a phone, whose store does it.
+    // first two in a line each, or with nothing when there is none. Not on an iPhone, whose store does it.
     MusicActionFindUpdate,
-    // Puts the one that was found in the place of this app. Answers with what to open once this one closes.
+    // Puts the one that was found in the place of this app. Answers with what to open once this one closes, which on
+    // Android is what the system installs.
     MusicActionUpdate,
     // Puts artists in the library, and has what Deezer recommends begin with them. The text has the address of each in
     // a line.

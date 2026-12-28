@@ -216,6 +216,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Downloading. The music goes on, and you can close this.",
      "Descargando. La música sigue, y puedes cerrar esto."},
     {"Ready. The music stops while Surco opens again.", "Lista. La música se detiene mientras Surco se vuelve a abrir."},
+    {"Ready. Surco closes to install it. Then open it again.", "Lista. Surco se cierra para instalarla. Después, ábrelo de nuevo."},
     {"What’s New", "Novedades"},
     {"Read More", "Leer más"},
     {"Software Update", "Actualización de software"},
@@ -225,9 +226,9 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Update Now", "Actualizar ahora"},
     {"Later", "Más tarde"},
     {"Restart Now", "Reiniciar ahora"},
+    {"Install Now", "Instalar ahora"},
     {"Restart to Update", "Reinicia para actualizar"},
     {"Could Not Update", "No se pudo actualizar"},
-    {"Download", "Descargar"},
     {"Quit Surco", "Salir de Surco"},
     {"Surco cannot start", "Surco no puede iniciar"},
 

@@ -56,6 +56,9 @@ final class Native {
 
     static native void signedIn(byte[] login);
 
+    /** Why the phone did not take the later version. */
+    static native void notInstalled(byte[] reason);
+
     static native long open(MorphglassHostView view, byte[] cache);
 
     static native void close(long handle);
@@ -119,6 +122,10 @@ final class Native {
 
     private static void playerShown(boolean shown) {
         if (activity != null) activity.setPlayerShown(shown);
+    }
+
+    private static void install(byte[] file) {
+        Installer.install(app, text(file));
     }
 
     private static void signIn() {

@@ -1,5 +1,6 @@
 #include "App.h"
 #include "Engine.h"
+#include "Updates.h"
 // shortcut: Morphglass has no public header for this; use it once there is one.
 #include "Platform/Android/Internal/AndroidGraphicsBridge.h"
 #include "MorphglassAndroidHost.h"
@@ -27,6 +28,7 @@ struct Phone {
     jmethodID signIn = nullptr;
     jmethodID share = nullptr;
     jmethodID playerShown = nullptr;
+    jmethodID install = nullptr;
 };
 Phone phone;
 
@@ -155,8 +157,9 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "()V");
     phone.share = env->GetStaticMethodID(phone.native, "share", "([B[B)V");
     phone.playerShown = env->GetStaticMethodID(phone.native, "playerShown", "(Z)V");
+    phone.install = env->GetStaticMethodID(phone.native, "install", "([B)V");
     return phone.run && phone.page && phone.script && phone.state && phone.signIn && phone.share &&
-                   phone.playerShown
+                   phone.playerShown && phone.install
                ? JNI_VERSION_1_6
                : JNI_ERR;
 }
@@ -190,6 +193,14 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArra
             clearJNIException(env);
         }
     };
+    options.restart = [](const std::string &package) {
+        if (const auto env = currentJNIEnv()) {
+            const auto file = bytes(env, package);
+            env->CallStaticVoidMethod(phone.native, phone.install, file);
+            clearJNIException(env);
+            env->DeleteLocalRef(file);
+        }
+    };
     static const auto always = std::make_shared<int>();
     music::Engine::shared().observe(always, show);
     return bytes(env, music::Engine::shared().start(std::move(options)));
@@ -210,6 +221,10 @@ MUSIC_NATIVE(void, order)(JNIEnv *, jclass, jint action, jdouble number) {
 
 MUSIC_NATIVE(void, signedIn)(JNIEnv *env, jclass, jbyteArray login) {
     music::Engine::shared().signIn(text(env, login));
+}
+
+MUSIC_NATIVE(void, notInstalled)(JNIEnv *env, jclass, jbyteArray reason) {
+    music::failUpdate(text(env, reason));
 }
 
 MUSIC_NATIVE(jlong, open)(JNIEnv *env, jclass, jobject view, jbyteArray cache) {

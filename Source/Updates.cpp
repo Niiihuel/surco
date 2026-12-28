@@ -131,13 +131,8 @@ Offer offerOf(const Update &now) {
             notes->configure();
             offer.text = std::string(tr("A new version is here. You have ")) + MUSIC_VERSION ".";
             offer.more = notes;
-            if (Engine::shared().canRestart()) {
-                offer.go = tr("Update Now");
-                offer.act = install;
-            } else {
-                offer.go = tr("Download");
-                offer.act = [] { Application::openURL(update().page); };
-            }
+            offer.go = tr("Update Now");
+            offer.act = install;
             break;
         }
         case Step::Coming: {
@@ -154,8 +149,13 @@ Offer offerOf(const Update &now) {
             break;
         }
         case Step::Ready:
+#ifdef __ANDROID__
+            offer.text = tr("Ready. Surco closes to install it. Then open it again.");
+            offer.go = tr("Install Now");
+#else
             offer.text = tr("Ready. The music stops while Surco opens again.");
             offer.go = tr("Restart Now");
+#endif
             offer.act = [] { Engine::shared().restart(update().program); };
             break;
         case Step::Failed:
@@ -223,12 +223,7 @@ void install() {
 } // namespace
 
 bool canUpdate() {
-#ifdef __ANDROID__
-    // It does not put it in its place, but it says that it is there.
-    return true;
-#else
     return Engine::shared().canRestart();
-#endif
 }
 
 bool hasUpdate() {
@@ -251,6 +246,11 @@ void showUpdate() {
     if (now.version.empty()) {
         look(true);
     }
+}
+
+void failUpdate(const std::string &reason) {
+    update().error = reason;
+    arrive(Step::Failed, tr("Could Not Update"));
 }
 
 void watchForUpdates(Window &window) {

@@ -17,6 +17,8 @@ bool hasUpdate();
 std::string updateTitle();
 // Shows the later version that there is, how it comes, or what comes of looking for one.
 void showUpdate();
+// Says why the system did not install the version that it was given.
+void failUpdate(const std::string &reason);
 // Looks for one now and then, if the settings let it, and says when there is.
 void watchForUpdates(morphglass::Window &window);
 

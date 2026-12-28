@@ -46,6 +46,8 @@ struct Inner {
     translation: String,
     /// The last lyrics that were read, and of what song.
     words: Mutex<Option<(String, lyrics::Words)>>,
+    #[cfg(not(target_os = "ios"))]
+    data: PathBuf,
     /// The videos of the last songs.
     films: PathBuf,
     /// What plays from each page that was read.
@@ -312,7 +314,7 @@ impl Inner {
                 let release = release.ok_or_else(|| Error::Data("There is no update".into()))?;
                 self.updated.send_replace(0.0);
                 let tell = |part| drop(self.updated.send_replace(part));
-                let app = update::install(self.engine.http(), &release, tell).await?;
+                let app = update::install(self.engine.http(), &release, &self.data, tell).await?;
                 return Ok(app.to_string_lossy().into_owned());
             }
             26 => self.engine.choose(&text.lines().collect::<Vec<_>>()).await?,
@@ -440,6 +442,11 @@ fn open(configuration: &Configuration) -> Result<Music> {
     };
     let context = configuration.context;
     let data_dir = PathBuf::from(data_dir);
+    // It is this app by now, or it was not wanted.
+    #[cfg(target_os = "android")]
+    let _ = std::fs::remove_file(data_dir.join(update::PACKAGE));
+    #[cfg(not(target_os = "ios"))]
+    let data = data_dir.clone();
     let films = data_dir.join("canvas");
     let engine = Engine::new(Config { data_dir, language })?;
     let heard = Arc::<Mutex<Heard>>::default();
@@ -472,6 +479,8 @@ fn open(configuration: &Configuration) -> Result<Music> {
         heard,
         translation,
         words: Mutex::default(),
+        #[cfg(not(target_os = "ios"))]
+        data,
         films,
         pages: Mutex::default(),
         failure: watch::Sender::default(),

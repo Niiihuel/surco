@@ -14,7 +14,7 @@ const LATEST: &str = "https://api.github.com/repos/Niiihuel/surco/releases/lates
 
 /// What each system downloads. The Surco before this one named its files otherwise, so none of its versions is taken
 /// for a later one of this.
-const PACKAGE: &str = if cfg!(target_os = "android") {
+pub const PACKAGE: &str = if cfg!(target_os = "android") {
     "Surco-android-arm64.apk"
 } else if cfg!(target_os = "windows") {
     "Surco-windows-x86_64.zip"
@@ -85,8 +85,14 @@ fn parts(version: &str) -> Option<[u64; 3]> {
     parts.try_into().ok()
 }
 
-/// Puts the release where this app is, and gives what to open. `progress` goes from 0 to 1.
-pub async fn install(http: &Client, release: &Release, progress: impl Fn(f32)) -> Result<PathBuf> {
+/// Puts the release where this app is, and gives what to open. `progress` goes from 0 to 1. On Android it only leaves
+/// the package in `data`, for the system to install it.
+pub async fn install(http: &Client, release: &Release, data: &Path, progress: impl Fn(f32)) -> Result<PathBuf> {
+    if cfg!(target_os = "android") {
+        let package = data.join(PACKAGE);
+        fs::write(&package, download(http, release, progress).await?)?;
+        return Ok(package);
+    }
     let root = root().ok_or_else(|| Error::Data("Surco cannot tell where it is installed".into()))?;
     // Before the download, which would be for nothing.
     let refused = |error: io::Error| Error::Data(format!("Surco cannot be replaced where it is ({error})"));

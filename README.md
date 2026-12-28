@@ -33,7 +33,7 @@ in `Platform`. Windows waits for the kit's text and pictures there.
 - **Playlists** to make, edit, fill with suggestions, share and delete, beside the queue and the library.
 - **The controls of each system**: the lock screen, the control panel, the Dynamic Island and the media keys.
 - **New albums** of the artists in your library, told once and only while the app is open. It can be turned off.
-- **Updates** to the next version from the app itself, on Linux and macOS. On Android it tells and opens the download.
+- **Updates** to the next version from the app itself, on Linux, macOS and Android, which asks to allow it once.
 - **English and Spanish**: the one of the system.
 
 ![What is new, on a computer](Documentation/Images/New.webp)
