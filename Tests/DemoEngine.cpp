@@ -338,7 +338,8 @@ void musicPage(Music *music, uint64_t request, const char *text) {
         if (address == "artists" && !*error) {
             auto &genres = page.items.emplace_back();
             size_t number = 0;
-            for (const char *name : {"Pop", "Rock", "Reggaeton", "Cumbia", "Electronic", "R&B", "Jazz", "Metal"}) {
+            for (const char *name : {"Pop", "Rock", "Reggaeton", "Cumbia", "Electro", "R&B", "Jazz", "Metal", "Alternativo", "Rap/Hip Hop",
+                                     "Dance", "Folk", "Reggae", "Clásica", "Soul & Funk", "Blues", "Películas/Juegos"}) {
                 genres.push_back({page.keep("artists:" + std::to_string(++number)), name, "", "", "", "", "", MusicKindCategory, 0, 0, true, false});
             }
             page.sections.push_back({"", MusicLookCategories, genres.data(), genres.size()});

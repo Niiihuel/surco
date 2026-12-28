@@ -19,6 +19,8 @@ pub const SCHEME: &str = "deezer:";
 /// What is told when Deezer refuses the saved login.
 pub const LOGIN_ENDED: &str = "Deezer ended this login. Sign in again.";
 const GATE: &str = "https://www.deezer.com/ajax/gw-light.php";
+/// Its catalog for everyone, which asks for no account.
+const CATALOG: &str = "https://api.deezer.com";
 /// All of a list, in one answer.
 const MOST: usize = 10_000;
 const HISTORY: usize = 100;
@@ -189,6 +191,35 @@ fn offered(artists: &Value) -> Vec<Item> {
         })
     };
     list(artists).iter().filter_map(artist).collect()
+}
+
+/// How the genres of the catalog are told from those that Deezer offers.
+const OPEN: &str = "open-";
+
+/// The genres that Deezer offers and then the rest of its catalog, each name once. The one of id 0 is all of them.
+fn with_catalog(mut offered: Vec<(String, String)>, catalog: &[Value]) -> Vec<(String, String)> {
+    for genre in catalog {
+        let (Some(id), Some(name)) = (word(&genre["id"]), text(&genre["name"])) else { continue };
+        if id != "0" && !offered.iter().any(|(_, known)| known.to_lowercase() == name.to_lowercase()) {
+            offered.push((format!("{OPEN}{id}"), name));
+        }
+    }
+    offered
+}
+
+/// Artists as the catalog writes them.
+fn cataloged(artists: &[Value]) -> Vec<Item> {
+    let artist = |data: &Value| {
+        Some(Item {
+            uri: format!("{SCHEME}artist:{}", word(&data["id"])?),
+            name: text(&data["name"])?,
+            subtitle: String::new(),
+            cover_url: text(&data["picture_big"]),
+            kind: Kind::Artist,
+            track: None,
+        })
+    };
+    artists.iter().filter_map(artist).collect()
 }
 
 fn sections(page: &Value) -> Vec<Section> {
@@ -401,8 +432,17 @@ impl Engine {
         Ok(list(&page["sections"][0]["items"]).iter().filter_map(category).collect())
     }
 
+    async fn catalog(&self, what: &str) -> Result<Vec<Value>> {
+        let ask = self.http.get(format!("{CATALOG}/{what}")).header("Accept-Language", &self.config.language);
+        let answer: Value = ask.send().await?.error_for_status()?.json().await?;
+        Ok(list(&answer).to_vec())
+    }
+
     /// The artists that Deezer offers to whoever signed in to choose from: those of a genre, or of all with an empty one.
     pub async fn artists(&self, genre: &str) -> Result<Vec<Item>> {
+        if let Some(genre) = genre.strip_prefix(OPEN) {
+            return Ok(cataloged(&self.catalog(&format!("genre/{genre}/artists")).await?));
+        }
         let (operation, body) = if genre.is_empty() {
             ("onboarding.getTopArtists", json!({ "CONTEXT": CHOOSING }))
         } else {
@@ -413,8 +453,12 @@ impl Engine {
 
     /// The genres of those artists, each with its id and its name.
     pub async fn genres(&self) -> Result<Vec<(String, String)>> {
-        let genres = self.gate("onboarding.getTopGenres", &[], json!({ "CONTEXT": CHOOSING })).await?;
-        Ok(list(&genres).iter().filter_map(|genre| Some((word(&genre["GENRE_ID"])?, text(&genre["GENRE_NAME"])?))).collect())
+        let (genres, catalog) =
+            tokio::join!(self.gate("onboarding.getTopGenres", &[], json!({ "CONTEXT": CHOOSING })), self.catalog("genre"));
+        let offered = genres.unwrap_or_default();
+        let offered = list(&offered).iter().filter_map(|genre| Some((word(&genre["GENRE_ID"])?, text(&genre["GENRE_NAME"])?)));
+        // Any of the two is enough.
+        Ok(with_catalog(offered.collect(), &catalog.unwrap_or_default()))
     }
 
     /// The artists that are like the first of these, but the others.
@@ -754,6 +798,17 @@ mod tests {
         let read = offered(&artists);
         assert_eq!(read.iter().map(|item| item.uri.as_str()).collect::<Vec<_>>(), ["deezer:artist:27", "deezer:artist:28"]);
         assert!(read[0].cover_url.as_ref().unwrap().contains("/artist/a1/") && read[1].cover_url.is_none());
+    }
+
+    #[test]
+    fn the_genres_of_the_catalog_follow_those_offered_once() {
+        let offered = vec![("7".to_owned(), "Rock".to_owned())];
+        let catalog = json!([{ "id": 0, "name": "Todos" }, { "id": 152, "name": "rock" }, { "id": 71, "name": "Cumbia" }, { "id": 9 }]);
+        let genres = with_catalog(offered, list(&catalog));
+        assert_eq!(genres.iter().map(|(id, name)| format!("{id} {name}")).collect::<Vec<_>>(), ["7 Rock", "open-71 Cumbia"]);
+        let artists = json!([{ "id": 27, "name": "Zoé", "picture_big": "https://a/b.jpg" }, { "name": "Luis" }]);
+        let read = cataloged(list(&artists));
+        assert_eq!((read.len(), read[0].uri.as_str(), read[0].cover_url.as_deref()), (1, "deezer:artist:27", Some("https://a/b.jpg")));
     }
 
     #[test]
