@@ -193,6 +193,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Dark", "Oscuro"},
     {"Playback", "Reproducción"},
     {"Autoplay", "Reproducción automática"},
+    {"When what you chose ends, music like it goes on.", "Cuando termine lo que elegiste, seguirá música parecida."},
     {"About", "Información"},
     {"Version", "Versión"},
     {"Source Code", "Código fuente"},
@@ -202,6 +203,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"New Music", "Música nueva"},
     {"Tell Me About New Albums", "Avisar de álbumes nuevos"},
     {"When one of the artists of your library has one.", "Cuando un artista de tu biblioteca saque uno."},
+    {"Surco tells you when an artist of your library has a new album.", "Surco te avisa cuando un artista de tu biblioteca saca un álbum."},
     {"New Albums", "Álbumes nuevos"},
     {" New Albums", " álbumes nuevos"},
     {"New Album from ", "Nuevo álbum de "},
@@ -215,6 +217,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
     // The updates.
     {"Updates", "Actualizaciones"},
     {"Check Automatically", "Buscar automáticamente"},
+    {"Surco looks for new versions and tells you when there is one.", "Surco busca versiones nuevas y te avisa cuando hay una."},
     {"Check for Updates…", "Buscar actualizaciones…"},
     {"Checking for updates…", "Buscando actualizaciones…"},
     {"Surco is up to date.", "Surco está actualizado."},

@@ -129,7 +129,9 @@ void showProblem(const std::string &title, const std::string &reason) {
     const bool library = Engine::shared().state().library;
     const auto alert = AlertController::create(library ? title : tr("Your Account"), reason);
     if (library) {
-        alert->addAction(AlertAction::create("OK", AlertAction::Style::Default));
+        // What the button to go back of a remote does.
+        const auto style = isOnTelevision() ? AlertAction::Style::Cancel : AlertAction::Style::Default;
+        alert->addAction(AlertAction::create("OK", style));
     } else {
         const auto signIn = AlertAction::create(tr("Sign In"), AlertAction::Style::Default, [](AlertAction &) {
             Engine::shared().signIn();

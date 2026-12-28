@@ -74,6 +74,11 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         );
         search_ = std::make_shared<SearchTab>([](Tab &) { return makeNavigation(PageController::createSearch()); });
         search_->setTitle(tr("Search"));
+        if (isOnTelevision()) {
+            settings_ = std::make_shared<Tab>(tr("Settings"), symbol("gearshape"), "settings", [](Tab &) {
+                return makeNavigation(makeSettings());
+            });
+        }
         setMode(TabBarControllerMode::TabSidebar);
         setDelegate(self());
         setTabBarMinimizeBehavior(TabBarMinimizeBehavior::WhileScrollingDown);
@@ -120,7 +125,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         KeyCommand settings;
         settings.input = ",";
         settings.title = tr("Settings…");
-        settings.handler = [] { showSettings(); };
+        settings.handler = [weak] { isOnTelevision() ? weak.lock()->go(weak.lock()->settings_) : showSettings(); };
         addKeyCommand(settings);
 
         shell().player = [weak] { weak.lock()->openPlayer(PlayerMode::Cover); };
@@ -260,6 +265,8 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         if (traitCollection().userInterfaceIdiom == UserInterfaceIdiom::Mac || isOnTelevision()) {
             ground.userInterfaceLevel = UserInterfaceLevel::Elevated;
         }
+        // The pages of an Apple TV do not slide: one fades into the other, which the kit does for whoever asks for it.
+        ground.accessibilityPrefersCrossFadeTransitions = isOnTelevision();
         // A phone on its side has the tabs in one row at the top, as a tablet does. At the bottom, with the player over
         // them, they would take a third of the height.
         const auto window = view()->window();
@@ -307,7 +314,11 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         }
         playlists_ = std::make_shared<TabGroup>(tr("Playlists"), symbol(playlists.symbol), "group:playlists", children);
         playlists_->setHidden(traitCollection().horizontalSizeClass != UserInterfaceSizeClass::Regular);
-        setTabs({search_, home_, new_, radio_, library_, playlists_});
+        std::vector<std::shared_ptr<Tab>> tabs{search_, home_, new_, radio_, library_, playlists_};
+        if (settings_) {
+            tabs.insert(tabs.begin() + 4, settings_);
+        }
+        setTabs(std::move(tabs));
     }
 
     // Of what it presents too.
@@ -394,15 +405,29 @@ class App final : public TabBarController, public TabBarControllerDelegate {
 
     void openSidebar() {
         const auto weak = std::weak_ptr(self());
-        present(makeSidebar(tabs(), selectedTab(), [weak](const std::shared_ptr<Tab> &tab) {
-            const auto app = weak.lock();
-            const auto navigation = std::dynamic_pointer_cast<NavigationController>(app->selectedViewController());
-            if (tab != app->selectedTab()) {
-                app->setSelectedTab(tab);
-            } else if (navigation) {
+        present(makeSidebar(tabs(), selectedTab(), [weak](const std::shared_ptr<Tab> &tab) { weak.lock()->go(tab); }), false);
+    }
+
+    // Of a television, to another part of the app or to where this one begins.
+    void go(const std::shared_ptr<Tab> &tab) {
+        const auto navigation = std::dynamic_pointer_cast<NavigationController>(selectedViewController());
+        if (tab == selectedTab()) {
+            if (navigation) {
                 navigation->popToRootViewController();
             }
-        }), false);
+            return;
+        }
+        setSelectedTab(tab);
+        // As the tabs of an Apple TV: it comes from a side while it appears. The colors of a playlist reach the sides, and
+        // only appear. What cannot be seen has no remote.
+        const auto page = selectedViewController()->view();
+        const double beside = hasHeader(tab->identifier()) ? 0 : 113;
+        View::performWithoutAnimation([&] {
+            page->setAlpha(0.02);
+            page->setTransform(lightmorph::Transform3D::translation(beside, 0, 0));
+        });
+        View::animate(0.37, [&] { page->setAlpha(1); });
+        View::animateSpring(0.628, -1.0 / 3, 0, 0, {}, [&] { page->setTransform({}); });
     }
 
     void openPlayer(PlayerMode mode) {
@@ -472,6 +497,8 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     std::shared_ptr<TabGroup> library_;
     std::shared_ptr<TabGroup> playlists_;
     std::shared_ptr<SearchTab> search_;
+    // Only of a television: elsewhere they are over everything.
+    std::shared_ptr<Tab> settings_;
     std::shared_ptr<Transport> transport_;
     std::string error_;
     bool hasLibrary_ = false;

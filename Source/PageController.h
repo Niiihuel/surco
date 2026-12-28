@@ -3,6 +3,7 @@
 #include "Cells.h"
 #include "Portrait.h"
 #include "Morphglass/Controllers/SearchController/SearchController.h"
+#include "Morphglass/Controllers/TabBarController/Tab.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Views/CollectionView/CollectionViewDragAndDrop.h"
@@ -256,6 +257,14 @@ class PageController final : public morphglass::ViewController,
 };
 
 // The navigation of a tab, which begins with the page.
-std::shared_ptr<morphglass::ViewController> makeNavigation(const std::shared_ptr<PageController> &page);
+std::shared_ptr<morphglass::ViewController> makeNavigation(const std::shared_ptr<morphglass::ViewController> &page);
+
+// Whether the page is of one thing, with a picture and buttons that play it.
+bool hasHeader(const std::string &address);
+
+// In the bar of a television, in place of the tabs: where the app is, which opens the sidebar.
+std::shared_ptr<morphglass::BarButtonItem> sidebarItem(const morphglass::Tab &tab);
+// And in place of the small player: what plays, which opens the whole one.
+std::shared_ptr<morphglass::BarButtonItem> playingItem();
 
 } // namespace music

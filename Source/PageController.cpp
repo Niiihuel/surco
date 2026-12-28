@@ -23,6 +23,11 @@
 using namespace morphglass;
 
 namespace music {
+bool hasHeader(const std::string &address) {
+    return address == "liked" || address.starts_with("radio:") ||
+           (isCatalog(address) && address.find(":page:") == std::string::npos);
+}
+
 namespace {
 constexpr double margin = 20;
 // Of an album on a television, in its points: the side of its picture, and how far from the top it is.
@@ -44,12 +49,6 @@ constexpr double typingDelay = 0.3;
 
 bool needsAccount(const std::string &address) {
     return address.starts_with("library") || address == "liked" || address == "recent";
-}
-
-// Whether the page is of one thing, with a picture and buttons that play it.
-bool hasHeader(const std::string &address) {
-    return address == "liked" || address.starts_with("radio:") ||
-           (isCatalog(address) && address.find(":page:") == std::string::npos);
 }
 
 bool contains(std::string text, std::string words) {
@@ -166,7 +165,8 @@ class PlateButton final : public Button {
     }
 };
 
-// On a television, in place of the tabs: where the app is, which opens the sidebar.
+} // namespace
+
 std::shared_ptr<BarButtonItem> sidebarItem(const Tab &tab) {
     const auto button = std::make_shared<PlateButton>();
     ButtonConfiguration configuration;
@@ -186,7 +186,7 @@ std::shared_ptr<BarButtonItem> sidebarItem(const Tab &tab) {
     return item;
 }
 
-// On a television, in place of the small player: what plays, which opens the whole one.
+namespace {
 class PlayingButton final : public Button {
     public:
     lightmorph::Size sizeThatFits(lightmorph::Size size) const override {
@@ -232,6 +232,8 @@ class PlayingButton final : public Button {
     bool small_ = false;
 };
 
+} // namespace
+
 std::shared_ptr<BarButtonItem> playingItem() {
     auto button = std::make_shared<PlayingButton>();
     button->addAction([](const std::shared_ptr<Control> &) { shell().player(); }, ControlEvent::PrimaryActionTriggered);
@@ -246,7 +248,6 @@ std::shared_ptr<BarButtonItem> playingItem() {
     item->setSharesBackground(false);
     return item;
 }
-} // namespace
 
 std::shared_ptr<PageController>
 PageController::create(std::string address, std::string title, std::vector<Item> links) {
@@ -280,7 +281,7 @@ std::shared_ptr<PageController> PageController::createPicker(std::string address
     return controller;
 }
 
-std::shared_ptr<ViewController> makeNavigation(const std::shared_ptr<PageController> &page) {
+std::shared_ptr<ViewController> makeNavigation(const std::shared_ptr<ViewController> &page) {
     auto navigation = std::make_shared<NavigationController>();
     navigation->navigationBar()->setPrefersLargeTitles(true);
     navigation->pushViewController(page, false);

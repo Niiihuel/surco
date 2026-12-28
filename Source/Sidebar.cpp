@@ -2,7 +2,6 @@
 #include "App.h"
 #include "Cells.h"
 #include "Morphglass/Views/ScrollView/ScrollView.h"
-#include "Settings.h"
 #include "Words.h"
 
 using namespace morphglass;
@@ -47,7 +46,11 @@ class Sidebar final : public ViewController {
         panel_->addSubview(list_);
 
         const auto &state = Engine::shared().state();
-        const auto account = addRow(tr("Account"), symbol("person.crop.circle.fill", 30), [] { showSettings(); });
+        const auto settings = *std::ranges::find(tabs, "settings", &Tab::identifier);
+        const auto account = addRow(
+            tr("Account"), symbol("person.crop.circle.fill", 30), [choose = choose, settings] { choose(settings); }, false,
+            settings != selected
+        );
         setPicture(account, state.avatar);
         Engine::shared().page("account", [row = std::weak_ptr(account)](const Page &page) {
             if (const auto button = row.lock(); button && !page.title.empty()) {
@@ -119,16 +122,23 @@ class Sidebar final : public ViewController {
         return lightmorph::Transform3D::translation(-outside - panelWidth, 0, 0);
     }
 
-    // What was chosen comes once this is gone, which has the remote until then.
-    void leave(std::function<void()> then) {
+    // What was chosen comes once this is gone, which has the remote until then. Another part of the app comes from
+    // nothing: the page of this one goes meanwhile.
+    void leave(std::function<void()> then, bool changes = false) {
         if (std::exchange(leaves_, true)) {
             return;
         }
         const auto self = std::static_pointer_cast<Sidebar>(shared_from_this());
         View::animate(
             0.2,
-            [this] {
-                ground_->setAlpha(0);
+            [this, changes] {
+                if (changes) {
+                    // The one of the page, whose level is not the one of what is over it.
+                    const auto &page = presentingViewController()->traitCollection();
+                    ground_->setBackgroundColor(Color::systemBackground().resolvedColor(page));
+                } else {
+                    ground_->setAlpha(0);
+                }
                 panel_->setTransform(away());
             },
             [self, then = std::move(then)](bool) {
@@ -141,7 +151,7 @@ class Sidebar final : public ViewController {
     }
 
     std::shared_ptr<Button>
-    addRow(const std::string &title, std::shared_ptr<const Image> image, std::function<void()> action, bool chosen = false) {
+    addRow(const std::string &title, std::shared_ptr<const Image> image, std::function<void()> action, bool chosen = false, bool changes = false) {
         auto button = std::make_shared<Button>();
         ButtonConfiguration configuration;
         configuration.style = chosen ? ButtonConfiguration::Style::Filled : ButtonConfiguration::Style::Plain;
@@ -160,7 +170,7 @@ class Sidebar final : public ViewController {
         button->setConfiguration(configuration);
         button->setContentHorizontalAlignment(ButtonHorizontalAlignment::Leading);
         button->addAction(
-            [this, action = std::move(action)](const std::shared_ptr<Control> &) { leave(action); },
+            [this, action = std::move(action), changes](const std::shared_ptr<Control> &) { leave(action, changes); },
             ControlEvent::PrimaryActionTriggered
         );
         button->setFrame({0, end_, panelWidth - 2 * inside, rowHeight});
@@ -173,7 +183,7 @@ class Sidebar final : public ViewController {
         const bool chosen = tab == selected;
         const auto image =
             tab->image()->withConfiguration(ImageSymbolConfiguration::withPointSize(28, ImageSymbolWeight::Medium));
-        const auto button = addRow(tab->title(), image, [choose = choose, tab] { choose(tab); }, chosen);
+        const auto button = addRow(tab->title(), image, [choose = choose, tab] { choose(tab); }, chosen, !chosen);
         if (chosen) {
             chosen_ = button;
         }
