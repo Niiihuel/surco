@@ -1,24 +1,8 @@
-diff --git a/Platform/Android/MorphglassAndroidHost.cpp b/Platform/Android/MorphglassAndroidHost.cpp
-index d5a4f51..4d76da0 100644
---- a/Platform/Android/MorphglassAndroidHost.cpp
-+++ b/Platform/Android/MorphglassAndroidHost.cpp
-@@ -877,6 +877,11 @@ void AndroidHost::pointerEvent(
- 
-     try {
-         state.windowScene->sendEvent(frame);
-+        // The user may have put the keyboard away while the field kept its focus.
-+        if (phase == PointerPhase::Ended && state.textInputActive && state.textInputCallback &&
-+            state.windowScene->hasTextInputAt(locationPoints)) {
-+            state.textInputCallback(true, state.textInputSecure);
-+        }
-     } catch (const std::exception &error) {
-         LIGHTMORPH_REPORT_ERROR(kLogCategory, "Touch dispatch failed: ", error.what());
-     }
 diff --git a/Platform/Android/java/io/github/niiihuel/morphglass/MorphglassHostView.java b/Platform/Android/java/io/github/niiihuel/morphglass/MorphglassHostView.java
-index 0e6d652..6ea96f0 100644
+index a7017c1..fc290cf 100644
 --- a/Platform/Android/java/io/github/niiihuel/morphglass/MorphglassHostView.java
 +++ b/Platform/Android/java/io/github/niiihuel/morphglass/MorphglassHostView.java
-@@ -158,7 +158,6 @@ public class MorphglassHostView extends SurfaceView implements SurfaceHolder.Cal
+@@ -162,7 +162,6 @@ public class MorphglassHostView extends SurfaceView implements SurfaceHolder.Cal
                  }
                  break;
              case 1: // Medium
@@ -26,7 +10,7 @@ index 0e6d652..6ea96f0 100644
                  feedbackConstant = HapticFeedbackConstants.KEYBOARD_TAP;
                  break;
              case 10: // PressUp
-@@ -170,6 +169,7 @@ public class MorphglassHostView extends SurfaceView implements SurfaceHolder.Cal
+@@ -174,6 +173,7 @@ public class MorphglassHostView extends SurfaceView implements SurfaceHolder.Cal
                  break;
              case 2: // Heavy
              case 4: // Rigid
@@ -34,33 +18,6 @@ index 0e6d652..6ea96f0 100644
                  feedbackConstant = HapticFeedbackConstants.LONG_PRESS;
                  break;
              case 6: // Success
-@@ -660,10 +660,6 @@ public class MorphglassHostView extends SurfaceView implements SurfaceHolder.Cal
-                 modifiers,
-                 event.getEventTime() * 1e-3
-             );
--            if (textInputActive) {
--                // The user may have put the keyboard away while the field kept its focus.
--                getContext().getSystemService(InputMethodManager.class).showSoftInput(this, 0);
--            }
-             return true;
-         }
- 
-diff --git a/Source/Animation/Morph/LiquidMorphAnimation/LiquidMorphAnimation.cpp b/Source/Animation/Morph/LiquidMorphAnimation/LiquidMorphAnimation.cpp
-index 4be933c..01b78ed 100644
---- a/Source/Animation/Morph/LiquidMorphAnimation/LiquidMorphAnimation.cpp
-+++ b/Source/Animation/Morph/LiquidMorphAnimation/LiquidMorphAnimation.cpp
-@@ -490,7 +490,10 @@ void LiquidMorphAnimation::morph(
-             configureHierarchy(ItemKind::Pivot);
-             animate(menuBlob_, state(all, StateName::Pivot), absorb, host);
-             animate(groupBlob_, state(all, StateName::Source), absorb, host);
--            configureReparentingView(ItemKind::Pivot, ItemKind::Group);
-+            // Until it has shrunk the menu stays where it is: crossing over draws its glass twice.
-+            schedule(s.groupKickReturnDelay * s.speed, [this] {
-+                configureReparentingView(ItemKind::Pivot, ItemKind::Group);
-+            });
-             write(menuBlob_.kickAmount, kickAmount(s.menuKickBase), stepWrite(s.kickRiseSpring));
-             write(groupBlob_.kickAmount, kickAmount(s.groupKickBase), absorb);
-             schedule(s.menuKickReturnDelay * s.speed, [this] {
 diff --git a/Source/Controllers/AlertController/AlertController.cpp b/Source/Controllers/AlertController/AlertController.cpp
 index d9fe6c6..22470b6 100644
 --- a/Source/Controllers/AlertController/AlertController.cpp
@@ -182,7 +139,7 @@ index 2d5ad5c..71b6a97 100644
                  item.ghostPortal->setFrame(item.sourceFrame);
                  platterTransitionView->insertSubview(item.ghostPortal, insertCursor++);
 diff --git a/Source/Menus/ContextMenu/Internal/ContextMenuView.cpp b/Source/Menus/ContextMenu/Internal/ContextMenuView.cpp
-index c54238b..03b0aec 100644
+index f16a973..2620e61 100644
 --- a/Source/Menus/ContextMenu/Internal/ContextMenuView.cpp
 +++ b/Source/Menus/ContextMenu/Internal/ContextMenuView.cpp
 @@ -838,6 +838,9 @@ void ContextMenuView::dismiss(DismissalReason, bool animated, std::function<void
@@ -196,7 +153,7 @@ index c54238b..03b0aec 100644
      // The dismissal morph takes the content through a portal of its layer; the flex, its
      // transform and its glow end with the menu.
 diff --git a/Source/Menus/ContextMenu/Internal/ContextMenuView.h b/Source/Menus/ContextMenu/Internal/ContextMenuView.h
-index c85a60a..43b3043 100644
+index 77ee3a7..76a8885 100644
 --- a/Source/Menus/ContextMenu/Internal/ContextMenuView.h
 +++ b/Source/Menus/ContextMenu/Internal/ContextMenuView.h
 @@ -138,6 +138,11 @@ class ContextMenuView final : public View {
@@ -211,7 +168,7 @@ index c85a60a..43b3043 100644
      // The menu view's continuous selection recognizer and the container's action scrubbing handoff
      // recognizer, for inspection.
      std::shared_ptr<ContinuousSelectionGestureRecognizer> selectionGestureRecognizer() const {
-@@ -400,5 +405,6 @@ class ContextMenuView final : public View {
+@@ -405,5 +410,6 @@ class ContextMenuView final : public View {
      bool lastHitTestPassedThrough_ = false;
      std::function<void()> didDismiss_;
      std::function<void()> willDismiss_;
@@ -461,10 +418,10 @@ index 1224299..527f813 100644
      lightmorph::CornerRadii sourceRadii_;
      lightmorph::CornerRadii targetCollapsedRadii_;
 diff --git a/Source/Views/ScrollView/ScrollView.cpp b/Source/Views/ScrollView/ScrollView.cpp
-index d3c3162..5eb26b4 100644
+index 2d8b827..23ee5e8 100644
 --- a/Source/Views/ScrollView/ScrollView.cpp
 +++ b/Source/Views/ScrollView/ScrollView.cpp
-@@ -536,7 +536,8 @@ lightmorph::Point ScrollView::minimumScrollOffset() const {
+@@ -552,7 +552,8 @@ lightmorph::Point ScrollView::minimumScrollOffset() const {
  
  lightmorph::Point ScrollView::maximumScrollOffset() const {
      // Upper scroll bounds: the pixel-rounded end of the content plus revealable padding, clamped so
@@ -474,7 +431,7 @@ index d3c3162..5eb26b4 100644
      const double scale = pixelScale();
      const auto inset = adjustedContentInset();
      const auto reveal = revealableContentPadding();
-@@ -545,10 +546,13 @@ lightmorph::Point ScrollView::maximumScrollOffset() const {
+@@ -561,10 +562,13 @@ lightmorph::Point ScrollView::maximumScrollOffset() const {
      const double minimumX = detail::roundToPixel(-inset.left_, scale) - reveal.left;
      return {
          std::max(

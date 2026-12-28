@@ -80,6 +80,8 @@ jobs:
           see() { sleep "$2"; screencapture -x "shots/$1.png"; }
           touch_at() { ./press Surco 1244 760 "$@"; }
           keys() { osascript -e "tell application \"System Events\" to $1"; }
+          see 0-hello 0; keys 'key code 36'; sleep 3
+          touch_at 622 315; see 0-artists 2; keys 'key code 53'; sleep 3
           see 1-home 0
           touch_at 95 108; sleep 2; touch_at 1090 33; sleep 1
           keys 'keystroke "mira"'; see 1-typed 2
@@ -147,6 +149,10 @@ jobs:
           see() { sleep "$2"; xcrun simctl io booted screenshot "shots/$1.png"; }
           touch_at() { ./press Simulator 402 874 "$@"; }
           keys() { osascript -e 'tell application "Simulator" to activate' -e "tell application \"System Events\" to $1"; }
+          see 0-hello 0; touch_at 201 700 250; sleep 3
+          touch_at 201 480; see 0-artists 2
+          # "Not Now", over the end of the screen.
+          touch_at 201 807; sleep 3
           see 1-home 0
           # A new phone covers its keyboard with a tip: "Continue" is under the keys, where nothing else is.
           touch_at 342 832; sleep 2; touch_at 200 143; sleep 4; touch_at 200 829; see 1-keyboard 3

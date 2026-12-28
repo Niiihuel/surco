@@ -1,8 +1,7 @@
 #import <AppKit/AppKit.h>
-#import "Keyboard.h"
+#import "MorphglassHostView.h"
 #include "App.h"
 #include "Engine.h"
-#include "Morphglass/Application/Pasteboard.h"
 #include "Settings.h"
 #include "Updates.h"
 #include "Words.h"
@@ -58,15 +57,6 @@
                                ? nil
                                : [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     };
-    morphglass::Pasteboard::general().setSystem(
-        [](const std::string &text) {
-            [NSPasteboard.generalPasteboard clearContents];
-            [NSPasteboard.generalPasteboard setString:@(text.c_str()) ?: @"" forType:NSPasteboardTypeString];
-        },
-        [](const morphglass::Pasteboard::Completion &done) {
-            done([NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString].UTF8String ?: "");
-        }
-    );
     const auto failure = music::Engine::shared().start(std::move(options));
     if (!failure.empty()) {
         NSAlert *alert = [NSAlert new];
@@ -89,7 +79,7 @@
     const auto app = music::makeApp();
     // The buttons at the top touch neither the title bar nor the edge of the sidebar, which begins at 10.
     app->setAdditionalSafeAreaInsets({20, 0, 0, 0});
-    _window.contentView = [[MusicHostView alloc] initWithFrame:frame rootViewController:app];
+    _window.contentView = [[MorphglassHostView alloc] initWithFrame:frame rootViewController:app];
     [_window center];
     [_window makeKeyAndOrderFront:nil];
     [NSApp activateIgnoringOtherApps:YES];

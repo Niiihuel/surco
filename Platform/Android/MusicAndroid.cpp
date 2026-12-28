@@ -1,6 +1,5 @@
 #include "App.h"
 #include "Engine.h"
-#include "Morphglass/Application/Pasteboard.h"
 // shortcut: Morphglass has no public header for this; use it once there is one.
 #include "Platform/Android/Internal/AndroidGraphicsBridge.h"
 #include "MorphglassAndroidHost.h"
@@ -27,8 +26,6 @@ struct Phone {
     jmethodID state = nullptr;
     jmethodID signIn = nullptr;
     jmethodID share = nullptr;
-    jmethodID copy = nullptr;
-    jmethodID paste = nullptr;
     jmethodID playerShown = nullptr;
 };
 Phone phone;
@@ -157,11 +154,9 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     phone.state = env->GetStaticMethodID(phone.native, "state", "([B[B[B[B[BJJZZ)V");
     phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "()V");
     phone.share = env->GetStaticMethodID(phone.native, "share", "([B[B)V");
-    phone.copy = env->GetStaticMethodID(phone.native, "copy", "([B)V");
-    phone.paste = env->GetStaticMethodID(phone.native, "paste", "()[B");
     phone.playerShown = env->GetStaticMethodID(phone.native, "playerShown", "(Z)V");
-    return phone.run && phone.page && phone.script && phone.state && phone.signIn && phone.share && phone.copy &&
-                   phone.paste && phone.playerShown
+    return phone.run && phone.page && phone.script && phone.state && phone.signIn && phone.share &&
+                   phone.playerShown
                ? JNI_VERSION_1_6
                : JNI_ERR;
 }
@@ -195,27 +190,6 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArra
             clearJNIException(env);
         }
     };
-    morphglass::Pasteboard::general().setSystem(
-        [](const std::string &copied) {
-            if (const auto env = currentJNIEnv()) {
-                const auto text = bytes(env, copied);
-                env->CallStaticVoidMethod(phone.native, phone.copy, text);
-                clearJNIException(env);
-                env->DeleteLocalRef(text);
-            }
-        },
-        [](const morphglass::Pasteboard::Completion &done) {
-            std::string copied;
-            if (const auto env = currentJNIEnv()) {
-                const auto got = static_cast<jbyteArray>(env->CallStaticObjectMethod(phone.native, phone.paste));
-                if (clearJNIException(env); got) {
-                    copied = text(env, got);
-                    env->DeleteLocalRef(got);
-                }
-            }
-            done(std::move(copied));
-        }
-    );
     static const auto always = std::make_shared<int>();
     music::Engine::shared().observe(always, show);
     return bytes(env, music::Engine::shared().start(std::move(options)));
@@ -257,12 +231,10 @@ MUSIC_NATIVE(jlong, open)(JNIEnv *env, jclass, jobject view, jbyteArray cache) {
     const auto raw = session.get();
     auto &host = *session->host;
     host.connectAccessibility(env, view);
+    host.connectTextInput(env, view);
     host.setWakeCallback([raw, frame = method("scheduleFrame", "()V")] { raw->call(frame); });
     host.setHapticCallback([raw, haptic = method("performMorphglassHaptic", "(ID)V")](int kind, double intensity) {
         raw->call(haptic, static_cast<jint>(kind), static_cast<jdouble>(intensity));
-    });
-    host.setTextInputCallback([raw, input = method("setTextInputFromNative", "(ZZ)V")](bool active, bool secure) {
-        raw->call(input, static_cast<jboolean>(active), static_cast<jboolean>(secure));
     });
     host.setStatusBarStyleCallback(
         [raw, style = method("onStatusBarStyleFromNative", "(I)V")](morphglass::StatusBarStyle value) {

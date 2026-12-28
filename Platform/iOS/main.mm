@@ -1,8 +1,7 @@
-#import "Keyboard.h"
+#import "MorphglassHostView.h"
 #import "Phone.h"
 #include "App.h"
 #include "Engine.h"
-#include "Morphglass/Application/Pasteboard.h"
 
 namespace {
 
@@ -55,13 +54,6 @@ std::string start() {
         sheet.popoverPresentationController.permittedArrowDirections = 0;
         [over presentViewController:sheet animated:YES completion:nil];
     };
-    morphglass::Pasteboard::general().setSystem(
-        [](const std::string &text) { UIPasteboard.generalPasteboard.string = @(text.c_str()) ?: @""; },
-        // The system asks the person first, and this waits for the answer.
-        [](const morphglass::Pasteboard::Completion &done) {
-            done(UIPasteboard.generalPasteboard.string.UTF8String ?: "");
-        }
-    );
     return music::Engine::shared().start(std::move(options));
 }
 
@@ -76,8 +68,8 @@ std::string start() {
     // The scene can come back, and the engine is one.
     static const std::string failure = start();
     if (failure.empty()) {
-        self.view = [[MusicHostView alloc] initWithFrame:UIScreen.mainScreen.bounds
-                                      rootViewController:music::makeApp()];
+        self.view = [[MorphglassHostView alloc] initWithFrame:UIScreen.mainScreen.bounds
+                                           rootViewController:music::makeApp()];
         return;
     }
     UILabel *label = [UILabel new];
@@ -86,28 +78,6 @@ std::string start() {
     label.numberOfLines = 0;
     label.text = [@"Surco cannot start: " stringByAppendingString:@(failure.c_str())];
     self.view = label;
-}
-
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    [NSNotificationCenter.defaultCenter addObserver:self
-                                           selector:@selector(keyboardMoves:)
-                                               name:UIKeyboardWillChangeFrameNotification
-                                             object:nil];
-}
-
-// It covers the bottom of the page as a bar does.
-- (void)keyboardMoves:(NSNotification *)notification {
-    UIWindow *window = self.view.window;
-    if (!window) {
-        return;
-    }
-    const CGRect end = [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
-    const CGRect keyboard = [self.view convertRect:end fromCoordinateSpace:window.screen.coordinateSpace];
-    const double bottom = CGRectGetMaxY(self.view.bounds);
-    // One that floats on an iPad covers no edge.
-    const double covered = CGRectGetMaxY(keyboard) >= bottom ? bottom - CGRectGetMinY(keyboard) : 0;
-    self.additionalSafeAreaInsets = UIEdgeInsetsMake(0, 0, MAX(0, covered - window.safeAreaInsets.bottom), 0);
 }
 
 - (MorphglassHostView *)host {
