@@ -1,4 +1,5 @@
 #include "Words.h"
+#include "Morphglass/Text/Localization/Localization.h"
 #include <algorithm>
 #include <string_view>
 #include <unordered_map>
@@ -253,6 +254,8 @@ const std::unordered_map<std::string_view, const char *> spanish{
 void setLanguage(const std::string &tag) {
     const bool spoken = tag == "es" || tag.starts_with("es-") || tag.starts_with("es_");
     catalog = !spoken ? "en" : tag == "es" || tag.substr(3).starts_with("ES") ? "es" : "es-419";
+    // What the library writes by itself: "Cancel", "Paste"…
+    morphglass::Localization::setLanguage(catalog);
 }
 
 const char *catalogLanguage() {

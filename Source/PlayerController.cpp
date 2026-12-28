@@ -73,6 +73,7 @@ std::shared_ptr<PlayerController> PlayerController::create(
     // Light words over the picture, whatever the system has.
     controller->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
     controller->setModalPresentationStyle(PresentationStyle::OverFullScreen);
+    controller->setModalPresentationCapturesStatusBarAppearance(true);
     ZoomTransition transition;
     transition.sourceView = [source = std::move(source)](ViewController &) { return source(); };
     // The picture goes to its place.

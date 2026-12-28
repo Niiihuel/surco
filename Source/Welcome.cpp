@@ -80,6 +80,7 @@ class Stage : public ViewController {
     protected:
     Stage() {
         setModalPresentationStyle(PresentationStyle::OverFullScreen);
+        setModalPresentationCapturesStatusBarAppearance(true);
         setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
     }
 
@@ -753,6 +754,7 @@ void presentArtists(const std::shared_ptr<ViewController> &over, std::function<v
     artists->setFinished(std::move(finished));
     const auto navigation = std::make_shared<NavigationController>();
     navigation->setModalPresentationStyle(PresentationStyle::OverFullScreen);
+    navigation->setModalPresentationCapturesStatusBarAppearance(true);
     navigation->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
     navigation->setNavigationBarHidden(true);
     navigation->pushViewController(artists, false);

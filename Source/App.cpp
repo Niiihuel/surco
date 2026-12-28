@@ -73,7 +73,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         search_->setTitle(tr("Search"));
         setMode(TabBarControllerMode::TabSidebar);
         setDelegate(self());
-        setTabBarMinimizeBehavior(TabBarMinimizeBehavior::OnScrollDown);
+        setTabBarMinimizeBehavior(TabBarMinimizeBehavior::WhileScrollingDown);
         setPlaylists({});
         setSelectedTab(home_);
 
