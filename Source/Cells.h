@@ -59,6 +59,9 @@ std::string timeText(uint64_t milliseconds);
 // The address of a smaller copy of a picture, for where the whole one is too much.
 std::string smallCover(std::string url);
 
+// A square picture cut to a circle, as wide as this in points.
+std::shared_ptr<const morphglass::Image> round(const morphglass::Image &picture, double side);
+
 // That of the largest one, for where it goes from edge to edge.
 std::string largeCover(std::string url);
 // As large as Deezer has it.

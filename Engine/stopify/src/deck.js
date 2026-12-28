@@ -142,6 +142,10 @@ if (window === top && location.host === "www.deezer.com" && !window.surco) (() =
       song.at = song.position;
       if (!busy() && song.sounded) go(song.position);
     },
+    // An iPhone's own list of speakers and TVs, for all that plays here.
+    routes() {
+      ([...sounding].at(-1) ?? new Audio()).webkitShowPlaybackTargetPicker();
+    },
     volume(to) {
       volume = to.volume;
       if (!busy() && (!song || song.ready)) dzPlayer.control.setVolume(volume);

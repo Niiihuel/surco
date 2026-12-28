@@ -1,3 +1,4 @@
+#include "Actions.h"
 #include "App.h"
 #include "Engine.h"
 #include "MorphglassSDLHost.h"
@@ -34,6 +35,19 @@ void dispatch(std::function<void()> work) {
     }
 }
 
+void pickAvatar() {
+    static constexpr SDL_DialogFileFilter kinds[] = {{"JPEG, PNG", "jpg;jpeg;png"}};
+    // On any thread.
+    const auto picked = [](void *, const char *const *files, int) {
+        if (files && files[0]) {
+            dispatch([file = std::string(files[0])] { music::setAvatar(file); });
+        } else if (!files) {
+            std::fprintf(stderr, "Surco cannot show the files: %s\n", SDL_GetError());
+        }
+    };
+    SDL_ShowOpenFileDialog(picked, nullptr, SDL_GetKeyboardFocus(), kinds, 1, SDL_GetUserFolder(SDL_FOLDER_PICTURES), false);
+}
+
 // Another program, that stays when this one ends.
 void open(const std::string &program) {
     const char *arguments[] = {program.c_str(), nullptr};
@@ -68,6 +82,7 @@ int main(int, char **) {
         SDL_free(locales);
     }
     options.dispatch = dispatch;
+    options.pickAvatar = pickAvatar;
     std::weak_ptr<morphglass::SDLHost> shown;
     std::string next;
     options.restart = [&](const std::string &program) {

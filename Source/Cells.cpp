@@ -192,7 +192,40 @@ std::string sized(std::string url, std::string_view size) {
     }
     return url;
 }
+
+class RoundSource final : public lightmorph::ImageSource {
+    public:
+    explicit RoundSource(std::shared_ptr<const lightmorph::ImageSource> square) : square_(std::move(square)) {}
+
+    lightmorph::Size pixelSize() const override {
+        return square_->pixelSize();
+    }
+
+    bool rasterize(size_t width, size_t height, lightmorph::Size size, std::vector<uint8_t> &pixels) const override {
+        if (!square_->rasterize(width, height, size, pixels)) {
+            return false;
+        }
+        const double radius = std::min(size.width, size.height) / 2;
+        for (size_t i = 0; i < width * height; ++i) {
+            const double x = double(i % width) + 0.5 - size.width / 2;
+            const double y = double(i / width) + 0.5 - size.height / 2;
+            const double inside = std::clamp(radius + 0.5 - std::hypot(x, y), 0.0, 1.0);
+            // The four, whose colors go multiplied.
+            for (size_t part = i * 4; part < i * 4 + 4; ++part) {
+                pixels[part] = uint8_t(std::lround(pixels[part] * inside));
+            }
+        }
+        return true;
+    }
+
+    private:
+    std::shared_ptr<const lightmorph::ImageSource> square_;
+};
 } // namespace
+
+std::shared_ptr<const Image> round(const Image &picture, double side) {
+    return Image::fromSource(std::make_shared<RoundSource>(picture.source()), picture.pixelSize().width / side);
+}
 
 std::string smallCover(std::string url) {
     return sized(std::move(url), "/250x250-");

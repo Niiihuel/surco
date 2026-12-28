@@ -56,6 +56,9 @@ final class Native {
 
     static native void signedIn(byte[] login);
 
+    /** The file of the picture that was chosen for the account. */
+    static native void picked(byte[] file);
+
     /** Why the phone did not take the later version. */
     static native void notInstalled(byte[] reason);
 
@@ -132,6 +135,14 @@ final class Native {
         MAIN.post(() -> {
             if (activity != null) activity.signIn();
         });
+    }
+
+    private static void pickAvatar() {
+        if (activity != null) activity.pickAvatar();
+    }
+
+    private static boolean routes() {
+        return activity != null && activity.showRoutes();
     }
 
     private static void share(byte[] title, byte[] url) {

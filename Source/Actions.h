@@ -9,6 +9,8 @@ namespace music {
 // What is done with songs and playlists, which each says once it is done, or why it was not.
 
 void setFavorite(const Item &song, bool favorite);
+// Puts the picture of a file in the account.
+void setAvatar(const std::string &file);
 void playNext(const Item &song);
 void enqueue(const Item &song);
 // Puts an album, a playlist or an artist in the library, or takes it out.

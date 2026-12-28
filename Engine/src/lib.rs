@@ -318,6 +318,8 @@ impl Inner {
                 return Ok(app.to_string_lossy().into_owned());
             }
             26 => self.engine.choose(&text.lines().collect::<Vec<_>>()).await?,
+            // What cannot be read is no picture either.
+            27 => self.engine.set_avatar(&std::fs::read(&text).unwrap_or_default()).await?,
             _ => {}
         }
         Ok(String::new())
@@ -326,6 +328,7 @@ impl Inner {
     /// Tells the interface what plays.
     fn publish(&self) {
         let state = self.player.state().borrow().clone();
+        let avatar = self.engine.avatar().borrow().clone();
         let mut texts = Texts::default();
         let failure = Some(self.failure.borrow().clone()).filter(|failure| !failure.is_empty());
         let mut queue = DefaultHasher::new();
@@ -351,6 +354,7 @@ impl Inner {
             favorite: false,
             library: self.engine.signed_in(),
             update: *self.updated.borrow(),
+            avatar: texts.keep(if self.engine.signed_in() { &avatar } else { "" }),
         };
         if let Some(track) = &state.track {
             shown.address = texts.keep(&track.uri);
@@ -367,14 +371,15 @@ impl Inner {
 
     /// Until the app closes: one change after the other, so the last one stays.
     async fn watch(self: Arc<Self>) {
-        let (mut states, mut failures, mut updated, mut login) =
-            (self.player.state(), self.failure.subscribe(), self.updated.subscribe(), self.engine.login());
+        let (mut states, mut failures, mut updated, mut login, mut avatar) =
+            (self.player.state(), self.failure.subscribe(), self.updated.subscribe(), self.engine.login(), self.engine.avatar());
         loop {
             self.publish();
             let changed = tokio::select! {
                 changed = states.changed() => changed,
                 changed = failures.changed() => changed,
                 changed = updated.changed() => changed,
+                changed = avatar.changed() => changed,
                 changed = login.changed() => {
                     // What anybody sees is not the account's.
                     lock(&self.pages).clear();
@@ -387,6 +392,7 @@ impl Inner {
             states.mark_unchanged();
             failures.mark_unchanged();
             updated.mark_unchanged();
+            avatar.mark_unchanged();
         }
     }
 

@@ -136,7 +136,7 @@ impl Engine {
             http: client().build()?,
             families: film::Families::new(client)?,
             lyrics: Mutex::default(),
-            account: deezer::State::new(store.read(|saved| saved.deezer.arl.clone())),
+            account: store.read(|saved| deezer::State::new(&saved.deezer)),
             visitor: tokio::sync::Mutex::default(),
             config,
             store,

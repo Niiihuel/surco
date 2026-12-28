@@ -94,9 +94,9 @@ if(APPLE)
         set(musicIdentifier io.github.niiihuel.surco.music)
         set(MUSIC_BUILD 1 CACHE STRING "Which build of this version it is, for TestFlight")
         add_executable(Music MACOSX_BUNDLE Platform/iOS/main.mm Platform/iOS/Sound.mm
-            Platform/iOS/SignIn.mm ${musicDemo})
+            Platform/iOS/SignIn.mm Platform/iOS/Avatar.mm ${musicDemo})
         target_link_libraries(Music PRIVATE MusicApp Morphglass::UIKit "-framework UIKit" "-framework AVFoundation"
-            "-framework WebKit")
+            "-framework WebKit" "-framework AuthenticationServices" "-framework PhotosUI")
         set_target_properties(Music PROPERTIES
             MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Platform/iOS/Info.plist"
             XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER ${musicIdentifier}
@@ -114,7 +114,8 @@ if(APPLE)
         add_executable(Music MACOSX_BUNDLE Platform/macOS/main.mm Platform/macOS/Surco.icns ${musicDemo})
         set_source_files_properties(Platform/macOS/Surco.icns PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
         set_target_properties(Music PROPERTIES MACOSX_BUNDLE_ICON_FILE Surco)
-        target_link_libraries(Music PRIVATE MusicApp Morphglass::AppKit "-framework AppKit")
+        target_link_libraries(Music PRIVATE MusicApp Morphglass::AppKit "-framework AppKit"
+            "-framework UniformTypeIdentifiers")
     endif()
     set_target_properties(Music PROPERTIES OBJCXX_STANDARD 20 MACOSX_BUNDLE_GUI_IDENTIFIER ${musicIdentifier}
         OUTPUT_NAME Surco MACOSX_BUNDLE_BUNDLE_NAME Surco MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})

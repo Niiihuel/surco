@@ -85,6 +85,7 @@ pub struct State {
     pub favorite: bool,
     pub library: bool,
     pub update: f32,
+    pub avatar: *const c_char,
 }
 
 #[repr(C)]

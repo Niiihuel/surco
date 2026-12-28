@@ -61,6 +61,8 @@ class SettingsController final : public ViewController {
             const auto &state = Engine::shared().state();
             if (controller && controller->library_ != state.library) {
                 controller->update();
+            } else if (controller) {
+                controller->picture_->setURL(state.avatar);
             }
         });
     }
@@ -97,9 +99,11 @@ class SettingsController final : public ViewController {
 
     void update() {
         library_ = Engine::shared().state().library;
+        picture_->setURL(Engine::shared().state().avatar);
         FormSection account{tr("Account"), {}, {}};
         if (library_) {
             account.rows.push_back(FormRow::content(account_));
+            account.rows.push_back(FormRow::button(tr("Change Photo…"), [] { Engine::shared().pickAvatar(); }));
             account.rows.push_back(FormRow::button(tr("Choose Artists…"), [] { chooseArtists(); }));
             account.rows.push_back(
                 FormRow::button(tr("Sign Out"), [] { Engine::shared().perform(MusicActionSignOut); }, true)
@@ -156,7 +160,6 @@ class SettingsController final : public ViewController {
         Engine::shared().page("account", [weak = std::weak_ptr(self())](const Page &page) {
             if (const auto controller = weak.lock()) {
                 controller->account_->configure(page.title.empty() ? tr("Your Account") : page.title, "Deezer");
-                controller->picture_->setURL(page.cover);
             }
         });
     }

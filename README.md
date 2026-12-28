@@ -81,9 +81,10 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
   YouTube, Google or Apple, nor endorsed by them, and all trademarks belong to their owners.
 - It takes your own account of Deezer. It signs in on Deezer's own page, and the session stays on your device. On a
   computer that page opens in a browser of the app's own, which remembers you for the next time, Google account included,
-  until you sign out in the app.
-- Songs play in Deezer's web player, in a hidden Chromium, Chrome or Edge window on a computer and in the system's web view on
-  a phone. Your account determines how much of each song plays. Without one, previews last thirty seconds.
+  until you sign out in the app. On a phone it opens in the phone's browser, with the accounts it already has. That one
+  still knows you after you sign out in the app: to use another account, sign out at deezer.com too.
+- Songs play in Deezer's web player, in a hidden Chromium, Chrome or Edge window on a computer and in the system's web
+  view on a phone. Your account determines how much of each song plays. Without one, previews last thirty seconds.
 - Surco filters audio ads in that player. If a break was already queued, Surco tries to mute it and return to the song.
   The filter depends on Deezer's web player and may stop working if it changes.
 - It uses interfaces of Deezer and of YouTube that are not public, so it can stop working at any time, and using it may go

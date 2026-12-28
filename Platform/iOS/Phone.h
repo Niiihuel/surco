@@ -8,3 +8,7 @@ void phoneOpen(void *context, const MusicSite *site);
 void phoneRun(void *context, const char *code);
 // Shows Deezer's own page over `front`.
 void phoneSignIn(UIViewController *front);
+// Shows the photos over `front`, for the picture of the account.
+void phonePickAvatar(UIViewController *front);
+// Shows the system's list of AirPlay, unless nothing was played yet.
+bool phoneRoutes();

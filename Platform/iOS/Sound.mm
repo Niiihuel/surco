@@ -113,6 +113,12 @@
     [_web evaluateJavaScript:code completionHandler:nil];
 }
 
+/// It is WebKit's session that goes to a speaker or a TV, and only WebKit's list is about that one.
+- (BOOL)showRoutes {
+    [self run:@"surco.routes()"];
+    return _web != nil;
+}
+
 - (void)userContentController:(WKUserContentController *)controller didReceiveScriptMessage:(WKScriptMessage *)message {
     if (message.webView == _web && [message.body isKindOfClass:NSString.class]) {
         music::Engine::shared().said(_number, ((NSString *)message.body).UTF8String);
@@ -154,6 +160,10 @@ void phoneOpen(void *, const MusicSite *site) {
     const int64_t number = site->page;
     NSString *address = @(site->address), *script = @(site->script), *login = @(site->login);
     dispatch_async(dispatch_get_main_queue(), ^{ [Sound.only open:number address:address script:script login:login]; });
+}
+
+bool phoneRoutes() {
+    return [Sound.only showRoutes];
 }
 
 void phoneRun(void *, const char *code) {

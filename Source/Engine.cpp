@@ -57,7 +57,7 @@ State copy(const MusicState &state) {
         state.position,     state.duration,      state.queue,   state.album,
         state.albumAddress, state.artistAddress, state.volume,  state.playing,  state.buffering,
         state.shuffle,      state.repeat,        state.autoplay, state.favorite, state.library,
-        state.update
+        state.update,       state.avatar
     };
 }
 } // namespace

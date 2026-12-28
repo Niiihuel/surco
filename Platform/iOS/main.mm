@@ -40,6 +40,8 @@ std::string start() {
     options.open = phoneOpen;
     options.run = phoneRun;
     options.signIn = [] { phoneSignIn(front()); };
+    options.pickAvatar = [] { phonePickAvatar(front()); };
+    options.routes = phoneRoutes;
     options.share = [](const std::string &, const std::string &url) {
         UIViewController *over = front();
         // The system asks the page itself for its title and its picture.

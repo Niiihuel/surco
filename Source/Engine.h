@@ -89,6 +89,8 @@ struct State {
     bool library = false;
     // How much of the version that is downloading is here, from 0 to 1.
     double update = 0;
+    // The picture of whoever signed in. Empty without one.
+    std::string avatar;
 
     // What plays, as a page would have it.
     Item song() const;
@@ -123,6 +125,10 @@ class Engine {
         void (*run)(void *context, const char *code) = nullptr;
         // Shows Deezer's page, whose login goes to MusicActionSignIn. Without it the engine opens a browser.
         std::function<void()> signIn;
+        // Lets the user choose a picture for the account, whose file goes to `setAvatar` of the actions.
+        std::function<void()> pickAvatar;
+        // Shows where it can sound, as the system does. False when it cannot: then the app shows its own.
+        std::function<bool()> routes;
         // The full-screen player came or went. A phone can have it over its lock screen.
         std::function<void(bool shown)> playerShown;
         // Offers a link to the other apps, as the system does. Not every one has a way.
@@ -154,6 +160,12 @@ class Engine {
     // Shows that somebody is signing in, with the login or, without it, in a window of the browser.
     void setSigningIn(std::function<void(const std::string &login)> handler) {
         signingIn_ = std::move(handler);
+    }
+    void pickAvatar() {
+        options_.pickAvatar();
+    }
+    bool showRoutes() const {
+        return options_.routes && options_.routes();
     }
     const std::function<void(const std::string &title, const std::string &url)> &systemShare() const {
         return options_.share;

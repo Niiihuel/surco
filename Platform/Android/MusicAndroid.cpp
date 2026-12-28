@@ -1,3 +1,4 @@
+#include "Actions.h"
 #include "App.h"
 #include "Engine.h"
 #include "Updates.h"
@@ -26,6 +27,8 @@ struct Phone {
     jmethodID script = nullptr;
     jmethodID state = nullptr;
     jmethodID signIn = nullptr;
+    jmethodID pickAvatar = nullptr;
+    jmethodID routes = nullptr;
     jmethodID share = nullptr;
     jmethodID playerShown = nullptr;
     jmethodID install = nullptr;
@@ -155,11 +158,13 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     phone.script = env->GetStaticMethodID(phone.native, "script", "(J[B)V");
     phone.state = env->GetStaticMethodID(phone.native, "state", "([B[B[B[B[BJJZZ)V");
     phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "()V");
+    phone.pickAvatar = env->GetStaticMethodID(phone.native, "pickAvatar", "()V");
+    phone.routes = env->GetStaticMethodID(phone.native, "routes", "()Z");
     phone.share = env->GetStaticMethodID(phone.native, "share", "([B[B)V");
     phone.playerShown = env->GetStaticMethodID(phone.native, "playerShown", "(Z)V");
     phone.install = env->GetStaticMethodID(phone.native, "install", "([B)V");
-    return phone.run && phone.page && phone.script && phone.state && phone.signIn && phone.share &&
-                   phone.playerShown && phone.install
+    return phone.run && phone.page && phone.script && phone.state && phone.signIn && phone.pickAvatar &&
+                   phone.routes && phone.share && phone.playerShown && phone.install
                ? JNI_VERSION_1_6
                : JNI_ERR;
 }
@@ -176,6 +181,20 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArra
             env->CallStaticVoidMethod(phone.native, phone.signIn);
             clearJNIException(env);
         }
+    };
+    options.pickAvatar = [] {
+        if (const auto env = currentJNIEnv()) {
+            env->CallStaticVoidMethod(phone.native, phone.pickAvatar);
+            clearJNIException(env);
+        }
+    };
+    options.routes = [] {
+        const auto env = currentJNIEnv();
+        const bool shown = env && env->CallStaticBooleanMethod(phone.native, phone.routes) && !env->ExceptionCheck();
+        if (env) {
+            clearJNIException(env);
+        }
+        return shown;
     };
     options.share = [](const std::string &title, const std::string &url) {
         if (const auto env = currentJNIEnv()) {
@@ -221,6 +240,10 @@ MUSIC_NATIVE(void, order)(JNIEnv *, jclass, jint action, jdouble number) {
 
 MUSIC_NATIVE(void, signedIn)(JNIEnv *env, jclass, jbyteArray login) {
     music::Engine::shared().signIn(text(env, login));
+}
+
+MUSIC_NATIVE(void, picked)(JNIEnv *env, jclass, jbyteArray file) {
+    music::setAvatar(text(env, file));
 }
 
 MUSIC_NATIVE(void, notInstalled)(JNIEnv *env, jclass, jbyteArray reason) {

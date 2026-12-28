@@ -1,14 +1,24 @@
 package io.github.niiihuel.music;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.graphics.ImageDecoder;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.media.AudioManager;
+import android.media.MediaRouter2;
+import android.media.ThumbnailUtils;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.MediaStore;
+import android.util.Log;
 import android.view.DisplayCutout;
 import android.view.Surface;
 import android.view.View;
@@ -21,12 +31,25 @@ import android.widget.FrameLayout;
 
 import io.github.niiihuel.morphglass.MorphglassHostView;
 
-/** The window: Morphglass's view, and Deezer's page over it while the listener signs in. */
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+
+/** The window: Morphglass's view, and what the phone shows for the app. */
 public final class MusicActivity extends Activity implements MorphglassHostView.HostDelegate {
+    private static final String SIGN_IN = "https://www.deezer.com/login?redirect_type=page"
+            + "&redirect_link=https%3A%2F%2Fwww.deezer.com%2Fdesktop%2Flogin%2Felectron%2Fcallback";
+    private static final int PICTURE = 1;
+    /** As large as Deezer shows one. */
+    private static final int SIDE = 1000;
+
     private FrameLayout all;
     private MorphglassHostView view;
     private long handle;
-    private SignIn page;
+    /** The browser is asked for a login. */
+    private boolean signingIn;
     /** Morphglass's: the system's, light words or dark ones. */
     private int barStyle;
     private boolean playerShown;
@@ -34,6 +57,7 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        signingIn = saved != null && saved.getBoolean("signingIn");
         Native.start(this);
         Native.activity = this;
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
@@ -53,7 +77,6 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
 
     @Override
     protected void onDestroy() {
-        if (page != null) page.cancel();
         view.setNativeHandle(0);
         Native.close(handle);
         handle = 0;
@@ -131,9 +154,8 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
-        if (page != null) page.back();
         // The music goes on, and coming back finds the app as it was.
-        else if (!Native.back(handle)) moveTaskToBack(true);
+        if (!Native.back(handle)) moveTaskToBack(true);
         draw();
     }
 
@@ -163,18 +185,106 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
         view.scheduleFrame();
     }
 
+    /**
+     * Deezer's own page in the phone's browser, which knows the accounts and the passwords of its owner. Google only signs in
+     * there: it refuses a web view.
+     */
     void signIn() {
-        if (page != null) return;
-        page = new SignIn(this, this::closePage);
-        all.addView(page, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        all.requestApplyInsets();
+        Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse(SIGN_IN));
+        // Any address goes to the browser, and this one could go to Deezer's own app.
+        open.setSelector(new Intent(Intent.ACTION_VIEW, Uri.parse("http://")).addCategory(Intent.CATEGORY_BROWSABLE));
+        // With this the browser comes over the app, as a tab of it.
+        Bundle tab = new Bundle();
+        tab.putBinder("android.support.customtabs.extra.SESSION", null);
+        try {
+            startActivity(open.putExtras(tab));
+            signingIn = true;
+        } catch (ActivityNotFoundException error) {
+            Log.w("Surco", "no browser to sign in", error);
+        }
     }
 
-    private void closePage() {
-        if (page == null) return;
-        all.removeView(page);
-        page.end();
-        page = null;
+    @Override
+    protected void onSaveInstanceState(Bundle saved) {
+        super.onSaveInstanceState(saved);
+        saved.putBoolean("signingIn", signingIn);
+    }
+
+    /** {@code deezer://autolog/<login>}, which any app could open: only if it was asked for. */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        Uri answer = intent.getData();
+        if (!signingIn || answer == null || !"autolog".equals(answer.getHost())) return;
+        String login = answer.getLastPathSegment();
+        if (login == null) return;
+        signingIn = false;
+        Native.signedIn(Native.utf8(login));
+        draw();
+    }
+
+    /** The phone's own list of where it can sound. False where it has none. */
+    boolean showRoutes() {
+        if (Build.VERSION.SDK_INT >= 34) return MediaRouter2.getInstance(this).showSystemOutputSwitcher();
+        // As AndroidX opens it in those before.
+        if (Build.VERSION.SDK_INT >= 31) {
+            Intent ask = new Intent("com.android.systemui.action.LAUNCH_MEDIA_OUTPUT_DIALOG").setPackage("com.android.systemui")
+                    .putExtra("package_name", getPackageName());
+            if (getPackageManager().queryBroadcastReceivers(ask, 0).isEmpty()) return false;
+            sendBroadcast(ask);
+            return true;
+        }
+        if (Build.VERSION.SDK_INT < 30) return false;
+        try {
+            startActivity(new Intent("com.android.settings.panel.action.MEDIA_OUTPUT")
+                    .putExtra("com.android.settings.panel.extra.PACKAGE_NAME", getPackageName()));
+            return true;
+        } catch (ActivityNotFoundException error) {
+            return false;
+        }
+    }
+
+    /** The phone's photos, of which the app only gets the one that is chosen. */
+    @SuppressWarnings("deprecation")
+    void pickAvatar() {
+        Intent pick = Build.VERSION.SDK_INT >= 33 ? new Intent(MediaStore.ACTION_PICK_IMAGES)
+                : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
+        startActivityForResult(pick.setType("image/*"), PICTURE);
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    protected void onActivityResult(int request, int result, Intent chosen) {
+        super.onActivityResult(request, result, chosen);
+        if (request != PICTURE || result != RESULT_OK || chosen == null || chosen.getData() == null) return;
+        new Thread(() -> {
+            File file = new File(getCacheDir(), "avatar.jpg");
+            file.delete();
+            try (OutputStream out = new FileOutputStream(file)) {
+                // The middle of it, and a JPEG whatever it was. Where it was taken stays here.
+                ThumbnailUtils.extractThumbnail(read(chosen.getData()), SIDE, SIDE).compress(Bitmap.CompressFormat.JPEG, 90, out);
+            } catch (IOException | RuntimeException error) {
+                Log.w("Surco", "no picture", error);
+            }
+            Native.MAIN.post(() -> {
+                Native.picked(Native.utf8(file.getPath()));
+                draw();
+            });
+        }).start();
+    }
+
+    private Bitmap read(Uri picture) throws IOException {
+        if (Build.VERSION.SDK_INT >= 28) {
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), picture), (decoder, info, source) -> {
+                decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                int side = Math.min(info.getSize().getWidth(), info.getSize().getHeight());
+                decoder.setTargetSampleSize(Math.max(1, side / SIDE));
+            });
+        }
+        // shortcut: these do not turn a photo that was taken sideways, read its EXIF if somebody with Android 8 complains.
+        try (InputStream in = getContentResolver().openInputStream(picture)) {
+            return BitmapFactory.decodeStream(in);
+        }
     }
 
     // What the view hears goes to C++ as it is.

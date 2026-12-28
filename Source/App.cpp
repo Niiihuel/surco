@@ -395,6 +395,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             front->present(devices);
             return;
         }
+        if (Engine::shared().showRoutes()) {
+            return;
+        }
         const auto &state = Engine::shared().state();
         const auto picker = RoutePickerController::create(
             {AudioRoute{tr("This Device"), symbol("iphone", 20), std::nullopt, state.volume}}, 0

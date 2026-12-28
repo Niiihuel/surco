@@ -172,6 +172,9 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"All", "Todos"},
     {"Continue", "Continuar"},
     {"Choose Artists…", "Elegir artistas…"},
+    {"Change Photo…", "Cambiar foto…"},
+    {"Could Not Change the Photo", "No se pudo cambiar la foto"},
+    {"Choose a JPEG or PNG picture", "La foto tiene que ser JPEG o PNG"},
 
     // The settings.
     {"Settings", "Ajustes"},

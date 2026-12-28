@@ -101,6 +101,8 @@ typedef struct {
     bool library;
     // How much of the update that is downloading is here, from 0 to 1.
     float update;
+    // The picture of whoever signed in. Empty without one.
+    const char *avatar;
 } MusicState;
 
 // A page for the web view of a phone, that nobody sees and where Deezer's own player plays: as a computer gets it, with
@@ -180,7 +182,9 @@ typedef enum {
     MusicActionUpdate,
     // Puts artists in the library, and has what Deezer recommends begin with them. The text has the address of each in
     // a line.
-    MusicActionChooseArtists
+    MusicActionChooseArtists,
+    // The text is the file of the picture, a JPEG or a PNG, which Deezer keeps as the one of the account.
+    MusicActionSetAvatar
 } MusicAction;
 
 // Null when it cannot start, for the reason that `failed` gets.

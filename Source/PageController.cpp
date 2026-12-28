@@ -73,8 +73,27 @@ Item withKind(Item item) {
 std::shared_ptr<BarButtonItem> accountItem() {
     // On a phone it is all in the sheet.
     auto item = std::make_shared<BarButtonItem>(tr("Account"), isOnDesktop() ? std::function<void()>() : [] { showSettings(); });
-    item->setImage(symbol("person.crop.circle.fill", 22)->withTintColor(accentColor()));
     item->setSharesBackground(false);
+    // Whoever signed in, or somebody.
+    const auto look = [weak = std::weak_ptr(item), shown = std::make_shared<std::optional<std::string>>()] {
+        const auto &avatar = Engine::shared().state().avatar;
+        const auto item = weak.lock();
+        if (!item || *shown == avatar) {
+            return;
+        }
+        *shown = avatar;
+        item->setImage(symbol("person.crop.circle.fill", 22)->withTintColor(accentColor()));
+        if (!avatar.empty()) {
+            Engine::shared().picture(smallCover(avatar), [weak, shown, avatar](const std::shared_ptr<const Image> &image) {
+                const auto item = weak.lock();
+                if (item && image && *shown == avatar) {
+                    item->setImage(round(*image, 32));
+                }
+            });
+        }
+    };
+    look();
+    Engine::shared().observe(item, look);
     if (isOnDesktop()) {
         // As it is when it opens.
         item->setMenu(Menu::create({DeferredMenuElement::createUncached([](const auto &show) {

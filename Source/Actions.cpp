@@ -141,6 +141,14 @@ void showProblem(const std::string &title, const std::string &reason) {
     shell().front()->present(alert);
 }
 
+void setAvatar(const std::string &file) {
+    Engine::shared().perform(MusicActionSetAvatar, 0, file, [](const std::string &error, const std::string &) {
+        if (!error.empty()) {
+            showProblem(tr("Could Not Change the Photo"), sentence(error));
+        }
+    });
+}
+
 void setFavorite(const Item &song, bool favorite) {
     Engine::shared().setFavorite(song, favorite, [song, favorite](const std::string &error, const std::string &) {
         if (!error.empty()) {

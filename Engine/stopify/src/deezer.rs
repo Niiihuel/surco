@@ -21,6 +21,8 @@ pub const SCHEME: &str = "deezer:";
 /// What is told when Deezer refuses the saved login.
 pub const LOGIN_ENDED: &str = "Deezer ended this login. Sign in again.";
 const GATE: &str = "https://www.deezer.com/ajax/gw-light.php";
+/// Where the site puts the picture that a user chooses.
+const UPLOAD: &str = "https://upload.deezer.com/";
 /// Its catalog for everyone, which asks for no account.
 const CATALOG: &str = "https://api.deezer.com";
 /// All of a list, in one answer.
@@ -64,11 +66,14 @@ pub struct State {
     /// Held while Deezer opens one, so callers queue behind it.
     visit: tokio::sync::Mutex<Option<Visit>>,
     arl: watch::Sender<String>,
+    /// The address of the user's picture. Empty without one.
+    avatar: watch::Sender<String>,
 }
 
 impl State {
-    pub fn new(arl: String) -> Self {
-        Self { visit: tokio::sync::Mutex::default(), arl: watch::Sender::new(arl) }
+    pub fn new(saved: &Account) -> Self {
+        let avatar = saved.profile.as_ref().and_then(|profile| profile.avatar_url.clone()).unwrap_or_default();
+        Self { visit: tokio::sync::Mutex::default(), arl: watch::Sender::new(saved.arl.clone()), avatar: watch::Sender::new(avatar) }
     }
 }
 
@@ -77,6 +82,9 @@ impl State {
 struct Visit {
     token: String,
     cookies: String,
+    /// What an upload goes with.
+    session: String,
+    referer: String,
     /// Nobody without a login, or with one that ended.
     user: Option<User>,
 }
@@ -91,6 +99,14 @@ struct User {
 /// An id, which comes as a text or as a number. 0 is none.
 fn word(value: &Value) -> Option<String> {
     text(value).or_else(|| value.as_i64().map(|number| number.to_string())).filter(|id| id != "0")
+}
+
+/// The kind of a picture that Deezer takes, by how it begins.
+fn image_type(picture: &[u8]) -> Option<&'static str> {
+    if picture.starts_with(b"\xff\xd8\xff") {
+        return Some("jpeg");
+    }
+    picture.starts_with(b"\x89PNG\r\n\x1a\n").then_some("png")
 }
 
 fn number(value: &Value) -> u64 {
@@ -310,7 +326,8 @@ impl Engine {
     }
 
     async fn enter(&self, arl: &str) -> Result<Visit> {
-        let mut visit = Visit { token: String::new(), cookies: if arl.is_empty() { String::new() } else { format!("arl={arl}") }, user: None };
+        let cookies = if arl.is_empty() { String::new() } else { format!("arl={arl}") };
+        let mut visit = Visit { token: String::new(), cookies, session: String::new(), referer: String::new(), user: None };
         let answer = self.knock(&visit, "deezer.getUserData", &[], &json!({})).await?;
         let given = answer.headers().get_all("set-cookie").iter().filter_map(|cookie| cookie.to_str().ok()?.split(';').next());
         if let Some(session) = given.filter(|cookie| cookie.starts_with("sid=")).last() {
@@ -319,6 +336,8 @@ impl Engine {
         let answer: Value = answer.json().await?;
         let user = &answer["results"]["USER"];
         visit.token = text(&answer["results"]["checkForm"]).ok_or_else(|| Error::Data("Deezer did not open".into()))?;
+        visit.session = text(&answer["results"]["SESSION_ID"]).unwrap_or_default();
+        visit.referer = text(&answer["results"]["SETTING_REFERER_UPLOAD"]).unwrap_or_default();
         visit.user = word(&user["USER_ID"]).map(|id| User {
             profile: Profile { name: text(&user["BLOG_NAME"]).unwrap_or_else(|| id.clone()), avatar_url: picture("user", &user["USER_PICTURE"]), id },
             loved: word(&user["LOVEDTRACKS_ID"]).unwrap_or_default(),
@@ -344,8 +363,24 @@ impl Engine {
                 return Err(Error::Auth(LOGIN_ENDED.into()));
             }
         }
+        if let Some(user) = &visit.user {
+            // It can be changed elsewhere, and is only kept for the next time.
+            if let Err(error) = self.know(user.profile.clone()) {
+                log::warn!("the account was not kept: {error}");
+            }
+        }
         *slot = Some(visit.clone());
         Ok(visit)
+    }
+
+    /// Keeps who the user is, whose picture is shown at once.
+    fn know(&self, profile: Profile) -> Result<()> {
+        let avatar = profile.avatar_url.clone().unwrap_or_default();
+        if self.store.read(|saved| saved.deezer.profile.as_ref() != Some(&profile)) {
+            self.store.update(|saved| saved.deezer.profile = Some(profile))?;
+        }
+        self.account.avatar.send_if_modified(|last| std::mem::replace(last, avatar.clone()) != avatar);
+        Ok(())
     }
 
     /// The answer to one operation. A visit that ended is replaced once.
@@ -398,8 +433,9 @@ impl Engine {
             if saved.deezer.profile.as_ref().is_none_or(|before| before.id != profile.id) {
                 saved.deezer = Account::default();
             }
-            (saved.deezer.arl, saved.deezer.profile) = (arl.to_owned(), Some(profile));
+            saved.deezer.arl = arl.to_owned();
         })?;
+        self.know(profile)?;
         *slot = Some(visit);
         self.account.arl.send_replace(arl.to_owned());
         Ok(())
@@ -411,6 +447,7 @@ impl Engine {
         self.store.update(|saved| saved.deezer = Account::default())?;
         *slot = None;
         self.account.arl.send_replace(String::new());
+        self.account.avatar.send_replace(String::new());
         self.forget_browser()
     }
 
@@ -428,6 +465,44 @@ impl Engine {
         match self.user().await {
             Err(Error::Network(text)) => self.store.read(|saved| saved.deezer.profile.clone()).ok_or(Error::Network(text)),
             user => Ok(user?.profile),
+        }
+    }
+
+    /// The address of the picture of whoever is signed in. Empty without one.
+    pub fn avatar(&self) -> watch::Receiver<String> {
+        self.account.avatar.subscribe()
+    }
+
+    /// Puts a picture in the account, where everyone sees it, as Deezer's site does.
+    pub async fn set_avatar(&self, picture: &[u8]) -> Result<()> {
+        let kind = image_type(picture).ok_or_else(|| Error::Data("Choose a JPEG or PNG picture".into()))?;
+        // The session of a visit ends long before its login.
+        *self.account.visit.lock().await = None;
+        let visit = self.visit().await?;
+        let mut profile = visit.user.ok_or_else(|| Error::Auth("Sign in to see your library".into()))?.profile;
+        let name = format!("picture.{kind}");
+        let edge = format!("surco{:032x}", fastrand::u128(..));
+        let mut form = format!(
+            "--{edge}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\nContent-Type: image/{kind}\r\n\r\n"
+        )
+        .into_bytes();
+        form.extend_from_slice(picture);
+        form.extend_from_slice(format!("\r\n--{edge}--\r\n").as_bytes());
+        let place = [("sid", visit.session.as_str()), ("id", &profile.id), ("resize", "1"), ("directory", "user"), ("type", "picture")];
+        let ask = self.http.post(UPLOAD).query(&place).query(&[("referer", visit.referer.as_str()), ("file", &name), ("app_name", "Deezer")]);
+        let ask = ask.header("User-Agent", BROWSER).header("Content-Type", format!("multipart/form-data; boundary={edge}")).body(form);
+        let answer: Value = ask.send().await?.error_for_status()?.json().await?;
+        if let Some((name, reason)) = answer["error"].as_object().and_then(|error| error.iter().next()) {
+            return Err(Error::Data(format!("Deezer: {}", reason.as_str().unwrap_or(name))));
+        }
+        // It has another address now, which is the answer or what the next visit tells.
+        *self.account.visit.lock().await = None;
+        match self::picture("user", &answer["results"]) {
+            Some(address) => {
+                profile.avatar_url = Some(address);
+                self.know(profile)
+            }
+            None => self.visit().await.map(drop),
         }
     }
 
@@ -795,6 +870,14 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_jpeg_or_a_png_goes_to_the_account() {
+        assert_eq!(image_type(b"\xff\xd8\xff\xe0\0\x10JFIF"), Some("jpeg"));
+        assert_eq!(image_type(b"\x89PNG\r\n\x1a\n\0"), Some("png"));
+        assert_eq!(image_type(b"GIF89a"), None);
+        assert_eq!(image_type(b""), None);
+    }
 
     #[test]
     fn an_album_is_new_for_two_weeks_and_not_before_it_is_out_nor_when_it_comes_again() {

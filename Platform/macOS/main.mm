@@ -1,5 +1,7 @@
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "MorphglassHostView.h"
+#include "Actions.h"
 #include "App.h"
 #include "Engine.h"
 #include "Settings.h"
@@ -46,6 +48,13 @@
         dispatch_async(dispatch_get_main_queue(), ^{
           work();
         });
+    };
+    options.pickAvatar = [self] {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.allowedContentTypes = @[ UTTypeJPEG, UTTypePNG ];
+        [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response) {
+          if (response == NSModalResponseOK) music::setAvatar(panel.URL.fileSystemRepresentation);
+        }];
     };
     options.restart = [self](const std::string &program) {
         _next = @(program.c_str());
