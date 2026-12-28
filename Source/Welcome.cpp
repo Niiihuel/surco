@@ -16,6 +16,9 @@
 #include "Words.h"
 #include <algorithm>
 #include <map>
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 using namespace morphglass;
 
@@ -32,6 +35,12 @@ constexpr double column = 460;
 constexpr double fading = 0.35;
 // After the last letter, before it searches.
 constexpr double typingDelay = 0.35;
+// A window of one can be as narrow as a phone, and has no finger to swipe it.
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+constexpr bool isComputer = false;
+#else
+constexpr bool isComputer = true;
+#endif
 
 // The same behind the greeting and the pages that follow, so that only what is over it changes.
 std::shared_ptr<View> makeColors() {
@@ -97,6 +106,17 @@ class Stage : public ViewController {
         return view()->bounds().size.width >= 700;
     }
 
+    // A phone on its side.
+    bool isLow() {
+        return isWide() && view()->bounds().size.height < 500;
+    }
+
+    // What is left free at each side: the camera of a phone on its side is at one of them.
+    double edge() {
+        const auto safe = view()->safeAreaInsets();
+        return std::max({safe.left, safe.right, margin});
+    }
+
     // The buttons, at the foot of the page. Gives where they begin.
     double placeButtons() {
         const auto size = view()->bounds().size;
@@ -105,7 +125,7 @@ class Stage : public ViewController {
         const double bottom = view()->safeAreaInsets().bottom;
         const double foot = size.height - (bottom > leastKeyboard ? 34 : std::max(bottom, 16.0)) - 8;
         if (isWide()) {
-            const double top = foot - 24 - buttonHeight;
+            const double top = foot - (isLow() ? 0 : 24) - buttonHeight;
             second_->setFrame({size.width / 2 - buttonWidth - 8, top, buttonWidth, buttonHeight});
             first_->setFrame({size.width / 2 + 8, top, buttonWidth, buttonHeight});
             return top;
@@ -287,15 +307,30 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
         const double top = std::min(placeButtons(), size.height - view()->safeAreaInsets().bottom);
         const double width = std::min(size.width - 2 * margin, column);
         const double left = (size.width - width) / 2;
-        double y = std::max(view()->safeAreaInsets().top, 20.0) + (wide ? 20 : 8);
-        const auto place = [&](const std::shared_ptr<View> &view, double height, double after) {
-            view->setFrame({left, y, width, height});
-            y += height + after;
-        };
-        place(title_, title_->sizeThatFits({width, 100}).height, 6);
-        // As high with a count as with what it is about, or the artists would move.
-        place(text_, 42, 12);
-        place(field_, 44, 12);
+        const bool low = isLow();
+        double y = std::max(view()->safeAreaInsets().top, low ? 12.0 : 20.0) + (low ? 0 : wide ? 20 : 8);
+        title_->setFont(Font::systemFont(low ? 22 : 32, FontWeight::Bold));
+        text_->setFont(Font::systemFont(low ? 13 : 17, FontWeight::Regular));
+        for (const auto &label : {title_, text_}) {
+            label->setTextAlignment(low ? TextAlignment::Natural : TextAlignment::Center);
+        }
+        if (low) {
+            // The words at one side and the field at the other, to leave the rest to the artists.
+            const double half = (size.width - 2 * edge() - margin) / 2;
+            title_->setFrame({edge(), y, half, 28});
+            text_->setFrame({edge(), y + 28, half, 34});
+            field_->setFrame({size.width - edge() - half, y + 9, half, 44});
+            y += 62 + 8;
+        } else {
+            const auto place = [&](const std::shared_ptr<View> &view, double height, double after) {
+                view->setFrame({left, y, width, height});
+                y += height + after;
+            };
+            place(title_, title_->sizeThatFits({width, 100}).height, 6);
+            // As high with a count as with what it is about, or the artists would move.
+            place(text_, 42, 12);
+            place(field_, 44, 12);
+        }
         genres_->setFrame({0, y, size.width, 34});
         placeGenres();
         y += genreButtons_.empty() ? 0 : 34;
@@ -604,10 +639,11 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
         const bool wide = isWide();
         const double whole = view()->bounds().size.width;
         const double spacing = wide ? 24 : 16;
-        const double side = wide ? 116 : (whole - 2 * margin - 2 * spacing) / 3;
-        const double columns = wide ? std::floor((std::min(whole, 1000.0) - 2 * margin + spacing) / (side + spacing)) : 3;
+        // As many as fit at about their size, from one side to the other.
+        const double width = std::min(whole, 1000.0) - 2 * edge();
+        const double columns = wide ? std::round((width + spacing) / (116 + spacing)) : 3;
+        const double side = (width - (columns - 1) * spacing) / columns;
         const auto item = CollectionLayoutItem::make({Dimension::absolute(side), Dimension::fractionalHeight(1)});
-        const double width = columns * side + (columns - 1) * spacing;
         const auto group = CollectionLayoutGroup::horizontal(
             {Dimension::absolute(width), Dimension::absolute(side + ArtistCell::textHeight)},
             std::vector<std::shared_ptr<CollectionLayoutItem>>(size_t(columns), item)
@@ -615,7 +651,8 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate {
         group->setInterItemSpacing(CollectionLayoutSpacing::fixed(spacing));
         auto section = CollectionLayoutSection::make(group);
         section->setInterGroupSpacing(wide ? 20 : 14);
-        const double room = std::floor((whole - width) / 2);
+        section->setContentInsetsReference(ContentInsetsReference::None);
+        const double room = (whole - width) / 2;
         section->setContentInsets({0, room, 0, room});
         return section;
     }
@@ -672,7 +709,8 @@ class AccountPage final : public Stage {
         text_->setText(tr("Your library, your playlists and full songs need a Deezer account."));
         first_->setConfiguration(buttonNamed(tr("Sign In"), true));
         first_->setAction([](const std::shared_ptr<Control> &) { Engine::shared().signIn(); });
-        const std::vector<std::shared_ptr<View>> views{icon_, title_, text_, first_, second_};
+        wheel_ = std::make_shared<ActivityIndicatorView>(ActivityIndicatorViewStyle::Large);
+        const std::vector<std::shared_ptr<View>> views{icon_, title_, text_, first_, second_, wheel_};
         for (const auto &item : views) {
             view()->addSubview(item);
         }
@@ -697,6 +735,7 @@ class AccountPage final : public Stage {
         y += iconSide + 28;
         title_->setFrame({left, y, width, titleHeight});
         text_->setFrame({left, y + titleHeight + 10, width, textHeight});
+        wheel_->setCenter({size.width / 2, size.height / 2});
     }
 
     private:
@@ -711,7 +750,7 @@ class AccountPage final : public Stage {
         // It comes once the greeting is gone, and not for whoever is in already.
         View::animate(fading, [&] {
             for (const auto &item : view()->subviews()) {
-                item->setAlpha(item == colors_ || (begun_ && !library) ? 1 : 0);
+                item->setAlpha(item == colors_ || item == wheel_ || (begun_ && !library) ? 1 : 0);
             }
         });
         // Once the sheet that says who came in is gone.
@@ -721,16 +760,33 @@ class AccountPage final : public Stage {
         // That sheet is still ending its own way out.
         view()->window()->eventDispatcher()->addTimer(Timer::create(0, false, [weak = std::weak_ptr(self())](Timer &) {
             if (const auto page = weak.lock()) {
-                presentArtists(page, [weak] {
-                    if (const auto page = weak.lock()) {
-                        page->finish();
-                    }
-                });
+                page->askForArtists();
             }
         }));
     }
 
+    // Whoever has some in the library chose them already, here, on another device or in Deezer itself.
+    void askForArtists() {
+        wheel_->startAnimating();
+        Engine::shared().page("library:artists", [weak = std::weak_ptr(self())](const Page &library) {
+            const auto page = weak.lock();
+            if (!page) {
+                return;
+            }
+            page->wheel_->stopAnimating();
+            const auto finish = [weak] {
+                if (const auto page = weak.lock()) {
+                    page->finish();
+                }
+            };
+            const bool chosen =
+                std::ranges::any_of(library.sections, [](const Section &section) { return !section.items.empty(); });
+            chosen ? finish() : presentArtists(page, finish);
+        });
+    }
+
     std::shared_ptr<View> icon_;
+    std::shared_ptr<ActivityIndicatorView> wheel_;
     bool begun_ = false;
     bool chooses_ = false;
 };
@@ -763,12 +819,11 @@ void welcome(const std::shared_ptr<ViewController> &app, std::function<void()> f
             fadeAway(app, finished);
         }
     });
-    const bool desktop = app->traitCollection().userInterfaceIdiom == UserInterfaceIdiom::Mac;
     std::vector<WelcomeGreeting> greetings{
-        {"hello", desktop ? "Get Started" : "Swipe up to open"},
-        {"hola", desktop ? "Comenzar" : "Desliza hacia arriba para abrir"},
-        {"bonjour", desktop ? "Commencer" : "Balayer vers le haut pour ouvrir"},
-        {"olá", desktop ? "Começar" : "Deslize para cima para abrir"}
+        {"hello", isComputer ? "Get Started" : "Swipe up to open"},
+        {"hola", isComputer ? "Comenzar" : "Desliza hacia arriba para abrir"},
+        {"bonjour", isComputer ? "Commencer" : "Balayer vers le haut pour ouvrir"},
+        {"olá", isComputer ? "Começar" : "Deslize para cima para abrir"}
     };
     if (std::string(catalogLanguage()) == "es") {
         std::swap(greetings[0], greetings[1]);
@@ -779,7 +834,11 @@ void welcome(const std::shared_ptr<ViewController> &app, std::function<void()> f
         }
     });
     greeting->setBackgroundView(makeColors());
-    if (!desktop) {
+    if (isComputer) {
+        TraitCollection computer;
+        computer.userInterfaceIdiom = UserInterfaceIdiom::Mac;
+        greeting->setTraitOverrides(computer);
+    } else {
         // The clock and the battery are over its colors.
         greeting->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
     }

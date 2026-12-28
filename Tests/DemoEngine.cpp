@@ -316,7 +316,8 @@ void musicPage(Music *music, uint64_t request, const char *text) {
         page.add("Browse Categories", MusicLookCategories, MusicKindCategory, "deezer:channel:", 0, 16);
     } else if (address == "artists" || address.starts_with("artists:") || address.starts_with("similar:")) {
         // MUSIC_ARTISTS=error, the first time.
-        static bool fails = std::getenv("MUSIC_ARTISTS") != nullptr;
+        const char *given = std::getenv("MUSIC_ARTISTS");
+        static bool fails = given && std::string_view(given) == "error";
         if (address == "artists" && std::exchange(fails, false)) {
             error = "The network is unreachable";
         }
@@ -366,7 +367,10 @@ void musicPage(Music *music, uint64_t request, const char *text) {
     } else if (address == "library" || address == "library:albums") {
         page.add(address == "library" ? "Recently Added" : "", MusicLookGrid, MusicKindAlbum, "deezer:album:", 0, 12);
     } else if (address == "library:artists") {
-        page.add("", MusicLookGrid, MusicKindArtist, "deezer:artist:", 0, 4);
+        // The first to ask is the welcome, about an account that has none yet. MUSIC_ARTISTS=chosen has them.
+        const char *given = std::getenv("MUSIC_ARTISTS");
+        static bool none = !given || std::string_view(given) != "chosen";
+        page.add("", MusicLookGrid, MusicKindArtist, "deezer:artist:", 0, std::exchange(none, false) ? 0 : 4);
     } else if (address == "liked") {
         std::vector<size_t> liked;
         for (size_t i = 0; i < songs().size(); ++i) {
