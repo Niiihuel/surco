@@ -775,6 +775,8 @@ void SongCell::layoutSubviews() {
         return;
     }
     const auto size = contentView()->bounds().size;
+    // It reaches into the margins, so neither the cover nor the dots touch its edge.
+    selectedBackgroundView()->setFrame({-8, 0, size.width + 16, size.height});
     const double picture = size.height >= mixedHeight ? 52 : 46;
     const double text = numbered_ ? 30 : picture + 12;
     const double middle = (size.height - picture) / 2;

@@ -41,10 +41,13 @@ std::string start() {
     options.open = phoneOpen;
     options.run = phoneRun;
     options.signIn = [] { phoneSignIn(front()); };
-    options.share = [](const std::string &text) {
+    options.share = [](const std::string &, const std::string &url) {
         UIViewController *over = front();
+        // The system asks the page itself for its title and its picture.
+        NSString *text = @(url.c_str()) ?: @"";
+        const id link = [NSURL URLWithString:text] ?: text;
         UIActivityViewController *sheet =
-            [[UIActivityViewController alloc] initWithActivityItems:@[ @(text.c_str()) ?: @"" ] applicationActivities:nil];
+            [[UIActivityViewController alloc] initWithActivityItems:@[ link ] applicationActivities:nil];
         // An iPad shows it as a popover, which comes out of somewhere.
         sheet.popoverPresentationController.sourceView = over.view;
         sheet.popoverPresentationController.sourceRect =

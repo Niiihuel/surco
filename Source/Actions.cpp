@@ -75,10 +75,15 @@ std::string encoded(std::string_view text) {
     return result;
 }
 
-// Offers a link: where most people send one, copying it and, on a phone, all that its system has.
+// Offers a link: with the sheet of a phone, and on a computer where most people send one, and copying it.
 void offer(
     const std::string &title, const std::string &url, std::shared_ptr<const Image> image, const std::weak_ptr<View> &source
 ) {
+    // A phone's own has all its apps, and the people that one writes to.
+    if (const auto &system = Engine::shared().systemShare()) {
+        system(title, url);
+        return;
+    }
     // It may have left with the menu.
     auto view = source.lock();
     if (!view || !view->window()) {
@@ -111,14 +116,6 @@ void offer(
         showNotice({tr("Link Copied"), title, {}, "link", nullptr});
     };
     activities.push_back(std::move(copy));
-    if (const auto &system = Engine::shared().systemShare()) {
-        Activity more;
-        more.identifier = "music.share.more";
-        more.title = tr("More");
-        more.image = symbol("ellipsis", 28);
-        more.perform = [system, text = title + "\n" + url](const auto &) { system(text); };
-        activities.push_back(std::move(more));
-    }
     const auto sheet = std::make_shared<ActivityViewController>(
         std::vector{SharedItem{title, url, std::move(image)}}, std::move(activities)
     );
@@ -343,7 +340,7 @@ void share(const Item &item, std::weak_ptr<View> source) {
                        title = item.subtitle.empty() ? item.name : item.name + " — " + item.subtitle](
                           std::shared_ptr<const Image> image
                       ) { offer(title, url, std::move(image), source); };
-    item.cover.empty() ? show(nullptr) : Engine::shared().picture(smallCover(item.cover), show);
+    item.cover.empty() || Engine::shared().systemShare() ? show(nullptr) : Engine::shared().picture(smallCover(item.cover), show);
 }
 
 } // namespace music

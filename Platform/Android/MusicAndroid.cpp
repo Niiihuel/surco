@@ -156,7 +156,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     phone.script = env->GetStaticMethodID(phone.native, "script", "(J[B)V");
     phone.state = env->GetStaticMethodID(phone.native, "state", "([B[B[B[B[BJJZZ)V");
     phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "()V");
-    phone.share = env->GetStaticMethodID(phone.native, "share", "([B)V");
+    phone.share = env->GetStaticMethodID(phone.native, "share", "([B[B)V");
     phone.copy = env->GetStaticMethodID(phone.native, "copy", "([B)V");
     phone.paste = env->GetStaticMethodID(phone.native, "paste", "()[B");
     phone.playerShown = env->GetStaticMethodID(phone.native, "playerShown", "(Z)V");
@@ -179,12 +179,14 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArra
             clearJNIException(env);
         }
     };
-    options.share = [](const std::string &shared) {
+    options.share = [](const std::string &title, const std::string &url) {
         if (const auto env = currentJNIEnv()) {
-            const auto text = bytes(env, shared);
-            env->CallStaticVoidMethod(phone.native, phone.share, text);
+            const auto name = bytes(env, title);
+            const auto link = bytes(env, url);
+            env->CallStaticVoidMethod(phone.native, phone.share, name, link);
             clearJNIException(env);
-            env->DeleteLocalRef(text);
+            env->DeleteLocalRef(name);
+            env->DeleteLocalRef(link);
         }
     };
     options.playerShown = [](bool shown) {

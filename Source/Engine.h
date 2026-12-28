@@ -123,8 +123,8 @@ class Engine {
         std::function<void()> signIn;
         // The full-screen player came or went. A phone can have it over its lock screen.
         std::function<void(bool shown)> playerShown;
-        // Offers a text to the other apps, as the system does. Not every one has a way.
-        std::function<void(const std::string &text)> share;
+        // Offers a link to the other apps, as the system does. Not every one has a way.
+        std::function<void(const std::string &title, const std::string &url)> share;
         // Closes the app and opens what is there, a later version of it. A phone has none: its store does that.
         std::function<void(const std::string &program)> restart;
         // For what the system draws around the app, such as the title of its window.
@@ -152,7 +152,7 @@ class Engine {
     void setSigningIn(std::function<void(const std::string &login)> handler) {
         signingIn_ = std::move(handler);
     }
-    const std::function<void(const std::string &text)> &systemShare() const {
+    const std::function<void(const std::string &title, const std::string &url)> &systemShare() const {
         return options_.share;
     }
     bool canRestart() const {

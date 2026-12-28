@@ -129,8 +129,10 @@ final class Native {
         });
     }
 
-    private static void share(byte[] text) {
-        final Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text(text));
+    private static void share(byte[] title, byte[] url) {
+        // The title is over the link in the system's sheet, and what a mail is about.
+        final Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text(url))
+                .putExtra(Intent.EXTRA_TITLE, text(title)).putExtra(Intent.EXTRA_SUBJECT, text(title));
         MAIN.post(() -> {
             if (activity != null) activity.startActivity(Intent.createChooser(send, null));
         });

@@ -15,9 +15,25 @@ index d5a4f51..4d76da0 100644
          LIGHTMORPH_REPORT_ERROR(kLogCategory, "Touch dispatch failed: ", error.what());
      }
 diff --git a/Platform/Android/java/io/github/niiihuel/morphglass/MorphglassHostView.java b/Platform/Android/java/io/github/niiihuel/morphglass/MorphglassHostView.java
-index 0e6d652..71fe210 100644
+index 0e6d652..6ea96f0 100644
 --- a/Platform/Android/java/io/github/niiihuel/morphglass/MorphglassHostView.java
 +++ b/Platform/Android/java/io/github/niiihuel/morphglass/MorphglassHostView.java
+@@ -158,7 +158,6 @@ public class MorphglassHostView extends SurfaceView implements SurfaceHolder.Cal
+                 }
+                 break;
+             case 1: // Medium
+-            case 9: // PressDown
+                 feedbackConstant = HapticFeedbackConstants.KEYBOARD_TAP;
+                 break;
+             case 10: // PressUp
+@@ -170,6 +169,7 @@ public class MorphglassHostView extends SurfaceView implements SurfaceHolder.Cal
+                 break;
+             case 2: // Heavy
+             case 4: // Rigid
++            case 9: // PressDown, which is of what is held
+                 feedbackConstant = HapticFeedbackConstants.LONG_PRESS;
+                 break;
+             case 6: // Success
 @@ -660,10 +660,6 @@ public class MorphglassHostView extends SurfaceView implements SurfaceHolder.Cal
                  modifiers,
                  event.getEventTime() * 1e-3
@@ -45,6 +61,63 @@ index 4be933c..01b78ed 100644
              write(menuBlob_.kickAmount, kickAmount(s.menuKickBase), stepWrite(s.kickRiseSpring));
              write(groupBlob_.kickAmount, kickAmount(s.groupKickBase), absorb);
              schedule(s.menuKickReturnDelay * s.speed, [this] {
+diff --git a/Source/Controllers/AlertController/AlertController.cpp b/Source/Controllers/AlertController/AlertController.cpp
+index d9fe6c6..22470b6 100644
+--- a/Source/Controllers/AlertController/AlertController.cpp
++++ b/Source/Controllers/AlertController/AlertController.cpp
+@@ -1023,6 +1023,13 @@ void AlertController::viewDidAppear(bool animated) {
+     becomeFirstResponder();
+ }
+ 
++void AlertController::viewWillDisappear(bool animated) {
++    ViewController::viewWillDisappear(animated);
++    if (const auto returnFocus = std::exchange(returnsFocus_, {})) {
++        returnFocus();
++    }
++}
++
+ void AlertController::submit() {
+     auto action = preferredAction_;
+     if (!action && actions_.size() == 1 && actions_.front()->style() == AlertAction::Style::Default) {
+diff --git a/Source/Controllers/SearchController/SearchController.cpp b/Source/Controllers/SearchController/SearchController.cpp
+index 0cbb479..963da02 100644
+--- a/Source/Controllers/SearchController/SearchController.cpp
++++ b/Source/Controllers/SearchController/SearchController.cpp
+@@ -4,7 +4,9 @@
+ //
+ 
+ #include "Morphglass/Controllers/SearchController/SearchController.h"
++#include "Source/Menus/ContextMenu/Internal/ContextMenuView.h"
+ #include "Morphglass/Application/Window.h"
++#include "Morphglass/Controllers/AlertController/AlertController.h"
+ #include "Morphglass/Views/Button/Button.h"
+ #include "Morphglass/Views/SearchBar/SearchBar.h"
+ #include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
+@@ -50,7 +52,23 @@ void SearchController::install(std::shared_ptr<ViewController> results) {
+     bar_->field_->addAction(
+         [weak](const auto &) {
+             const auto search = weak.lock();
+-            if (search && search->joinsBar_ && !search->hasQuery()) {
++            if (!search || !search->joinsBar_ || search->hasQuery()) {
++                return;
++            }
++            // A menu or an alert only borrows the keyboard. If the search ended, the items that it comes out of
++            // would move.
++            const auto window = search->bar_->window();
++            const auto responder = window ? window->firstResponder() : nullptr;
++            const auto comeBack = [weak] {
++                if (const auto search = weak.lock(); search && search->active_) {
++                    search->bar_->field_->becomeFirstResponder();
++                }
++            };
++            if (const auto menu = std::dynamic_pointer_cast<detail::contextMenu::ContextMenuView>(responder)) {
++                menu->setReturnsFocus(comeBack);
++            } else if (const auto alert = std::dynamic_pointer_cast<AlertController>(responder)) {
++                alert->returnsFocus_ = comeBack;
++            } else {
+                 search->setActive(false);
+             }
+         },
 diff --git a/Source/Controllers/TabBarController/TabBarController.cpp b/Source/Controllers/TabBarController/TabBarController.cpp
 index 4c094c3..0047626 100644
 --- a/Source/Controllers/TabBarController/TabBarController.cpp
@@ -75,6 +148,318 @@ index 4c094c3..0047626 100644
      }
      updateMinimized();
  }
+diff --git a/Source/Menus/ContextMenu/Internal/ContextMenuFlocker/ContextMenuFlocker.cpp b/Source/Menus/ContextMenu/Internal/ContextMenuFlocker/ContextMenuFlocker.cpp
+index 2d5ad5c..71b6a97 100644
+--- a/Source/Menus/ContextMenu/Internal/ContextMenuFlocker/ContextMenuFlocker.cpp
++++ b/Source/Menus/ContextMenu/Internal/ContextMenuFlocker/ContextMenuFlocker.cpp
+@@ -54,7 +54,8 @@ double seededUnit(size_t index, size_t salt) {
+ 
+ class GhostPortalView final : public View {
+     public:
+-    static std::shared_ptr<GhostPortalView> create(const std::shared_ptr<View> &source) {
++    static std::shared_ptr<GhostPortalView>
++    create(const std::shared_ptr<View> &source, const lightmorph::Rect &portalFrame) {
+         if (!source) {
+             return nullptr;
+         }
+@@ -67,8 +68,7 @@ class GhostPortalView final : public View {
+         view->portal_ = std::make_shared<lightmorph::PortalLayer>();
+         view->portal_->setSourceLayer(source->outermostLayer());
+         view->portal_->setHidesSourceLayer(false);
+-        const auto size = source->bounds().size;
+-        view->portal_->setFrame({0, 0, size.width, size.height});
++        view->portal_->setFrame(portalFrame);
+         view->layer()->addSublayer(view->portal_);
+         view->setAlpha(0);
+         return view;
+@@ -144,7 +144,7 @@ void ContextMenuFlocker::install(
+         item.hiddenInStack = (count >= 6 && i >= 3 && i + 2 < count);
+ 
+         if (const auto source = item.platter->sourceView()) {
+-            item.ghostPortal = GhostPortalView::create(source);
++            item.ghostPortal = GhostPortalView::create(source, item.platter->portalFrame());
+             if (item.ghostPortal) {
+                 item.ghostPortal->setFrame(item.sourceFrame);
+                 platterTransitionView->insertSubview(item.ghostPortal, insertCursor++);
+diff --git a/Source/Menus/ContextMenu/Internal/ContextMenuView.cpp b/Source/Menus/ContextMenu/Internal/ContextMenuView.cpp
+index c54238b..03b0aec 100644
+--- a/Source/Menus/ContextMenu/Internal/ContextMenuView.cpp
++++ b/Source/Menus/ContextMenu/Internal/ContextMenuView.cpp
+@@ -838,6 +838,9 @@ void ContextMenuView::dismiss(DismissalReason, bool animated, std::function<void
+         level.list->clearHighlightImmediately();
+     }
+     resignFirstResponder();
++    if (const auto returnFocus = std::exchange(returnsFocus_, {})) {
++        returnFocus();
++    }
+     setUserInteractionEnabled(false);
+     // The dismissal morph takes the content through a portal of its layer; the flex, its
+     // transform and its glow end with the menu.
+diff --git a/Source/Menus/ContextMenu/Internal/ContextMenuView.h b/Source/Menus/ContextMenu/Internal/ContextMenuView.h
+index c85a60a..43b3043 100644
+--- a/Source/Menus/ContextMenu/Internal/ContextMenuView.h
++++ b/Source/Menus/ContextMenu/Internal/ContextMenuView.h
+@@ -138,6 +138,11 @@ class ContextMenuView final : public View {
+         willDismiss_ = std::move(handler);
+     }
+ 
++    // Runs once, as the menu leaves the keyboard to who had it.
++    void setReturnsFocus(std::function<void()> handler) {
++        returnsFocus_ = std::move(handler);
++    }
++
+     // The menu view's continuous selection recognizer and the container's action scrubbing handoff
+     // recognizer, for inspection.
+     std::shared_ptr<ContinuousSelectionGestureRecognizer> selectionGestureRecognizer() const {
+@@ -400,5 +405,6 @@ class ContextMenuView final : public View {
+     bool lastHitTestPassedThrough_ = false;
+     std::function<void()> didDismiss_;
+     std::function<void()> willDismiss_;
++    std::function<void()> returnsFocus_;
+ };
+ } // namespace morphglass::detail::contextMenu
+diff --git a/Source/Menus/ContextMenuInteraction/ContextMenuInteraction.cpp b/Source/Menus/ContextMenuInteraction/ContextMenuInteraction.cpp
+index af165f0..37e1885 100644
+--- a/Source/Menus/ContextMenuInteraction/ContextMenuInteraction.cpp
++++ b/Source/Menus/ContextMenuInteraction/ContextMenuInteraction.cpp
+@@ -246,23 +246,15 @@ bool ContextMenuInteraction::presentMenuForConfiguration(
+             preview = previewSourceAtLocation(*location);
+         }
+         if (preview && preview->window() == window) {
+-            const auto bounds = preview->bounds();
+-            const auto center = preview->convertPointToView(
+-                {bounds.origin.x + bounds.size.width / 2, bounds.origin.y + bounds.size.height / 2}, window
+-            );
+-            if (!center) {
++            const auto frame = detail::contextMenu::MorphingPlatterView::liftedFrameInView(preview, window);
++            if (!frame) {
+                 if (handoff) {
+                     handoff->tearDownAll();
+                 }
+                 return false;
+             }
+             source.preview = preview;
+-            source.groupRect = {
+-                center->x - bounds.size.width / 2,
+-                center->y - bounds.size.height / 2,
+-                bounds.size.width,
+-                bounds.size.height
+-            };
++            source.groupRect = *frame;
+             if (handoff) {
+                 source.handedOffPlatter = std::move(handoff->primaryPlatter);
+                 source.handedOffPlatterState = handoff->primaryState;
+diff --git a/Source/Menus/ContextMenuInteraction/Internal/ClickPresentationInteraction/ClickPresentationInteraction.cpp b/Source/Menus/ContextMenuInteraction/Internal/ClickPresentationInteraction/ClickPresentationInteraction.cpp
+index 4cd8727..3c4d4db 100644
+--- a/Source/Menus/ContextMenuInteraction/Internal/ClickPresentationInteraction/ClickPresentationInteraction.cpp
++++ b/Source/Menus/ContextMenuInteraction/Internal/ClickPresentationInteraction/ClickPresentationInteraction.cpp
+@@ -41,6 +41,12 @@ void ClickPresentationInteraction::setView(const std::shared_ptr<View> &view) {
+         activeDriver_.reset();
+         state_ = State::Possible;
+     }
++    if (const auto previous = view_.lock(); feedback_ && previous != view) {
++        if (previous) {
++            previous->removeInteraction(feedback_);
++        }
++        feedback_.reset();
++    }
+     view_ = view;
+     for (const auto &driver : drivers_) {
+         driver->setView(view);
+@@ -86,6 +92,10 @@ void ClickPresentationInteraction::beginHighlightEffectIfNeeded(ClickInteraction
+     if (!window || !delegate) {
+         return;
+     }
++    if (!feedback_) {
++        feedback_ = ClickFeedbackGenerator::create(owner);
++    }
++    feedback_->prepare();
+     const auto primary = delegate->previewSourceForClickPresentationInteraction(*this);
+     if (!primary || primary->window() != window) {
+         return;
+@@ -166,6 +176,9 @@ void ClickPresentationInteraction::clickDriverDidPerformEvent(
+         const auto lifetime = shared_from_this();
+         if (delegate->presentForClickPresentationInteraction(*this, std::move(handoff))) {
+             state_ = State::Presented;
++            if (feedback_ && driver.driverStyle() == 0) {
++                feedback_->pressedDown();
++            }
+         } else {
+             state_ = State::Possible;
+         }
+diff --git a/Source/Menus/ContextMenuInteraction/Internal/ClickPresentationInteraction/ClickPresentationInteraction.h b/Source/Menus/ContextMenuInteraction/Internal/ClickPresentationInteraction/ClickPresentationInteraction.h
+index c9aa89b..8c75cfb 100644
+--- a/Source/Menus/ContextMenuInteraction/Internal/ClickPresentationInteraction/ClickPresentationInteraction.h
++++ b/Source/Menus/ContextMenuInteraction/Internal/ClickPresentationInteraction/ClickPresentationInteraction.h
+@@ -7,6 +7,7 @@
+ 
+ #include "Source/Menus/ContextMenuInteraction/Internal/ClickInteractionDriver/ClickInteractionDriver.h"
+ #include "Source/Menus/ContextMenuInteraction/Internal/GravityWellEffect/GravityWellEffect.h"
++#include "Morphglass/Feedback/ClickFeedbackGenerator/ClickFeedbackGenerator.h"
+ #include <vector>
+ 
+ namespace morphglass::detail::contextMenu {
+@@ -105,6 +106,7 @@ class ClickPresentationInteraction final : public ClickInteractionDriverDelegate
+     std::weak_ptr<ClickInteractionDriver> activeDriver_;
+     std::weak_ptr<View> view_;
+     std::shared_ptr<GravityWellEffect> activeEffect_;
++    std::shared_ptr<ClickFeedbackGenerator> feedback_;
+     State state_ = State::Possible;
+ };
+ 
+diff --git a/Source/Menus/ContextMenuInteraction/Internal/MorphingPlatterView/MorphingPlatterView.cpp b/Source/Menus/ContextMenuInteraction/Internal/MorphingPlatterView/MorphingPlatterView.cpp
+index 022647f..97f7f62 100644
+--- a/Source/Menus/ContextMenuInteraction/Internal/MorphingPlatterView/MorphingPlatterView.cpp
++++ b/Source/Menus/ContextMenuInteraction/Internal/MorphingPlatterView/MorphingPlatterView.cpp
+@@ -7,7 +7,9 @@
+ #include "Scene/PortalLayer.h"
+ #include "Morphglass/Animation/Spring.h"
+ #include "Morphglass/Application/Window.h"
++#include "Morphglass/Views/CollectionView/CollectionViewCell.h"
+ #include "Morphglass/Views/View/MultiLayer.h"
++#include "Source/Views/CollectionView/Internal/Geometry.h"
+ #include <algorithm>
+ #include <cmath>
+ 
+@@ -42,6 +44,12 @@ bool hasPositiveRadius(const lightmorph::CornerRadii &radii) {
+     return radii.topLeft > 0 || radii.bottomLeft > 0 || radii.bottomRight > 0 || radii.topRight > 0;
+ }
+ 
++lightmorph::Rect liftedRect(const View &view) {
++    const auto cell = dynamic_cast<const CollectionViewCell *>(&view);
++    const auto background = cell ? cell->selectedBackgroundView() : nullptr;
++    return background ? collectionView::geometry::unionRect(view.bounds(), background->frame()) : view.bounds();
++}
++
+ } // namespace
+ 
+ std::shared_ptr<MorphingPlatterView> MorphingPlatterView::createForHighlight(
+@@ -104,8 +112,7 @@ void MorphingPlatterView::buildAndAttach(
+     collapsedClippingView_->addSubview(collapsedTransformView_);
+ 
+     sourceView_ = sourceView;
+-    const auto sourceBounds = sourceView->bounds();
+-    collapsedSize_ = sourceBounds.size;
++    updatePortalFrame(*sourceView);
+     expandedSize_ = collapsedSize_;
+ 
+     sourceRadii_ = sourceView->layer()->cornerRadii();
+@@ -270,26 +277,41 @@ void MorphingPlatterView::setPresentationAppearance(
+     layoutMorphingContents();
+ }
+ 
+-std::optional<lightmorph::Rect>
+-MorphingPlatterView::currentSourceFrameInView(const std::shared_ptr<View> &targetView) const {
+-    const auto source = sourceView_.lock();
++std::optional<lightmorph::Rect> MorphingPlatterView::liftedFrameInView(
++    const std::shared_ptr<View> &source, const std::shared_ptr<View> &targetView
++) {
+     if (!source || !targetView || source->window() != targetView->window()) {
+         return std::nullopt;
+     }
+-    const auto sourceBounds = source->bounds();
++    const auto lifted = liftedRect(*source);
+     const auto center = source->convertPointToView(
+-        {sourceBounds.origin.x + sourceBounds.size.width / 2,
+-         sourceBounds.origin.y + sourceBounds.size.height / 2},
+-        targetView
++        {lifted.origin.x + lifted.size.width / 2, lifted.origin.y + lifted.size.height / 2}, targetView
+     );
+     if (!center) {
+         return std::nullopt;
+     }
+     return lightmorph::Rect{
+-        center->x - sourceBounds.size.width / 2,
+-        center->y - sourceBounds.size.height / 2,
+-        sourceBounds.size.width,
+-        sourceBounds.size.height
++        center->x - lifted.size.width / 2,
++        center->y - lifted.size.height / 2,
++        lifted.size.width,
++        lifted.size.height
++    };
++}
++
++std::optional<lightmorph::Rect>
++MorphingPlatterView::currentSourceFrameInView(const std::shared_ptr<View> &targetView) const {
++    return liftedFrameInView(sourceView_.lock(), targetView);
++}
++
++void MorphingPlatterView::updatePortalFrame(const View &source) {
++    const auto lifted = liftedRect(source);
++    const auto bounds = source.bounds();
++    collapsedSize_ = lifted.size;
++    portalFrame_ = {
++        bounds.origin.x - lifted.origin.x,
++        bounds.origin.y - lifted.origin.y,
++        bounds.size.width,
++        bounds.size.height
+     };
+ }
+ 
+@@ -333,7 +355,7 @@ bool MorphingPlatterView::updateHighlightGeometry() {
+         return false;
+     }
+     lastSourceFrame_ = *frame;
+-    collapsedSize_ = frame->size;
++    updatePortalFrame(*sourceView_.lock());
+     if (!expandedPreviewView_) {
+         expandedSize_ = collapsedSize_;
+     }
+@@ -372,7 +394,7 @@ void MorphingPlatterView::layoutMorphingContents() {
+     collapsedClippingView_->setFrame({0, 0, size.width, size.height});
+     collapsedTransformView_->setBounds({0, 0, collapsedSize_.width, collapsedSize_.height});
+     collapsedTransformView_->setCenter({size.width / 2, size.height / 2});
+-    portalLayer_->setFrame({0, 0, collapsedSize_.width, collapsedSize_.height});
++    portalLayer_->setFrame(portalFrame_);
+ 
+     if (expandedPreviewView_ && collapsedSize_.width > 0 && collapsedSize_.height > 0 &&
+         expandedSize_.width > 0 && expandedSize_.height > 0) {
+diff --git a/Source/Menus/ContextMenuInteraction/Internal/MorphingPlatterView/MorphingPlatterView.h b/Source/Menus/ContextMenuInteraction/Internal/MorphingPlatterView/MorphingPlatterView.h
+index 1224299..527f813 100644
+--- a/Source/Menus/ContextMenuInteraction/Internal/MorphingPlatterView/MorphingPlatterView.h
++++ b/Source/Menus/ContextMenuInteraction/Internal/MorphingPlatterView/MorphingPlatterView.h
+@@ -61,6 +61,10 @@ class MorphingPlatterView final : public View {
+         return collapsedSize_;
+     }
+ 
++    const lightmorph::Rect &portalFrame() const {
++        return portalFrame_;
++    }
++
+     lightmorph::Size expandedSize() const {
+         return expandedSize_;
+     }
+@@ -96,6 +100,11 @@ class MorphingPlatterView final : public View {
+     // Presentation mode controls (driven by ContextMenuView / ContextMenuFlocker after handoff).
+     void setPresentationAppearance(double shadowOpacity, double radiusProgress, double expansionProgress);
+ 
++    // What of a view lifts, in the coordinates of another in its window: a cell with all of its background, which can
++    // reach out of it, as in UIKit.
++    static std::optional<lightmorph::Rect>
++    liftedFrameInView(const std::shared_ptr<View> &source, const std::shared_ptr<View> &targetView);
++
+     // Computes the current source frame in `window` coordinates (if the source view is still attached).
+     std::optional<lightmorph::Rect> currentSourceFrameInView(const std::shared_ptr<View> &targetView) const;
+ 
+@@ -114,6 +123,8 @@ class MorphingPlatterView final : public View {
+         const std::shared_ptr<View> &sourceView, const std::shared_ptr<Window> &window, bool handedOff
+     );
+ 
++    void updatePortalFrame(const View &source);
++
+     bool updateHighlightGeometry();
+ 
+     void applyHighlightVisualState();
+@@ -132,6 +143,8 @@ class MorphingPlatterView final : public View {
+     std::shared_ptr<View> expandedPreviewView_;
+ 
+     lightmorph::Size collapsedSize_;
++    // Of the whole source in the platter.
++    lightmorph::Rect portalFrame_;
+     lightmorph::Size expandedSize_;
+     lightmorph::CornerRadii sourceRadii_;
+     lightmorph::CornerRadii targetCollapsedRadii_;
 diff --git a/Source/Views/ScrollView/ScrollView.cpp b/Source/Views/ScrollView/ScrollView.cpp
 index d3c3162..5eb26b4 100644
 --- a/Source/Views/ScrollView/ScrollView.cpp
@@ -105,6 +490,33 @@ index d3c3162..5eb26b4 100644
          )
      };
  }
+diff --git a/include/Morphglass/Controllers/AlertController/AlertController.h b/include/Morphglass/Controllers/AlertController/AlertController.h
+index 8502e05..981ee3a 100644
+--- a/include/Morphglass/Controllers/AlertController/AlertController.h
++++ b/include/Morphglass/Controllers/AlertController/AlertController.h
+@@ -120,10 +120,13 @@ class AlertController final : public ViewController {
+ 
+     void viewDidAppear(bool animated) override;
+ 
++    void viewWillDisappear(bool animated) override;
++
+     private:
+     friend class detail::alert::AlertView;
+     friend class detail::alert::AlertPresentationController;
+     friend class PopoverPresentationController;
++    friend class SearchController;
+ 
+     AlertController(std::string title, std::string message, Style style);
+ 
+@@ -146,6 +149,8 @@ class AlertController final : public ViewController {
+     std::vector<std::shared_ptr<TextField>> textFields_;
+     std::shared_ptr<AlertAction> preferredAction_;
+     std::shared_ptr<detail::alert::AlertView> alertView_;
++    // Leaves the keyboard to who had it.
++    std::function<void()> returnsFocus_;
+     std::shared_ptr<detail::alert::AlertTransitioningDelegate> transitioningDelegate_;
+     bool dismissing_ = false;
+ };
 diff --git a/include/Morphglass/Controllers/TabBarController/TabBarController.h b/include/Morphglass/Controllers/TabBarController/TabBarController.h
 index 6908d25..cc061a5 100644
 --- a/include/Morphglass/Controllers/TabBarController/TabBarController.h
