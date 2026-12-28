@@ -87,6 +87,66 @@ std::shared_ptr<AsyncImageView> makeCover(double radius) {
     return cover;
 }
 
+CoverName::CoverName() : label_(makeLabel(17, FontWeight::Bold)) {
+    setUserInteractionEnabled(false);
+    // It is said by what the cover is of.
+    setAccessibilityElementsHidden(true);
+    label_->setNumberOfLines(2);
+    label_->setAdjustsFontSizeToFitWidth(true);
+    label_->setMinimumScaleFactor(0.6);
+}
+
+void CoverName::show(const Item &item, const std::function<void(double part)> &placed) {
+    if (!label_->superview()) {
+        addSubview(label_);
+    }
+    const auto place = [this, placed](double part) {
+        part_ = part;
+        setHidden(part == 0);
+        if (placed) {
+            placed(part);
+        }
+        setNeedsLayout();
+    };
+    label_->setText(item.name);
+    const auto cover = item.address.starts_with("deezer:mix:") ? smallCover(item.cover) : "";
+    if (cover == cover_ && !cover.empty()) {
+        place(part_);
+        return;
+    }
+    cover_ = cover;
+    place(0);
+    if (cover.empty()) {
+        return;
+    }
+    Engine::shared().picture(
+        cover,
+        [weak = std::weak_ptr(std::static_pointer_cast<CoverName>(shared_from_this())), cover,
+         place](const std::shared_ptr<const Image> &image) {
+            const auto view = weak.lock();
+            std::vector<uint8_t> pixels;
+            const auto size = image ? image->pixelSize() : lightmorph::Size{};
+            if (view && view->cover_ == cover && image &&
+                image->source()->rasterize(size_t(size.width), size_t(size.height), size, pixels)) {
+                const auto blank = blankOf(pixels, size_t(size.width));
+                view->label_->setTextColor(blank.front);
+                place(blank.part);
+            }
+        }
+    );
+}
+
+void CoverName::layoutSubviews() {
+    View::layoutSubviews();
+    const auto size = bounds().size;
+    const double inset = size.width * 0.07;
+    const double width = size.width - 2 * inset;
+    label_->setFont(Font::systemFont(size.width * 0.115, FontWeight::Bold));
+    // Right over what the cover shows.
+    const double height = std::min(label_->sizeThatFits({width, 1000}).height, size.width * 0.3);
+    label_->setFrame({inset, size.height * part_ - inset * 0.7 - height, width, height});
+}
+
 std::shared_ptr<Slider> makeTimeline() {
     auto slider = std::make_shared<Slider>();
     slider->setSliderStyle(SliderStyle::Thumbless);
@@ -511,7 +571,10 @@ void CoverCell::configure(const Item &item) {
         for (const auto &view : views) {
             contentView()->addSubview(view);
         }
+        name_ = std::make_shared<CoverName>();
+        cover_->addSubview(name_);
     }
+    name_->show(item);
     round_ = item.kind == MusicKindArtist;
     cover_->setURL(smallCover(item.cover));
     title_->setText(item.name);
@@ -554,7 +617,14 @@ void FeatureCell::configure(const Item &item) {
         contentView()->addSubview(subtitle_);
         title_ = makeLabel(16, FontWeight::Semibold, Color::white());
         contentView()->addSubview(title_);
+        name_ = std::make_shared<CoverName>();
+        cover_->addSubview(name_);
     }
+    name_->show(item, [this](double part) {
+        title_->setHidden(part > 0);
+        named_ = part;
+        setNeedsLayout();
+    });
     cover_->setURL(item.cover);
     title_->setText(item.name);
     subtitle_->setText(item.subtitle);
@@ -575,7 +645,11 @@ void FeatureCell::layoutSubviews() {
     }
     const auto size = contentView()->bounds().size;
     cover_->setFrame({0, 0, size.width, size.height});
-    shade_->setFrame({0, size.height * 0.4, size.width, size.height * 0.6});
+    // The kit makes all that is in a cover as large as it is.
+    const auto clear = Color::black().withAlphaComponent(0);
+    shade_->setGradient(Gradient::linear(
+        {{clear, 0}, {clear, std::max(0.4, named_)}, {Color::black().withAlphaComponent(0.75f), 1}}
+    ));
     const double width = size.width - 32;
     const double words = subtitle_->text().empty() ? 0 : std::min(54.0, subtitle_->sizeThatFits({width, 100}).height);
     subtitle_->setFrame({16, size.height - 16 - words, width, words});

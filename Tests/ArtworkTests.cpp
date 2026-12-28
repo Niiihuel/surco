@@ -78,6 +78,21 @@ int main() {
         std::puts("the bars of a film are not those it has");
         ++failures;
     }
+    // A cover of 20 by 20 with as many rows of one color, but for the noise of a JPEG, at its top.
+    const auto blank = [](size_t rows, uint8_t light) {
+        std::vector<uint8_t> cover;
+        for (size_t i = 0; i < 20 * 20; ++i) {
+            const auto shown = uint8_t(i / 20 < rows ? light + i % 4 : i % 2 * 200);
+            cover.insert(cover.end(), {shown, shown, shown, 255});
+        }
+        return music::blankOf(cover, 20);
+    };
+    if (blank(11, 230).part != 0.55 || blank(11, 230).front != morphglass::Color::black() ||
+        blank(11, 20).front != morphglass::Color::white() || blank(2, 230).part != 0 || blank(20, 230).part != 0 ||
+        music::blankOf({}, 0).part != 0) {
+        std::puts("the empty part of a cover is not what it has");
+        ++failures;
+    }
     // A drop that comes from under an island or a round hole: apart, then joined, and never outside of where both are.
     for (const double width : {126.0, 26.0}) {
         const double height = std::min(width, 37.0);

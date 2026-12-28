@@ -309,7 +309,7 @@ void musicPage(Music *music, uint64_t request, const char *text) {
     const char *description = "";
     const char *cover = "";
     if (address == "home") {
-        page.add("Top Picks for You", MusicLookShelf, MusicKindPlaylist, "deezer:playlist:", 0, 6);
+        page.add("Top Picks for You", MusicLookShelf, MusicKindPlaylist, "deezer:mix:", 0, 6);
         page.add("Recently Played", MusicLookShelf, MusicKindAlbum, "deezer:album:", 4, 10);
         page.add("Artists", MusicLookShelf, MusicKindArtist, "deezer:artist:", 1, 4);
     } else if (address == "browse") {

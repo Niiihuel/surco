@@ -36,6 +36,14 @@ std::vector<uint8_t> dimmedPicture(std::span<const uint8_t> pixels, size_t width
 // How much of the height of a still of a film, in BGRA, each of its black bars is, or zero without them.
 double barsOf(std::span<const uint8_t> pixels, size_t width);
 
+// How much of the height of a cover, in BGRA, is of only one color from its top, and what can be read over it. Zero
+// when it is little or all of it.
+struct Blank {
+    double part = 0;
+    morphglass::Color front;
+};
+Blank blankOf(std::span<const uint8_t> pixels, size_t width);
+
 // A picture so blurred that only its colors are left, behind a page.
 class Backdrop final : public morphglass::View {
     public:

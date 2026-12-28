@@ -221,6 +221,26 @@ double barsOf(std::span<const uint8_t> pixels, size_t width) {
     return double(std::max(above, below) + 1) / double(height);
 }
 
+Blank blankOf(std::span<const uint8_t> pixels, size_t width) {
+    const size_t height = width ? pixels.size() / (width * 4) : 0;
+    if (height == 0) {
+        return {};
+    }
+    // What a JPEG changes of a color.
+    constexpr int noise = 12;
+    size_t same = 0;
+    while (same < width * height && std::abs(pixels[same * 4] - pixels[0]) < noise &&
+           std::abs(pixels[same * 4 + 1] - pixels[1]) < noise && std::abs(pixels[same * 4 + 2] - pixels[2]) < noise) {
+        ++same;
+    }
+    const double part = double(same / width) / double(height);
+    if (part < 0.25 || part > 0.9) {
+        return {};
+    }
+    const Color back(float(pixels[2]) / 255, float(pixels[1]) / 255, float(pixels[0]) / 255);
+    return {part, luminance(back) > 0.3 ? Color::black() : Color::white()};
+}
+
 std::vector<uint8_t> dimmedPicture(std::span<const uint8_t> pixels, size_t width) {
     if (width < dimmedSide || pixels.size() != width * width * 4) {
         return {};

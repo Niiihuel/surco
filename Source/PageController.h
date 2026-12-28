@@ -176,6 +176,7 @@ class PageController final : public morphglass::ViewController,
     std::vector<Section> sections_;
     // The picture behind.
     std::shared_ptr<Artwork> artwork_;
+    std::shared_ptr<CoverName> coverName_;
     double beside_ = -1;
     std::shared_ptr<Portrait> portrait_;
     std::shared_ptr<morphglass::Label> name_;

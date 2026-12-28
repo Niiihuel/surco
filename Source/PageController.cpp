@@ -197,6 +197,8 @@ void PageController::viewDidLoad() {
                 controller->name_->setTextColor(shades.front);
             }
         });
+        coverName_ = std::make_shared<CoverName>();
+        artwork_->addSubview(coverName_);
         view()->addSubview(artwork_);
         updatePicture();
     }
@@ -340,6 +342,7 @@ void PageController::updatePicture() {
     placeArtwork();
     if (hasPicture()) {
         artwork_->setURL(page_.cover);
+        coverName_->show({.address = address_, .name = page_.title, .cover = page_.cover});
     } else {
         view()->setBackgroundColor(Color::systemBackground());
     }
@@ -388,6 +391,7 @@ void PageController::placeArtwork() {
     const double scale = 1 + std::max(0.0, -moved) / place.end;
     artwork_->setMetrics(place.left, place.side, place.end, 1);
     artwork_->setEdge(place.edge);
+    coverName_->setFrame({place.left, 0, place.side, place.side});
     artwork_->setBounds({0, 0, width, height});
     artwork_->setTransform(lightmorph::Transform3D::scale(scale, scale));
     artwork_->setCenter({width / 2, height * scale / 2 - std::max(0.0, moved)});

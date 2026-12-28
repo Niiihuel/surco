@@ -34,6 +34,22 @@ std::shared_ptr<morphglass::AsyncImageView> makeCover(double radius);
 // How far the song is, that goes to another part of it once it is let go.
 std::shared_ptr<morphglass::Slider> makeTimeline();
 
+// The name of a mix over its cover: Deezer leaves the upper part of those that it makes for someone empty for it.
+class CoverName final : public morphglass::View {
+    public:
+    CoverName();
+    // `placed` is told how much of the height of the cover is for it, which is none for most.
+    void show(const Item &item, const std::function<void(double part)> &placed = {});
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::shared_ptr<morphglass::Label> label_;
+    std::string cover_;
+    double part_ = 0;
+};
+
 // Such as 3:07.
 std::string timeText(uint64_t milliseconds);
 
@@ -127,6 +143,7 @@ class CoverCell final : public morphglass::CollectionViewCell {
 
     private:
     std::shared_ptr<morphglass::AsyncImageView> cover_;
+    std::shared_ptr<CoverName> name_;
     std::shared_ptr<morphglass::Label> title_;
     std::shared_ptr<morphglass::Label> subtitle_;
     bool round_ = false;
@@ -143,9 +160,12 @@ class FeatureCell final : public morphglass::CollectionViewCell {
 
     private:
     std::shared_ptr<morphglass::AsyncImageView> cover_;
+    std::shared_ptr<CoverName> name_;
     std::shared_ptr<morphglass::GradientView> shade_;
     std::shared_ptr<morphglass::Label> title_;
     std::shared_ptr<morphglass::Label> subtitle_;
+    // How much of its height has the name of a mix.
+    double named_ = 0;
 };
 
 class CategoryCell final : public morphglass::CollectionViewCell {
