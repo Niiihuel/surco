@@ -82,7 +82,7 @@ index 1f78034..c303e17 100644
  
  std::optional<std::array<float, 4>> accumulatorRegion(const DeferredGroup &group, const CaptureTarget &capture, double renderScale) {
 diff --git a/Source/Platform/Vulkan/Composite.cpp b/Source/Platform/Vulkan/Composite.cpp
-index cbd66b1..71bd9d7 100644
+index cbd66b1..b302335 100644
 --- a/Source/Platform/Vulkan/Composite.cpp
 +++ b/Source/Platform/Vulkan/Composite.cpp
 @@ -96,7 +96,8 @@ void fillColorBlendState(
@@ -122,6 +122,15 @@ index cbd66b1..71bd9d7 100644
  
      const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
      VkPipelineDynamicStateCreateInfo dynamicState{};
+@@ -610,7 +611,7 @@ VkPipeline CompositePipelines::pipeline(
+     pipelineInfo.pDynamicState = &dynamicState;
+     pipelineInfo.layout = layout_;
+     pipelineInfo.renderPass = renderPass;
+-    pipelineInfo.subpass = 0;
++    pipelineInfo.subpass = encoder_.drawingSubpass(passMode);
+ 
+     VkPipeline created = VK_NULL_HANDLE;
+     if (vkCreateGraphicsPipelines(device_.device(), device_.pipelineCache(), 1, &pipelineInfo, nullptr, &created) != VK_SUCCESS) {
 @@ -718,7 +719,7 @@ VkPipeline CompositePipelines::shadowPipeline(
  
      VkPipelineColorBlendAttachmentState blendAttachments[2]{};
@@ -131,6 +140,15 @@ index cbd66b1..71bd9d7 100644
  
      const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
      VkPipelineDynamicStateCreateInfo dynamicState{};
+@@ -739,7 +740,7 @@ VkPipeline CompositePipelines::shadowPipeline(
+     pipelineInfo.pDynamicState = &dynamicState;
+     pipelineInfo.layout = shadowPipelineLayout_;
+     pipelineInfo.renderPass = renderPass;
+-    pipelineInfo.subpass = 0;
++    pipelineInfo.subpass = encoder_.drawingSubpass(passMode);
+ 
+     VkPipeline created = VK_NULL_HANDLE;
+     if (vkCreateGraphicsPipelines(device_.device(), device_.pipelineCache(), 1, &pipelineInfo, nullptr, &created) != VK_SUCCESS) {
 @@ -814,7 +815,7 @@ VkPipeline CompositePipelines::createExtendedPipeline(
  
      VkPipelineColorBlendAttachmentState blendAttachments[2]{};
@@ -140,6 +158,15 @@ index cbd66b1..71bd9d7 100644
  
      const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
      VkPipelineDynamicStateCreateInfo dynamicState{};
+@@ -835,7 +836,7 @@ VkPipeline CompositePipelines::createExtendedPipeline(
+     pipelineInfo.pDynamicState = &dynamicState;
+     pipelineInfo.layout = pipelineLayout;
+     pipelineInfo.renderPass = renderPass;
+-    pipelineInfo.subpass = 0;
++    pipelineInfo.subpass = encoder_.drawingSubpass(passMode);
+ 
+     VkPipeline created = VK_NULL_HANDLE;
+     if (vkCreateGraphicsPipelines(device_.device(), device_.pipelineCache(), 1, &pipelineInfo, nullptr, &created) != VK_SUCCESS) {
 @@ -1013,7 +1014,7 @@ VkPipeline CompositePipelines::sdfEffectPipeline(
  
      VkPipelineColorBlendAttachmentState blendAttachments[2]{};
@@ -149,6 +176,15 @@ index cbd66b1..71bd9d7 100644
  
      const VkDynamicState dynamicStates[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR};
      VkPipelineDynamicStateCreateInfo dynamicState{};
+@@ -1034,7 +1035,7 @@ VkPipeline CompositePipelines::sdfEffectPipeline(
+     pipelineInfo.pDynamicState = &dynamicState;
+     pipelineInfo.layout = sdfEffectPipelineLayouts_[kind];
+     pipelineInfo.renderPass = renderPass;
+-    pipelineInfo.subpass = 0;
++    pipelineInfo.subpass = encoder_.drawingSubpass(passMode);
+ 
+     VkPipeline created = VK_NULL_HANDLE;
+     if (vkCreateGraphicsPipelines(device_.device(), device_.pipelineCache(), 1, &pipelineInfo, nullptr, &created) != VK_SUCCESS) {
 @@ -1774,6 +1775,12 @@ PreparedCompositeRun prepareCompositeRun(
          }
      }
@@ -203,7 +239,7 @@ index 98940df..9381ad3 100644
  };
  
 diff --git a/Source/Platform/Vulkan/CornerMask.cpp b/Source/Platform/Vulkan/CornerMask.cpp
-index 5088918..934ec9d 100644
+index 5088918..08b973f 100644
 --- a/Source/Platform/Vulkan/CornerMask.cpp
 +++ b/Source/Platform/Vulkan/CornerMask.cpp
 @@ -306,7 +306,7 @@ VkPipeline CornerMaskPipelines::pipeline(Kind kind, VkFormat format, RenderPassM
@@ -215,6 +251,15 @@ index 5088918..934ec9d 100644
          #if defined( VK_EXT_rasterization_order_attachment_access )
          colorBlend.flags = VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT;
          #endif
+@@ -333,7 +333,7 @@ VkPipeline CornerMaskPipelines::pipeline(Kind kind, VkFormat format, RenderPassM
+     pipelineInfo.pDynamicState = &dynamicState;
+     pipelineInfo.layout = pipelineLayout;
+     pipelineInfo.renderPass = renderPass;
+-    pipelineInfo.subpass = 0;
++    pipelineInfo.subpass = encoder_.drawingSubpass(passMode);
+ 
+     VkPipeline created = VK_NULL_HANDLE;
+     if (vkCreateGraphicsPipelines(device_.device(), device_.pipelineCache(), 1, &pipelineInfo, nullptr, &created) != VK_SUCCESS) {
 @@ -350,14 +350,14 @@ bool CornerMaskPipelines::hasPipelines(VkFormat format) {
  }
  
@@ -339,7 +384,7 @@ index 5088918..934ec9d 100644
      return true;
  }
 diff --git a/Source/Platform/Vulkan/Device.cpp b/Source/Platform/Vulkan/Device.cpp
-index cb282d1..465d826 100644
+index cb282d1..597a8cf 100644
 --- a/Source/Platform/Vulkan/Device.cpp
 +++ b/Source/Platform/Vulkan/Device.cpp
 @@ -8,6 +8,7 @@
@@ -359,7 +404,7 @@ index cb282d1..465d826 100644
              enabledDeviceExtensions.push_back(VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME);
              rasterOrderFeatures.pNext = devicePNext;
              devicePNext = &rasterOrderFeatures;
-@@ -547,6 +548,22 @@ bool Device::initialize(const Options &options) {
+@@ -547,6 +548,27 @@ bool Device::initialize(const Options &options) {
      }
      #endif
  
@@ -370,12 +415,17 @@ index cb282d1..465d826 100644
 +        // Its draws read what was there before the pass drew (Adreno 830): masked corners showed what they cover.
 +        capabilities_.ownReads = OwnReads::barriers;
 +    }
++    capabilities_.ownReadsNeedSecondSubpass = properties.vendorID == kQualcomm;
 +    if (const char *value = std::getenv("LIGHTMORPH_OWN_READS")) {
 +        const std::string_view name(value);
 +        if (name == "none") {
 +            capabilities_.ownReads = OwnReads::none;
 +        } else if (name == "barriers") {
 +            capabilities_.ownReads = OwnReads::barriers;
++            capabilities_.ownReadsNeedSecondSubpass = false;
++        } else if (name == "subpass") {
++            capabilities_.ownReads = OwnReads::barriers;
++            capabilities_.ownReadsNeedSecondSubpass = true;
 +        }
 +    }
 +
@@ -383,7 +433,7 @@ index cb282d1..465d826 100644
      // With the version 1.1 come the extensions these are made over.
      const std::array<const char *, 4> bufferExtensions = {
 diff --git a/Source/Platform/Vulkan/Device.h b/Source/Platform/Vulkan/Device.h
-index 2401a6b..85de817 100644
+index 2401a6b..1f9c103 100644
 --- a/Source/Platform/Vulkan/Device.h
 +++ b/Source/Platform/Vulkan/Device.h
 @@ -21,6 +21,16 @@
@@ -403,16 +453,20 @@ index 2401a6b..85de817 100644
  /// Native limits and per-format optimal-tiling feature bits queried from `VkPhysicalDevice`.
  struct DeviceCapabilities {
      uint32_t maxTextureDimension2D = 0;
-@@ -39,7 +49,7 @@ struct DeviceCapabilities {
+@@ -39,7 +49,11 @@ struct DeviceCapabilities {
      bool supportsSurfaceMaintenance = false;
      bool supportsPresentationFences = false;
      bool supportsIncrementalPresent = false;
 -    bool supportsRasterizationOrderColorAttachmentAccess = false;
 +    OwnReads ownReads = OwnReads::none;
++    /// A pass that reads its own attachment draws in a second subpass, after an empty one. With a single one the
++    /// driver may draw to memory while the reads come from tile memory that nothing filled: static where a pass
++    /// that loads draws little of a large image (Qualcomm's driver, Adreno 830).
++    bool ownReadsNeedSecondSubpass = false;
      bool supportsLazilyAllocatedMemory = false;
      /// The driver clears an attachment with a draw shaded at 2 x 2, which loses texels while an earlier
      /// pass still shades (RADV on RDNA 3, seen up to Mesa 26.3): a pass that clears waits for it.
-@@ -48,12 +58,19 @@ struct DeviceCapabilities {
+@@ -48,12 +62,19 @@ struct DeviceCapabilities {
      /// frames (RADV on the Radeon 780M, Mesa 26.3): large pooled textures go without it.
      /// shortcut: only the chip it was measured on, add others when they are seen to lose blocks.
      bool compressionLosesBlocks = false;
@@ -433,7 +487,7 @@ index 2401a6b..85de817 100644
      bool supportsFormat(VkFormat format, VkImageUsageFlags usage, bool blendedAttachment = false) const;
      bool supportsLinearFiltering(VkFormat format) const;
 diff --git a/Source/Platform/Vulkan/Filters/FilterPipelines.cpp b/Source/Platform/Vulkan/Filters/FilterPipelines.cpp
-index 3322e1f..d0cf296 100644
+index 3322e1f..e59e1b0 100644
 --- a/Source/Platform/Vulkan/Filters/FilterPipelines.cpp
 +++ b/Source/Platform/Vulkan/Filters/FilterPipelines.cpp
 @@ -329,7 +329,7 @@ VkPipeline FilterPipelines::pipeline(Kind kind, VkFormat format) {
@@ -456,6 +510,15 @@ index 3322e1f..d0cf296 100644
      #endif
      colorBlend.attachmentCount = passMode == RenderPassMode::cornerMaskAttachment ? 2u : 1u;
      colorBlend.pAttachments = colorAttachments;
+@@ -416,7 +418,7 @@ VkPipeline FilterPipelines::vibrantCompositePipeline(VkFormat format, RenderPass
+     pipelineInfo.pDynamicState = &dynamicState;
+     pipelineInfo.layout = vibrantCompositePipelineLayout_;
+     pipelineInfo.renderPass = renderPass;
+-    pipelineInfo.subpass = 0;
++    pipelineInfo.subpass = encoder_.drawingSubpass(passMode);
+ 
+     VkPipeline created = VK_NULL_HANDLE;
+     if (vkCreateGraphicsPipelines(device_.device(), device_.pipelineCache(), 1, &pipelineInfo, nullptr, &created) !=
 @@ -521,8 +523,9 @@ bool FilterPipelines::recordVibrantComposite(
                  {static_cast<int32_t>(scissorRect[0]), static_cast<int32_t>(scissorRect[1])},
                  {scissorRect[2], scissorRect[3]},
@@ -498,7 +561,7 @@ index 3fe72d6..af3ab0e 100644
              if (device_.capabilities().supportsIndependentBlend) {
                  vibrantCompositePipeline(format, RenderPassMode::cornerMaskAttachment);
 diff --git a/Source/Platform/Vulkan/FrameEncoder.cpp b/Source/Platform/Vulkan/FrameEncoder.cpp
-index 5c282f7..4d44487 100644
+index 5c282f7..8b61753 100644
 --- a/Source/Platform/Vulkan/FrameEncoder.cpp
 +++ b/Source/Platform/Vulkan/FrameEncoder.cpp
 @@ -6,6 +6,7 @@
@@ -559,12 +622,26 @@ index 5c282f7..4d44487 100644
          return VK_NULL_HANDLE;
      }
      const RenderPassKey key{format, loadOp, storeOp, mode};
-@@ -136,9 +164,15 @@ VkRenderPass FrameEncoder::renderPass(
-     subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
-     subpass.colorAttachmentCount = dualAttachment ? 2u : 1u;
-     subpass.pColorAttachments = colorRefs;
-+    const VkSubpassDependency ownWrites{
-+        0, 0, kOwnStages, kOwnStages, kOwnWrites, kOwnAccesses, VK_DEPENDENCY_BY_REGION_BIT
+@@ -132,13 +160,25 @@ VkRenderPass FrameEncoder::renderPass(
+     inputRefs[0] = {0, VK_IMAGE_LAYOUT_GENERAL};
+     inputRefs[1] = {1, VK_IMAGE_LAYOUT_GENERAL};
+ 
+-    VkSubpassDescription subpass{};
+-    subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
+-    subpass.colorAttachmentCount = dualAttachment ? 2u : 1u;
+-    subpass.pColorAttachments = colorRefs;
++    // The last subpass draws; one before it is empty.
++    const uint32_t drawing = drawingSubpass(mode);
++    VkSubpassDescription subpasses[2]{};
++    for (VkSubpassDescription &each : subpasses) {
++        each.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
++        each.colorAttachmentCount = dualAttachment ? 2u : 1u;
++        each.pColorAttachments = colorRefs;
++    }
++    VkSubpassDescription &subpass = subpasses[drawing];
++    const VkSubpassDependency ownWrites[2] = {
++        {drawing, drawing, kOwnStages, kOwnStages, kOwnWrites, kOwnAccesses, VK_DEPENDENCY_BY_REGION_BIT},
++        {0, 1, kOwnStages, kOwnStages, kOwnWrites, kOwnAccesses, VK_DEPENDENCY_BY_REGION_BIT},
 +    };
 +    const bool ordered = device_.capabilities().ownReads == OwnReads::ordered;
      if (programmable) {
@@ -576,18 +653,22 @@ index 5c282f7..4d44487 100644
          #endif
          subpass.inputAttachmentCount = dualAttachment ? 2u : 1u;
          subpass.pInputAttachments = inputRefs;
-@@ -150,6 +184,10 @@ VkRenderPass FrameEncoder::renderPass(
+@@ -148,8 +188,12 @@ VkRenderPass FrameEncoder::renderPass(
+     info.sType = VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO;
+     info.attachmentCount = dualAttachment ? 2u : 1u;
      info.pAttachments = attachments;
-     info.subpassCount = 1;
-     info.pSubpasses = &subpass;
+-    info.subpassCount = 1;
+-    info.pSubpasses = &subpass;
++    info.subpassCount = drawing + 1;
++    info.pSubpasses = subpasses;
 +    if (programmable && !ordered) {
-+        info.dependencyCount = 1;
-+        info.pDependencies = &ownWrites;
++        info.dependencyCount = drawing + 1;
++        info.pDependencies = ownWrites;
 +    }
  
      VkRenderPass created = VK_NULL_HANDLE;
      if (vkCreateRenderPass(device_.device(), &info, nullptr, &created) != VK_SUCCESS) {
-@@ -225,10 +263,44 @@ void FrameEncoder::markUsesCornerMaskAttachment(size_t operation) {
+@@ -225,10 +269,44 @@ void FrameEncoder::markUsesCornerMaskAttachment(size_t operation) {
      }
  }
  
@@ -633,7 +714,7 @@ index 5c282f7..4d44487 100644
  ) {
      FrameOperation &recorded = frame_.operation(operation);
      if (recorded.kind != FrameOperationKind::draw || recorded.ended) {
-@@ -241,6 +313,7 @@ void FrameEncoder::addDraw(
+@@ -241,6 +319,7 @@ void FrameEncoder::addDraw(
          }
      }
      bodies_[operation].draws.push_back(std::move(draw));
@@ -641,7 +722,7 @@ index 5c282f7..4d44487 100644
      frame_.appendNativeDrawStep(operation);
  }
  
-@@ -248,7 +321,8 @@ void FrameEncoder::addCompositeRun(
+@@ -248,7 +327,8 @@ void FrameEncoder::addCompositeRun(
      size_t operation,
      const rendering::CompositeRun &run,
      std::span<const rendering::SurfaceRef> reads,
@@ -651,7 +732,7 @@ index 5c282f7..4d44487 100644
  ) {
      FrameOperation &recorded = frame_.operation(operation);
      if (recorded.kind != FrameOperationKind::draw || recorded.ended) {
-@@ -266,6 +340,7 @@ void FrameEncoder::addCompositeRun(
+@@ -266,6 +346,7 @@ void FrameEncoder::addCompositeRun(
          }
      }
      bodies_[operation].draws.push_back(std::move(draw));
@@ -659,7 +740,7 @@ index 5c282f7..4d44487 100644
      frame_.appendCompositeRun(operation, run);
  }
  
-@@ -809,6 +884,52 @@ void FrameEncoder::encodePass(const ScheduledPass &pass) {
+@@ -809,6 +890,52 @@ void FrameEncoder::encodePass(const ScheduledPass &pass) {
      }
  }
  
@@ -712,7 +793,7 @@ index 5c282f7..4d44487 100644
  void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode, AuditRecord *audit) {
      const FrameOperation &operation = frame_.operation(pass.firstOperation);
      Image *output = image(operation.output);
-@@ -990,8 +1111,20 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
+@@ -990,8 +1117,20 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
      beginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
      beginInfo.renderPass = vkPass;
      beginInfo.framebuffer = framebuffer;
@@ -735,7 +816,7 @@ index 5c282f7..4d44487 100644
      if (loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) {
          if (device_.capabilities().clearsWaitForShading) {
              vkCmdPipelineBarrier(
-@@ -1003,9 +1136,7 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
+@@ -1003,9 +1142,7 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
          beginInfo.pClearValues = clearValues;
      }
  
@@ -746,7 +827,7 @@ index 5c282f7..4d44487 100644
          0.0f,
          0.0f,
          static_cast<float>(targetWidth),
-@@ -1013,11 +1144,7 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
+@@ -1013,11 +1150,7 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
          0.0f,
          1.0f
      };
@@ -759,7 +840,7 @@ index 5c282f7..4d44487 100644
          output,
          output->format(),
          vkPass,
-@@ -1026,14 +1153,30 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
+@@ -1026,14 +1159,33 @@ void FrameEncoder::encodeDraw(const ScheduledPass &pass, RenderPassMode passMode
          passMode,
          programmable ? view : VK_NULL_HANDLE,
          auxiliary ? auxiliary->mipView(0) : VK_NULL_HANDLE,
@@ -771,13 +852,16 @@ index 5c282f7..4d44487 100644
 -            draw(cmd, target, audit);
 +    const auto drawArea = [&] {
 +        vkCmdBeginRenderPass(cmd, &beginInfo, VK_SUBPASS_CONTENTS_INLINE);
++        if (drawingSubpass(passMode) > 0) {
++            vkCmdNextSubpass(cmd, VK_SUBPASS_CONTENTS_INLINE);
+         }
 +        vkCmdSetViewport(cmd, 0, 1, &viewport);
 +        setScissor(cmd, target, {{0, 0}, {targetWidth, targetHeight}});
 +        for (size_t index = pass.firstOperation; index < pass.endOperation; ++index) {
 +            for (const RenderDraw &draw : bodies_[index].draws) {
 +                draw(cmd, target, audit);
 +            }
-         }
++        }
 +        vkCmdEndRenderPass(cmd);
 +    };
 +    if (areas.empty()) {
@@ -796,7 +880,7 @@ index 5c282f7..4d44487 100644
          auxiliary->setMipState(
              0,
 diff --git a/Source/Platform/Vulkan/FrameEncoder.h b/Source/Platform/Vulkan/FrameEncoder.h
-index 30aefdb..d3a77fc 100644
+index 30aefdb..5cd8878 100644
 --- a/Source/Platform/Vulkan/FrameEncoder.h
 +++ b/Source/Platform/Vulkan/FrameEncoder.h
 @@ -5,9 +5,11 @@
@@ -849,7 +933,18 @@ index 30aefdb..d3a77fc 100644
  };
  
  using RenderDraw = std::function<void(VkCommandBuffer, const DrawTarget &, AuditRecord *)>;
-@@ -115,16 +141,34 @@ public:
+@@ -108,6 +134,10 @@ public:
+ 
+     /// Returns a cached `VkRenderPass` compatible with graphics pipelines for `format` and `mode`.
+     VkRenderPass compatibleRenderPass(VkFormat format, RenderPassMode mode = RenderPassMode::standard);
++    /// The subpass of `compatibleRenderPass(_, mode)` that pipelines draw in.
++    uint32_t drawingSubpass(RenderPassMode mode) const {
++        return mode != RenderPassMode::standard && device_.capabilities().ownReadsNeedSecondSubpass ? 1 : 0;
++    }
+ 
+     // MARK: Recording
+ 
+@@ -115,16 +145,34 @@ public:
      void markUsesProgrammableBlend(size_t operation);
      void markUsesCornerMaskAttachment(size_t operation);
  
@@ -888,7 +983,7 @@ index 30aefdb..d3a77fc 100644
      );
  
      void endDraw(size_t operation);
-@@ -234,6 +278,8 @@ public:
+@@ -234,6 +282,8 @@ public:
  private:
      struct OperationBody {
          std::vector<RenderDraw> draws;
@@ -1004,7 +1099,7 @@ index dbf18cf..43c0452 100644
      }
      if ((capabilities.supportedUsageFlags & VK_IMAGE_USAGE_SAMPLED_BIT) != 0) {
 diff --git a/Source/Platform/Vulkan/SDF/SDFFieldPass.cpp b/Source/Platform/Vulkan/SDF/SDFFieldPass.cpp
-index 8a7a753..2bf3318 100644
+index 8a7a753..3c20eb6 100644
 --- a/Source/Platform/Vulkan/SDF/SDFFieldPass.cpp
 +++ b/Source/Platform/Vulkan/SDF/SDFFieldPass.cpp
 @@ -277,7 +277,7 @@ VkPipeline SDFFieldPipelines::elementPipeline(ElementFragment kind) {
@@ -1016,6 +1111,15 @@ index 8a7a753..2bf3318 100644
          #if defined( VK_EXT_rasterization_order_attachment_access )
          colorBlend.flags = VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT;
          #endif
+@@ -306,7 +306,7 @@ VkPipeline SDFFieldPipelines::elementPipeline(ElementFragment kind) {
+         ? writePipelineLayout_
+         : (readsInput ? inputPipelineLayout_ : readPipelineLayout_);
+     pipelineInfo.renderPass = renderPass;
+-    pipelineInfo.subpass = 0;
++    pipelineInfo.subpass = encoder_.drawingSubpass(passMode);
+ 
+     VkPipeline created = VK_NULL_HANDLE;
+     if (vkCreateGraphicsPipelines(device_.device(), device_.pipelineCache(), 1, &pipelineInfo, nullptr, &created) != VK_SUCCESS) {
 @@ -439,7 +439,7 @@ bool SDFFieldPipelines::drawField(
      }
  
