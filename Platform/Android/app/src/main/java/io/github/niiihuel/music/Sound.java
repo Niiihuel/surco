@@ -14,8 +14,11 @@ import android.os.PowerManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ServiceWorkerClient;
+import android.webkit.ServiceWorkerController;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebStorage;
 import android.webkit.WebView;
@@ -35,6 +38,7 @@ import androidx.media3.session.SessionToken;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
+import java.io.File;
 import java.util.Collections;
 
 /**
@@ -47,6 +51,7 @@ final class Sound {
     private static final int TOGGLE = 0, NEXT = 1, PREVIOUS = 2, SEEK = 3;
 
     private static Sound only;
+    private static boolean alone;
 
     final MediaSession session;
     private final Context app;
@@ -58,6 +63,29 @@ final class Sound {
     static Sound of(Context app) {
         if (only == null) only = new Sound(app);
         return only;
+    }
+
+    /**
+     * To be called before a web view opens. Deezer's site leaves a worker that answers for its pages with a database of its
+     * own, and none of them opens any more once that one is deleted, as it is here. So it gets no worker.
+     */
+    static void keepAlone(Context app) {
+        if (alone) return;
+        alone = true;
+        // One that an earlier version let in. Nothing has it open yet.
+        delete(new File(app.getDataDir(), "app_webview/Default/Service Worker"));
+        ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
+                return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", Collections.emptyMap(), null);
+            }
+        });
+    }
+
+    private static void delete(File file) {
+        File[] inside = file.listFiles();
+        if (inside != null) for (File one : inside) delete(one);
+        file.delete();
     }
 
     private Sound(Context app) {
@@ -115,6 +143,7 @@ final class Sound {
     void open(long number, String address, String script, String login) {
         if (web != null) web.destroy();
         web = null;
+        keepAlone(app);
         WebStorage.getInstance().deleteAllData();
         CookieManager cookies = CookieManager.getInstance();
         if (number == 0) {

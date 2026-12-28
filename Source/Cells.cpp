@@ -227,6 +227,18 @@ std::shared_ptr<const Image> round(const Image &picture, double side) {
     return Image::fromSource(std::make_shared<RoundSource>(picture.source()), picture.pixelSize().width / side);
 }
 
+void enlarge(View &view, lightmorph::Size size) {
+    const double scale = pageScale();
+    TraitCollection traits;
+    if (const auto parent = view.superview()) {
+        traits.displayScale = parent->traitCollection().displayScale * scale;
+    }
+    view.setTraitOverrides(traits);
+    view.setBounds({0, 0, size.width / scale, size.height / scale});
+    view.setCenter({size.width / 2, size.height / 2});
+    view.setTransform(lightmorph::Transform3D::scale(scale, scale));
+}
+
 std::string smallCover(std::string url) {
     return sized(std::move(url), "/250x250-");
 }
@@ -633,11 +645,7 @@ bool PageCell::canBecomeFocused() const {
 void PageCell::layoutSubviews() {
     CollectionViewCell::layoutSubviews();
     if (scaled_) {
-        const double scale = pageScale();
-        const auto size = bounds().size;
-        scaled_->setBounds({0, 0, size.width / scale, size.height / scale});
-        scaled_->setCenter({size.width / 2, size.height / 2});
-        scaled_->setTransform(lightmorph::Transform3D::scale(scale, scale));
+        enlarge(*scaled_, bounds().size);
     }
 }
 

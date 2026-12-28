@@ -115,6 +115,8 @@ class Artwork final : public morphglass::View {
     std::string url_;
     double left_ = 0;
     double side_ = 0;
+    // It has an address, and no place yet.
+    bool waits_ = false;
     double end_ = 0;
     double depth_ = 1;
     double filmEnd_ = 0;

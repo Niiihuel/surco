@@ -447,8 +447,14 @@ void Artwork::setURL(const std::string &url) {
         return;
     }
     url_ = url;
+    waits_ = false;
     if (url.empty()) {
         take(nullptr);
+        return;
+    }
+    waits_ = bounds().size.width <= 0;
+    if (waits_) {
+        // layoutSubviews() asks for it, as it is known then how large a copy it takes.
         return;
     }
     const auto weak = std::weak_ptr(std::static_pointer_cast<Artwork>(shared_from_this()));
@@ -690,6 +696,9 @@ void Artwork::layoutSubviews() {
     const auto size = bounds().size;
     if (size.width <= 0 || size.height <= 0) {
         return;
+    }
+    if (waits_) {
+        setURL(std::exchange(url_, {}));
     }
     for (const auto &view : {shade_, sides_}) {
         view->setFrame({0, 0, size.width, size.height});

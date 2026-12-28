@@ -155,43 +155,61 @@ class VoiceControl final : public Control {
     std::shared_ptr<ImageView> picture_;
 };
 
+// On a television, in place of the small player: what plays, which opens the whole one.
 class PlayingButton final : public Button {
     public:
     lightmorph::Size sizeThatFits(lightmorph::Size size) const override {
         // Beside the tabs, which are in the middle.
-        return {std::min(232.0, Button::sizeThatFits(size).width), 60};
+        return {std::min(219.0, Button::sizeThatFits(size).width), 60};
     }
-};
 
-// On a television, in place of the small player: what plays, which opens the whole one.
-std::shared_ptr<BarButtonItem> playingItem() {
-    auto button = std::make_shared<PlayingButton>();
-    button->addAction([](const std::shared_ptr<Control> &) { shell().player(); }, ControlEvent::PrimaryActionTriggered);
-    const auto look = [weak = std::weak_ptr(button), shown = std::make_shared<std::string>()] {
+    // Only its picture, where other buttons leave it no room.
+    void setSmall(bool small) {
+        if (std::exchange(small_, small) != small) {
+            shown_.clear();
+            update();
+        }
+    }
+
+    void update() {
         const auto &state = Engine::shared().state();
-        const auto button = weak.lock();
-        if (!button || *shown == state.address) {
+        if (shown_ == state.address) {
             return;
         }
-        *shown = state.address;
+        shown_ = state.address;
+        setAccessibilityLabel(state.heading());
         ButtonConfiguration configuration;
-        configuration.title = state.heading();
+        configuration.title = small_ ? "" : state.heading();
         configuration.titleFont = Font::systemFont(26, FontWeight::Medium);
         configuration.foregroundColor = Color::label();
         configuration.image = symbol("music.note", 26);
         configuration.imagePadding = 12;
-        configuration.contentInsets = {0, 12, 0, 20};
-        button->setConfiguration(configuration);
-        Engine::shared().picture(smallCover(state.cover), [weak, shown, address = state.address](const auto &image) {
-            if (const auto button = weak.lock(); button && image && *shown == address) {
+        configuration.contentInsets = {0, 12, 0, small_ ? 12.0 : 20.0};
+        setConfiguration(configuration);
+        const auto weak = std::weak_ptr(std::static_pointer_cast<PlayingButton>(shared_from_this()));
+        Engine::shared().picture(smallCover(state.cover), [weak, address = state.address](const auto &image) {
+            if (const auto button = weak.lock(); button && image && button->shown_ == address) {
                 auto configuration = *button->configuration();
                 configuration.image = round(*image, 44);
                 button->setConfiguration(configuration);
             }
         });
-    };
-    look();
-    Engine::shared().observe(button, look);
+    }
+
+    private:
+    std::string shown_;
+    bool small_ = false;
+};
+
+std::shared_ptr<BarButtonItem> playingItem() {
+    auto button = std::make_shared<PlayingButton>();
+    button->addAction([](const std::shared_ptr<Control> &) { shell().player(); }, ControlEvent::PrimaryActionTriggered);
+    button->update();
+    Engine::shared().observe(button, [weak = std::weak_ptr(button)] {
+        if (const auto button = weak.lock()) {
+            button->update();
+        }
+    });
     auto item = std::make_shared<BarButtonItem>(tr("Playing"));
     item->setCustomView(std::move(button));
     item->setSharesBackground(false);
@@ -234,6 +252,10 @@ std::shared_ptr<PageController> PageController::createPicker(std::string address
 std::shared_ptr<ViewController> makeNavigation(const std::shared_ptr<PageController> &page) {
     auto navigation = std::make_shared<NavigationController>();
     navigation->navigationBar()->setPrefersLargeTitles(true);
+    if (isOnTelevision()) {
+        // shortcut: the kit has the middle of the tabs this much over that of a bar's buttons; remove it once they share it.
+        navigation->setAdditionalSafeAreaInsets({-17, 0, 0, 0});
+    }
     navigation->pushViewController(page, false);
     return navigation;
 }
@@ -416,6 +438,7 @@ void PageController::setItems(std::vector<std::shared_ptr<BarButtonItem>> items)
         if (!playing_) {
             playing_ = playingItem();
         }
+        std::static_pointer_cast<PlayingButton>(playing_->customView())->setSmall(items.size() > 1);
         items.push_back(playing_);
     }
     navigationItem()->setRightBarButtonItems(std::move(items));

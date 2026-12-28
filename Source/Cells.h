@@ -59,6 +59,10 @@ std::string timeText(uint64_t milliseconds);
 // The address of a smaller copy of a picture, for where the whole one is too much.
 std::string smallCover(std::string url);
 
+// Shows a view over all of this size, as much larger as a television needs it, and drawn for the pixels that it takes
+// there.
+void enlarge(morphglass::View &view, lightmorph::Size size);
+
 // A square picture cut to a circle, as wide as this in points.
 std::shared_ptr<const morphglass::Image> round(const morphglass::Image &picture, double side);
 

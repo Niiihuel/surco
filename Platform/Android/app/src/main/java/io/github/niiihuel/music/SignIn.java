@@ -74,6 +74,7 @@ final class SignIn extends LinearLayout {
         top.addView(address);
         addView(top);
 
+        Sound.keepAlone(activity);
         web = new WebView(activity);
         web.setBackgroundColor(Color.BLACK);
         web.getSettings().setJavaScriptEnabled(true);

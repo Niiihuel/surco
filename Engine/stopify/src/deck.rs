@@ -19,8 +19,11 @@ pub const SCRIPT: &str = include_str!("deck.js");
 /// A page of the site that is there for anybody, and is light.
 pub const PAGE: &str = "https://www.deezer.com/en/channels/explore";
 
-/// How long the browser, and then the page, are waited for.
+/// How long the browser is waited for.
 const PATIENCE: Duration = Duration::from_secs(15);
+/// How long the page has. A television takes more than the time that a song has to load, and to open the page again for the
+/// second try would be to begin from nothing: it is for the third.
+const OPENING: Duration = Duration::from_secs(30);
 
 /// Where the site opens: a Chromium without a window on a computer, and a web view that nobody sees on a phone.
 pub trait Browser: Send + 'static {
@@ -187,7 +190,7 @@ impl<B: Browser> Stage<B> {
     /// What plays, in a page that opens for it if there is none.
     async fn start(&mut self) {
         // One that never opened, as without a network, would not do it now.
-        if !self.open && self.said.is_some() && self.born.elapsed() > PATIENCE {
+        if !self.open && self.said.is_some() && self.born.elapsed() > OPENING {
             self.close();
         }
         if self.said.is_none() {
@@ -270,6 +273,22 @@ mod tests {
         fn close(&mut self) {
             self.closed = true;
         }
+    }
+
+    #[tokio::test]
+    async fn a_slow_page_goes_on_opening_when_the_song_is_tried_again() {
+        let mut stage = Stage {
+            browser: Page { closed: false },
+            login: watch::channel(String::new()).1,
+            events: mpsc::unbounded_channel().0,
+            said: Some(mpsc::unbounded_channel().1),
+            born: Instant::now() - Duration::from_secs(21),
+            open: false,
+            song: None,
+            volume: 1.0,
+        };
+        stage.obey(Order::Load(json!({ "load": 2 }))).await;
+        assert!(!stage.browser.closed && stage.said.is_some());
     }
 
     #[test]

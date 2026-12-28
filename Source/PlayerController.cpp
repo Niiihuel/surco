@@ -579,9 +579,7 @@ void PlayerController::viewDidLayoutSubviews() {
     const double scale = pageScale();
     size_ = {whole.width / scale, whole.height / scale};
     if (stage_ != view()) {
-        stage_->setBounds({0, 0, size_.width, size_.height});
-        stage_->setCenter({whole.width / 2, whole.height / 2});
-        stage_->setTransform(lightmorph::Transform3D::scale(scale, scale));
+        enlarge(*stage_, whole);
     }
     was == std::pair(isWide(), isWhole()) ? place() : setMode(mode_, false);
 }
