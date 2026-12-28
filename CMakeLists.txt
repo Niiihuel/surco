@@ -25,8 +25,7 @@ else()
     include(FetchContent)
     # The one that this was tried with, so that a version is always built from the same.
     file(STRINGS cmake/Morphglass.commit musicCommit)
-    FetchContent_Declare(morphglass GIT_REPOSITORY https://github.com/Niiihuel/Morphglass.git GIT_TAG ${musicCommit}
-        PATCH_COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/cmake/patch.sh" <SOURCE_DIR>)
+    FetchContent_Declare(morphglass GIT_REPOSITORY https://github.com/Niiihuel/Morphglass.git GIT_TAG ${musicCommit})
     FetchContent_MakeAvailable(morphglass)
     set(MUSIC_MORPHGLASS "${morphglass_SOURCE_DIR}")
 endif()
@@ -104,7 +103,7 @@ if(APPLE)
             XCODE_ATTRIBUTE_ASSETCATALOG_COMPILER_APPICON_NAME AppIcon
             XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2")
         set(musicPhoneResources Platform/iOS/PrivacyInfo.xcprivacy)
-        # Only Xcode turns it into the icon.
+        # Only Xcode turns it into the icon and what the app opens with.
         if(CMAKE_GENERATOR STREQUAL "Xcode")
             list(APPEND musicPhoneResources Platform/iOS/Assets.xcassets)
         endif()

@@ -107,6 +107,8 @@ int main(int, char **) {
             music::shell().camera = lightmorph::Rect{(window.size.width - width) / 2, 14, width, height};
         }
     }
+    // MUSIC_TV=1 is what a television shows, where the arrows of the keyboard are those of its remote.
+    window.isTelevision = std::getenv("MUSIC_TV") != nullptr;
     // MUSIC_APPEARANCE=light or dark, instead of the system's.
     if (const char *appearance = std::getenv("MUSIC_APPEARANCE")) {
         window.appearanceOverride = std::string_view(appearance) == "dark" ? morphglass::UserInterfaceStyle::Dark

@@ -3,6 +3,7 @@ package io.github.niiihuel.music;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -48,6 +49,10 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
     private FrameLayout all;
     private MorphglassHostView view;
     private long handle;
+    /** What the window opened with, over the view until that has something to show. */
+    private View opening;
+    /** Deezer's page over all of it, on a television. */
+    private SignIn page;
     /** The browser is asked for a login. */
     private boolean signingIn;
     /** Morphglass's: the system's, light words or dark ones. */
@@ -65,6 +70,9 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
         all = new FrameLayout(this);
         view = new MorphglassHostView(this, this);
         all.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        opening = new View(this);
+        opening.setBackgroundResource(R.drawable.opening);
+        all.addView(opening, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         all.setOnApplyWindowInsetsListener((v, insets) -> {
             findCamera(insets);
             return v.onApplyWindowInsets(insets);
@@ -77,6 +85,7 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
 
     @Override
     protected void onDestroy() {
+        if (page != null) page.cancel();
         view.setNativeHandle(0);
         Native.close(handle);
         handle = 0;
@@ -155,7 +164,8 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         // The music goes on, and coming back finds the app as it was.
-        if (!Native.back(handle)) moveTaskToBack(true);
+        if (page != null) page.back();
+        else if (!Native.back(handle)) moveTaskToBack(true);
         draw();
     }
 
@@ -190,6 +200,15 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
      * there: it refuses a web view.
      */
     void signIn() {
+        // A television has no browser, only something that says so.
+        if (getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
+            if (page != null) return;
+            page = new SignIn(this, this::closePage);
+            all.addView(page, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            all.requestApplyInsets();
+            page.requestFocus();
+            return;
+        }
         Intent open = new Intent(Intent.ACTION_VIEW, Uri.parse(SIGN_IN));
         // Any address goes to the browser, and this one could go to Deezer's own app.
         open.setSelector(new Intent(Intent.ACTION_VIEW, Uri.parse("http://")).addCategory(Intent.CATEGORY_BROWSABLE));
@@ -202,6 +221,14 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
         } catch (ActivityNotFoundException error) {
             Log.w("Surco", "no browser to sign in", error);
         }
+    }
+
+    private void closePage() {
+        if (page == null) return;
+        all.removeView(page);
+        page.end();
+        page = null;
+        view.requestFocus();
     }
 
     @Override
@@ -306,7 +333,17 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
 
     @Override
     public double onTick(long handle, double time) {
-        return Native.tick(handle, time);
+        double next = Native.tick(handle, time);
+        if (opening != null) {
+            View gone = opening;
+            opening = null;
+            // The frame is drawn, but not on the screen yet. A keyboard that goes would leave the bars to be seen.
+            gone.animate().alpha(0).setStartDelay(100).setDuration(250).withEndAction(() -> {
+                all.removeView(gone);
+                getWindow().setBackgroundDrawableResource(R.color.icon_ground);
+            });
+        }
+        return next;
     }
 
     @Override

@@ -13,10 +13,13 @@
     <!-- Morphglass draws with Vulkan 1.0. -->
     <uses-feature android:name="android.hardware.vulkan.version" android:version="0x400000" android:required="true" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <!-- With its picture for the home of a television. -->
+    <uses-feature android:name="android.software.leanback" android:required="false" />
 
     <!-- No backup: the files have the login. -->
     <application
         android:allowBackup="false"
+        android:banner="@drawable/banner"
         android:icon="@mipmap/icon"
         android:label="@string/name"
         android:theme="@style/Music">
@@ -30,6 +33,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
             <!-- Where Deezer's page hands over the login, as it does to its app for computers. -->
             <intent-filter>

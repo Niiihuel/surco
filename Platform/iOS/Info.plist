@@ -38,8 +38,14 @@
     <array>
         <string>audio</string>
     </array>
+    <!-- The bars of the icon, on the same ground. -->
     <key>UILaunchScreen</key>
-    <dict/>
+    <dict>
+        <key>UIColorName</key>
+        <string>Ground</string>
+        <key>UIImageName</key>
+        <string>Bars</string>
+    </dict>
     <!-- 120 frames a second, where the screen has them. -->
     <key>CADisableMinimumFrameDurationOnPhone</key>
     <true/>

@@ -2,8 +2,10 @@
 <resources>
     <string name="name">Surco</string>
     <color name="icon_ground">#121212</color>
-    <style name="Music" parent="@android:style/Theme.DeviceDefault.DayNight">
+    <style name="Opening" parent="@android:style/Theme.DeviceDefault.DayNight">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>
+        <item name="android:windowBackground">@drawable/opening</item>
     </style>
+    <style name="Music" parent="Opening" />
 </resources>

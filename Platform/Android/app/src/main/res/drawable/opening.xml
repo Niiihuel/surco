@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- While the app opens: the bars of its icon, on the same ground and as large as Android 12 shows them. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/icon_ground" />
+    <item
+        android:width="288dp"
+        android:height="288dp"
+        android:drawable="@mipmap/icon_bars"
+        android:gravity="center" />
+</layer-list>

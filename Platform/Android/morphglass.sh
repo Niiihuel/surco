@@ -4,4 +4,3 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")/../.." && pwd)
 git clone -q https://github.com/Niiihuel/Morphglass.git "$1"
 git -C "$1" checkout -q "$(cat "$here/cmake/Morphglass.commit")"
-"$here/cmake/patch.sh" "$1"

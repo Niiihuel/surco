@@ -231,12 +231,26 @@ class ArtistCell final : public CollectionViewCell {
     std::shared_ptr<Label> name_;
 };
 
+// A mouse drags it too: its wheel only goes up and down.
+class GenresView final : public ScrollView {
+    public:
+    GenresView() {
+        setSupportsPointerDragScrolling(true);
+    }
+};
+
 // The artists that Deezer offers, of each genre or found by name. With each one that is chosen come others like them.
 class ArtistsPage final : public Stage, public CollectionViewDelegate, public SearchResultsUpdating {
     public:
     void didSelectItemAtIndexPath(CollectionView &, const IndexPath &path) override {
         if (const auto address = source_->itemIdentifierForIndexPath(path)) {
             choose(*address);
+        }
+    }
+
+    void scrollViewDidScroll(ScrollView &view) override {
+        if (&view == genres_.get()) {
+            fadeGenres();
         }
     }
 
@@ -259,9 +273,11 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
         room_->layer()->setMask(roomMask_);
         field_ = std::make_shared<SearchTextField>();
         // That of a computer is a dark box for its bars, and not the glass that goes over colors.
-        TraitCollection glass;
-        glass.userInterfaceIdiom = UserInterfaceIdiom::Pad;
-        field_->setTraitOverrides(glass);
+        if (isComputer) {
+            TraitCollection glass;
+            glass.userInterfaceIdiom = UserInterfaceIdiom::Pad;
+            field_->setTraitOverrides(glass);
+        }
         field_->setPlaceholder(tr("Find an Artist"));
         field_->addAction([this](const std::shared_ptr<Control> &) { search(); }, ControlEvent::EditingChanged);
         search_ = SearchController::create();
@@ -283,9 +299,16 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
         }));
         navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::IntegratedButton);
         navigationItem()->setSearchBarPlacementAllowsToolbarIntegration(false);
-        genres_ = std::make_shared<ScrollView>();
+        genres_ = std::make_shared<GenresView>();
         genres_->setShowsHorizontalScrollIndicator(false);
         genres_->setAlwaysBounceHorizontal(true);
+        genres_->setDelegate(self());
+        genreRoom_ = std::make_shared<View>();
+        genreMask_ = std::make_shared<lightmorph::GradientLayer>();
+        genreMask_->setStartPoint({0, 0.5});
+        genreMask_->setEndPoint({1, 0.5});
+        genreRoom_->layer()->setMask(genreMask_);
+        genreRoom_->addSubview(genres_);
         message_ = makeLabel(17, FontWeight::Regular, softColor());
         message_->setTextAlignment(TextAlignment::Center);
         message_->setNumberOfLines(3);
@@ -312,7 +335,7 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
 
         room_->addSubview(artists_);
         const std::vector<std::shared_ptr<View>> views{
-            room_, message_, wheel_, title_, text_, field_, genres_, first_, second_
+            room_, message_, wheel_, title_, text_, field_, genreRoom_, first_, second_
         };
         for (const auto &item : views) {
             view()->addSubview(item);
@@ -344,7 +367,10 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
             place(text_, 42, 12);
             place(field_, 44, 12);
         }
-        genres_->setFrame({0, y, size.width, 34});
+        // As wide as the artists.
+        genreRoom_->setFrame({(size.width - artistsWidth()) / 2, y, artistsWidth(), 34});
+        genres_->setFrame({0, 0, artistsWidth(), 34});
+        genreMask_->setFrame({0, 0, artistsWidth(), 34});
         placeGenres();
         y += genreButtons_.empty() ? 0 : 34;
         const double height = std::max(1.0, top - y);
@@ -540,21 +566,31 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
     }
 
     void placeGenres() {
-        const double start = low_ == true ? edge() : margin;
-        double x = start;
+        double x = 0;
         for (const auto &[address, button] : genreButtons_) {
             const double width = std::ceil(button->sizeThatFits({300, 34}).width);
             button->setFrame({x, 0, width, 34});
             x += width + 8;
         }
-        const double width = x - 8 + start;
+        const double width = std::max(0.0, x - 8);
         genres_->setContentSize({width, 34});
         // In the middle where all of them fit, but under a bar.
-        const double room = low_ == true ? 0 : std::max(0.0, (view()->bounds().size.width - width) / 2);
+        const double room = low_ == true ? 0 : std::max(0.0, (artistsWidth() - width) / 2);
         genres_->setContentInset({0, room, 0, room});
         if (room > 0) {
             genres_->setContentOffset({-room, 0});
         }
+        fadeGenres();
+    }
+
+    // At the sides where there are more of them.
+    void fadeGenres() {
+        const double width = artistsWidth();
+        const double before = genres_->contentOffset().x;
+        const double after = genres_->contentSize().width - before - width;
+        const auto end = [](double hidden) { return float(1 - std::clamp(hidden / ends, 0.0, 1.0)); };
+        genreMask_->setColors({{0, 0, 0, end(before)}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, end(after)}});
+        genreMask_->setLocations(std::vector<double>{0, ends / width, 1 - ends / width, 1});
     }
 
     void setGenre(const std::string &address) {
@@ -687,13 +723,17 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
         );
     }
 
+    double artistsWidth() {
+        return std::min(view()->bounds().size.width, 1000.0) - 2 * edge();
+    }
+
     std::shared_ptr<CollectionLayoutSection> layout() {
         using Dimension = CollectionLayoutDimension;
         const bool wide = isWide();
         const double whole = view()->bounds().size.width;
         const double spacing = wide ? 24 : 16;
         // As many as fit at about their size, from one side to the other.
-        const double width = std::min(whole, 1000.0) - 2 * edge();
+        const double width = artistsWidth();
         const double columns = wide ? std::round((width + spacing) / (116 + spacing)) : 3;
         const double side = (width - (columns - 1) * spacing) / columns;
         const auto item = CollectionLayoutItem::make({Dimension::absolute(side), Dimension::fractionalHeight(1)});
@@ -710,11 +750,13 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
         return section;
     }
 
-    // Where they fade, above and below.
+    // Where they fade, above and below, and the genres at the sides.
     static constexpr double ends = 22;
 
     std::shared_ptr<View> room_;
     std::shared_ptr<lightmorph::GradientLayer> roomMask_;
+    std::shared_ptr<View> genreRoom_;
+    std::shared_ptr<lightmorph::GradientLayer> genreMask_;
     std::shared_ptr<SearchTextField> field_;
     std::shared_ptr<SearchController> search_;
     // What it was last looked for in the bar.
@@ -763,6 +805,11 @@ class AccountPage final : public Stage {
     void begin() {
         begun_ = true;
         update();
+    }
+
+    // Where a remote begins.
+    std::shared_ptr<View> preferredFocusedView() override {
+        return first_;
     }
 
     protected:
@@ -885,10 +932,10 @@ void welcome(const std::shared_ptr<ViewController> &app, std::function<void()> f
         }
     });
     std::vector<WelcomeGreeting> greetings{
-        {"hello", isComputer ? "Get Started" : "Swipe up to open"},
-        {"hola", isComputer ? "Comenzar" : "Desliza hacia arriba para abrir"},
-        {"bonjour", isComputer ? "Commencer" : "Balayer vers le haut pour ouvrir"},
-        {"olá", isComputer ? "Começar" : "Deslize para cima para abrir"}
+        {"hello", "Get Started", {}, "Swipe up to open"},
+        {"hola", "Comenzar", {}, "Desliza hacia arriba para abrir"},
+        {"bonjour", "Commencer", {}, "Balayer vers le haut pour ouvrir"},
+        {"olá", "Começar", {}, "Deslize para cima para abrir"}
     };
     if (std::string(catalogLanguage()) == "es") {
         std::swap(greetings[0], greetings[1]);
