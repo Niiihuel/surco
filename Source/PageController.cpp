@@ -1942,7 +1942,9 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
     const bool compact = isCompact();
     // All is in the points of the cells, which a television shows larger.
     const double scale = pageScale();
-    const auto points = [scale](double value) { return Dimension::absolute(value * scale); };
+    // In whole pixels there, or the edges of the covers would be soft.
+    const auto scaled = [scale](double value) { return scale == 1 ? value : std::round(value * scale); };
+    const auto points = [scaled](double value) { return Dimension::absolute(scaled(value)); };
     // The edge that a television does not show for sure is already one.
     const double margin = isOnTelevision() && collection_->safeAreaInsets().left > 0 ? 0 : music::margin;
     const double width = std::max(1.0, environment.container.effectiveContentSize().width / scale - 2 * margin);
@@ -1967,9 +1969,9 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
             {Dimension::fractionalWidth(1), points(height)},
             std::vector<std::shared_ptr<CollectionLayoutItem>>(size_t(columns), item)
         );
-        group->setInterItemSpacing(CollectionLayoutSpacing::fixed(spacing * scale));
+        group->setInterItemSpacing(CollectionLayoutSpacing::fixed(scaled(spacing)));
         auto result = CollectionLayoutSection::make(group);
-        result->setInterGroupSpacing(spacing * scale);
+        result->setInterGroupSpacing(scaled(spacing));
         return result;
     };
     std::shared_ptr<CollectionLayoutSection> result;
@@ -2035,11 +2037,11 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
         result->setOrthogonalScrollingBehavior(
             CollectionLayoutSectionOrthogonalScrollingBehavior::ContinuousGroupLeadingBoundary
         );
-        result->setInterGroupSpacing(spacing * scale);
+        result->setInterGroupSpacing(scaled(spacing));
     }
     // Without a name over them, the first covers would come closer over the bar, or touch the line of the kinds.
     const double top = section.look != Look::Grid || !section.title.empty() ? 0 : isOnTelevision() ? 24 : finds_ ? 12 : 0;
-    result->setContentInsets({top * scale, margin * scale, 0, margin * scale});
+    result->setContentInsets({scaled(top), scaled(margin), 0, scaled(margin)});
     std::vector<std::shared_ptr<CollectionLayoutBoundarySupplementaryItem>> around;
     const auto add = [&](double height, const std::string &kind, RectAlignment edge) {
         around.push_back(CollectionLayoutBoundarySupplementaryItem::make(

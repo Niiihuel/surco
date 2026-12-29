@@ -235,6 +235,15 @@ std::shared_ptr<const Image> round(const Image &picture, double side) {
     return Image::fromSource(std::make_shared<RoundSource>(picture.source()), picture.pixelSize().width / side);
 }
 
+// The kit smooths the edges of every symbol, as if it were turned. With one of those inside, seen or not, what is enlarged
+// is drawn apart and stretched: slower, and not as sharp.
+static void drawInPlace(lightmorph::Layer &layer) {
+    layer.setAllowsEdgeAntialiasing(false);
+    for (const auto &sublayer : layer.sublayers()) {
+        drawInPlace(*sublayer);
+    }
+}
+
 void enlarge(View &view, lightmorph::Size size) {
     const double scale = pageScale();
     TraitCollection traits;
@@ -245,6 +254,7 @@ void enlarge(View &view, lightmorph::Size size) {
     view.setBounds({0, 0, size.width / scale, size.height / scale});
     view.setCenter({size.width / 2, size.height / 2});
     view.setTransform(lightmorph::Transform3D::scale(scale, scale));
+    drawInPlace(*view.layer());
 }
 
 std::string smallCover(std::string url) {
@@ -253,6 +263,16 @@ std::string smallCover(std::string url) {
 
 std::string largeCover(std::string url) {
     return sized(std::move(url), "/1000x1000-");
+}
+
+// As many pixels as a television shows of them in 4K. Half of those is what one in Full HD does, and the kit then draws
+// them from a picture of half the size.
+std::string televisionCover(std::string url) {
+    return sized(std::move(url), "/512x512-");
+}
+
+std::string largeTelevisionCover(std::string url) {
+    return sized(std::move(url), "/1100x1100-");
 }
 
 std::string largestCover(std::string url) {
@@ -696,11 +716,11 @@ void CoverCell::configure(const Item &item) {
             contentView()->addSubview(view);
         }
         name_ = std::make_shared<CoverName>();
-        cover_->addSubview(name_);
+        contentView()->addSubview(name_);
     }
     name_->show(item);
     round_ = item.kind == MusicKindArtist;
-    cover_->setURL(smallCover(item.cover));
+    cover_->setURL(isOnTelevision() ? televisionCover(item.cover) : smallCover(item.cover));
     title_->setText(item.name);
     subtitle_->setText(item.subtitle);
     const auto alignment = round_ ? TextAlignment::Center : TextAlignment::Natural;
@@ -713,6 +733,7 @@ void CoverCell::setHighlighted(bool highlighted) {
     CollectionViewCell::setHighlighted(highlighted);
     if (cover_) {
         cover_->setAlpha(highlighted ? pressedAlpha : 1);
+        name_->setAlpha(cover_->alpha());
     }
 }
 
@@ -723,6 +744,7 @@ void CoverCell::layoutSubviews() {
     }
     const auto size = contentView()->bounds().size;
     cover_->setFrame({0, 0, size.width, size.width});
+    name_->setFrame(cover_->frame());
     cover_->layer()->setCornerRadius(round_ ? size.width / 2 : 10);
     title_->setFrame({0, size.width + 6, size.width, 20});
     subtitle_->setFrame({0, size.width + 26, size.width, 18});
@@ -739,22 +761,26 @@ void FeatureCell::configure(const Item &item) {
     if (!cover_) {
         cover_ = makeCover(12);
         contentView()->addSubview(cover_);
+        // Over the picture with corners of its own: two in one round box would be drawn apart.
         shade_ = makeShade();
-        cover_->addSubview(shade_);
+        shade_->setClipsToBounds(true);
+        shade_->layer()->setCornerRadius(12);
+        shade_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+        contentView()->addSubview(shade_);
         subtitle_ = makeLabel(13, FontWeight::Regular, Color::white().withAlphaComponent(0.8f));
         subtitle_->setNumberOfLines(3);
         contentView()->addSubview(subtitle_);
         title_ = makeLabel(16, FontWeight::Semibold, Color::white());
         contentView()->addSubview(title_);
         name_ = std::make_shared<CoverName>();
-        cover_->addSubview(name_);
+        contentView()->addSubview(name_);
     }
     name_->show(item, [this](double part) {
         title_->setHidden(part > 0);
         named_ = part;
         setNeedsLayout();
     });
-    cover_->setURL(item.cover);
+    cover_->setURL(isOnTelevision() ? largeTelevisionCover(item.cover) : item.cover);
     title_->setText(item.name);
     subtitle_->setText(item.subtitle);
     setNeedsLayout();
@@ -764,6 +790,8 @@ void FeatureCell::setHighlighted(bool highlighted) {
     CollectionViewCell::setHighlighted(highlighted);
     if (cover_) {
         cover_->setAlpha(highlighted ? pressedAlpha : 1);
+        shade_->setAlpha(cover_->alpha());
+        name_->setAlpha(cover_->alpha());
     }
 }
 
@@ -774,11 +802,10 @@ void FeatureCell::layoutSubviews() {
     }
     const auto size = contentView()->bounds().size;
     cover_->setFrame({0, 0, size.width, size.height});
-    // The kit makes all that is in a cover as large as it is.
-    const auto clear = Color::black().withAlphaComponent(0);
-    shade_->setGradient(Gradient::linear(
-        {{clear, 0}, {clear, std::max(0.4, named_)}, {Color::black().withAlphaComponent(0.75f), 1}}
-    ));
+    // Only over what it darkens: a clear part costs as much to draw.
+    const double top = std::round(size.height * std::max(0.4, named_));
+    shade_->setFrame({0, top, size.width, size.height - top});
+    name_->setFrame(cover_->frame());
     const double width = size.width - 32;
     const double words = subtitle_->text().empty() ? 0 : std::min(54.0, subtitle_->sizeThatFits({width, 100}).height);
     subtitle_->setFrame({16, size.height - 16 - words, width, words});
