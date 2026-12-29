@@ -184,7 +184,10 @@ typedef enum {
     // a line.
     MusicActionChooseArtists,
     // The text is the file of the picture, a JPEG or a PNG, which Deezer keeps as the one of the account.
-    MusicActionSetAvatar
+    MusicActionSetAvatar,
+    // Opens what plays before there is a song. It takes a television longer than a song, and stays in its
+    // memory from then on.
+    MusicActionPrepare
 } MusicAction;
 
 // Null when it cannot start, for the reason that `failed` gets.

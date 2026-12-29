@@ -26,4 +26,4 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

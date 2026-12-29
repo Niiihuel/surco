@@ -320,6 +320,7 @@ impl Inner {
             26 => self.engine.choose(&text.lines().collect::<Vec<_>>()).await?,
             // What cannot be read is no picture either.
             27 => self.engine.set_avatar(&std::fs::read(&text).unwrap_or_default()).await?,
+            28 => player.prepare(),
             _ => {}
         }
         Ok(String::new())

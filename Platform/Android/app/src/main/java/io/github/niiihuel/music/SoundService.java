@@ -18,6 +18,13 @@ public final class SoundService extends MediaSessionService {
     }
 
     @Override
+    public int onStartCommand(Intent intent, int flags, int id) {
+        super.onStartCommand(intent, flags, id);
+        // What the system took to have its memory does not come back by itself, with nothing to play.
+        return START_NOT_STICKY;
+    }
+
+    @Override
     public MediaSession onGetSession(MediaSession.ControllerInfo who) {
         return Sound.of(getApplicationContext()).session;
     }

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use tokio::sync::{oneshot, watch};
 use tokio::task::AbortHandle;
+use tokio::time::Instant;
 
 use crate::models::Track;
 use crate::queue::Queue;
@@ -17,11 +18,19 @@ const PRELOAD_MS: u64 = 30_000;
 const MENDED_MS: u64 = 10_000;
 /// A song still loading after this is tried again.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
+/// What the output has to open before that. Deezer's page takes a computer two seconds, and a television longer than a song has.
+pub(crate) const OPEN_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// What makes the sound: a [`crate::deck::Deck`].
 ///
 /// It tells what happens through [`Player::on_audio`], and must not call it from inside these.
 pub trait AudioOutput: Send + Sync + 'static {
+    /// Opens what it plays with before there is a song, which then begins sooner.
+    fn prepare(&self) {}
+    /// Whether that is open. Until then a song is not late.
+    fn is_open(&self) -> bool {
+        true
+    }
     /// Replaces whatever is there with this song, from `position_ms`, and plays it once it can if
     /// `play`. Every later event is of this song.
     fn load(&self, track: &Track, position_ms: u64, play: bool);
@@ -193,6 +202,10 @@ impl Player {
         if !waiting {
             self.output.seek(position_ms);
         }
+    }
+
+    pub fn prepare(&self) {
+        self.output.prepare();
     }
 
     pub fn set_volume(&self, volume: f32) {
@@ -382,6 +395,7 @@ impl Player {
 
     async fn load(self: Arc<Self>, track: Track) {
         let mut failure = String::new();
+        let begun = Instant::now();
         for attempt in 0..3 {
             if attempt > 0 {
                 tokio::time::sleep(Duration::from_millis(600)).await;
@@ -392,10 +406,18 @@ impl Player {
                 let state = self.state.borrow();
                 (state.playing, state.position_ms)
             };
-            let (done, result) = oneshot::channel();
+            let (done, mut result) = oneshot::channel();
             self.progress.lock().unwrap().phase = Phase::Loading(done);
             self.output.load(&track, from, play);
-            failure = match tokio::time::timeout(LOAD_TIMEOUT, result).await {
+            let answer = loop {
+                let open = self.output.is_open();
+                let patience = if open { LOAD_TIMEOUT } else { Duration::from_secs(1) };
+                match tokio::time::timeout(patience, &mut result).await {
+                    Err(_) if !open && begun.elapsed() < OPEN_TIMEOUT => {}
+                    answer => break answer,
+                }
+            };
+            failure = match answer {
                 Ok(Ok(None)) => return self.begun(track),
                 Ok(Ok(Some(error))) => error,
                 // The user picked another song.
@@ -405,6 +427,10 @@ impl Player {
                     "the song took too long to load".into()
                 }
             };
+            // Whoever waited that long is told, in place of waiting for another page.
+            if begun.elapsed() >= OPEN_TIMEOUT {
+                break;
+            }
         }
         self.output.pause();
         self.state.send_modify(|state| (state.playing, state.buffering, state.error) = (false, false, Some(failure)));
@@ -487,11 +513,13 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
     use super::*;
 
     /// Writes down what the player asks of it.
     #[derive(Clone, Default)]
-    struct Fake(Arc<Mutex<Vec<String>>>);
+    struct Fake(Arc<Mutex<Vec<String>>>, Arc<AtomicBool>);
 
     impl Fake {
         fn note(&self, call: String) {
@@ -510,6 +538,9 @@ mod tests {
     }
 
     impl AudioOutput for Fake {
+        fn is_open(&self) -> bool {
+            !self.1.load(Ordering::Relaxed)
+        }
         fn load(&self, track: &Track, position_ms: u64, play: bool) {
             self.note(format!("load {} {position_ms} {play}", track.id));
         }
@@ -584,6 +615,31 @@ mod tests {
         fake.until("clear").await;
         assert!(player.state().borrow().upcoming.is_empty());
         assert_eq!(player.engine.history().iter().map(|track| track.id.as_str()).collect::<String>(), "ba");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_song_waits_for_a_page_that_is_slow_to_open_but_not_forever() {
+        let (player, fake, tracks, dir) = player("opening");
+        let loads = || fake.0.lock().unwrap().iter().filter(|call| call.starts_with("load")).count();
+        fake.1.store(true, Ordering::Relaxed);
+        player.play_track(tracks[0].clone());
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        // It is the same try, and nothing was said.
+        assert_eq!(loads(), 1);
+        assert!(player.state().borrow().buffering && player.state().borrow().error.is_none());
+        // Its time begins now.
+        fake.1.store(false, Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_secs(18)).await;
+        assert_eq!(loads(), 1);
+        on(&player).await;
+        assert!(!player.state().borrow().buffering);
+
+        fake.1.store(true, Ordering::Relaxed);
+        player.play_track(tracks[1].clone());
+        tokio::time::sleep(OPEN_TIMEOUT + Duration::from_secs(2)).await;
+        assert_eq!(loads(), 2);
+        assert!(player.state().borrow().error.is_some());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

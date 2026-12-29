@@ -342,6 +342,10 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             setPlaylists({});
             Engine::shared().setPlaylists({});
             if (hasLibrary_) {
+                if (isOnTelevision()) {
+                    // The first song would wait for all of it.
+                    Engine::shared().perform(MusicActionPrepare);
+                }
                 readPlaylists();
             }
         }

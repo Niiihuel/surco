@@ -3,7 +3,8 @@
 //! Its audio is ciphered with a key that only that player has, so it is that player who plays it. This says what, and hears
 //! how it goes. Where the site opens is a [`Browser`] of each system.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -12,7 +13,7 @@ use tokio::task::AbortHandle;
 
 use crate::Result;
 use crate::models::Track;
-use crate::player::{AudioEvent, AudioOutput};
+use crate::player::{AudioEvent, AudioOutput, OPEN_TIMEOUT};
 
 /// What goes into the site before its own code. It says how it goes to a function of the browser, `surcoTell`, in a text.
 pub const SCRIPT: &str = include_str!("deck.js");
@@ -21,9 +22,6 @@ pub const PAGE: &str = "https://www.deezer.com/en/channels/explore";
 
 /// How long the browser is waited for.
 const PATIENCE: Duration = Duration::from_secs(15);
-/// How long the page has. A television takes more than the time that a song has to load, and to open the page again for the
-/// second try would be to begin from nothing: it is for the third.
-const OPENING: Duration = Duration::from_secs(30);
 
 /// Where the site opens: a Chromium without a window on a computer, and a web view that nobody sees on a phone.
 pub trait Browser: Send + 'static {
@@ -38,16 +36,19 @@ pub trait Browser: Send + 'static {
 }
 
 enum Order {
+    /// Opens the page.
+    Prepare,
     Load(Value),
     /// What only matters while a page is open.
     Do(&'static str, Value),
     Volume(f32),
 }
 
-/// It opens with the first song.
+/// It opens with the first song, or before it if it is told to.
 pub struct Deck {
     orders: mpsc::UnboundedSender<Order>,
     loads: AtomicU64,
+    open: Arc<AtomicBool>,
     task: AbortHandle,
 }
 
@@ -55,8 +56,9 @@ impl Deck {
     /// The events go to [`crate::player::Player::on_audio`].
     pub fn new(browser: impl Browser, login: watch::Receiver<String>) -> (Self, mpsc::UnboundedReceiver<AudioEvent>) {
         let ((orders, asked), (events, heard)) = (mpsc::unbounded_channel(), mpsc::unbounded_channel());
-        let stage = Stage { browser, login, events, said: None, born: Instant::now(), open: false, song: None, volume: 1.0 };
-        (Self { orders, loads: AtomicU64::new(1), task: tokio::spawn(stage.run(asked)).abort_handle() }, heard)
+        let open = Arc::<AtomicBool>::default();
+        let stage = Stage { browser, login, events, said: None, born: Instant::now(), open: open.clone(), song: None, volume: 1.0 };
+        (Self { orders, loads: AtomicU64::new(1), open, task: tokio::spawn(stage.run(asked)).abort_handle() }, heard)
     }
 
     fn give(&self, order: Order) {
@@ -66,6 +68,14 @@ impl Deck {
 }
 
 impl AudioOutput for Deck {
+    fn prepare(&self) {
+        self.give(Order::Prepare);
+    }
+
+    fn is_open(&self) -> bool {
+        self.open.load(Ordering::Relaxed)
+    }
+
     fn load(&self, track: &Track, position_ms: u64, play: bool) {
         let load = self.loads.fetch_add(1, Ordering::Relaxed);
         self.give(Order::Load(json!({ "id": track.id, "load": load, "position": position_ms, "play": play })));
@@ -111,7 +121,7 @@ struct Stage<B> {
     said: Option<mpsc::UnboundedReceiver<String>>,
     born: Instant,
     /// The page has its player.
-    open: bool,
+    open: Arc<AtomicBool>,
     /// What plays, with where it is: a page that opens again goes on from there.
     song: Option<Value>,
     volume: f32,
@@ -151,7 +161,8 @@ impl<B: Browser> Stage<B> {
     }
 
     fn close(&mut self) {
-        (self.said, self.open) = (None, false);
+        self.said = None;
+        self.open.store(false, Ordering::Relaxed);
         self.browser.close();
     }
 
@@ -164,6 +175,8 @@ impl<B: Browser> Stage<B> {
 
     async fn obey(&mut self, order: Order) {
         match order {
+            Order::Prepare if self.said.is_none() => self.start().await,
+            Order::Prepare => {}
             Order::Load(song) => {
                 self.song = Some(song);
                 self.start().await;
@@ -189,8 +202,9 @@ impl<B: Browser> Stage<B> {
 
     /// What plays, in a page that opens for it if there is none.
     async fn start(&mut self) {
-        // One that never opened, as without a network, would not do it now.
-        if !self.open && self.said.is_some() && self.born.elapsed() > OPENING {
+        // One that never opened, as without a network, would not do it now. Any other goes on: to open it again would be to
+        // begin from nothing.
+        if !self.open.load(Ordering::Relaxed) && self.said.is_some() && self.born.elapsed() > OPEN_TIMEOUT {
             self.close();
         }
         if self.said.is_none() {
@@ -212,7 +226,7 @@ impl<B: Browser> Stage<B> {
 
     /// Once the page is open, which gets the song that is asked for by then.
     fn tell(&mut self, what: &str, how: &Value) {
-        if self.open
+        if self.open.load(Ordering::Relaxed)
             && let Err(error) = self.browser.run(&format!("surco.{what}({how})"))
         {
             log::warn!("Deezer's player did not hear {what}: {error}");
@@ -223,7 +237,7 @@ impl<B: Browser> Stage<B> {
         let said: Value = serde_json::from_str(said).unwrap_or_default();
         let number = said["value"].as_u64();
         if said["name"] == "open" {
-            self.open = true;
+            self.open.store(true, Ordering::Relaxed);
             self.tell("volume", &json!({ "volume": self.volume }));
             return self.begin();
         }
@@ -282,8 +296,8 @@ mod tests {
             login: watch::channel(String::new()).1,
             events: mpsc::unbounded_channel().0,
             said: Some(mpsc::unbounded_channel().1),
-            born: Instant::now() - Duration::from_secs(21),
-            open: false,
+            born: Instant::now() - Duration::from_secs(60),
+            open: Arc::default(),
             song: None,
             volume: 1.0,
         };
@@ -300,7 +314,7 @@ mod tests {
             events,
             said: Some(mpsc::unbounded_channel().1),
             born: Instant::now(),
-            open: true,
+            open: Arc::new(true.into()),
             song: Some(json!({ "load": 2, "position": 7000 })),
             volume: 0.4,
         };
@@ -313,7 +327,7 @@ mod tests {
         assert_eq!(heard.try_recv().unwrap(), AudioEvent::Buffering);
         stage.hear(r#"{"load":2,"name":"stalled"}"#);
         assert!(matches!(heard.try_recv().unwrap(), AudioEvent::Failed(_)));
-        assert!(stage.browser.closed && !stage.open && stage.said.is_none());
+        assert!(stage.browser.closed && !stage.open.load(Ordering::Relaxed) && stage.said.is_none());
         assert_eq!(stage.song.unwrap()["position"], 7000);
     }
 }
