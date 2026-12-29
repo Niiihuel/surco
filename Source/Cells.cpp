@@ -526,7 +526,7 @@ std::shared_ptr<Menu> songMenu(
         action->setSubtitle(name);
         return action;
     };
-    if (song && open) {
+    if (song && open && !isLocal(item.address)) {
         auto station = go(tr("Create Station"), "dot.radiowaves.left.and.right", "radio:" + item.address, radioOf(item.name));
         station->setSubtitle({});
         later.push_back(std::move(station));
@@ -551,6 +551,13 @@ std::shared_ptr<Menu> songMenu(
     if (!playlist.empty()) {
         auto remove = Action::create(tr("Remove from Playlist"), symbol("trash"), {}, [item, playlist](Action &) {
             removeFromPlaylist(item, playlist);
+        });
+        remove->setAttributes(MenuElementAttributes::Destructive);
+        groups.push_back(group({std::move(remove)}));
+    }
+    if (isLocal(item.address) && !upcoming) {
+        auto remove = Action::create(tr("Remove from Local Library"), symbol("trash"), {}, [item](Action &) {
+            removeLocal(item);
         });
         remove->setAttributes(MenuElementAttributes::Destructive);
         groups.push_back(group({std::move(remove)}));
@@ -585,6 +592,14 @@ pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonIt
         first.push_back(shareAction(item, source));
     }
     std::vector<std::shared_ptr<MenuElement>> groups{group(std::move(first), true)};
+    if (isLocal(item.address)) {
+        auto remove = Action::create(tr("Remove from Local Library"), symbol("trash"), {}, [item](Action &) {
+            removeLocal(item);
+        });
+        remove->setAttributes(MenuElementAttributes::Destructive);
+        groups.push_back(group({std::move(remove)}));
+        return Menu::create(std::move(groups));
+    }
     if (!isCatalog(item.address) || !Engine::shared().state().library) {
         return Menu::create(std::move(groups));
     }

@@ -41,6 +41,8 @@ import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
 
@@ -138,7 +140,7 @@ final class Sound {
         // What comes after this song has to come with the screen off.
         if (playing || buffering) awake.acquire();
         else awake.release();
-        controls.show(address, title, artist, album, cover, position, duration, playing, buffering);
+        controls.show(app, address, title, artist, album, cover, position, duration, playing, buffering);
     }
 
     /** With 0 for its number, only closes the one that there is. */
@@ -249,22 +251,40 @@ final class Sound {
 
         private State state = new State.Builder().setAvailableCommands(COMMANDS).build();
         boolean playing;
+        private String lastLocalCover = "";
+        private byte[] lastLocalCoverBytes;
 
         Controls() {
             super(Looper.getMainLooper());
         }
 
-        void show(String address, String title, String artist, String album, String cover, long position, long duration,
-                boolean playing, boolean buffering) {
+        void show(Context context, String address, String title, String artist, String album, String cover, long position,
+                long duration, boolean playing, boolean buffering) {
             this.playing = playing;
             State.Builder shown = new State.Builder().setAvailableCommands(COMMANDS);
             if (!address.isEmpty()) {
-                MediaItem song = new MediaItem.Builder().setMediaId(address).setMediaMetadata(new MediaMetadata.Builder()
+                MediaMetadata.Builder metadata = new MediaMetadata.Builder()
                         .setTitle(title)
                         .setArtist(artist)
-                        .setAlbumTitle(album)
-                        .setArtworkUri(cover.isEmpty() ? null : Uri.parse(cover))
-                        .build()).build();
+                        .setAlbumTitle(album);
+                if (cover.startsWith("local:cover:")) {
+                    if (!cover.equals(lastLocalCover)) {
+                        lastLocalCover = cover;
+                        String id = cover.substring("local:cover:".length());
+                        File file = new File(context.getFilesDir(), "music/local-covers/" + id + ".img");
+                        try {
+                            lastLocalCoverBytes = file.isFile() ? Files.readAllBytes(file.toPath()) : null;
+                        } catch (IOException ignored) {
+                            lastLocalCoverBytes = null;
+                        }
+                    }
+                    if (lastLocalCoverBytes != null && lastLocalCoverBytes.length > 0) {
+                        metadata.setArtworkData(lastLocalCoverBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER);
+                    }
+                } else if (!cover.isEmpty()) {
+                    metadata.setArtworkUri(Uri.parse(cover));
+                }
+                MediaItem song = new MediaItem.Builder().setMediaId(address).setMediaMetadata(metadata.build()).build();
                 shown.setPlaylist(Collections.singletonList(new MediaItemData.Builder(address)
                                 .setMediaItem(song)
                                 .setIsSeekable(true)

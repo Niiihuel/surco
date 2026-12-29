@@ -84,11 +84,19 @@ int testEngine() {
     check(
         links("deezer:track:1", "https://www.deezer.com/track/1") && links("deezer:mix:daily-1", "") &&
             links("spotify:album:1", "https://open.spotify.com/album/1") &&
-            links("radio:deezer:track:1", "") && links("liked", ""),
+            links("radio:deezer:track:1", "") && links("liked", "") && links("local:track:abc", ""),
         "a link does not go where its address says"
     );
+    check(music::isLocal("local:track:abc") && !music::isLocal("deezer:track:1"), "local address check failed");
+    check(!music::canAddToPlaylist(song("local:track:abc")), "local song should not be addable to Deezer playlist");
+    engine.perform(MusicActionImportLocal, 0, "/music/a.flac\n/music/b.mp3", done);
+    finish();
+    check(failure.empty() && made == "2", "local import did not report count");
+    engine.perform(MusicActionRescanLocal, 0, "", done);
+    finish();
+    check(failure.empty() && made == "4", "local rescan did not report count");
     engine.rememberSearch(song("deezer:track:1"));
-    std::ofstream(data / "searches.txt", std::ios::app) << "0\tspotify:track:a\tA\n4\tdeezer:playlist:2\tB\n0\tother:track:a\tC\n";
+    std::ofstream(data / "searches.txt", std::ios::app) << "0\tspotify:track:a\tA\n4\tdeezer:playlist:2\tB\n0\tother:track:a\tC\n0\tlocal:track:1\tD\n";
     auto settings = engine.settings();
     check(settings.autoplay && settings.checksForUpdates && settings.tellsAlbums && settings.showsVideos, "the settings do not begin on");
     check(!settings.welcomed, "the first screens do not show the first time");
@@ -110,7 +118,8 @@ int testEngine() {
         "the settings are not kept"
     );
     check(
-        engine.searches().size() == 2 && engine.searches()[0].address == "deezer:track:1" && engine.searches()[1].name == "B",
+        engine.searches().size() == 3 && engine.searches()[0].address == "deezer:track:1" &&
+            engine.searches()[1].name == "B" && engine.searches()[2].address == "local:track:1",
         "the searches are not kept, or those of the other service show"
     );
     engine.setFavorite(song("demo:track:1"), true);
@@ -118,8 +127,8 @@ int testEngine() {
     engine.perform(MusicActionSetService, 0, "Spotify");
     finish();
     check(
-        engine.state().isSpotify() && !engine.isFavorite(song("demo:track:1")) && engine.searches().size() == 1 &&
-            engine.searches()[0].address == "spotify:track:a" && engine.named("Sign In to Deezer") == "Sign In to Spotify",
+        engine.state().isSpotify() && !engine.isFavorite(song("demo:track:1")) && engine.searches().size() == 2 &&
+            engine.searches()[0].address == "spotify:track:a" && music::isLocal(engine.searches()[1].address) && engine.named("Sign In to Deezer") == "Sign In to Spotify",
         "the other service is not there, or has something of the first"
     );
     engine.forgetSearches();

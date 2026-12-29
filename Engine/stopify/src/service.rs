@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::models::{Category, Found, Item, Kind, LibraryEntry, Lyrics, Profile, Section, Sheet, Track};
 use crate::parse::id;
-use crate::{Engine, Error, Result, Shared, deck, now_ms, spotify};
+use crate::{Engine, Error, Result, Shared, deck, local, now_ms, spotify};
 
 const HISTORY: usize = 100;
 /// For how many days an album is new.
@@ -188,14 +188,8 @@ ask! {
     /// The new albums of the artists of the library, the last one first.
     new_albums() -> Vec<Item>;
     search(words: &str) -> Found;
-    /// Whatever an address of the service opens, but a song.
-    sheet(address: &str) -> Sheet;
     /// The radio of a song, of an artist or of anything else.
     radio(seed: &str) -> Sheet;
-    /// What plays after a song that was started on its own, without `skip`.
-    autoplay(track: &Track, skip: &HashSet<String>) -> Vec<Track>;
-    /// The songs behind some addresses.
-    tracks(uris: &[String]) -> Vec<Track>;
     /// Playlists, albums and artists. The liked songs have a page of their own.
     library() -> Vec<LibraryEntry>;
     /// Every liked song, newest first.
@@ -211,6 +205,42 @@ ask! {
     /// Takes a song out of a playlist, every time it is in it.
     remove_from_playlist(playlist: &str, track: &str) -> ();
     delete_playlist(playlist: &str) -> ();
+}
+
+/// What the files of the device have too, with either service.
+impl Engine {
+    /// Whatever an address opens, but a song.
+    pub async fn sheet(&self, address: &str) -> Result<Sheet> {
+        match self.service() {
+            _ if local::owns(address) => self.local_sheet(address),
+            Service::Deezer => self.deezer.sheet(address).await,
+            Service::Spotify => self.spotify.sheet(address).await,
+        }
+    }
+
+    /// What plays after a song that was started on its own, without `skip`.
+    pub async fn autoplay(&self, track: &Track, skip: &HashSet<String>) -> Result<Vec<Track>> {
+        match self.service() {
+            _ if local::owns(&track.uri) => Ok(self.local_autoplay(track, skip)),
+            Service::Deezer => self.deezer.autoplay(track, skip).await,
+            Service::Spotify => self.spotify.autoplay(track, skip).await,
+        }
+    }
+
+    /// The songs behind some addresses, in their order.
+    pub async fn tracks(&self, uris: &[String]) -> Result<Vec<Track>> {
+        let (own, asked): (Vec<_>, Vec<_>) = uris.iter().cloned().partition(|uri| local::owns(uri));
+        let mut songs = match self.service() {
+            _ if asked.is_empty() => Vec::new(),
+            Service::Deezer => self.deezer.tracks(&asked).await?,
+            Service::Spotify => self.spotify.tracks(&asked).await?,
+        };
+        if !own.is_empty() {
+            songs.extend(own.iter().filter_map(|uri| self.local_track(uri)));
+            songs.sort_by_key(|song| uris.iter().position(|uri| *uri == song.uri));
+        }
+        Ok(songs)
+    }
 }
 
 /// What only Deezer has, which the interface does not offer with the other one.
@@ -301,6 +331,7 @@ impl Engine {
             return Ok(lyrics.clone());
         }
         let lyrics = Arc::new(match self.service() {
+            _ if local::owns(&track.uri) => self.local_lyrics(track).ok_or_else(|| Error::Data("no lyrics".into()))?,
             Service::Deezer => self.deezer.lyrics(track).await?,
             Service::Spotify => self.spotify.lyrics(track).await?,
         });
@@ -319,11 +350,17 @@ impl Engine {
 
     /// Whether a song is liked, by the last this device knows.
     pub fn is_favorite(&self, uri: &str) -> bool {
+        if local::owns(uri) {
+            return self.is_local_favorite(uri);
+        }
         self.account(Service::of(uri), |account| account.favorites.contains(id(uri)))
     }
 
     /// Likes a song or takes the like back. This device only remembers it once the service has.
     pub async fn set_favorite(&self, uri: &str, on: bool) -> Result<()> {
+        if local::owns(uri) {
+            return self.set_local_favorite(uri, on);
+        }
         self.save(uri, on).await?;
         self.change(Service::of(uri), |account| account.like(uri, on))
     }
@@ -335,7 +372,9 @@ impl Engine {
 
     pub(crate) fn record_play(&self, track: &Track) -> Result<()> {
         let track = Track { played_at: now_ms(), ..track.clone() };
-        self.change(Service::of(&track.uri), |account| account.heard(track))
+        // A file goes with what is heard of the service that is chosen.
+        let service = if local::owns(&track.uri) { self.service() } else { Service::of(&track.uri) };
+        self.change(service, |account| account.heard(track))
     }
 }
 
@@ -366,6 +405,12 @@ mod tests {
         moves.mark_unchanged();
         assert!(!engine.signed_in() && engine.history().is_empty() && engine.avatar().is_empty());
         assert!(engine.artists("").await.is_err());
+        // The files of the device are there with either one.
+        let file = Track { uri: "local:track:1".into(), ..Track::default() };
+        engine.set_favorite(&file.uri, true).await.unwrap();
+        engine.record_play(&file).unwrap();
+        assert!(engine.is_favorite(&file.uri) && engine.history().len() == 1);
+        assert!(engine.tracks(&[file.uri.clone()]).await.unwrap().is_empty());
         let login = format!("sp_dc={}", "x".repeat(30));
         engine.enter(Service::Spotify, login.clone(), profile("s")).unwrap();
         assert!(moves.has_changed().unwrap() && engine.signed_in());

@@ -136,6 +136,18 @@ impl Page {
         Self::of(vec![Part { title: String::new(), shape: Shape::Grid, rows: items.into_iter().map(Row::from).collect() }])
     }
 
+    /// The offline local music page: albums, artists and songs, with songs ready to play in order.
+    pub fn local(albums: Vec<Item>, artists: Vec<Item>, tracks: Vec<Track>) -> Self {
+        Self {
+            tracks: tracks.clone(),
+            ..Self::of(vec![
+                Part::shelf("Albums", albums),
+                Part::shelf("Artists", artists),
+                Part::songs("Songs", &tracks),
+            ])
+        }
+    }
+
     /// The library, the last added first, or only one kind of it.
     pub fn library(mut entries: Vec<LibraryEntry>, only: Option<Kind>) -> Self {
         entries.retain(|entry| only.is_none_or(|kind| entry.item.kind == kind));
@@ -391,5 +403,17 @@ mod tests {
         let page = Page::radio(Some(track.clone()), &[track.clone(), track], &[]);
         assert_eq!(page.parts[0].rows.iter().map(|row| row.address.as_str()).collect::<Vec<_>>(), ["radio:t", "radio:x"]);
         assert_eq!(page.parts[1].rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["Ana Radio"]);
+    }
+
+    #[test]
+    fn local_page_groups_albums_artists_and_playable_songs() {
+        let album = item("local:album:1", Kind::Album);
+        let artist = item("local:artist:1", Kind::Artist);
+        let track = Track { uri: "local:track:1".into(), name: "Dawn".into(), playable: true, ..Track::default() };
+        let page = Page::local(vec![album], vec![artist], vec![track]);
+        let titles: Vec<_> = page.parts.iter().map(|part| part.title.as_str()).collect();
+        assert_eq!(titles, ["Albums", "Artists", "Songs"]);
+        assert_eq!(page.tracks.len(), 1);
+        assert_eq!(page.tracks[0].uri, "local:track:1");
     }
 }

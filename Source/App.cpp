@@ -43,6 +43,7 @@ constexpr Place albums{"library:albums", "Albums", "rectangle.stack", nullptr};
 constexpr Place songs{"liked", "Songs", "music.note", nullptr};
 constexpr Place playlists{"library:playlists", "Playlists", "music.note.list", nullptr};
 constexpr Place history{"recent", "Recently Played", "clock", nullptr};
+constexpr Place localMusic{"local", "Local Music", "folder", nullptr};
 
 class App final : public TabBarController, public TabBarControllerDelegate {
     protected:
@@ -57,7 +58,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         radio_ = tab(radio);
         recent_ = std::make_shared<Tab>(tr(recent.name), symbol(recent.symbol), recent.address, [](Tab &) {
             std::vector<Item> links;
-            for (const auto &place : {playlists, artists, albums, songs, history}) {
+            for (const auto &place : {playlists, artists, albums, songs, history, localMusic}) {
                 Item link;
                 link.address = place.address;
                 link.name = tr(place.name);
@@ -71,7 +72,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             tr("Library"),
             symbol("rectangle.stack.fill"),
             "group:library",
-            std::vector{recent_, tab(artists), tab(albums), tab(songs), tab(history)}
+            std::vector{recent_, tab(artists), tab(albums), tab(songs), tab(history), tab(localMusic)}
         );
         search_ = std::make_shared<SearchTab>([](Tab &) { return makeNavigation(PageController::createSearch()); });
         search_->setTitle(tr("Search"));

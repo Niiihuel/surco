@@ -21,6 +21,8 @@ using morphglass::android::currentJNIEnv;
 
 // Threads of the engine cannot find the app's classes.
 struct Phone {
+    JavaVM *vm = nullptr;
+    jobject app = nullptr;
     jclass native = nullptr;
     jmethodID run = nullptr;
     jmethodID page = nullptr;
@@ -28,6 +30,8 @@ struct Phone {
     jmethodID state = nullptr;
     jmethodID signIn = nullptr;
     jmethodID pickAvatar = nullptr;
+    jmethodID pickLocalFiles = nullptr;
+    jmethodID pickLocalFolder = nullptr;
     jmethodID listen = nullptr;
     jmethodID routes = nullptr;
     jmethodID share = nullptr;
@@ -153,6 +157,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     if (!graphics || !phone.native) {
         return JNI_ERR;
     }
+    phone.vm = vm;
     morphglass::android::setJavaGraphicsBridge(vm, graphics);
     phone.run = env->GetStaticMethodID(phone.native, "run", "(J)V");
     phone.page = env->GetStaticMethodID(phone.native, "page", "(J[B[B[B)V");
@@ -160,18 +165,27 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     phone.state = env->GetStaticMethodID(phone.native, "state", "([B[B[B[B[BJJZZ)V");
     phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "(Z)V");
     phone.pickAvatar = env->GetStaticMethodID(phone.native, "pickAvatar", "()V");
+    phone.pickLocalFiles = env->GetStaticMethodID(phone.native, "pickLocalFiles", "()V");
+    phone.pickLocalFolder = env->GetStaticMethodID(phone.native, "pickLocalFolder", "()V");
     phone.listen = env->GetStaticMethodID(phone.native, "listen", "()V");
     phone.routes = env->GetStaticMethodID(phone.native, "routes", "()Z");
     phone.share = env->GetStaticMethodID(phone.native, "share", "([B[B)V");
     phone.playerShown = env->GetStaticMethodID(phone.native, "playerShown", "(Z)V");
     phone.install = env->GetStaticMethodID(phone.native, "install", "([B)V");
     return phone.run && phone.page && phone.script && phone.state && phone.signIn && phone.pickAvatar &&
-                   phone.listen && phone.routes && phone.share && phone.playerShown && phone.install
+                   phone.pickLocalFiles && phone.pickLocalFolder && phone.listen && phone.routes && phone.share &&
+                   phone.playerShown && phone.install
                ? JNI_VERSION_1_6
                : JNI_ERR;
 }
 
-MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArray language) {
+MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jobject appContext, jbyteArray files, jbyteArray language) {
+    if (!phone.app && appContext) {
+        phone.app = env->NewGlobalRef(appContext);
+    }
+    if (phone.vm && phone.app) {
+        musicAndroidContext(phone.vm, phone.app);
+    }
     music::Engine::Options options;
     options.dataDirectory = text(env, files);
     options.translation = text(env, language);
@@ -187,6 +201,18 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArra
     options.pickAvatar = [] {
         if (const auto env = currentJNIEnv()) {
             env->CallStaticVoidMethod(phone.native, phone.pickAvatar);
+            clearJNIException(env);
+        }
+    };
+    options.pickLocalFiles = [] {
+        if (const auto env = currentJNIEnv()) {
+            env->CallStaticVoidMethod(phone.native, phone.pickLocalFiles);
+            clearJNIException(env);
+        }
+    };
+    options.pickLocalFolder = [] {
+        if (const auto env = currentJNIEnv()) {
+            env->CallStaticVoidMethod(phone.native, phone.pickLocalFolder);
             clearJNIException(env);
         }
     };
@@ -252,6 +278,24 @@ MUSIC_NATIVE(void, signedIn)(JNIEnv *env, jclass, jbyteArray login) {
 
 MUSIC_NATIVE(void, picked)(JNIEnv *env, jclass, jbyteArray file) {
     music::setAvatar(text(env, file));
+}
+
+MUSIC_NATIVE(void, importedLocal)(JNIEnv *env, jclass, jbyteArray joined) {
+    const std::string all = text(env, joined);
+    std::vector<std::string> paths;
+    size_t start = 0;
+    while (start < all.size()) {
+        const size_t end = all.find('\n', start);
+        const auto line = all.substr(start, end == std::string::npos ? std::string::npos : end - start);
+        if (!line.empty()) {
+            paths.push_back(line);
+        }
+        if (end == std::string::npos) {
+            break;
+        }
+        start = end + 1;
+    }
+    music::importLocal(paths);
 }
 
 MUSIC_NATIVE(void, heard)(JNIEnv *env, jclass, jbyteArray what) {

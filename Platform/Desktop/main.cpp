@@ -48,6 +48,33 @@ void pickAvatar() {
     SDL_ShowOpenFileDialog(picked, nullptr, SDL_GetKeyboardFocus(), kinds, 1, SDL_GetUserFolder(SDL_FOLDER_PICTURES), false);
 }
 
+void dispatchLocalPaths(const char *const *files) {
+    if (!files) {
+        std::fprintf(stderr, "Surco cannot show the files: %s\n", SDL_GetError());
+        return;
+    }
+    std::vector<std::string> paths;
+    for (size_t i = 0; files[i]; ++i) {
+        paths.emplace_back(files[i]);
+    }
+    if (!paths.empty()) {
+        dispatch([paths = std::move(paths)] { music::importLocal(paths); });
+    }
+}
+
+void pickLocalFiles() {
+    static constexpr SDL_DialogFileFilter kinds[] = {
+        {"Audio", "flac;mp3;m4a;mp4;aac;ogg;oga;opus;wav;aiff;aif;webm;mka;caf"}
+    };
+    const auto picked = [](void *, const char *const *files, int) { dispatchLocalPaths(files); };
+    SDL_ShowOpenFileDialog(picked, nullptr, SDL_GetKeyboardFocus(), kinds, 1, SDL_GetUserFolder(SDL_FOLDER_MUSIC), true);
+}
+
+void pickLocalFolder() {
+    const auto picked = [](void *, const char *const *files, int) { dispatchLocalPaths(files); };
+    SDL_ShowOpenFolderDialog(picked, nullptr, SDL_GetKeyboardFocus(), SDL_GetUserFolder(SDL_FOLDER_MUSIC), true);
+}
+
 // Another program, that stays when this one ends.
 void open(const std::string &program) {
     const char *arguments[] = {program.c_str(), nullptr};
@@ -83,6 +110,8 @@ int main(int, char **) {
     }
     options.dispatch = dispatch;
     options.pickAvatar = pickAvatar;
+    options.pickLocalFiles = pickLocalFiles;
+    options.pickLocalFolder = pickLocalFolder;
     music::shell().showPointer = [](bool shows) { shows ? SDL_ShowCursor() : SDL_HideCursor(); };
     std::weak_ptr<morphglass::SDLHost> shown;
     std::string next;
@@ -92,6 +121,12 @@ int main(int, char **) {
             host->close();
         }
     };
+
+#ifdef __linux__
+    // SDL prefers X11 where the compositor has no fifo-v1, as niri, which there enlarges the pointer. The host paces its frames
+    // itself. SDL_VIDEO_DRIVER still says another.
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
+#endif
 
     // The window first: what the engine says goes through SDL's loop.
     morphglass::SDLHost::Options window;

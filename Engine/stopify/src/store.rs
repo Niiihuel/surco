@@ -6,6 +6,7 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
+use crate::local;
 use crate::service::{Account, Service};
 
 #[derive(Default, Serialize, Deserialize)]
@@ -18,6 +19,7 @@ pub struct Saved {
     pub secret: Option<(u32, String)>,
     /// How Spotify tells this device from others. An older version wrote other things as `device` and `device_id`.
     pub spotify_device: String,
+    pub local: local::Library,
 }
 
 impl Saved {

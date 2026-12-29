@@ -56,6 +56,40 @@
           if (response == NSModalResponseOK) music::setAvatar(panel.URL.fileSystemRepresentation);
         }];
     };
+    options.pickLocalFiles = [self] {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.allowsMultipleSelection = YES;
+        panel.canChooseFiles = YES;
+        panel.canChooseDirectories = NO;
+        NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObject:UTTypeAudio];
+        for (NSString *ext in @[ @"flac", @"opus", @"ogg", @"oga", @"mka", @"webm", @"caf" ]) {
+            UTType *type = [UTType typeWithFilenameExtension:ext];
+            if (type) [types addObject:type];
+        }
+        panel.allowedContentTypes = types;
+        [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response) {
+          if (response != NSModalResponseOK) return;
+          std::vector<std::string> paths;
+          for (NSURL *url in panel.URLs) {
+              if (const char *path = url.fileSystemRepresentation) paths.emplace_back(path);
+          }
+          music::importLocal(paths);
+        }];
+    };
+    options.pickLocalFolder = [self] {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.allowsMultipleSelection = YES;
+        panel.canChooseFiles = NO;
+        panel.canChooseDirectories = YES;
+        [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response) {
+          if (response != NSModalResponseOK) return;
+          std::vector<std::string> paths;
+          for (NSURL *url in panel.URLs) {
+              if (const char *path = url.fileSystemRepresentation) paths.emplace_back(path);
+          }
+          music::importLocal(paths);
+        }];
+    };
     options.restart = [self](const std::string &program) {
         _next = @(program.c_str());
         [NSApp terminate:nil];

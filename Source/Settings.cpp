@@ -262,6 +262,19 @@ class SettingsController final : public ViewController {
             settings.showsVideos = on;
             Engine::shared().setSettings(settings);
         })}, tr("Behind the songs and the artists that have one. Without them, only pictures.")});
+        {
+            std::vector<FormRow> localRows;
+            if (Engine::shared().canPickLocalFiles()) {
+                localRows.push_back(FormRow::button(tr("Import Files…"), [] { Engine::shared().pickLocalFiles(); }));
+            }
+            if (Engine::shared().canPickLocalFolder()) {
+                localRows.push_back(FormRow::button(tr("Add Folder…"), [] { Engine::shared().pickLocalFolder(); }));
+            }
+            localRows.push_back(FormRow::button(tr("Rescan Library"), [] { rescanLocal(); }));
+            sections.push_back(
+                {tr("Local Music"), std::move(localRows), tr("Play your own MP3, FLAC, M4A, Opus and WAV files offline.")}
+            );
+        }
         if (library_) {
             sections.push_back({tr("New Music"), {FormRow::toggle(
                 tr("Tell Me About New Albums"), Engine::shared().settings().tellsAlbums, [](bool on) {
@@ -371,6 +384,9 @@ class SettingsController final : public ViewController {
         } else if (title == tr("Videos")) {
             plate("video.fill");
             detail = tr("Behind the songs and the artists that have one. Without them, only pictures.");
+        } else if (title == tr("Local Music")) {
+            plate("folder");
+            detail = tr("Play your own MP3, FLAC, M4A, Opus and WAV files offline.");
         } else if (title == tr("New Music")) {
             plate("sparkles");
             detail = tr("Surco tells you when an artist of your library has a new album.");

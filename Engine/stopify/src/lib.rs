@@ -11,6 +11,8 @@ pub mod chromium;
 pub mod deck;
 mod deezer;
 mod film;
+pub mod local;
+pub mod local_audio;
 pub mod models;
 mod mp4;
 mod parse;
@@ -179,6 +181,9 @@ impl Engine {
 
     /// The bytes of a cover or an avatar.
     pub async fn picture(&self, url: &str) -> Result<Vec<u8>> {
+        if local::is_cover(url) {
+            return self.local_cover(url);
+        }
         let mut answer = self.http.get(url).send().await?.error_for_status()?;
         let mut bytes = Vec::new();
         while let Some(chunk) = answer.chunk().await? {

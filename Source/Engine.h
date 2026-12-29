@@ -43,6 +43,11 @@ inline bool isCatalog(const std::string &address) {
     return address.starts_with("deezer:") || address.starts_with("spotify:");
 }
 
+// Whether an address belongs to the offline local music library.
+inline bool isLocal(const std::string &address) {
+    return address.starts_with("local:");
+}
+
 // Whether it is one of Deezer's radios, which are others each time: there is nothing to keep or to share.
 inline bool isPassing(const std::string &address) {
     return address.starts_with("deezer:flow:") || address.starts_with("deezer:mix:");
@@ -136,6 +141,9 @@ class Engine {
         std::function<void(bool spotify)> signIn;
         // Lets the user choose a picture for the account, whose file goes to `setAvatar` of the actions.
         std::function<void()> pickAvatar;
+        // Lets the user choose audio files or folders to import into the offline local library.
+        std::function<void()> pickLocalFiles;
+        std::function<void()> pickLocalFolder;
         // Hears what somebody says, which goes to `heard`. Only a television shows a button for it.
         std::function<void()> listen;
         // Shows where it can sound, as the system does. False when it cannot: then the app shows its own.
@@ -174,6 +182,22 @@ class Engine {
     }
     void pickAvatar() {
         options_.pickAvatar();
+    }
+    bool canPickLocalFiles() const {
+        return bool(options_.pickLocalFiles);
+    }
+    bool canPickLocalFolder() const {
+        return bool(options_.pickLocalFolder);
+    }
+    void pickLocalFiles() {
+        if (options_.pickLocalFiles) {
+            options_.pickLocalFiles();
+        }
+    }
+    void pickLocalFolder() {
+        if (options_.pickLocalFolder) {
+            options_.pickLocalFolder();
+        }
     }
     bool canListen() const {
         return bool(options_.listen);

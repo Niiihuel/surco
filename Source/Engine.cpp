@@ -301,7 +301,7 @@ void Engine::readSearches() {
         }
         item.isExplicit = parts.get() == '1';
         // Nor what is not known.
-        if (kind >= MusicKindTrack && kind <= MusicKindPlaylist && isCatalog(item.address)) {
+        if (kind >= MusicKindTrack && kind <= MusicKindPlaylist && (isCatalog(item.address) || isLocal(item.address))) {
             item.kind = static_cast<MusicKind>(kind);
             searches_.push_back(std::move(item));
         }
