@@ -102,7 +102,7 @@ jobs:
           printf ' vale' | pbcopy; keys 'keystroke "v" using command down'; see 1-pasted 2
           touch_at 95 174; sleep 2
           touch_at 860 260; see 2-album 4
-          touch_at 902 394; see 3-playing 3
+          touch_at 830 319; see 3-playing 3
           touch_at 740 715; see 4-player 5
           touch_at 342 716; see 5-airplay 3
           pgrep -x Surco
@@ -178,7 +178,7 @@ jobs:
           xcrun simctl terminate booted io.github.niiihuel.surco.music
           xcrun simctl launch booted io.github.niiihuel.surco.music; sleep 8
           touch_at 100 330; see 2-album 4
-          touch_at 207 530; see 3-playing 4
+          touch_at 201 552; see 3-playing 4
           touch_at 130 765; see 4-player 5
           touch_at 201 830; see 5-airplay 3
           keys 'keystroke "h" using {command down, shift down}'; see 6-island 4
