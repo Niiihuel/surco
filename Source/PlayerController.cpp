@@ -6,6 +6,8 @@
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Notice.h"
 #include "PageController.h"
+#include "PlayerTransition.h"
+#include "Transport.h"
 #include "Words.h"
 #include <algorithm>
 #include <cstdio>
@@ -79,7 +81,7 @@ void put(const std::shared_ptr<View> &view, const lightmorph::Rect &place) {
 
 std::shared_ptr<PlayerController> PlayerController::create(
     PlayerMode mode,
-    std::function<std::shared_ptr<View>()> source,
+    std::function<std::shared_ptr<Transport>()> source,
     std::function<void(const std::shared_ptr<View> &)> openRoutes,
     std::function<void(const Item &)> open
 ) {
@@ -92,8 +94,17 @@ std::shared_ptr<PlayerController> PlayerController::create(
     controller->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
     controller->setModalPresentationStyle(PresentationStyle::OverFullScreen);
     controller->setModalPresentationCapturesStatusBarAppearance(true);
+    controller->transition_ = std::make_shared<PlayerTransition>(controller, source);
+    controller->setTransitioningDelegate(controller->transition_);
+    // Where it is not as wide as what it grows from.
     ZoomTransition transition;
-    transition.sourceView = [source = std::move(source)](ViewController &) { return source(); };
+    transition.sourceView = [source](ViewController &) -> std::shared_ptr<View> {
+        const auto transport = source();
+        return transport ? transport->zoomSource() : nullptr;
+    };
+    transition.interactiveDismissShouldBegin = [weak = std::weak_ptr(controller->transition_)](lightmorph::Point) {
+        return !weak.lock()->fits();
+    };
     // The picture goes to its place.
     transition.alignmentRect = [](ViewController &zoomed) -> std::optional<lightmorph::Rect> {
         auto &player = static_cast<PlayerController &>(zoomed);
@@ -108,6 +119,7 @@ std::shared_ptr<PlayerController> PlayerController::create(
 
 void PlayerController::viewDidLoad() {
     ViewController::viewDidLoad();
+    transition_->attach(view());
     view()->setBackgroundColor(shades_.back);
     view()->setClipsToBounds(true);
     stage_ = view();
@@ -645,9 +657,45 @@ void PlayerController::viewDidLayoutSubviews() {
     was == std::pair(isWide(), isWhole()) ? place() : setMode(mode_, false);
 }
 
+PlayerController::Picture PlayerController::picture() const {
+    return {isWhole() ? picture_ : cover_->frame(), isWhole(), artwork_->image()};
+}
+
+void PlayerController::placePicture(const std::optional<lightmorph::Rect> &rect, double alpha) {
+    if (!rect) {
+        held_.reset();
+        artwork_->setTransform({});
+        artwork_->setAlpha(isWhole() ? 1 : 0);
+        cover_->setAlpha(isWhole() ? 0 : 1);
+        view()->setNeedsLayout();
+        return;
+    }
+    if (!held_) {
+        held_ = view()->safeAreaInsets();
+    }
+    if (!isWhole()) {
+        // What flies is in its place.
+        cover_->setAlpha(0);
+        return;
+    }
+    artwork_->setAlpha(alpha);
+    if (alpha <= 0) {
+        return;
+    }
+    // It is all of the page also while its picture is not as wide, and goes on beside it as it does below.
+    const double scale = rect->size.width / std::max(picture_.size.width, 1.0);
+    const auto size = view()->bounds().size;
+    artwork_->setBounds({0, 0, size.width / scale, size.height / scale});
+    artwork_->setCenter({
+        rect->origin.x - picture_.origin.x * scale + size.width / 2,
+        rect->origin.y - picture_.origin.y * scale + size.height / 2
+    });
+    artwork_->setTransform(lightmorph::Transform3D::scale(scale, scale));
+}
+
 // In the points of what is in the stage.
 EdgeInsets PlayerController::safeArea() {
-    const auto safe = view()->safeAreaInsets();
+    const auto safe = held_.value_or(view()->safeAreaInsets());
     const double scale = pageScale();
     return {safe.top / scale, safe.left / scale, safe.bottom / scale, safe.right / scale};
 }
@@ -842,7 +890,9 @@ void PlayerController::place() {
         const double side = wide ? name - 30 : std::clamp(name - 40, size.width, size.width * 1.25);
         artwork_->setMetrics(center - side / 2, side, wide ? side : name + 10, 0.85, wide ? 0 : name + 50);
         artwork_->setEdge(wide ? Artwork::Edge{64, 64, 70} : Artwork::Edge{});
-        artwork_->setFrame({0, 0, size.width, size.height});
+        if (!held_) {
+            put(artwork_, {0, 0, size.width, size.height});
+        }
         picture_ = {center - side / 2, 0, side, side};
     } else {
         constexpr double side = 60;

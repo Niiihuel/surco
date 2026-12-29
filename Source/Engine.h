@@ -14,7 +14,7 @@
 namespace music {
 
 // The engine's, and those that only the interface makes.
-enum class Look { Shelf, Songs, Grid, Categories, Feature, Links, Header, Mixed, Add, Suggested, Kinds };
+enum class Look { Shelf, Songs, Grid, Categories, Mixed, Queries, Feature, Links, Header, Add, Suggested };
 
 struct Item {
     std::string address;
@@ -31,6 +31,7 @@ struct Item {
     uint64_t milliseconds = 0;
     bool enabled = true;
     bool favorite = false;
+    bool isExplicit = false;
 
     bool isSong() const {
         return kind == MusicKindTrack;
@@ -194,9 +195,15 @@ class Engine {
         options_.restart(program);
     }
     void setPlayerShown(bool shown) {
+        isPlayerShown_ = shown;
         if (options_.playerShown) {
             options_.playerShown(shown);
         }
+        notify();
+    }
+    // Then nobody sees the page below it.
+    bool isPlayerShown() const {
+        return isPlayerShown_;
     }
 
     bool isFavorite(const Item &song) const;
@@ -276,6 +283,7 @@ class Engine {
     std::unordered_map<std::string, decltype(images_)::iterator> imagePlaces_;
     size_t imageBytes_ = 0;
     std::vector<std::pair<std::weak_ptr<void>, std::function<void()>>> observers_;
+    bool isPlayerShown_ = false;
 };
 
 } // namespace music

@@ -2,8 +2,10 @@
 #include "Actions.h"
 #include "App.h"
 #include "Morphglass/Interactions/ToolTipInteraction/ToolTipInteraction.h"
+#include "Morphglass/Interactions/ScrollEdgeElementContainerInteraction/ScrollEdgeElementContainerInteraction.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Resources/ResourceBundle.h"
+#include "Morphglass/Views/CollectionViewCompositionalLayout/CollectionViewCompositionalLayout.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include "Words.h"
 #include <algorithm>
@@ -21,6 +23,8 @@ namespace music {
 namespace {
 // Over the picture of a pressed cell.
 constexpr double pressedAlpha = 0.7;
+// What the rows of a list keep from the sides of the page.
+constexpr double margin = 20;
 
 class Placeholder final : public View {
     public:
@@ -834,9 +838,63 @@ std::optional<FocusEffect> CategoryCell::focusEffect() const {
 
 // MARK: KindCell
 
+size_t writtenOf(const std::string &query, const std::string &words) {
+    size_t same = 0;
+    while (same < std::min(query.size(), words.size()) &&
+           std::tolower(static_cast<unsigned char>(words[same])) == static_cast<unsigned char>(query[same])) {
+        ++same;
+    }
+    // Not into the middle of a letter.
+    while (same > 0 && same < query.size() && (static_cast<unsigned char>(query[same]) & 0xC0) == 0x80) {
+        --same;
+    }
+    return same;
+}
+
+void QueryCell::configure(const std::string &query, const std::string &words) {
+    if (!query_) {
+        mark_ = std::make_shared<ImageView>(symbol("magnifyingglass", 17));
+        mark_->setTintColor(Color::label());
+        mark_->setContentGravity(lightmorph::ContentGravity::Center);
+        query_ = makeLabel(17, FontWeight::Regular, Color::secondaryLabel());
+        separator_ = std::make_shared<View>();
+        separator_->setBackgroundColor(Color::separator());
+        for (const auto &view : std::vector<std::shared_ptr<View>>{mark_, query_, separator_}) {
+            contentView()->addSubview(view);
+        }
+        auto selected = std::make_shared<View>();
+        selected->setBackgroundColor(Color::quaternarySystemFill());
+        selected->layer()->setCornerRadius(10);
+        setSelectedBackgroundView(selected);
+    }
+    const size_t written = writtenOf(query, words);
+    AttributedString text(query.substr(0, written), {.foregroundColor = Color::label()});
+    text.append(query.substr(written));
+    query_->setAttributedText(std::move(text));
+    setAccessibilityLabel(query);
+    setAccessibilityTraits(AccessibilityTraits::Button);
+}
+
+std::optional<FocusEffect> QueryCell::focusEffect() const {
+    return query_ ? PageCell::focusEffect(*query_->superview(), FocusStyle::Row, 20) : std::nullopt;
+}
+
+void QueryCell::layoutSubviews() {
+    PageCell::layoutSubviews();
+    if (!query_) {
+        return;
+    }
+    const auto size = contentView()->bounds().size;
+    selectedBackgroundView()->setFrame({-8, 0, bounds().size.width + 16, bounds().size.height});
+    mark_->setFrame({-1, 0, 20, size.height});
+    query_->setFrame({25, 0, std::max(0.0, size.width - 25), size.height});
+    const double line = 1 / std::max(1.0, traitCollection().displayScale);
+    separator_->setFrame({25, size.height - line, size.width - 25 + margin, line});
+}
+
 void KindCell::configure(const Item &item) {
     if (!title_) {
-        title_ = makeLabel(14, FontWeight::Medium);
+        title_ = makeLabel(15, FontWeight::Semibold);
         title_->setTextAlignment(TextAlignment::Center);
         contentView()->layer()->setCornerRadius(height / 2);
         contentView()->addSubview(title_);
@@ -867,13 +925,13 @@ void KindCell::updateColors() {
     // The plate of a remote's focus is behind it.
     const bool plate = isFocused() && isOnTelevision();
     title_->setTextColor(chosen_ && !plate ? Color::white() : Color::label());
-    contentView()->setBackgroundColor(plate ? Color::clear() : chosen_ ? accentColor() : Color::tertiarySystemFill());
+    contentView()->setBackgroundColor(plate ? Color::clear() : chosen_ ? accentColor() : Color::clear());
 }
 
 double KindCell::widthFor(const std::string &name) {
-    static const auto label = makeLabel(14, FontWeight::Medium);
+    static const auto label = makeLabel(15, FontWeight::Semibold);
     label->setText(name);
-    return std::ceil(label->sizeThatFits({1000, height}).width) + 28;
+    return std::ceil(label->sizeThatFits({1000, height}).width) + 24;
 }
 
 void KindCell::layoutSubviews() {
@@ -889,12 +947,94 @@ std::optional<FocusEffect> KindCell::focusEffect() const {
 
 // MARK: SongCell
 
+std::shared_ptr<KindBar>
+KindBar::create(const std::shared_ptr<ScrollView> &over, std::function<void(size_t)> choose) {
+    const auto bar = std::make_shared<KindBar>();
+    bar->choose_ = std::move(choose);
+    CollectionViewCompositionalLayoutConfiguration configuration;
+    configuration.scrollDirection = CollectionViewScrollDirection::Horizontal;
+    const auto layout = std::make_shared<CollectionViewCompositionalLayout>(
+        [weak = std::weak_ptr(bar)](size_t, const CollectionLayoutEnvironment &) {
+            using Dimension = CollectionLayoutDimension;
+            const double scale = pageScale();
+            std::vector<std::shared_ptr<CollectionLayoutItem>> items;
+            double whole = 0;
+            const auto bar = weak.lock();
+            for (const auto &kind : bar->kinds_) {
+                const double wide = KindCell::widthFor(kind.name) * scale;
+                items.push_back(CollectionLayoutItem::make({Dimension::absolute(wide), Dimension::fractionalHeight(1)}));
+                whole += wide;
+            }
+            auto section = CollectionLayoutSection::make(CollectionLayoutGroup::horizontal(
+                {Dimension::absolute(std::max(1.0, whole)), Dimension::absolute(KindCell::height * scale)}, std::move(items)
+            ));
+            // The edge that a television does not show for sure is already one.
+            const double side = isOnTelevision() && bar->list_->safeAreaInsets().left > 0 ? 0 : margin * scale;
+            section->setContentInsets({0, side, 0, side});
+            return section;
+        },
+        configuration
+    );
+    bar->list_ = std::make_shared<CollectionView>(layout);
+    bar->list_->setBackgroundColor(Color::clear());
+    bar->list_->setShowsHorizontalScrollIndicator(false);
+    bar->list_->setAlwaysBounceHorizontal(true);
+    bar->list_->registerCellClass<KindCell>("kind");
+    bar->list_->setDataSource(bar);
+    bar->list_->setDelegate(bar);
+    bar->addSubview(bar->list_);
+    // What goes under it fades, as under the field.
+    bar->addInteraction(std::make_shared<ScrollEdgeElementContainerInteraction>(over, ScreenEdge::Top));
+    return bar;
+}
+
+void KindBar::show(const std::vector<std::string> &names, size_t chosen) {
+    const bool same = std::ranges::equal(names, kinds_, {}, {}, &Item::name);
+    if (same && (kinds_.empty() || kinds_[chosen].enabled)) {
+        return;
+    }
+    kinds_.clear();
+    for (const auto &name : names) {
+        kinds_.push_back({.name = name, .enabled = kinds_.size() == chosen});
+    }
+    list_->reloadData();
+    if (!same) {
+        list_->setContentOffset({}, false);
+    } else {
+        list_->scrollToItemAtIndexPath({0, chosen}, CollectionViewScrollPosition::CenteredHorizontally, true);
+    }
+}
+
+std::shared_ptr<CollectionViewCell>
+KindBar::cellForItemAtIndexPath(CollectionView &view, const IndexPath &path) {
+    auto cell = view.dequeueReusableCell<KindCell>("kind", path);
+    cell->configure(kinds_[path.item]);
+    return cell;
+}
+
+void KindBar::didSelectItemAtIndexPath(CollectionView &view, const IndexPath &path) {
+    view.deselectItemAtIndexPath(path, false);
+    choose_(path.item);
+}
+
+void KindBar::layoutSubviews() {
+    View::layoutSubviews();
+    const auto size = bounds().size;
+    const double scale = pageScale();
+    list_->setFrame({0, (height - 11 - KindCell::height) * scale, size.width, KindCell::height * scale});
+}
+
 void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> menu) {
     if (!cover_) {
         cover_ = makeCover(6);
         number_ = makeLabel(16, FontWeight::Regular, Color::secondaryLabel());
         number_->setTextAlignment(TextAlignment::Center);
         title_ = makeLabel(16, FontWeight::Regular);
+        explicit_ = makeLabel(9, FontWeight::Bold, Color::systemBackground());
+        explicit_->setText("E");
+        explicit_->setTextAlignment(TextAlignment::Center);
+        explicit_->setBackgroundColor(Color::secondaryLabel());
+        explicit_->layer()->setCornerRadius(3);
         subtitle_ = makeLabel(13, FontWeight::Regular, Color::secondaryLabel());
         playing_ = std::make_shared<ImageView>(symbol("speaker.wave.3.fill", 15));
         playing_->setTintColor(accentColor());
@@ -931,7 +1071,7 @@ void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> 
         separator_ = std::make_shared<View>();
         separator_->setBackgroundColor(Color::separator());
         const std::vector<std::shared_ptr<View>> views{
-            cover_, number_, title_, subtitle_, playing_, more_, arrow_, handle_, separator_, star_
+            cover_, number_, title_, explicit_, subtitle_, playing_, more_, arrow_, handle_, separator_, star_
         };
         for (const auto &view : views) {
             contentView()->addSubview(view);
@@ -951,6 +1091,8 @@ void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> 
     }
     round_ = item.kind == MusicKindArtist;
     title_->setText(item.name);
+    explicit_->setHidden(!item.isExplicit);
+    explicit_->setAccessibilityLabel(tr("Explicit"));
     subtitle_->setText(item.subtitle);
     more_->setHidden(!menu);
     arrow_->setHidden(item.isSong());
@@ -1007,7 +1149,11 @@ void SongCell::layoutSubviews() {
     const auto size = contentView()->bounds().size;
     // It reaches into the margins, so neither the cover nor the dots touch its edge.
     selectedBackgroundView()->setFrame({-8, 0, bounds().size.width + 16, bounds().size.height});
-    const double picture = size.height >= mixedHeight ? 52 : 46;
+    const bool mixed = size.height >= mixedHeight;
+    // Those of a search go on to the side of the page, where nothing is beside them.
+    const bool on = mixed && traitCollection().horizontalSizeClass == UserInterfaceSizeClass::Compact;
+    title_->setFont(Font::systemFont(mixed ? 15 : 16));
+    const double picture = mixed ? 58 : 46;
     const double text = numbered_ ? 30 : picture + 12;
     const double middle = (size.height - picture) / 2;
     cover_->setFrame({0, middle, picture, picture});
@@ -1016,16 +1162,22 @@ void SongCell::layoutSubviews() {
     playing_->setFrame({-4, middle, 30, picture});
     const double width = std::max(0.0, size.width - text - 40);
     const bool one = subtitle_->text().empty();
-    title_->setFrame({text, one ? middle : size.height / 2 - 20, width, one ? picture : 21});
+    const lightmorph::Rect name{text, one ? middle : size.height / 2 - 20, width, one ? picture : 21};
+    const double badge = item_.isExplicit ? 13 : 0;
+    title_->setFrame({name.origin.x, name.origin.y, width - (badge > 0 ? badge + 5 : 0), name.size.height});
+    if (badge > 0) {
+        const double end = std::min(title_->bounds().size.width, title_->sizeThatFits({1e4, name.size.height}).width);
+        explicit_->setFrame({text + end + 5, name.origin.y + (name.size.height - badge) / 2, badge, badge});
+    }
     subtitle_->setFrame({text, size.height / 2 + 2, width, 17});
     // Its dots end where the line below does.
-    more_->setFrame({size.width - 31, middle, 44, picture});
-    arrow_->setFrame({size.width - 20, middle, 20, picture});
+    more_->setFrame({size.width - (on ? 34 : 31), middle, 44, picture});
+    arrow_->setFrame({size.width - (on ? 12 : 20), middle, 20, picture});
     handle_->setFrame({size.width - 31, middle, 44, picture});
     // In the margin, as the rows of the others begin at the same place.
     star_->setFrame({-15, middle, 12, picture});
     const double line = 1 / std::max(1.0, traitCollection().displayScale);
-    separator_->setFrame({text, size.height - line, size.width - text, line});
+    separator_->setFrame({text, size.height - line, size.width - text + (on ? margin : 0), line});
 }
 
 // A held button of the remote opens the menu of its dots.
@@ -1275,8 +1427,9 @@ void SectionHeader::configure(
     std::function<void()> open,
     const std::string &actionTitle,
     std::function<void()> action,
-    bool quiet
+    HeaderStyle style
 ) {
+    const bool isTitle = style == HeaderStyle::Title;
     if (!button_) {
         button_ = std::make_shared<Button>();
         button_->setContentHorizontalAlignment(ButtonHorizontalAlignment::Leading);
@@ -1289,10 +1442,14 @@ void SectionHeader::configure(
             [this](const std::shared_ptr<Control> &) { action_(); }, ControlEvent::PrimaryActionTriggered
         );
         addSubview(actionButton_);
+        line_ = std::make_shared<View>();
+        line_->setBackgroundColor(Color::separator());
+        addSubview(line_);
     }
+    line_->setHidden(style != HeaderStyle::List || isOnTelevision());
     action_ = std::move(action);
     actionButton_->setTitle(actionTitle);
-    actionButton_->setTintColor(quiet ? Color::secondaryLabel() : accentColor());
+    actionButton_->setTintColor(style == HeaderStyle::Quiet ? Color::secondaryLabel() : accentColor());
     if (isOnTelevision()) {
         ButtonConfiguration configuration;
         configuration.title = actionTitle;
@@ -1307,7 +1464,7 @@ void SectionHeader::configure(
     configuration.title = title;
     const double scale = pageScale();
     configuration.titleFont =
-        Font::systemFont((quiet ? 17 : 22) * scale, quiet ? FontWeight::Semibold : FontWeight::Bold);
+        Font::systemFont((isTitle ? 22 : 17) * scale, isTitle ? FontWeight::Bold : FontWeight::Semibold);
     // On a television the covers say more, and are what a remote goes to.
     configuration.foregroundColor = isOnTelevision() ? Color::secondaryLabel() : Color::label();
     configuration.contentInsets = {0, inset(), 0, inset()};
@@ -1333,9 +1490,12 @@ void SectionHeader::layoutSubviews() {
         const auto size = bounds().size;
         const double width = std::min(size.width, button_->sizeThatFits(size).width);
         const double above = isOnTelevision() ? 7 : 4;
-        button_->setFrame({-inset(), above, width, height * pageScale() - 2 * above});
+        const double tall = line_->isHidden() ? height * pageScale() : size.height;
+        button_->setFrame({-inset(), above, width, tall - 2 * above});
         const double action = actionButton_->sizeThatFits(size).width;
         actionButton_->setFrame({size.width - action, 4, action, size.height - 8});
+        const double line = 1 / std::max(1.0, traitCollection().displayScale);
+        line_->setFrame({0, size.height - line, size.width + margin, line});
     }
 }
 

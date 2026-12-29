@@ -25,7 +25,11 @@ typedef enum {
     MusicLookShelf,
     MusicLookSongs,
     MusicLookGrid,
-    MusicLookCategories
+    MusicLookCategories,
+    // Things of any kind, one in each row.
+    MusicLookMixed,
+    // Other searches: the name of each is its words.
+    MusicLookQueries
 } MusicLook;
 
 typedef struct {
@@ -36,8 +40,8 @@ typedef struct {
     const char *subtitle;
     const char *cover;
     // Of a song, the name of its album, and the addresses of its album and its artist. Of a line of the lyrics,
-    // when each of its words is sung, if it is known: its start and its end, and its bytes, "100 350 5 350 …". A
-    // line without a name is a rest.
+    // when each of its words is sung, if it is known: its start and its end, and its bytes, "100 350 5 350 …". The
+    // syllables that go on with a word have a plus before them. A line without a name is a rest.
     const char *detail;
     const char *albumAddress;
     const char *artistAddress;
@@ -49,6 +53,8 @@ typedef struct {
     // Of a song, whether it can play. Of a playlist, whether songs can be added to it.
     bool enabled;
     bool favorite;
+    // Of a song or an album, whether it says what not everybody wants to hear.
+    bool isExplicit;
 } MusicItem;
 
 typedef struct {
@@ -194,9 +200,11 @@ typedef enum {
 Music *musicOpen(const MusicConfiguration *configuration, void (*failed)(void *context, const char *reason));
 void musicClose(Music *music);
 // The page at an address: home, new, browse, radio, library, library:albums, liked, recent, queue, account,
-// search:words, find:words in the library, lyrics:song, translated:song with what its lyrics mean, suggested:playlist, or
+// search:words, which begins with what else those could be and with the best of what they find, find:words in the library, lyrics:song, translated:song with what its lyrics mean, suggested:playlist, or
 // one that an item has. For whoever signed in to choose from: artists, with their genres last, artists:genre, and
-// similar:artist,artist… with those like the first one but the others, by the numbers of their addresses. Of canvas:song the detail is the file of the video that goes behind it, or nothing.
+// similar:artist,artist… with those like the first one but the others, by the numbers of their addresses. Of
+// canvas:song the detail is the file of the video that goes behind it, or nothing, and of canvas:artist that of one of
+// their songs.
 void musicPage(Music *music, uint64_t request, const char *address);
 void musicPicture(Music *music, uint64_t request, const char *url);
 // Plays a page that was read or not, from one of its songs, from the first one or in any order.

@@ -447,9 +447,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         const auto weak = std::weak_ptr(self());
         present(PlayerController::create(
             mode,
-            [weak]() -> std::shared_ptr<View> {
+            [weak]() -> std::shared_ptr<Transport> {
                 const auto app = weak.lock();
-                return app ? app->transport_->zoomSource() : nullptr;
+                return app ? app->transport_ : nullptr;
             },
             [weak](const std::shared_ptr<View> &source) { weak.lock()->openRoutes(source); },
             [weak](const Item &item) {

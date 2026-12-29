@@ -10,6 +10,33 @@ namespace music {
 
 class LyricLine;
 
+struct Syllable {
+    uint64_t start = 0;
+    uint64_t end = 0;
+    std::string text;
+    // How much of the width of its word is before its end.
+    double reach = 1;
+};
+
+struct SungWord {
+    uint64_t start = 0;
+    uint64_t end = 0;
+    std::string text;
+    // Where it begins in the line, in UTF-16.
+    size_t offset = 0;
+    std::vector<Syllable> syllables;
+
+    // How much of its width was sung. Each syllable takes its own time to go through what it has of it.
+    double sung(uint64_t position) const;
+};
+
+// Those of a line, by what the engine says of when they are sung.
+std::vector<SungWord> wordsOf(const std::string &text, const std::string &times);
+
+// Each of its letters, or none where they change with those beside them or go over another one: only of the writings
+// that are known not to.
+std::vector<std::string> lettersOf(std::string_view text);
+
 // The words of a song, which fill with color as they are sung. The other lines are dim, and more blurred the farther
 // they are. A tap on a line goes to it.
 class LyricsView final : public morphglass::ScrollView {

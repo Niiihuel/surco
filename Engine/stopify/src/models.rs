@@ -21,6 +21,7 @@ pub struct Track {
     pub artist_uri: Option<String>,
     /// When it was last played, in epoch milliseconds; 0 when unknown.
     pub played_at: u64,
+    pub explicit: bool,
 }
 
 fn yes() -> bool {
@@ -49,6 +50,18 @@ pub struct Item {
     pub kind: Kind,
     /// The whole song, when that is what the card is.
     pub track: Option<Track>,
+    pub explicit: bool,
+}
+
+/// What some words find.
+#[derive(Clone, Debug, Default)]
+pub struct Found {
+    /// What else somebody who writes them may be after, in lower case.
+    pub queries: Vec<String>,
+    /// The one that Deezer is sure of, and the best songs of that artist as Deezer chooses them.
+    pub best: Vec<Item>,
+    /// All of it, kind by kind.
+    pub items: Vec<Item>,
 }
 
 #[derive(Clone, Debug)]

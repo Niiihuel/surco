@@ -1,9 +1,11 @@
 #include "Cells.h"
+#include "LyricsView.h"
 #include "Portrait.h"
 #include <array>
 #include <cmath>
 #include <algorithm>
 #include <cstdio>
+#include <cstdint>
 #include <exception>
 #include <memory>
 #include <vector>
@@ -124,6 +126,35 @@ int main() {
                 ++failures;
             }
         }
+    }
+    // The syllables of a word take their own time, and the letters of a held one go apart only where they can.
+    auto words = music::wordsOf("Señor lanterns", "100 200 6 300 1300 3 +1300 1500 5");
+    if (words.size() != 2 || words[1].text != "lanterns" || words[1].offset != 6 || words[1].end != 1500 ||
+        words[1].syllables.size() != 2) {
+        std::puts("the words of a line are not what they are");
+        ++failures;
+    } else {
+        words[1].syllables[0].reach = 0.4;
+        const auto sung = [&](uint64_t position) { return std::lround(words[1].sung(position) * 1000); };
+        if (sung(300) != 0 || sung(800) != 200 || sung(1300) != 400 || sung(1400) != 700 || sung(9000) != 1000) {
+            std::puts("a word does not go by its syllables");
+            ++failures;
+        }
+    }
+    if (!music::wordsOf("Hold on", "").empty() || music::wordsOf("Hold", "0 10 4 20 30 9").size() != 1) {
+        std::puts("times that are not of the line are taken");
+        ++failures;
+    }
+    if (music::lettersOf("I\u2019m").size() != 3 || music::lettersOf("\u00f1u").size() != 2 ||
+        !music::lettersOf("\u0633\u0644").empty() || !music::lettersOf("e\u0301").empty()) {
+        std::puts("the letters of a word are not told apart");
+        ++failures;
+    }
+    // Of a search that is proposed, what goes on with the words, and never half a letter.
+    if (music::writtenOf("coldplay", "Colepla") != 3 || music::writtenOf("beyoncé live", "beyonc\u00e8") != 6 ||
+        music::writtenOf("cold", "coldplay") != 4 || music::writtenOf("\u00e9l", "\u00e8") != 0 || music::writtenOf("", "a") != 0) {
+        std::puts("what was written of a search is not what it is");
+        ++failures;
     }
     return failures + testEngine() > 0;
 }

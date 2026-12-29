@@ -2,12 +2,16 @@
 
 use std::collections::HashSet;
 
-use stopify_engine::models::{Category, Item, Kind, LibraryEntry, Section, Sheet, Track};
+use stopify_engine::models::{Category, Found, Item, Kind, LibraryEntry, Section, Sheet, Track};
 
 use crate::lyrics::Words;
 
 /// The songs an artist's page shows.
 const TOP: usize = 10;
+/// How many go together as the best of what was found.
+const BEST: usize = 40;
+/// Among them, how many songs go before each album.
+const SONGS: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -27,6 +31,8 @@ pub enum Shape {
     Songs,
     Grid,
     Categories,
+    Mixed,
+    Queries,
 }
 
 #[derive(Clone, Debug)]
@@ -44,6 +50,7 @@ pub struct Row {
     pub milliseconds: u64,
     pub enabled: bool,
     pub favorite: bool,
+    pub explicit: bool,
 }
 
 #[derive(Debug)]
@@ -81,31 +88,31 @@ impl Page {
 
     /// What of the library has the words in its name or its artist's.
     pub fn found_in_library(words: &str, entries: Vec<LibraryEntry>, songs: Vec<Track>) -> Self {
-        let words = words.to_lowercase();
-        let has = |name: &str, other: &str| [name, other].iter().any(|text| text.to_lowercase().contains(&words));
-        let items = entries.into_iter().map(|entry| entry.item).filter(|item| has(&item.name, &item.subtitle));
-        let songs: Vec<_> = songs.into_iter().filter(|track| has(&track.name, &track.artist)).collect();
-        let mut page = Self::found(items.collect());
-        if !songs.is_empty() {
-            page.parts.insert(0, Part::songs("Songs", &songs));
-        }
-        Self { tracks: songs, ..page }
+        let small = words.to_lowercase();
+        let has = |item: &Item| [&item.name, &item.subtitle].iter().any(|text| text.to_lowercase().contains(&small));
+        let all = songs.into_iter().map(Item::from).chain(entries.into_iter().map(|entry| entry.item));
+        Self::found(words, Found { items: all.filter(has).collect(), ..Found::default() })
     }
 
-    /// What was found, by kind, with the songs first.
-    pub fn found(items: Vec<Item>) -> Self {
+    /// What was found: the searches that the words could be, the best of all kinds together, and each kind.
+    pub fn found(words: &str, found: Found) -> Self {
+        let query = |query: String| Row::new(String::new(), query, String::new(), None, What::Category);
+        let queries = found.queries.into_iter().map(query).collect();
+        let mut seen = HashSet::new();
+        let mut items = found.items;
+        // A song can be found by its name and by its lyrics.
+        items.retain(|item| seen.insert(item.uri.clone()));
         let of = |kind| items.iter().filter(|item| item.kind == kind).cloned().map(Row::from).collect::<Vec<_>>();
-        let shelf = |title: &str, kind| Part { title: title.into(), shape: Shape::Shelf, rows: of(kind) };
-        let songs = Part { title: "Songs".into(), shape: Shape::Songs, rows: of(Kind::Track) };
-        Self {
-            tracks: items.iter().filter_map(|item| item.track.clone()).collect(),
-            ..Self::of(vec![
-                songs,
-                shelf("Artists", Kind::Artist),
-                shelf("Albums", Kind::Album),
-                shelf("Playlists", Kind::Playlist),
-            ])
-        }
+        let part = |title: &str, shape, rows| Part { title: title.into(), shape, rows };
+        let parts = vec![
+            part("", Shape::Queries, queries),
+            part("Top Results", Shape::Mixed, best(words, found.best, &items).into_iter().map(Row::from).collect()),
+            part("Artists", Shape::Shelf, of(Kind::Artist)),
+            part("Albums", Shape::Shelf, of(Kind::Album)),
+            part("Songs", Shape::Songs, of(Kind::Track)),
+            part("Playlists", Shape::Shelf, of(Kind::Playlist)),
+        ];
+        Self { tracks: items.iter().filter_map(|item| item.track.clone()).collect(), ..Self::of(parts) }
     }
 
     pub fn categories(categories: Vec<Category>) -> Self {
@@ -162,12 +169,15 @@ impl Page {
     }
 
     /// `detail` says whether its lines have a time, and that of a line when each of its words is sung: where it
-    /// starts and ends, in milliseconds, and its bytes. `subtitle` is who wrote it, and that of a line its translation.
+    /// starts and ends, in milliseconds, and its bytes. The syllables that go on with a word have a plus before them. `subtitle` is who wrote it, and that of a line its translation.
     /// `description` says whether they can be translated to `language`, and are not.
     pub fn lyrics(words: Words, language: &str) -> Self {
         let translatable = words.translatable(language);
         let rows = words.lines.into_iter().map(|line| {
-            let times = line.words.iter().map(|word| format!("{} {} {}", word.start, word.end, word.text.len()));
+            let times = line.words.iter().flat_map(|word| {
+                let sign = |at| if at > 0 { "+" } else { "" };
+                word.syllables.iter().enumerate().map(move |(at, (start, end, bytes))| format!("{}{start} {end} {bytes}", sign(at)))
+            });
             Row {
                 milliseconds: line.start,
                 detail: times.collect::<Vec<_>>().join(" "),
@@ -192,6 +202,41 @@ impl Part {
     pub fn shelf(title: &str, items: Vec<Item>) -> Self {
         Self { title: title.into(), shape: Shape::Shelf, rows: items.into_iter().map(Row::from).collect() }
     }
+}
+
+/// What was found of every kind, as somebody would look for it: first what Deezer is sure of and who is called so, and then
+/// the songs, with an album after some of them and the rest further apart.
+fn best(words: &str, sure: Vec<Item>, items: &[Item]) -> Vec<Item> {
+    // Without marks, and with a space around each word.
+    let plain = |text: &str| {
+        let words = text.split(|letter: char| !letter.is_alphanumeric()).filter(|word| !word.is_empty());
+        words.fold(String::from(" "), |all, word| all + &word.to_lowercase() + " ")
+    };
+    let words = plain(words);
+    let of = |kind| items.iter().filter(move |item| item.kind == kind);
+    // Somebody whose whole name was written, or that the first one begins to be.
+    let called = of(Kind::Artist).take(SONGS).enumerate().find(|(at, artist)| {
+        let name = plain(&artist.name);
+        name != " " && (words.contains(&name) || (*at == 0 && name.starts_with(words.trim_end())))
+    });
+    let mut order = sure;
+    order.extend(called.map(|(_, artist)| artist.clone()));
+    let (mut songs, mut albums) = (of(Kind::Track), of(Kind::Album));
+    let mut others = of(Kind::Artist).take(SONGS).chain(of(Kind::Playlist).take(SONGS));
+    loop {
+        let before = order.len();
+        for _ in 0..2 {
+            order.extend(songs.by_ref().take(SONGS).chain(albums.next()).cloned());
+        }
+        order.extend(others.next().cloned());
+        if order.len() == before {
+            break;
+        }
+    }
+    let mut seen = HashSet::new();
+    order.retain(|item| seen.insert(item.uri.clone()));
+    order.truncate(BEST);
+    order
 }
 
 impl From<Sheet> for Page {
@@ -235,6 +280,7 @@ impl Row {
             milliseconds: 0,
             enabled: true,
             favorite: false,
+            explicit: false,
         }
     }
 }
@@ -247,6 +293,7 @@ impl From<Track> for Row {
             artist: track.artist_uri.unwrap_or_default(),
             milliseconds: track.duration_ms,
             enabled: track.playable,
+            explicit: track.explicit,
             ..Self::new(track.uri, track.name, track.artist, track.cover_url, What::Track)
         }
     }
@@ -261,7 +308,7 @@ impl From<Item> for Row {
             Kind::Playlist => What::Playlist,
         };
         let song = item.track.map(Self::from);
-        let own = Self::new(item.uri, item.name, item.subtitle, item.cover_url, kind);
+        let own = Self { explicit: item.explicit, ..Self::new(item.uri, item.name, item.subtitle, item.cover_url, kind) };
         match song {
             Some(song) => Self { address: own.address, name: own.name, cover: own.cover, kind, ..song },
             None => own,
@@ -281,15 +328,39 @@ mod tests {
             cover_url: None,
             kind,
             track: (kind == Kind::Track).then(|| Track { uri: uri.into(), ..Track::default() }),
+            explicit: false,
         }
     }
 
     #[test]
     fn what_was_found_goes_by_kind_and_its_songs_play() {
-        let page = Page::found(vec![item("a", Kind::Album), item("b", Kind::Track), item("c", Kind::Track)]);
+        let items = vec![item("b", Kind::Track), item("c", Kind::Track), item("b", Kind::Track), item("a", Kind::Album)];
+        let page = Page::found("a", Found { queries: vec!["ab".into()], items, ..Found::default() });
         let titles: Vec<_> = page.parts.iter().map(|part| (part.title.as_str(), part.rows.len())).collect();
-        assert_eq!(titles, [("Songs", 2), ("Albums", 1)]);
+        assert_eq!(titles, [("", 1), ("Top Results", 3), ("Albums", 1), ("Songs", 2)]);
         assert_eq!(page.tracks.iter().map(|track| track.uri.as_str()).collect::<Vec<_>>(), ["b", "c"]);
+    }
+
+    #[test]
+    fn the_best_of_what_was_found_begins_with_what_is_called_so_and_has_every_kind() {
+        let many = |name: &str, kind, count| (0..count).map(move |at| item(&format!("{name}{at}"), kind)).collect::<Vec<_>>();
+        let all = [
+            many("song", Kind::Track, 10),
+            many("Río Bravo ", Kind::Artist, 2),
+            many("album", Kind::Album, 3),
+            many("list", Kind::Playlist, 1),
+        ]
+        .concat();
+        let order = |words, sure| best(words, sure, &all).into_iter().map(|item| item.uri).collect::<Vec<_>>();
+        let mixed = ["song0", "song1", "song2", "song3", "album0", "song4", "song5", "song6", "song7", "album1"];
+        let rest = ["song8", "song9", "album2", "Río Bravo 1", "list0"];
+        assert_eq!(order("río bra", Vec::new()), [&["Río Bravo 0"][..], &mixed, &rest].concat());
+        // What Deezer is sure of goes before, and only once.
+        assert_eq!(order("river", vec![all[4].clone()])[..3], ["song4", "song0", "song1"]);
+        // Nobody is called so, and then the second one is, among other words.
+        assert_eq!(order("bravo", Vec::new())[10], "Río Bravo 0");
+        assert_eq!(order("río  bravo 1: SONG", Vec::new())[..2], ["Río Bravo 1", "song0"]);
+        assert!(best("río", Vec::new(), &[]).is_empty());
     }
 
     #[test]

@@ -21,6 +21,8 @@ pub struct Word {
     pub start: u64,
     pub end: u64,
     pub text: String,
+    /// When each of its syllables is sung, and their bytes.
+    pub syllables: Vec<(u64, u64, usize)>,
 }
 
 /// A line without text is a rest.
@@ -240,8 +242,9 @@ fn glued(runs: &[(u64, u64, &str)]) -> Vec<Word> {
             Some(word) => {
                 word.text.push_str(text);
                 word.end = word.end.max(end);
+                word.syllables.push((start, end, text.len()));
             }
-            None => words.push(Word { start, end, text: text.into() }),
+            None => words.push(Word { start, end, text: text.into(), syllables: vec![(start, end, text.len())] }),
         }
     }
     words
@@ -306,7 +309,11 @@ mod tests {
         );
         let first = &words.lines[1].words;
         assert_eq!((first[0].text.as_str(), first[0].start, first[0].end), ("Paper", 5000, 5500));
+        assert_eq!(first[0].syllables, [(5000, 5300, 2), (5300, 5500, 3)]);
         assert_eq!(first.len(), 2);
+        // The interface tells them from words by their sign.
+        let page = crate::page::Page::lyrics(words, "en");
+        assert_eq!(page.parts[0].rows[1].detail, "5000 5300 2 +5300 5500 3 5700 6500 8");
     }
 
     #[test]

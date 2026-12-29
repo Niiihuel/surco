@@ -490,6 +490,13 @@ void Artwork::take(const std::shared_ptr<const Image> &image) {
         shades = shadesOf(std::span<const uint8_t>(pixels).subspan(height * 5 / 8 * width * 4));
     }
     picture_->setImage(image);
+    // That of the video stays while it is there.
+    if (!showsFilm_ || !filmShades_) {
+        setShades(shades);
+    }
+}
+
+void Artwork::setShades(const Shades &shades) {
     back_ = shades.back;
     updateShade();
     if (shadesChanged_) {
@@ -531,6 +538,7 @@ void Artwork::setFilm(const std::string &file, const std::string &still) {
     }
     filmBars_ = 0;
     filmTime_ = 0;
+    filmShades_.reset();
     if (!still.empty()) {
         const auto weak = std::weak_ptr(std::static_pointer_cast<Artwork>(shared_from_this()));
         Engine::shared().picture(still, [weak, file](const std::shared_ptr<const Image> &image) {
@@ -541,6 +549,17 @@ void Artwork::setFilm(const std::string &file, const std::string &still) {
                 image->source()->rasterize(size_t(size.width), size_t(size.height), size, pixels)) {
                 view->filmBars_ = barsOf(pixels, size_t(size.width));
                 view->setNeedsLayout();
+                if (view->keepsColor_) {
+                    // Its lower part, as of a picture, without the bar.
+                    const double seen = 1 - 2 * view->filmBars_;
+                    const auto first = size_t(size.height * (view->filmBars_ + seen * 5 / 8));
+                    const auto last = size_t(size.height * (view->filmBars_ + seen));
+                    const size_t row = size_t(size.width) * 4;
+                    view->filmShades_ = shadesOf(std::span<const uint8_t>(pixels).subspan(first * row, (last - first) * row));
+                    if (view->showsFilm_) {
+                        View::animate(0.4, [&] { view->setShades(*view->filmShades_); });
+                    }
+                }
             }
         });
     }
@@ -579,6 +598,11 @@ void Artwork::setFilm(const std::string &file, const std::string &still) {
     setNeedsAnimationUpdate();
 }
 
+std::pair<std::shared_ptr<const Image>, double> Artwork::still() const {
+    const auto frame = showsFilm_ ? film_->player()->frame() : nullptr;
+    return frame ? std::pair(frame, filmBars_) : std::pair(picture_->image(), 0.0);
+}
+
 void Artwork::setFilmPlays(bool plays) {
     if (filmPlays_ == plays) {
         return;
@@ -615,9 +639,12 @@ bool Artwork::advanceAnimations(double timestamp) {
             0.4,
             [this] {
                 film_->setAlpha(1);
-                glow_->setAlpha(1);
-                shade_->setAlpha(0);
-                sides_->setAlpha(0);
+                glow_->setAlpha(keepsColor_ ? 0 : 1);
+                shade_->setAlpha(keepsColor_ ? 1 : 0);
+                sides_->setAlpha(keepsColor_ ? 1 : 0);
+                if (filmShades_) {
+                    setShades(*filmShades_);
+                }
                 setNeedsLayout();
                 layoutIfNeeded();
             },
@@ -668,9 +695,14 @@ void Artwork::placeStage() {
     const lightmorph::Rect shown{left, 0, right - left, height};
     stage_->setBounds(shown);
     stage_->setCenter({(left + right) / 2, height / 2});
-    const lightmorph::Rect picture{
+    lightmorph::Rect picture{
         left_, -edge_.above, side_, showsFilm_ ? std::min(size.height, std::max(side_, end())) : side_
     };
+    if (showsFilm_ && edge_.above > 0) {
+        // A video is less high than a photo of that width: less of it has to be out of sight.
+        picture.size.height = std::max(end() + beyond(), side_ * 9 / 16);
+        picture.origin.y *= (picture.size.height - end()) / (side_ - end());
+    }
     // One that the picture fills has no mirror images.
     const auto &extended = filmCovers_ ? picture : shown;
     extension_->setFrame(extended);
@@ -737,10 +769,11 @@ void Artwork::layoutSubviews() {
     mask_->setLocations(
         std::vector<double>{begin, begin + (end - begin) * 0.5, begin + (end - begin) * 0.75, end, 1}
     );
-    // Whole at each side that has something beyond it.
+    // Whole at each side that has something beyond it, and little by little while it begins to.
     const double right = left_ + side_;
-    const float before = blurs && left_ > 0 ? 1 : 0;
-    const float after = blurs && right < size.width ? 1 : 0;
+    const auto beside = [&](double room) { return blurs ? float(std::clamp(room / 40, 0.0, 1.0)) : 0; };
+    const float before = beside(left_);
+    const float after = beside(size.width - right);
     sidesMask_->setColors(
         {{0, 0, 0, before}, {0, 0, 0, before * 0.42f}, {0, 0, 0, before * 0.125f}, {0, 0, 0, 0}, {0, 0, 0, 0},
          {0, 0, 0, after * 0.125f}, {0, 0, 0, after * 0.42f}, {0, 0, 0, after}}

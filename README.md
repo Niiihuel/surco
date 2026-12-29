@@ -25,11 +25,15 @@
 in `Platform`.
 
 - **Covers that melt into their own color**, in the pages, in the player and on the lock screen.
-- **Lyrics that follow the voice**, word by word, and their translation, by Google, which only gets the words once the
+- **Lyrics that follow the voice**, syllable by syllable where their times are known, with the words that are held rising
+  and shining, and their translation, by Google, which only gets the words once the
   translation is turned on.
+- **A player that grows from its capsule**: only the cover flies, nothing is scaled, and a drag takes it back.
+- **One search for everything**: artists, albums, songs and playlists together, or only one of them.
 - **The music of Deezer**, with an account: its pages, its search and your library.
 - **The video of a song behind its player**, where it has one: a stretch of the official one in YouTube, without its sound.
-  Where YouTube refuses it the cover stays. Not on Android yet.
+  The page of an artist opens with that of one of their songs, and takes its color. Where YouTube refuses it the picture
+  stays. Not on Android yet.
 - **Playlists** to make, edit, fill with suggestions, share and delete, beside the queue and the library.
 - **The controls of each system**: the lock screen, the control panel, the Dynamic Island and the media keys.
 - **New albums** of the artists in your library, told once and only while the app is open. It can be turned off.

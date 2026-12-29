@@ -218,6 +218,26 @@ class CategoryCell final : public PageCell {
     std::shared_ptr<morphglass::Label> title_;
 };
 
+// How much of a search that is proposed was written already, in bytes.
+size_t writtenOf(const std::string &query, const std::string &words);
+
+// A search that is proposed, with what was not written yet dimmed.
+class QueryCell final : public PageCell {
+    public:
+    void configure(const std::string &query, const std::string &words);
+    static constexpr double height = 54;
+
+    std::optional<morphglass::FocusEffect> focusEffect() const override;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::shared_ptr<morphglass::ImageView> mark_;
+    std::shared_ptr<morphglass::Label> query_;
+    std::shared_ptr<morphglass::View> separator_;
+};
+
 // One of the kinds that what was found can be cut down to. The enabled one is the one that shows.
 class KindCell final : public PageCell {
     public:
@@ -225,7 +245,7 @@ class KindCell final : public PageCell {
     void setHighlighted(bool highlighted) override;
     void focusDidChange(bool focused) override;
     static double widthFor(const std::string &name);
-    static constexpr double height = 32;
+    static constexpr double height = 36;
 
     std::optional<morphglass::FocusEffect> focusEffect() const override;
 
@@ -236,6 +256,36 @@ class KindCell final : public PageCell {
     void updateColors();
     bool chosen_ = false;
     std::shared_ptr<morphglass::Label> title_;
+};
+
+// All of them, in a row over what was found, which goes under it.
+class KindBar final : public morphglass::View,
+                      public morphglass::CollectionViewDataSource,
+                      public morphglass::CollectionViewDelegate {
+    public:
+    // `choose` gets the place of the one that was pressed.
+    static std::shared_ptr<KindBar>
+    create(const std::shared_ptr<morphglass::ScrollView> &over, std::function<void(size_t)> choose);
+    void show(const std::vector<std::string> &names, size_t chosen);
+    static constexpr double height = 58;
+
+    size_t numberOfSections(morphglass::CollectionView &) override {
+        return kinds_.empty() ? 0 : 1;
+    }
+    size_t numberOfItemsInSection(morphglass::CollectionView &, size_t) override {
+        return kinds_.size();
+    }
+    std::shared_ptr<morphglass::CollectionViewCell>
+    cellForItemAtIndexPath(morphglass::CollectionView &view, const morphglass::IndexPath &path) override;
+    void didSelectItemAtIndexPath(morphglass::CollectionView &view, const morphglass::IndexPath &path) override;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::vector<Item> kinds_;
+    std::function<void(size_t)> choose_;
+    std::shared_ptr<morphglass::CollectionView> list_;
 };
 
 class SongCell final : public PageCell {
@@ -251,7 +301,7 @@ class SongCell final : public PageCell {
     static constexpr double height = 56;
     static constexpr double numberedHeight = 50;
     // Of those that are not all songs, which say what they are.
-    static constexpr double mixedHeight = 70;
+    static constexpr double mixedHeight = 78;
 
     std::optional<morphglass::FocusEffect> focusEffect() const override;
 
@@ -266,6 +316,7 @@ class SongCell final : public PageCell {
     std::shared_ptr<morphglass::AsyncImageView> cover_;
     std::shared_ptr<morphglass::Label> number_;
     std::shared_ptr<morphglass::Label> title_;
+    std::shared_ptr<morphglass::Label> explicit_;
     std::shared_ptr<morphglass::Label> subtitle_;
     std::shared_ptr<morphglass::ImageView> playing_;
     std::shared_ptr<morphglass::Button> more_;
@@ -351,6 +402,9 @@ class Card final : public morphglass::CollectionReusableView {
     void layoutSubviews() override;
 };
 
+// Of the page, over a picture, or of the only list there is, with a line below it.
+enum class HeaderStyle { Title, Quiet, List };
+
 // The name of a section, which opens all of it, and something to do with it at the other end.
 class SectionHeader final : public morphglass::CollectionReusableView {
     public:
@@ -359,8 +413,7 @@ class SectionHeader final : public morphglass::CollectionReusableView {
         std::function<void()> open,
         const std::string &actionTitle = {},
         std::function<void()> action = {},
-        // Over a picture, where it is not a title of the page.
-        bool quiet = false
+        HeaderStyle style = HeaderStyle::Title
     );
     static constexpr double height = 44;
 
@@ -371,6 +424,7 @@ class SectionHeader final : public morphglass::CollectionReusableView {
     static double inset();
     std::shared_ptr<morphglass::Button> button_;
     std::shared_ptr<morphglass::Button> actionButton_;
+    std::shared_ptr<morphglass::View> line_;
     std::function<void()> open_;
     std::function<void()> action_;
 };

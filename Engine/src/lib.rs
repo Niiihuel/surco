@@ -129,7 +129,7 @@ impl Inner {
                 let heard = if own.is_empty() { engine.history() } else { own.clone() };
                 engine.like_these(own, &heard).await.map(Page::songs)
             }
-            "search" => engine.search(rest).await.map(Page::found),
+            "search" => engine.search(rest).await.map(|found| Page::found(rest, found)),
             "find" => {
                 // The songs are read as another page, which boxes the call within itself.
                 let (entries, songs) = tokio::join!(engine.library(), Box::pin(self.liked()));
@@ -157,11 +157,16 @@ impl Inner {
                 Ok(Page::lyrics(words, language))
             }
             "canvas" => {
-                let Some(video) = engine.film(&self.song(rest).await?).await? else { return Ok(Page::default()) };
-                let file = film(&self.films, &video, engine.clip(&video)).await?.to_string_lossy().into_owned();
-                // The one of the middle of the video, small and with the same bars.
-                let still = format!("https://i.ytimg.com/vi/{video}/mq2.jpg");
-                Ok(Page { detail: file, cover: Some(still), ..Page::default() })
+                let mut none = Ok(Page::default());
+                for song in self.filmed(rest).await? {
+                    match self.film_of(&song).await {
+                        Ok(None) => {}
+                        Ok(Some(page)) => return Ok(page),
+                        // The next one can still have it.
+                        Err(error) => none = Err(error),
+                    }
+                }
+                none
             }
             _ => {
                 let (sheet, saved) = tokio::join!(engine.sheet(address), self.saved(address));
@@ -204,6 +209,30 @@ impl Inner {
         }
         let tracks = self.engine.tracks(&[address.to_owned()]).await?;
         tracks.into_iter().next().ok_or_else(|| Error::Data("no such song".into()))
+    }
+
+    async fn film_of(&self, song: &Track) -> Result<Option<Page>> {
+        let Some(video) = self.engine.film(song).await? else { return Ok(None) };
+        let file = film(&self.films, &video, self.engine.clip(&video)).await?.to_string_lossy().into_owned();
+        // The one of the middle of the video, small and with the same bars.
+        let still = format!("https://i.ytimg.com/vi/{video}/mq2.jpg");
+        Ok(Some(Page { detail: file, cover: Some(still), ..Page::default() }))
+    }
+
+    /// Whose video goes behind an address: a song, or the first ones of an artist, which are the most heard.
+    async fn filmed(&self, address: &str) -> Result<Vec<Track>> {
+        /// Each one that has none is a search more.
+        const MOST: usize = 3;
+        if !address.contains(":artist:") {
+            return Ok(vec![self.song(address).await?]);
+        }
+        let known = lock(&self.pages).get(address).cloned();
+        let songs = match known {
+            Some(songs) => songs,
+            None => self.engine.sheet(address).await?.tracks,
+        };
+        // In the video of a song where they are a guest there is somebody else.
+        Ok(songs.into_iter().filter(|song| song.artist_uri.as_deref() == Some(address)).take(MOST).collect())
     }
 
     /// What to add to a playlist: a song, or all of what an address has.

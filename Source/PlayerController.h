@@ -11,6 +11,8 @@
 namespace music {
 
 class PageController;
+class PlayerTransition;
+class Transport;
 
 enum class PlayerMode { Cover, Lyrics, Queue };
 
@@ -18,14 +20,25 @@ enum class PlayerMode { Cover, Lyrics, Queue };
 // window is wide. It fills the window.
 class PlayerController final : public morphglass::ViewController {
     public:
-    // It grows from what `source` gives. `open` goes to a page, which is not over the player.
+    // It grows from the capsule that `source` gives. `open` goes to a page, which is not over the player.
     static std::shared_ptr<PlayerController> create(
         PlayerMode mode,
-        std::function<std::shared_ptr<morphglass::View>()> source,
+        std::function<std::shared_ptr<Transport>()> source,
         std::function<void(const std::shared_ptr<morphglass::View> &)> openRoutes,
         std::function<void(const Item &)> open
     );
     void setMode(PlayerMode mode, bool animated);
+
+    // Where its picture is, whole or beside the name.
+    struct Picture {
+        lightmorph::Rect rect;
+        bool whole = true;
+        std::shared_ptr<const morphglass::Image> image;
+    };
+    Picture picture() const;
+    // While it opens or closes the picture is there, as opaque as this, and all the rest where it was. Without a place
+    // it is over.
+    void placePicture(const std::optional<lightmorph::Rect> &rect, double alpha = 1);
 
     morphglass::StatusBarStyle preferredStatusBarStyle() const override {
         return morphglass::StatusBarStyle::LightContent;
@@ -101,6 +114,9 @@ class PlayerController final : public morphglass::ViewController {
     lightmorph::Size size_{0, 0};
     // Where the picture is whole.
     lightmorph::Rect picture_;
+    std::shared_ptr<PlayerTransition> transition_;
+    // The safe area it keeps while it moves over the screen.
+    std::optional<morphglass::EdgeInsets> held_;
     std::function<void(const std::shared_ptr<morphglass::View> &)> openRoutes_;
     std::function<void(const Item &)> open_;
     std::string address_;

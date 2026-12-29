@@ -71,6 +71,7 @@ add_library(MusicApp OBJECT
     Source/LyricsView.cpp
     Source/PageController.cpp
     Source/PlayerController.cpp
+    Source/PlayerTransition.cpp
     Source/Transport.cpp
     Source/Words.cpp
     Source/App.cpp

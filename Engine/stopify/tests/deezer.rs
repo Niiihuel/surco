@@ -14,7 +14,10 @@ fn engine(name: &str) -> Arc<Engine> {
 #[ignore = "network"]
 async fn search_then_album_artist_and_what_follows() {
     let engine = engine("search");
-    let found = engine.search("soda stereo").await.unwrap();
+    let search = engine.search("soda stereo").await.unwrap();
+    println!("{:?} {:?}", search.queries, search.best);
+    assert!(search.queries.iter().any(|query| query.starts_with("soda stereo")));
+    let found = search.items;
     for kind in [Kind::Track, Kind::Artist, Kind::Album, Kind::Playlist] {
         assert!(found.iter().any(|item| item.kind == kind), "{kind:?}");
     }
@@ -58,7 +61,7 @@ async fn the_pages_for_anybody_and_a_playlist_longer_than_a_page() {
     assert!(browse.len() > 10 && browse.iter().all(|category| category.cover_url.is_some()), "{browse:?}");
     assert!(!engine.sheet("deezer:page:rock").await.unwrap().sections.is_empty());
     let lists = engine.search("rock nacional argentino").await.unwrap();
-    let lists: Vec<_> = lists.into_iter().filter(|item| item.kind == Kind::Playlist).take(6).collect();
+    let lists: Vec<_> = lists.items.into_iter().filter(|item| item.kind == Kind::Playlist).take(6).collect();
     let mut longest = 0;
     for list in lists {
         let list = engine.sheet(&list.uri).await.unwrap();

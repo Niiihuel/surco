@@ -113,9 +113,10 @@ std::shared_ptr<Portrait> Portrait::create() {
     return view;
 }
 
-void Portrait::setPicture(const std::shared_ptr<const Image> &image, const Color &back) {
+void Portrait::setPicture(const std::shared_ptr<const Image> &image, const Color &back, double bars) {
     picture_->setImage(image);
     back_ = back;
+    bars_ = bars;
 }
 
 void Portrait::place(const Place &place) {
@@ -136,7 +137,8 @@ void Portrait::place(const Place &place) {
     );
     // From the top, where a face is.
     const double side = std::max(frame.size.width, frame.size.height);
-    picture_->setFrame({frame.origin.x + (frame.size.width - side) / 2, frame.origin.y, side, side});
+    const double tall = side / (1 - 2 * bars_);
+    picture_->setFrame({frame.origin.x + (frame.size.width - side) / 2, frame.origin.y - tall * bars_, side, tall});
 
     const double reach = frame.size.height * (0.2 + 0.3 * place.melts);
     shade_->setHidden(place.melts <= 0);

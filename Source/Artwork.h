@@ -8,6 +8,7 @@
 #include "Scene/GradientLayer.h"
 #include "Scene/VariableBlurFilter.h"
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -75,6 +76,13 @@ class Artwork final : public morphglass::View {
     // the address of a picture of it, for one that can have black bars.
     void setFilm(const std::string &file, const std::string &still = {});
     void setFilmPlays(bool plays);
+    // What of it is seen now, of the video or the picture, and how much of its height each black bar is.
+    std::pair<std::shared_ptr<const morphglass::Image>, double> still() const;
+    // Whether a video melts into one color, for what goes on below with it, and not into its own of each moment. The
+    // handler gets it as it does that of a picture.
+    void setKeepsColor(bool keeps) {
+        keepsColor_ = keeps;
+    }
     // Where the picture begins and its side, at the top; where nothing of it can be told any more, and how much of
     // the color is over it there. A video, which is tall, can have its own end.
     void setMetrics(double left, double side, double end, double depth, double filmEnd = 0);
@@ -107,6 +115,7 @@ class Artwork final : public morphglass::View {
         return height * filmBars_ / (1 - 2 * filmBars_);
     }
     void take(const std::shared_ptr<const morphglass::Image> &image);
+    void setShades(const Shades &shades);
     void updateShade();
     double reach() const;
     double beyond() const;
@@ -123,6 +132,8 @@ class Artwork final : public morphglass::View {
     Edge edge_;
     std::string filmFile_;
     bool filmPlays_ = false;
+    bool keepsColor_ = false;
+    std::optional<Shades> filmShades_;
     double filmBars_ = 0;
     double filmTime_ = 0;
     // From its first picture.

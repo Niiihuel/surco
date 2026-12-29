@@ -226,10 +226,21 @@ struct Builder {
                 {plays ? song.address.c_str() : keep(address + std::to_string(i)),
                  artist ? artists[i % 4] : song.name.c_str(), artist ? "" : song.artist.c_str(), song.cover.c_str(),
                  plays ? "Paper Lanterns" : "", plays ? "deezer:album:2" : "", plays ? "deezer:artist:0" : "",
-                 uint32_t(kind), uint32_t(0x2040a0 * (i + 3) & 0xffffff), song.length, i % 11 != 10, false}
+                 uint32_t(kind), uint32_t(0x2040a0 * (i + 3) & 0xffffff), song.length, i % 11 != 10, false,
+                 i % 5 == 1 && (plays || kind == MusicKindAlbum)}
             );
         }
         sections.push_back({title, uint32_t(look), list.data(), list.size()});
+    }
+
+    // All the sections there are, in one with things of any kind.
+    void mix(const char *title) {
+        std::vector<MusicItem> all;
+        for (const auto &section : sections) {
+            all.insert(all.end(), section.items, section.items + section.count);
+        }
+        auto &list = items.emplace_back(std::move(all));
+        sections = {{title, MusicLookMixed, list.data(), list.size()}};
     }
 };
 
@@ -427,9 +438,18 @@ void musicPage(Music *music, uint64_t request, const char *text) {
             const uint64_t start = time;
             std::istringstream words(line);
             for (std::string word; words >> word;) {
-                // A longer word is held longer.
-                const uint64_t end = time + 90 * word.size() + 60;
-                times += std::to_string(time) + " " + std::to_string(end) + " " + std::to_string(word.size()) + " ";
+                // A longer word takes longer, and some are held.
+                const uint64_t end = time + (word == "on" || word == "home" ? 1800 : 90 * word.size() + 60);
+                const auto add = [&times](const char *sign, uint64_t from, uint64_t to, size_t bytes) {
+                    times += sign + std::to_string(from) + " " + std::to_string(to) + " " + std::to_string(bytes) + " ";
+                };
+                if (word == "lanterns") {
+                    // Of two syllables, the first one much longer.
+                    add("", time, end - 150, 3);
+                    add("+", end - 150, end, 5);
+                } else {
+                    add("", time, end, word.size());
+                }
                 time = end + 40;
             }
             time += line.empty() ? 5000 : 500;
@@ -448,14 +468,30 @@ void musicPage(Music *music, uint64_t request, const char *text) {
         error = "The network is unreachable";
     } else if (address == "search:nothing") {
     } else if (address.starts_with("find:")) {
+        page.add("Top Results", MusicLookMixed, MusicKindTrack, "", 0, 2);
         page.add("Songs", MusicLookSongs, MusicKindTrack, "", 0, 2);
     } else if (address.starts_with("search:") || address == "new" || address == "radio" || address.starts_with("deezer:channel")) {
-        page.add("Songs", MusicLookSongs, MusicKindTrack, "", 0, 5);
         if (address.starts_with("search:")) {
+            page.add("", MusicLookMixed, MusicKindArtist, "deezer:artist:", 1, 1);
+            page.add("", MusicLookMixed, MusicKindPlaylist, "deezer:playlist:", 2, 1);
+            page.add("", MusicLookMixed, MusicKindTrack, "", 0, 4);
+            page.add("", MusicLookMixed, MusicKindAlbum, "deezer:album:", 3, 1);
+            page.add("", MusicLookMixed, MusicKindTrack, "", 4, 4);
+            page.add("", MusicLookMixed, MusicKindAlbum, "deezer:album:", 6, 1);
+            page.mix("Top Results");
+            const auto words = address.substr(7);
+            auto &queries = page.items.emplace_back();
+            for (const char *more : {"", " harbours", " harbours live"}) {
+                queries.push_back({"", page.keep(words + more), "", "", "", "", "", MusicKindOther, 0, 0, true, false});
+            }
+            page.sections.insert(page.sections.begin(), {"", MusicLookQueries, queries.data(), queries.size()});
             page.add("Artists", MusicLookShelf, MusicKindArtist, "deezer:artist:", 0, 4);
+        } else {
+            page.add("Songs", MusicLookSongs, MusicKindTrack, "", 0, 5);
         }
         page.add("Albums", MusicLookShelf, MusicKindAlbum, "deezer:album:", 3, 8);
         if (address.starts_with("search:")) {
+            page.add("Songs", MusicLookSongs, MusicKindTrack, "", 0, 5);
             page.add("Playlists", MusicLookShelf, MusicKindPlaylist, "deezer:playlist:", 2, 6);
         }
     } else if (address.find(":artist:") != std::string::npos) {

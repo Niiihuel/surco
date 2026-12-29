@@ -28,6 +28,14 @@ constexpr double translationAlpha = 0.55;
 constexpr double edge = 25;
 // How much a word rises while it is sung.
 constexpr double rise = 2;
+// A word that is held rises letter by letter as the light gets to each, and shines, until a bit after it ends. Measured
+// on a video of Chroma: from one second on, unless it has many letters for that time.
+constexpr uint64_t heldTime = 1000;
+constexpr uint64_t heldLetterTime = 150;
+constexpr double heldRise = 2;
+constexpr uint64_t heldRelease = 500;
+constexpr double glowBlur = 5;
+constexpr double glowAlpha = 0.75;
 constexpr uint64_t lead = 250;
 // How long the lines wait where a finger left them.
 constexpr double patience = 3;
@@ -47,7 +55,68 @@ size_t utf16Length(std::string_view text) {
     }
     return length;
 }
+
+double part(uint64_t position, uint64_t from, uint64_t to) {
+    return position >= to ? 1.0 : position <= from ? 0.0 : double(position - from) / double(to - from);
+}
 } // namespace
+
+std::vector<std::string> lettersOf(std::string_view text) {
+    constexpr std::pair<uint32_t, uint32_t> apart[] = {
+        {0x20, 0x2ff}, {0x370, 0x58f}, {0x1e00, 0x1fff}, {0x2010, 0x2027}, {0x3001, 0x3098}, {0x309b, 0x9fff}, {0xac00, 0xd7a3}
+    };
+    std::vector<std::string> letters;
+    while (!text.empty()) {
+        const auto first = static_cast<unsigned char>(text.front());
+        const size_t bytes = first < 0x80 ? 1 : first < 0xe0 ? 2 : first < 0xf0 ? 3 : 4;
+        if (bytes > text.size()) {
+            return {};
+        }
+        uint32_t code = bytes == 1 ? first : first & (0x7f >> bytes);
+        for (size_t i = 1; i < bytes; ++i) {
+            code = code << 6 | (static_cast<unsigned char>(text[i]) & 0x3f);
+        }
+        if (std::ranges::none_of(apart, [code](const auto &range) { return code >= range.first && code <= range.second; })) {
+            return {};
+        }
+        letters.emplace_back(text.substr(0, bytes));
+        text.remove_prefix(bytes);
+    }
+    return letters;
+}
+
+double SungWord::sung(uint64_t position) const {
+    double sung = 0;
+    for (const auto &syllable : syllables) {
+        sung += (syllable.reach - sung) * part(position, syllable.start, syllable.end);
+    }
+    return sung;
+}
+
+std::vector<SungWord> wordsOf(const std::string &text, const std::string &times) {
+    std::vector<SungWord> words;
+    std::istringstream stream(times);
+    for (size_t at = 0; stream >> std::ws;) {
+        // One with a plus goes on with the word before it.
+        const bool goesOn = stream.peek() == '+' && !words.empty();
+        at += goesOn || words.empty() ? 0 : 1;
+        Syllable syllable;
+        size_t bytes = 0;
+        if (!(stream >> syllable.start >> syllable.end >> bytes) || at + bytes > text.size()) {
+            break;
+        }
+        syllable.text = text.substr(at, bytes);
+        if (!goesOn) {
+            words.push_back({.start = syllable.start, .offset = utf16Length(std::string_view(text).substr(0, at))});
+        }
+        auto &word = words.back();
+        word.text += syllable.text;
+        word.end = std::max(word.end, syllable.end);
+        word.syllables.push_back(std::move(syllable));
+        at += bytes;
+    }
+    return words;
+}
 
 class LyricLine final : public View {
     public:
@@ -119,10 +188,15 @@ class LyricLine final : public View {
             translationHeight_ = translationSpacing + height;
         }
         for (auto &word : words_) {
-            if (word.view) {
-                word.view->removeFromSuperview();
-                word = {word.start, word.end, word.text, word.offset};
+            for (const auto &part : word.parts) {
+                part.view->removeFromSuperview();
             }
+            if (word.glow) {
+                word.glow->removeFromSuperview();
+            }
+            word.parts.clear();
+            word.glow = nullptr;
+            word.shown = -1;
         }
         if (current_) {
             makeWords();
@@ -162,11 +236,8 @@ class LyricLine final : public View {
     }
 
     void sing(uint64_t position) {
-        const auto part = [position](uint64_t from, uint64_t to) {
-            return position >= to ? 1.0 : position <= from ? 0.0 : double(position - from) / double(to - from);
-        };
         if (isRest()) {
-            const double all = part(start, end);
+            const double all = part(position, start, end);
             for (size_t i = 0; i < dots_.size(); ++i) {
                 dots_[i]->setAlpha(0.25 + 0.75 * std::clamp(all * 3 - double(i), 0.0, 1.0));
             }
@@ -178,16 +249,31 @@ class LyricLine final : public View {
             return;
         }
         for (auto &word : words_) {
-            const double sung = part(word.start, word.end);
-            if (!word.view || sung == word.sung) {
+            const double sung = word.sung(position);
+            const double left = 1 - part(position, word.end, word.end + heldRelease);
+            const double held = word.glow ? left * left * (3 - 2 * left) : 0;
+            if (word.parts.empty() || (sung == word.shown && held == word.held)) {
                 continue;
             }
-            word.sung = sung;
-            const double width = word.view->bounds().size.width + edge;
-            word.light->setCenter({(sung - 0.5) * width, word.view->bounds().size.height / 2});
-            word.view->setTransform(
-                lightmorph::Transform3D::translation(0, -rise * sung * (2 - sung), 0)
-            );
+            word.shown = sung;
+            word.held = held;
+            const double reached = sung * (word.width + edge);
+            for (const auto &part : word.parts) {
+                const auto size = part.view->bounds().size;
+                const double risen = std::clamp((reached - part.left) / (size.width + edge), 0.0, 1.0);
+                const auto moved =
+                    lightmorph::Transform3D::translation(0, -(rise + heldRise * held) * risen * (2 - risen), 0);
+                const lightmorph::Point center{reached - (word.width + edge) / 2 - part.left, size.height / 2};
+                part.view->setTransform(moved);
+                part.light->setCenter(center);
+                if (part.shine) {
+                    part.shine->setTransform(moved);
+                    part.shineLight->setCenter(center);
+                }
+            }
+            if (word.glow) {
+                word.glow->setAlpha(glowAlpha * held);
+            }
         }
     }
 
@@ -203,16 +289,31 @@ class LyricLine final : public View {
     }
 
     private:
-    struct Word {
-        uint64_t start = 0;
-        uint64_t end = 0;
-        std::string text;
-        // Where it begins in the line, as the layout counts.
-        size_t offset = 0;
-        double sung = -1;
-        std::shared_ptr<View> view = nullptr;
+    // A word, or a letter of one that is held.
+    struct Part {
+        std::shared_ptr<View> view;
         // What shows of the bright copy.
-        std::shared_ptr<View> light = nullptr;
+        std::shared_ptr<View> light;
+        // From the left of the word.
+        double left = 0;
+        // Its copy in the glow, if the word has one.
+        std::shared_ptr<View> shine = nullptr;
+        std::shared_ptr<View> shineLight = nullptr;
+    };
+
+    struct Word : SungWord {
+        // How much of it shows as sung.
+        double shown = -1;
+        double held = 0;
+        double width = 0;
+        std::vector<Part> parts;
+        // Of one that is held.
+        std::shared_ptr<View> glow = nullptr;
+
+        bool isHeld(size_t letters) const {
+            const uint64_t time = end > start ? end - start : 0;
+            return letters > 0 && time >= heldTime && time >= heldLetterTime * letters;
+        }
     };
 
     void install(const std::string &times) {
@@ -236,14 +337,9 @@ class LyricLine final : public View {
         whole_->setText(text_);
         whole_->setAlpha(alpha_);
         addSubview(whole_);
-        std::istringstream stream(times);
-        Word word;
-        size_t bytes = 0;
-        for (size_t at = 0; stream >> word.start >> word.end >> bytes && at + bytes <= text_.size(); at += bytes + 1) {
-            word.text = text_.substr(at, bytes);
-            word.offset = utf16Length(std::string_view(text_).substr(0, at));
-            words_.push_back(word);
+        for (auto &word : wordsOf(text_, times)) {
             end = std::max(end, word.end);
+            words_.push_back({std::move(word)});
         }
     }
 
@@ -261,9 +357,36 @@ class LyricLine final : public View {
         return label;
     }
 
+    // A text whose bright copy shows as far as its light, which goes through a word of that width.
+    std::pair<std::shared_ptr<View>, std::shared_ptr<View>>
+    makeLit(const std::string &text, lightmorph::Point origin, double wordWidth, bool dark) const {
+        const auto bright = makeLabel();
+        bright->setText(text);
+        const auto size = bright->sizeThatFits({1e6, 1e6});
+        const lightmorph::Rect whole{0, 0, size.width, size.height};
+        const auto view = std::make_shared<View>();
+        view->setFrame({origin.x, origin.y, size.width, size.height});
+        if (dark) {
+            const auto unlit = makeLabel();
+            unlit->setText(text);
+            unlit->setAlpha(unsung);
+            unlit->setFrame(whole);
+            view->addSubview(unlit);
+        }
+        const double width = wordWidth + edge;
+        const auto light = GradientView::create(Gradient::linear(
+            {{Color::black(), 0}, {Color::black(), wordWidth / width}, {Color::clear(), 1}}, {0, 0.5}, {1, 0.5}
+        ));
+        light->setFrame({-width, -4, width, size.height + 8});
+        bright->setFrame(whole);
+        bright->setMask(light);
+        view->addSubview(bright);
+        return {view, light};
+    }
+
     // Only of the line that is sung: the others are whole.
     void makeWords() {
-        if (!layout_ || words_.empty() || words_[0].view) {
+        if (!layout_ || words_.empty() || !words_[0].parts.empty()) {
             return;
         }
         const auto &lines = layout_->lines();
@@ -274,33 +397,47 @@ class LyricLine final : public View {
             if (line == lines.end()) {
                 break;
             }
-            const auto index = size_t(line - lines.begin());
-            const auto from = layout_->typesetLayout().caretOffsets(index, word.offset);
-            const auto to =
-                layout_->typesetLayout().caretOffsets(index, word.offset + utf16Length(word.text));
-            const double left = std::min(from ? from->primary : 0, to ? to->primary : 1e6);
-            const auto dark = makeLabel();
-            const auto bright = makeLabel();
-            dark->setText(word.text);
-            bright->setText(word.text);
-            dark->setAlpha(unsung);
-            const auto size = dark->sizeThatFits({1e6, 1e6});
-            word.view = std::make_shared<View>();
-            word.view->setFrame(
-                {left, line->baseline.y - dark->firstBaselineOffsetFromTop(), size.width, size.height}
-            );
-            const double width = size.width + edge;
-            const auto light = GradientView::create(Gradient::linear(
-                {{Color::black(), 0}, {Color::black(), size.width / width}, {Color::clear(), 1}}, {0, 0.5}, {1, 0.5}
-            ));
-            light->setFrame({-width, -4, width, size.height + 8});
-            for (const auto &label : {dark, bright}) {
-                label->setFrame({0, 0, size.width, size.height});
-                word.view->addSubview(label);
+            const auto caret = [&, index = size_t(line - lines.begin())](size_t offset, double otherwise) {
+                const auto place = layout_->typesetLayout().caretOffsets(index, word.offset + offset);
+                return place ? place->primary : otherwise;
+            };
+            const double left = std::min<double>(caret(0, 0), caret(utf16Length(word.text), 1e6));
+            const auto whole = makeLabel();
+            whole->setText(word.text);
+            const auto size = whole->sizeThatFits({1e6, 1e6});
+            const double top = line->baseline.y - whole->firstBaselineOffsetFromTop();
+            word.width = size.width;
+            size_t offset = 0;
+            for (auto &syllable : word.syllables) {
+                offset += utf16Length(syllable.text);
+                const bool last = &syllable == &word.syllables.back();
+                syllable.reach =
+                    last ? 1 : std::clamp(std::abs(caret(offset, left) - left) / std::max(1.0, word.width), 0.0, 1.0);
             }
-            bright->setMask(light);
-            word.light = light;
-            group_->addSubview(word.view);
+            const auto letters = lettersOf(word.text);
+            if (!word.isHeld(letters.size())) {
+                const auto [view, light] = makeLit(word.text, {left, top}, word.width, true);
+                word.parts.push_back({view, light});
+                group_->addSubview(view);
+                continue;
+            }
+            word.glow = std::make_shared<View>();
+            word.glow->setFrame({left, top, size.width, size.height});
+            word.glow->setAlpha(0);
+            const auto blur = std::make_shared<lightmorph::BlurFilter>();
+            blur->setRadius(glowBlur);
+            word.glow->layer()->setFilters({blur});
+            group_->addSubview(word.glow);
+            offset = 0;
+            for (const auto &letter : letters) {
+                const double from = caret(offset, left) - left;
+                const auto [view, light] = makeLit(letter, {left + from, top}, word.width, true);
+                const auto [shine, shineLight] = makeLit(letter, {from, 0}, word.width, false);
+                word.parts.push_back({view, light, from, shine, shineLight});
+                group_->addSubview(view);
+                word.glow->addSubview(shine);
+                offset += utf16Length(letter);
+            }
         }
     }
 

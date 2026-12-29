@@ -19,6 +19,11 @@ class Transport final : public morphglass::View {
 
     // What the player grows from: all of it, or only the picture where there is much beside it.
     std::shared_ptr<morphglass::View> zoomSource();
+    const std::shared_ptr<morphglass::AsyncImageView> &cover() const {
+        return cover_;
+    }
+    // Another that looks like it, without the picture, for what grows from it.
+    std::shared_ptr<Transport> twin() const;
     // The widest it can be.
     void setRoom(double room) {
         room_ = room;
@@ -38,7 +43,12 @@ class Transport final : public morphglass::View {
     // It runs only while the time shows and changes.
     void updateClock();
 
+    // Whether it is between a phone's tabs, with less room.
+    bool isInline() const;
+
     Handlers handlers_;
+    // Of a twin, which is not there itself.
+    std::optional<bool> inline_;
     double room_ = 0;
     std::shared_ptr<morphglass::Control> song_;
     std::shared_ptr<morphglass::AsyncImageView> cover_;

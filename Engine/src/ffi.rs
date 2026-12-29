@@ -40,6 +40,7 @@ pub struct FfiItem {
     milliseconds: u64,
     enabled: bool,
     favorite: bool,
+    explicit: bool,
 }
 
 #[repr(C)]
@@ -154,6 +155,7 @@ impl Host {
                         milliseconds: row.milliseconds,
                         enabled: row.enabled,
                         favorite: row.favorite,
+                        explicit: row.explicit,
                     })
                     .collect::<Vec<_>>(),
             );

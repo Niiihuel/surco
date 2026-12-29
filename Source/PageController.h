@@ -26,7 +26,7 @@ class PageController final : public morphglass::ViewController,
     create(std::string address, std::string title, std::vector<Item> links = {});
     // What is in the section, which was read already.
     static std::shared_ptr<PageController> create(Section section);
-    // Finds what the field says over the categories.
+    // Finds what the field says over the categories: first while it is written, and then only that, kind by kind.
     static std::shared_ptr<PageController> createSearch();
     // Hears whether what was chosen was done.
     using Chosen = std::function<void(const Item &item, std::function<void(bool done)> answer)>;
@@ -103,6 +103,7 @@ class PageController final : public morphglass::ViewController,
     void viewDidLayoutSubviews() override;
     void viewWillAppear(bool animated) override;
     void viewDidAppear(bool animated) override;
+    void viewWillDisappear(bool animated) override;
     std::shared_ptr<morphglass::View> preferredFocusedView() override;
     void traitCollectionDidChange(const morphglass::TraitCollection &previous) override;
 
@@ -135,6 +136,16 @@ class PageController final : public morphglass::ViewController,
     std::shared_ptr<morphglass::View> firstToFocus();
     void focusFirst();
     void makeVoice();
+    // Of a search: goes on with what is written, or with these words.
+    void submit();
+    void submit(const std::string &words);
+    // Goes from what is being written to what it finds, or back.
+    void setSubmitted(bool submitted);
+    // Says after the words where they are looked for, once they are not being written.
+    void placeWhere();
+    void placeKinds();
+    // Goes back to what was being searched, once the page that it led to is closed.
+    void resumeSearch();
     void moveUpcoming(morphglass::PanGestureRecognizer &gesture);
     // Whether it is about one thing that has a picture.
     bool hasPicture() const;
@@ -176,6 +187,8 @@ class PageController final : public morphglass::ViewController,
     void hideFinder();
     // With the content, and larger while it is pulled down.
     void placeArtwork();
+    // The video of a song of an artist goes over their picture, and plays while it is seen.
+    void updateFilm();
     // An artist's picture becomes a circle and their name the title of the page, as they go up.
     void placePortrait();
     // What it is about.
@@ -204,6 +217,9 @@ class PageController final : public morphglass::ViewController,
     std::shared_ptr<morphglass::AsyncImageView> cover_;
     std::shared_ptr<Backdrop> backdrop_;
     double beside_ = -1;
+    bool appeared_ = false;
+    // The video was asked for.
+    bool filmed_ = false;
     std::shared_ptr<Portrait> portrait_;
     std::shared_ptr<morphglass::Label> name_;
     // Of the name, in the content of the page.
@@ -219,6 +235,21 @@ class PageController final : public morphglass::ViewController,
     // What the card over the menu opens.
     Item previewed_;
     std::shared_ptr<PageController> results_;
+    // What was being searched when another page was opened over it, which ends it: the words, where, and whether they
+    // were asked for. The results stay as they were.
+    struct Paused {
+        std::string words;
+        size_t scope = 0;
+        bool submitted = false;
+    };
+    std::optional<Paused> paused_;
+    // After the words in the field.
+    std::shared_ptr<morphglass::Label> where_;
+    // Of the results of a search: whether it was asked for, instead of being written yet, and the kinds of what it
+    // found, over all of it.
+    bool finds_ = false;
+    bool submitted_ = false;
+    std::shared_ptr<KindBar> kinds_;
     // Of a television: beside the field, what hears what to search.
     std::shared_ptr<morphglass::Control> voice_;
     bool focused_ = false;

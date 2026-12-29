@@ -131,12 +131,24 @@ std::shared_ptr<View> Transport::zoomSource() {
     return shared_from_this();
 }
 
+bool Transport::isInline() const {
+    return inline_.value_or(traitCollection().tabAccessoryEnvironment == TabAccessoryEnvironment::Inline);
+}
+
+std::shared_ptr<Transport> Transport::twin() const {
+    auto twin = create({});
+    twin->inline_ = isInline();
+    twin->cover_->setAlpha(0);
+    twin->setUserInteractionEnabled(false);
+    return twin;
+}
+
 void Transport::layoutSubviews() {
     const auto size = bounds().size;
     // Of the glass it is in: the player grows from here with these corners.
     layer()->setCornerRadius(size.height / 2);
     const bool full = traitCollection().horizontalSizeClass == UserInterfaceSizeClass::Regular && size.width > 560;
-    const bool inlined = traitCollection().tabAccessoryEnvironment == TabAccessoryEnvironment::Inline;
+    const bool inlined = isInline();
     for (const auto &view : {shuffle_, backward_, repeat_, more_, lyrics_, queue_, volume_}) {
         view->setHidden(!full);
     }

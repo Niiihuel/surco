@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::models::{Category, Item, Kind, LibraryEntry, LyricLine, Lyrics, Profile, Section, Sheet, Track};
+use crate::models::{Category, Found, Item, Kind, LibraryEntry, LyricLine, Lyrics, Profile, Section, Sheet, Track};
 use crate::parse::{id, list, text};
 use crate::{BROWSER, Engine, Error, Result, now_ms};
 
@@ -38,6 +38,10 @@ const NEW: i64 = 14;
 /// Of how many artists the new albums are looked for, and of how many at the same time.
 // shortcut: those who follow more artists hear only of the last ones they added, raise it if Deezer takes more requests.
 const FOLLOWED: usize = 200;
+/// How many searches are proposed for some words.
+const QUERIES: usize = 3;
+/// Who makes the playlist of an artist.
+const EDITOR: &str = "Deezer Artist Editor";
 const TOGETHER: usize = 4;
 const CARDS: [&str; 7] = ["album", "artist", "channel", "flow", "playlist", "smarttracklist", "track"];
 
@@ -150,6 +154,7 @@ fn track(data: &Value) -> Option<Track> {
         cover_url: picture("cover", &data["ALB_PICTURE"]),
         duration_ms: number(&data["DURATION"]) * 1000,
         playable,
+        explicit: number(&data["EXPLICIT_LYRICS"]) == 1,
         ..Track::default()
     })
 }
@@ -171,7 +176,9 @@ fn item(data: &Value) -> Option<Item> {
     };
     let id = word(&data[match kind { Kind::Artist => "ART_ID", Kind::Album => "ALB_ID", _ => "PLAYLIST_ID" }])?;
     let subtitle = text(subtitle).unwrap_or_default();
-    Some(Item { uri: format!("{SCHEME}{what}{id}"), name: text(name)?, subtitle, cover_url, kind, track: None })
+    // All of it or a part.
+    let explicit = matches!(number(&data["EXPLICIT_ALBUM_CONTENT"]["EXPLICIT_LYRICS_STATUS"]), 1 | 4);
+    Some(Item { uri: format!("{SCHEME}{what}{id}"), name: text(name)?, subtitle, cover_url, kind, track: None, explicit })
 }
 
 /// The albums of an artist that came out in the days before this one, each with its own. Not what was put out again, nor
@@ -189,6 +196,35 @@ fn new_albums(rows: &Value, today: NaiveDate) -> Vec<(NaiveDate, Item)> {
 
 fn items(rows: &Value) -> Vec<Item> {
     list(&rows["data"]).iter().filter_map(item).collect()
+}
+
+/// What Deezer is sure that was meant, and the playlist that it makes for each artist, if it is one. Anybody can call theirs
+/// the same.
+fn sure(words: &str, page: &Value, playlists: &Value) -> Vec<Item> {
+    let top = list(&page["TOP_RESULT"]).iter().find_map(item);
+    // It does not always say so of an artist whose name is all that was written.
+    let same = || items(&page["ARTIST"]).into_iter().next().filter(|artist| artist.name.to_lowercase() == words.to_lowercase());
+    let mut all: Vec<_> = top.or_else(same).into_iter().collect();
+    if let Some(name) = all.first().filter(|top| top.kind == Kind::Artist).map(|top| format!("100% {}", top.name).to_lowercase()) {
+        all.extend(items(playlists).into_iter().find(|list| list.subtitle == EDITOR && list.name.to_lowercase() == name));
+    }
+    all
+}
+
+/// The first of what Deezer proposes to search, with what goes on with the words before what only looks like them.
+fn queries(words: &str, answer: &Value) -> Vec<String> {
+    let words = words.to_lowercase();
+    let mut all: Vec<String> = Vec::new();
+    for query in list(&answer["SUGGESTION"]).iter().filter_map(|query| query["QUERY"].as_str()) {
+        // An artist and one of their songs come with a dash between them.
+        let query = query.to_lowercase().replace(" – ", " ");
+        if !all.contains(&query) {
+            all.push(query);
+        }
+    }
+    all.sort_by_key(|query| !query.starts_with(&words));
+    all.truncate(QUERIES);
+    all
 }
 
 /// What a page has on a shelf. Those made for the user are only known by their card.
@@ -210,6 +246,7 @@ fn card(card: &Value) -> Option<Item> {
         cover_url: picture(first["type"].as_str().unwrap_or("cover"), &first["md5"]),
         kind: Kind::Playlist,
         track: None,
+        explicit: false,
         name,
     })
 }
@@ -225,6 +262,7 @@ fn offered(artists: &Value) -> Vec<Item> {
             cover_url: picture(art["type"].as_str().unwrap_or("artist"), &art["md5"]),
             kind: Kind::Artist,
             track: None,
+            explicit: false,
         })
     };
     list(artists).iter().filter_map(artist).collect()
@@ -254,6 +292,7 @@ fn cataloged(artists: &[Value]) -> Vec<Item> {
             cover_url: text(&data["picture_big"]),
             kind: Kind::Artist,
             track: None,
+            explicit: false,
         })
     };
     artists.iter().filter_map(artist).collect()
@@ -312,6 +351,7 @@ impl From<Track> for Item {
             subtitle: track.artist.clone(),
             cover_url: track.cover_url.clone(),
             kind: Kind::Track,
+            explicit: track.explicit,
             track: Some(track),
         }
     }
@@ -595,13 +635,26 @@ impl Engine {
         Ok(())
     }
 
-    pub async fn search(&self, words: &str) -> Result<Vec<Item>> {
+    pub async fn search(&self, words: &str) -> Result<Found> {
         let words = words.trim();
         if words.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Found::default());
         }
-        let found = self.gate("deezer.pageSearch", &[], json!({ "query": words, "start": 0, "nb": 40, "suggest": false, "artist_suggest": false, "top_tracks": false })).await?;
-        Ok(["TRACK", "ARTIST", "ALBUM", "PLAYLIST"].iter().flat_map(|kind| items(&found[*kind])).collect())
+        let page = json!({ "query": words, "start": 0, "nb": 40, "suggest": true, "artist_suggest": false, "top_tracks": false });
+        let chosen = json!({ "QUERY": format!("100% {words}"), "FILTER": "ALL", "OUTPUT": "PLAYLIST", "START": 0, "NB": 40 });
+        let (page, more, chosen) = tokio::join!(
+            self.gate("deezer.pageSearch", &[], page),
+            self.gate("search.getSuggestedQueries", &[], json!({ "QUERY": words })),
+            self.gate("search.music", &[], chosen)
+        );
+        let page = page?;
+        Ok(Found {
+            // What was found is as good without them.
+            queries: more.map(|more| queries(words, &more)).unwrap_or_default(),
+            best: sure(words, &page, &chosen.unwrap_or_default()),
+            // The songs whose lyrics have the words go after those that are called so.
+            items: ["TRACK", "LYRICS", "ARTIST", "ALBUM", "PLAYLIST"].iter().flat_map(|kind| items(&page[*kind])).collect(),
+        })
     }
 
     /// Whatever an address of Deezer opens, but a song.
@@ -877,6 +930,27 @@ mod tests {
         assert_eq!(image_type(b"\x89PNG\r\n\x1a\n\0"), Some("png"));
         assert_eq!(image_type(b"GIF89a"), None);
         assert_eq!(image_type(b""), None);
+    }
+
+    #[test]
+    fn the_searches_that_go_on_with_the_words_are_proposed_first() {
+        let answer = |all: &[&str]| json!({ "SUGGESTION": all.iter().map(|query| json!({ "QUERY": query })).collect::<Vec<_>>() });
+        let some = answer(&["Calum", "Mira Vale – Colder", "Cold Harbour – Tide", "COLD", "cold harbour – tide", "Colina"]);
+        assert_eq!(queries("Col", &some), ["cold harbour tide", "cold", "colina"]);
+        assert!(queries("Col", &Value::Null).is_empty());
+    }
+
+    #[test]
+    fn an_artist_comes_with_the_playlist_that_deezer_makes_and_not_with_that_of_anybody() {
+        let list = |id: u32, name: &str, owner: &str| json!({ "__TYPE__": "playlist", "PLAYLIST_ID": id, "TITLE": name, "PARENT_USERNAME": owner });
+        let lists = json!({ "data": [list(1, "100% Kestrel", "somebody"), list(2, "100% Other", EDITOR), list(3, "100% kestrel", EDITOR)] });
+        let artist = json!({ "__TYPE__": "artist", "ART_ID": 9, "ART_NAME": "Kestrel" });
+        let names = |words, page| sure(words, &page, &lists).into_iter().map(|item| item.uri).collect::<Vec<_>>();
+        assert_eq!(names("kes", json!({ "TOP_RESULT": [artist] })), ["deezer:artist:9", "deezer:playlist:3"]);
+        assert_eq!(names("kestrel", json!({ "TOP_RESULT": [], "ARTIST": { "data": [artist] } })), ["deezer:artist:9", "deezer:playlist:3"]);
+        assert!(names("kes", json!({ "ARTIST": { "data": [artist] } })).is_empty());
+        let album = json!({ "__TYPE__": "album", "ALB_ID": 5, "ALB_TITLE": "Kestrel" });
+        assert_eq!(names("kestrel", json!({ "TOP_RESULT": [album] })), ["deezer:album:5"]);
     }
 
     #[test]

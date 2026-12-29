@@ -28,11 +28,13 @@ class Portrait final : public morphglass::View {
     };
 
     static std::shared_ptr<Portrait> create();
-    void setPicture(const std::shared_ptr<const morphglass::Image> &image, const morphglass::Color &back);
+    // `bars` is how much of its height each of its black bars is, if it has them.
+    void setPicture(const std::shared_ptr<const morphglass::Image> &image, const morphglass::Color &back, double bars = 0);
     void place(const Place &place);
 
     private:
     morphglass::Color back_;
+    double bars_ = 0;
     std::shared_ptr<morphglass::ImageView> picture_;
     std::shared_ptr<morphglass::View> night_;
     std::shared_ptr<morphglass::GradientView> flow_;

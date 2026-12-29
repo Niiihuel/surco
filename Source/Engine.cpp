@@ -37,7 +37,8 @@ Page copy(const MusicPage &page) {
                  item.color,
                  item.milliseconds,
                  item.enabled,
-                 item.favorite}
+                 item.favorite,
+                 item.isExplicit}
             );
             // Those that the engine makes are named in English.
             constexpr std::string_view radio = " Radio";
@@ -283,6 +284,7 @@ void Engine::readSearches() {
         for (const auto part : searchParts) {
             std::getline(parts, item.*part, '\t');
         }
+        item.isExplicit = parts.get() == '1';
         // Older versions also searched in other services.
         if (kind >= MusicKindTrack && kind <= MusicKindPlaylist && isCatalog(item.address)) {
             item.kind = static_cast<MusicKind>(kind);
@@ -301,7 +303,7 @@ void Engine::writeSearches() const {
             std::ranges::replace_if(text, [](char c) { return c == '\t' || c == '\n' || c == '\r'; }, ' ');
             file << '\t' << text;
         }
-        file << '\n';
+        file << '\t' << item.isExplicit << '\n';
     }
 }
 

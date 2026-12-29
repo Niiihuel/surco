@@ -122,6 +122,10 @@ const std::unordered_map<std::string_view, const char *> spanish{
 
     // Pages and searches.
     {"Artists, Songs, and More", "Artistas, canciones y más"},
+    {"Artists, Songs, Lyrics, and More", "Artistas, canciones, letras y más"},
+    {"in Deezer", "en Deezer"},
+    {"in Your Library", "en tu biblioteca"},
+    {"Explicit", "Explícito"},
     {"Search by Voice", "Buscar por voz"},
     {"Find", "Buscar"},
     {"Find in Page", "Buscar en la página"},
@@ -130,7 +134,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Find in Playlist", "Buscar en la playlist"},
     {"Find in Playlists", "Buscar en las playlists"},
     {"Recently Searched", "Búsquedas recientes"},
-    {"Top Results", "Mejores resultados"},
+    {"Top Results", "Top resultados"},
     {"Nothing Here Yet", "Todavía no hay nada aquí"},
     {"Cannot Load This Page", "No se puede cargar esta página"},
     {"Top Songs", "Canciones populares"},
