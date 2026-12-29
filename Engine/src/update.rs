@@ -14,7 +14,9 @@ const LATEST: &str = "https://api.github.com/repos/Niiihuel/surco/releases/lates
 
 /// What each system downloads. The Surco before this one named its files otherwise, so none of its versions is taken
 /// for a later one of this.
-pub const PACKAGE: &str = if cfg!(target_os = "android") {
+pub const PACKAGE: &str = if cfg!(all(target_os = "android", target_arch = "arm")) {
+    "Surco-android-arm32.apk"
+} else if cfg!(target_os = "android") {
     "Surco-android-arm64.apk"
 } else if cfg!(target_os = "windows") {
     "Surco-windows-x86_64.zip"

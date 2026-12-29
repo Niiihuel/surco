@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Music VERSION 0.0.1 LANGUAGES CXX)
+project(Music VERSION 0.0.2 LANGUAGES CXX)
 
 # Morphglass from a checkout beside this one, or else from GitHub.
 set(MUSIC_MORPHGLASS "${CMAKE_CURRENT_SOURCE_DIR}/../UIKit-components" CACHE PATH "Checkout of Morphglass")

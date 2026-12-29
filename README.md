@@ -9,7 +9,7 @@
 **Made with [Morphglass](https://github.com/Niiihuel/Morphglass)**
 
 [![Build](https://img.shields.io/github/actions/workflow/status/Niiihuel/surco/build.yml?branch=main&label=build)](https://github.com/Niiihuel/surco/actions/workflows/build.yml)
-[![Version](https://img.shields.io/badge/version-0.0.1-0088ff)](CMakeLists.txt)
+[![Version](https://img.shields.io/badge/version-0.0.2-0088ff)](CMakeLists.txt)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-0088ff?logo=cplusplus&logoColor=white)](CMakeLists.txt)
 [![Rust](https://img.shields.io/badge/engine-Rust-ff9500?logo=rust&logoColor=white)](Engine)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-6155f5)](#build)
@@ -34,7 +34,8 @@ in `Platform`.
   and each keeps its own session.
 - **The video of a song behind its player**, where it has one: a stretch of the official one in YouTube, without its sound.
   The page of an artist opens with that of one of their songs, and takes its color. Where YouTube refuses it the picture
-  stays. Not on Android yet.
+  stays. Not on a television, and the settings can leave only the pictures.
+- **The music files of the device**, beside the service's or without any: no network or account.
 - **Playlists** to make, edit, fill with suggestions, share and delete, beside the queue and the library.
 - **The controls of each system**: the lock screen, the control panel, the Dynamic Island and the media keys.
 - **New albums** of the artists in your library, told once and only while the app is open. It can be turned off.
@@ -60,7 +61,8 @@ another app, and its library does not come over to this one.
   Security.
 - **Windows** 10 or 11 (x86-64): unpack it and open `surco.exe`. Nobody signed it, so the first time Windows warns: More
   info, Run anyway. It takes a graphics card with Vulkan, and Chrome or Edge for the songs.
-- **Android** 8 or later (64 bits): open the APK on the phone and allow it to be installed.
+- **Android** 8 or later: open the APK on the phone and allow it to be installed. The one of `arm64` is for phones, and that of
+  `arm32` for the televisions that only run 32 bits.
 - **iPhone and iPad**: in TestFlight, for its testers only for now.
 
 ## Build

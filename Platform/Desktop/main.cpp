@@ -122,12 +122,6 @@ int main(int, char **) {
         }
     };
 
-#ifdef __linux__
-    // SDL prefers X11 where the compositor has no fifo-v1, as niri, which there enlarges the pointer. The host paces its frames
-    // itself. SDL_VIDEO_DRIVER still says another.
-    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
-#endif
-
     // The window first: what the engine says goes through SDL's loop.
     morphglass::SDLHost::Options window;
     window.title = "Surco";
