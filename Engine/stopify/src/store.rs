@@ -7,11 +7,13 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::deezer::Account;
+use crate::local;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
     pub deezer: Account,
+    pub local: local::Library,
 }
 
 const DEVICE_ID: &[u8] = b"\"device_id\":";

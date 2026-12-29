@@ -3,7 +3,7 @@
 //! The audio is not here. Deezer ciphers it with a key that only its own player has, so [`crate::deck`] has that player
 //! play it, and nothing reads it.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -604,8 +604,11 @@ impl Engine {
         Ok(["TRACK", "ARTIST", "ALBUM", "PLAYLIST"].iter().flat_map(|kind| items(&found[*kind])).collect())
     }
 
-    /// Whatever an address of Deezer opens, but a song.
+    /// Whatever an address of Deezer or the local library opens, but a song.
     pub async fn sheet(&self, address: &str) -> Result<Sheet> {
+        if crate::local::owns(address) {
+            return self.local_sheet(address);
+        }
         let (kind, name) = address.strip_prefix(SCHEME).and_then(|rest| rest.split_once(':')).unwrap_or_default();
         let language = self.tongue();
         match kind {
@@ -717,6 +720,9 @@ impl Engine {
 
     /// What plays after a song that was started on its own, without `skip`.
     pub async fn autoplay(&self, track: &Track, skip: &HashSet<String>) -> Result<Vec<Track>> {
+        if crate::local::owns(&track.uri) {
+            return Ok(self.local_autoplay(track, skip));
+        }
         let mut seen: HashSet<String> = skip.iter().cloned().chain([track.uri.clone()]).collect();
         let mut songs = self.mix(&track.id).await?;
         // Another version of the same song is not what comes next.
@@ -735,12 +741,33 @@ impl Engine {
 
     /// The songs behind some addresses.
     pub async fn tracks(&self, uris: &[String]) -> Result<Vec<Track>> {
-        let songs: Vec<_> = uris.iter().map(|uri| id(uri)).collect();
-        Ok(tracks(&self.gate("song.getListData", &[], json!({ "sng_ids": songs })).await?))
+        let mut resolved: HashMap<String, Track> = HashMap::new();
+        let mut remote = Vec::new();
+        for uri in uris {
+            if crate::local::owns(uri) {
+                if let Some(track) = self.local_track(uri) {
+                    resolved.insert(uri.clone(), track);
+                }
+            } else {
+                remote.push(id(uri));
+            }
+        }
+        if !remote.is_empty() {
+            for track in tracks(&self.gate("song.getListData", &[], json!({ "sng_ids": remote })).await?) {
+                resolved.insert(track.uri.clone(), track);
+            }
+        }
+        Ok(uris.iter().filter_map(|uri| resolved.get(uri).cloned()).collect())
     }
 
     /// The lyrics of a song. Kept while the app runs.
     pub async fn lyrics(&self, track: &Track) -> Result<Arc<Lyrics>> {
+        if crate::local::owns(&track.uri) {
+            return self
+                .local_lyrics(track)
+                .map(Arc::new)
+                .ok_or_else(|| Error::Data("no lyrics".into()));
+        }
         if let Some(lyrics) = self.lyrics.lock().unwrap().get(&track.id) {
             return Ok(lyrics.clone());
         }
@@ -794,11 +821,17 @@ impl Engine {
 
     /// Whether a song is liked, by the last this device knows.
     pub fn is_favorite(&self, uri: &str) -> bool {
+        if crate::local::owns(uri) {
+            return self.is_local_favorite(uri);
+        }
         self.store.read(|saved| saved.deezer.favorites.contains(id(uri)))
     }
 
     /// Likes a song or takes the like back. This device only remembers it once Deezer has.
     pub async fn set_favorite(&self, uri: &str, on: bool) -> Result<()> {
+        if crate::local::owns(uri) {
+            return self.set_local_favorite(uri, on);
+        }
         self.save(uri, on).await?;
         self.store.update(|saved| if on { saved.deezer.favorites.insert(id(uri).to_owned()) } else { saved.deezer.favorites.remove(id(uri)) })?;
         Ok(())

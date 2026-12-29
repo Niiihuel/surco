@@ -18,7 +18,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use stopify_engine::chromium::{self, Chromium};
 use stopify_engine::deck::Deck;
-use stopify_engine::models::{Kind, Section, Track};
+use stopify_engine::local;
+use stopify_engine::local_audio::{HybridOutput, LocalOutput};
+use stopify_engine::models::{Kind, LibraryEntry, Section, Track};
 use stopify_engine::player::Player;
 use stopify_engine::{Config, Engine, Error, Result};
 use tokio::runtime::Runtime;
@@ -92,12 +94,36 @@ impl Inner {
         let (kind, rest) = address.split_once(':').unwrap_or((address, ""));
         match kind {
             "home" => {
-                let mut sections = engine.page("home").await?;
+                let mut sections = match engine.page("home").await {
+                    Ok(sections) => sections,
+                    Err(error) => {
+                        let history = engine.history();
+                        let albums = engine.local_albums();
+                        let tracks = engine.local_tracks();
+                        if history.is_empty() && albums.is_empty() && tracks.is_empty() {
+                            return Err(error);
+                        }
+                        let mut offline = Vec::new();
+                        if !albums.is_empty() {
+                            offline.push(Section { title: "Local Music".into(), items: albums });
+                        } else if !tracks.is_empty() {
+                            offline.push(Section { title: "Local Music".into(), items: tracks.into_iter().map(Into::into).collect() });
+                        }
+                        offline
+                    }
+                };
                 // What was played here goes first.
                 let items = engine.history().into_iter().take(20).map(Into::into).collect();
                 sections.insert(0, Section { title: "Recently Played".into(), items });
                 Ok(Page::shelves(sections))
             }
+            "local" => match rest {
+                "" => Ok(Page::local(engine.local_albums(), engine.local_artists(), engine.local_tracks())),
+                "albums" => Ok(Page::covers(engine.local_albums())),
+                "artists" => Ok(Page::covers(engine.local_artists())),
+                "songs" => Ok(Page::songs(engine.local_tracks())),
+                _ => Ok(Page::from(engine.local_sheet(address)?)),
+            },
             "new" => engine.page("new").await.map(Page::shelves),
             "news" => engine.new_albums().await.map(Page::covers),
             "browse" => engine.browse().await.map(Page::categories),
@@ -122,8 +148,24 @@ impl Inner {
             }
             "radio" => engine.radio(rest).await.map(Page::from),
             "library" => Ok(Page::library(engine.library().await?, only(rest))),
-            "liked" => engine.liked().await.map(Page::songs),
-            "recent" => engine.recent().await.map(Page::songs),
+            "liked" => {
+                let mut tracks = engine.local_liked();
+                if engine.signed_in() {
+                    match engine.liked().await {
+                        Ok(remote) => tracks.extend(remote),
+                        Err(error) if tracks.is_empty() => return Err(error),
+                        Err(_) => {}
+                    }
+                }
+                Ok(Page::songs(tracks))
+            }
+            "recent" => match engine.recent().await {
+                Ok(tracks) => Ok(Page::songs(tracks)),
+                Err(error) => {
+                    let history = engine.history();
+                    if history.is_empty() { Err(error) } else { Ok(Page::songs(history)) }
+                }
+            },
             "suggested" => {
                 let own = engine.sheet(rest).await?.tracks;
                 let heard = if own.is_empty() { engine.history() } else { own.clone() };
@@ -131,9 +173,22 @@ impl Inner {
             }
             "search" => engine.search(rest).await.map(Page::found),
             "find" => {
-                // The songs are read as another page, which boxes the call within itself.
-                let (entries, songs) = tokio::join!(engine.library(), Box::pin(self.liked()));
-                Ok(Page::found_in_library(rest, entries?, songs?))
+                let (local_items, mut songs) = engine.local_search(rest);
+                let mut entries: Vec<LibraryEntry> = local_items
+                    .into_iter()
+                    .map(|item| LibraryEntry { item, editable: false, added_at: 0 })
+                    .collect();
+                if engine.signed_in() {
+                    // The songs are read as another page, which boxes the call within itself.
+                    let (remote_entries, remote_songs) = tokio::join!(engine.library(), Box::pin(self.liked()));
+                    if let Ok(remote) = remote_entries {
+                        entries.extend(remote);
+                    }
+                    if let Ok(remote) = remote_songs {
+                        songs.extend(remote.into_iter().filter(|track| !local::owns(&track.uri)));
+                    }
+                }
+                Ok(Page::found_in_library(rest, entries, songs))
             }
             "queue" => Ok(Page { tracks: Vec::new(), ..Page::songs(self.player.state().borrow().upcoming.clone()) }),
             "account" => {
@@ -157,7 +212,13 @@ impl Inner {
                 Ok(Page::lyrics(words, language))
             }
             "canvas" => {
-                let Some(video) = engine.film(&self.song(rest).await?).await? else { return Ok(Page::default()) };
+                let track = self.song(rest).await?;
+                let video = match engine.film(&track).await {
+                    Ok(Some(video)) => video,
+                    Ok(None) => return Ok(Page::default()),
+                    Err(_) if local::owns(rest) => return Ok(Page::default()),
+                    Err(error) => return Err(error),
+                };
                 let file = film(&self.films, &video, engine.clip(&video)).await?.to_string_lossy().into_owned();
                 // The one of the middle of the video, small and with the same bars.
                 let still = format!("https://i.ytimg.com/vi/{video}/mq2.jpg");
@@ -320,6 +381,31 @@ impl Inner {
             26 => self.engine.choose(&text.lines().collect::<Vec<_>>()).await?,
             // What cannot be read is no picture either.
             27 => self.engine.set_avatar(&std::fs::read(&text).unwrap_or_default()).await?,
+            28 => {
+                let paths: Vec<PathBuf> = text.lines().map(str::trim).filter(|line| !line.is_empty()).map(PathBuf::from).collect();
+                let engine = self.engine.clone();
+                let added = tokio::task::spawn_blocking(move || engine.import_local(&paths))
+                    .await
+                    .map_err(|error| Error::Data(error.to_string()))??;
+                lock(&self.pages).retain(|address, _| !address.starts_with("local"));
+                return Ok(added.to_string());
+            }
+            29 => {
+                let engine = self.engine.clone();
+                tokio::task::spawn_blocking(move || engine.remove_local(&text))
+                    .await
+                    .map_err(|error| Error::Data(error.to_string()))??;
+                lock(&self.pages).retain(|address, _| !address.starts_with("local"));
+                self.publish();
+            }
+            30 => {
+                let engine = self.engine.clone();
+                let count = tokio::task::spawn_blocking(move || engine.rescan_local())
+                    .await
+                    .map_err(|error| Error::Data(error.to_string()))??;
+                lock(&self.pages).retain(|address, _| !address.starts_with("local"));
+                return Ok(count.to_string());
+            }
             _ => {}
         }
         Ok(String::new())
@@ -457,13 +543,15 @@ fn open(configuration: &Configuration) -> Result<Music> {
     let engine = Engine::new(Config { data_dir, language })?;
     let heard = Arc::<Mutex<Heard>>::default();
     let inside = runtime.enter();
-    let (output, mut events) = match configuration.open.zip(configuration.run) {
+    let (deck, deck_events) = match configuration.open.zip(configuration.run) {
         Some((open, run)) => Deck::new(Phone { context, open, run, heard: heard.clone() }, engine.login()),
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         None => Deck::new(Chromium::new(&engine), engine.login()),
         #[cfg(any(target_os = "android", target_os = "ios"))]
         None => return Err(Error::Data("a phone plays in a web view of its own".into())),
     };
+    let (local_out, local_events) = LocalOutput::new(engine.clone());
+    let (output, mut events) = HybridOutput::new(deck, deck_events, local_out, local_events);
     let player = Player::new(engine.clone(), output);
     let listener = player.clone();
     tokio::spawn(async move {
@@ -471,6 +559,13 @@ fn open(configuration: &Configuration) -> Result<Music> {
             listener.on_audio(event);
         }
     });
+    // Refresh watched local folders in the background without delaying startup.
+    if engine.has_local() || engine.managed_local_dir().is_dir() {
+        let scanner = engine.clone();
+        tokio::task::spawn_blocking(move || {
+            let _ = scanner.rescan_local();
+        });
+    }
     let host = Host {
         context,
         page: configuration.page,
@@ -498,6 +593,18 @@ fn open(configuration: &Configuration) -> Result<Music> {
     tokio::spawn(inner.clone().watch());
     drop(inside);
     Ok(Music { runtime, inner })
+}
+
+/// # Safety
+///
+/// `vm` and `context` must be valid Android `JavaVM*` and global `Context` `jobject` pointers.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn musicAndroidContext(vm: *mut c_void, context: *mut c_void) {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    if !vm.is_null() && !context.is_null() {
+        INIT.call_once(|| unsafe { ndk_context::initialize_android_context(vm, context) });
+    }
 }
 
 /// # Safety

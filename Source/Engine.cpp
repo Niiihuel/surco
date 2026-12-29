@@ -284,7 +284,7 @@ void Engine::readSearches() {
             std::getline(parts, item.*part, '\t');
         }
         // Older versions also searched in other services.
-        if (kind >= MusicKindTrack && kind <= MusicKindPlaylist && isCatalog(item.address)) {
+        if (kind >= MusicKindTrack && kind <= MusicKindPlaylist && (isCatalog(item.address) || isLocal(item.address))) {
             item.kind = static_cast<MusicKind>(kind);
             searches_.push_back(std::move(item));
         }

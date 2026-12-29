@@ -24,7 +24,7 @@ using namespace morphglass;
 
 namespace music {
 bool hasHeader(const std::string &address) {
-    return address == "liked" || address.starts_with("radio:") ||
+    return address == "liked" || address.starts_with("radio:") || isLocal(address) ||
            (isCatalog(address) && address.find(":page:") == std::string::npos);
 }
 
@@ -473,6 +473,27 @@ void PageController::viewWillAppear(bool animated) {
     if (!chosen_ && address_ == playlists && library_ && !isOnTelevision()) {
         items.push_back(std::make_shared<BarButtonItem>(tr("New Playlist"), [] { makePlaylist(); }));
         items.back()->setImage(symbol("plus", 18));
+    }
+    if (!chosen_ && address_ == "local" && !isOnTelevision() &&
+        (Engine::shared().canPickLocalFiles() || Engine::shared().canPickLocalFolder())) {
+        auto add = std::make_shared<BarButtonItem>(tr("Import Music"));
+        add->setImage(symbol("plus", 18));
+        std::vector<std::shared_ptr<MenuElement>> actions;
+        if (Engine::shared().canPickLocalFiles()) {
+            actions.push_back(Action::create(tr("Import Files…"), symbol("music.note"), {}, [](Action &) {
+                Engine::shared().pickLocalFiles();
+            }));
+        }
+        if (Engine::shared().canPickLocalFolder()) {
+            actions.push_back(Action::create(tr("Add Folder…"), symbol("folder"), {}, [](Action &) {
+                Engine::shared().pickLocalFolder();
+            }));
+        }
+        actions.push_back(Action::create(tr("Rescan Library"), symbol("arrow.clockwise"), {}, [](Action &) {
+            rescanLocal();
+        }));
+        add->setMenu(Menu::create(std::move(actions)));
+        items.push_back(std::move(add));
     }
     if (!items.empty() || isOnTelevision()) {
         setItems(std::move(items));
@@ -1039,9 +1060,19 @@ void PageController::showFailure(const std::string &reason) {
 
 void PageController::rebuild() {
     sections_.clear();
-    // Without an account none of them leads anywhere.
-    if (!links_.empty() && isCompact() && library_) {
-        sections_.push_back({{}, Look::Links, links_});
+    // Without an account only Local Music leads somewhere on a phone.
+    if (!links_.empty() && isCompact()) {
+        if (library_) {
+            sections_.push_back({{}, Look::Links, links_});
+        } else {
+            std::vector<Item> offline;
+            std::ranges::copy_if(links_, std::back_inserter(offline), [](const Item &item) {
+                return item.address == "local";
+            });
+            if (!offline.empty()) {
+                sections_.push_back({{}, Look::Links, std::move(offline)});
+            }
+        }
     }
     if (results_ && !isCompact() && !found_.empty()) {
         sections_.push_back({tr(searchesTitle), Look::Shelf, found_});
@@ -1111,7 +1142,21 @@ void PageController::rebuild() {
             ? ContentUnavailableConfiguration::search(found ? wordsOf(address_) : filter_)
             : ContentUnavailableConfiguration::empty();
     if (!found && filter_.empty()) {
-        empty.text = address_ == "queue" ? tr("The Queue Is Empty") : tr("Nothing Here Yet");
+        if (address_ == "local") {
+            empty.image = symbol("folder", 48);
+            empty.text = tr("Local Music");
+            empty.secondaryText = tr("Import MP3, FLAC, M4A, Opus or WAV files to listen offline.");
+            if (Engine::shared().canPickLocalFiles() || Engine::shared().canPickLocalFolder()) {
+                empty.button.configuration = ButtonConfiguration::glass(ButtonConfiguration::Style::ProminentGlass);
+                empty.button.configuration.title = tr("Import Music…");
+                empty.button.action = [] {
+                    Engine::shared().canPickLocalFiles() ? Engine::shared().pickLocalFiles()
+                                                         : Engine::shared().pickLocalFolder();
+                };
+            }
+        } else {
+            empty.text = address_ == "queue" ? tr("The Queue Is Empty") : tr("Nothing Here Yet");
+        }
     }
     showMessage(std::move(empty));
 }
@@ -1162,11 +1207,12 @@ void PageController::libraryChanged() {
     if (std::exchange(change_, change.count) == change.count) {
         return;
     }
-    const bool library = address_.starts_with("library") && change.address != "liked";
-    if (change.address != address_ && !library) {
+    const bool library = address_.starts_with("library") && change.address != "liked" && change.address != "local";
+    const bool local = change.address == "local" && (address_ == "local" || isLocal(address_));
+    if (change.address != address_ && !library && !local) {
         return;
     }
-    if (!change.gone || library) {
+    if (!change.gone || library || (local && change.address != address_)) {
         load();
         return;
     }
@@ -1539,7 +1585,7 @@ void PageController::didDismissSearchController(SearchController &search) {
 
 void PageController::makeFinder() {
     const bool artist = isArtist();
-    if (chosen_ || !(artist || address_ == "liked" || address_.find(":playlist:") != std::string::npos)) {
+    if (chosen_ || !(artist || address_ == "liked" || address_ == "local" || address_.find(":playlist:") != std::string::npos)) {
         return;
     }
     const auto weak = std::weak_ptr(self());
@@ -1552,7 +1598,9 @@ void PageController::makeFinder() {
         }
     });
     finder_ = SearchController::create(matches_);
-    finder_->searchBar()->setPlaceholder(artist ? tr("Find in Artist") : address_ == "liked" ? tr("Find in Songs") : tr("Find in Playlist"));
+    finder_->searchBar()->setPlaceholder(
+        artist ? tr("Find in Artist") : (address_ == "liked" || address_ == "local") ? tr("Find in Songs") : tr("Find in Playlist")
+    );
     finder_->setSearchResultsUpdater(self());
     finder_->setDelegate(self());
     KeyCommand find;

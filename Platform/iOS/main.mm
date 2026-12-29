@@ -41,6 +41,8 @@ std::string start() {
     options.run = phoneRun;
     options.signIn = [] { phoneSignIn(front()); };
     options.pickAvatar = [] { phonePickAvatar(front()); };
+    options.pickLocalFiles = [] { phonePickLocalFiles(front()); };
+    options.pickLocalFolder = [] { phonePickLocalFolder(front()); };
     options.routes = phoneRoutes;
     options.share = [](const std::string &, const std::string &url) {
         UIViewController *over = front();
@@ -56,7 +58,11 @@ std::string start() {
         sheet.popoverPresentationController.permittedArrowDirections = 0;
         [over presentViewController:sheet animated:YES completion:nil];
     };
-    return music::Engine::shared().start(std::move(options));
+    const auto failure = music::Engine::shared().start(std::move(options));
+    if (failure.empty()) {
+        phonePrepareSound();
+    }
+    return failure;
 }
 
 } // namespace

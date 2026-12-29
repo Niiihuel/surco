@@ -83,12 +83,21 @@ int testEngine() {
     const auto links = [](const char *address, const char *link) { return music::linkOf(address) == link; };
     check(
         links("deezer:track:1", "https://www.deezer.com/track/1") && links("deezer:mix:daily-1", "") &&
-            links("radio:deezer:track:1", "") && links("liked", ""),
+            links("radio:deezer:track:1", "") && links("liked", "") && links("local:track:abc", ""),
         "a link does not go where its address says"
     );
+    check(music::isLocal("local:track:abc") && !music::isLocal("deezer:track:1"), "local address check failed");
+    check(!music::canAddToPlaylist(song("local:track:abc")), "local song should not be addable to Deezer playlist");
+    engine.perform(MusicActionImportLocal, 0, "/music/a.flac\n/music/b.mp3", done);
+    finish();
+    check(failure.empty() && made == "2", "local import did not report count");
+    engine.perform(MusicActionRescanLocal, 0, "", done);
+    finish();
+    check(failure.empty() && made == "4", "local rescan did not report count");
     engine.rememberSearch(song("deezer:track:1"));
-    // As an older version left it.
-    std::ofstream(data / "searches.txt", std::ios::app) << "0\tspotify:track:a\tA\n4\tdeezer:playlist:2\tB\n";
+    // As an older version left it, plus a local search item that must be kept.
+    std::ofstream(data / "searches.txt", std::ios::app)
+        << "0\tspotify:track:a\tA\n4\tdeezer:playlist:2\tB\n0\tlocal:track:1\tC\n";
     auto settings = engine.settings();
     check(settings.autoplay && settings.checksForUpdates && settings.tellsAlbums, "the settings do not begin on");
     check(!settings.welcomed, "the first screens do not show the first time");
@@ -109,7 +118,8 @@ int testEngine() {
         "the settings are not kept"
     );
     check(
-        engine.searches().size() == 2 && engine.searches()[0].address == "deezer:track:1" && engine.searches()[1].name == "B",
+        engine.searches().size() == 3 && engine.searches()[0].address == "deezer:track:1" &&
+            engine.searches()[1].name == "B" && engine.searches()[2].address == "local:track:1",
         "the searches are not kept, or those of other services are"
     );
     check(

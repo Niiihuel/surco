@@ -29,7 +29,7 @@ final class Native {
         if (app != null) return;
         app = context.getApplicationContext();
         // In a folder of its own: Surco 1 had its library in a file of the same name.
-        byte[] failure = start(utf8(app.getFilesDir().getPath() + "/music"), utf8(Locale.getDefault().toLanguageTag()));
+        byte[] failure = start(app, utf8(app.getFilesDir().getPath() + "/music"), utf8(Locale.getDefault().toLanguageTag()));
         if (failure.length > 0) throw new IllegalStateException(text(failure));
     }
 
@@ -43,7 +43,7 @@ final class Native {
 
     // All of these are for the UI thread, but for `said`.
 
-    private static native byte[] start(byte[] files, byte[] language);
+    private static native byte[] start(Context context, byte[] files, byte[] language);
 
     /** What `run` was given. */
     private static native void perform(long work);
@@ -58,6 +58,9 @@ final class Native {
 
     /** The file of the picture that was chosen for the account. */
     static native void picked(byte[] file);
+
+    /** Newline-separated paths of audio files or folders copied for offline playback. */
+    static native void importedLocal(byte[] paths);
 
     /** What somebody said, after {@code listen}. */
     static native void heard(byte[] text);
@@ -142,6 +145,14 @@ final class Native {
 
     private static void pickAvatar() {
         if (activity != null) activity.pickAvatar();
+    }
+
+    private static void pickLocalFiles() {
+        if (activity != null) activity.pickLocalFiles();
+    }
+
+    private static void pickLocalFolder() {
+        if (activity != null) activity.pickLocalFolder();
     }
 
     private static void listen() {

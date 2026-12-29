@@ -69,6 +69,14 @@ impl From<&Lyrics> for Words {
 
 /// The words of a song: those timed one by one before any other.
 pub async fn find(engine: &Engine, track: &Track) -> Option<Words> {
+    if stopify_engine::local::owns(&track.uri)
+        && let Ok(local) = engine.lyrics(track).await
+    {
+        let words = Words::from(&*local);
+        if words.synced && !words.lines.is_empty() {
+            return Some(words);
+        }
+    }
     let (plus, own) = tokio::join!(plus(engine, track), engine.lyrics(track));
     let own = own.ok().map(|lyrics| Words::from(&*lyrics)).filter(|words| !words.lines.is_empty());
     match (plus, own) {

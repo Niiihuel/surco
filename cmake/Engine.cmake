@@ -10,9 +10,16 @@ if(ANDROID)
     endif()
     set(musicTools "${ANDROID_TOOLCHAIN_ROOT}/bin")
     string(REPLACE "-" "_" musicSuffix ${MUSIC_ENGINE_TARGET})
-    set(MUSIC_ENGINE_CARGO ${CMAKE_COMMAND} -E env
+    set(musicAndroidEnv
         "CC_${musicSuffix}=${musicTools}/${musicCompiler}${ANDROID_PLATFORM_LEVEL}-clang"
-        "AR_${musicSuffix}=${musicTools}/llvm-ar" cargo)
+        "CXX_${musicSuffix}=${musicTools}/${musicCompiler}${ANDROID_PLATFORM_LEVEL}-clang++"
+        "AR_${musicSuffix}=${musicTools}/llvm-ar"
+        "ANDROID_PLATFORM=android-${ANDROID_PLATFORM_LEVEL}"
+        "ANDROID_STL=${ANDROID_STL}")
+    if(DEFINED ANDROID_NDK)
+        list(APPEND musicAndroidEnv "ANDROID_NDK_HOME=${ANDROID_NDK}")
+    endif()
+    set(MUSIC_ENGINE_CARGO ${CMAKE_COMMAND} -E env ${musicAndroidEnv} cargo)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set(MUSIC_ENGINE_TARGET aarch64-apple-ios)
     if(CMAKE_OSX_SYSROOT MATCHES "[Ss]imulator")
@@ -36,7 +43,16 @@ add_custom_target(MusicEngineBuild
 add_dependencies(MusicEngine MusicEngineBuild)
 target_link_libraries(MusicEngine INTERFACE "${musicEngineLibrary}")
 if(WIN32)
-    target_link_libraries(MusicEngine INTERFACE ws2_32 crypt32 bcrypt ntdll userenv advapi32 secur32 ncrypt)
+    target_link_libraries(MusicEngine INTERFACE ws2_32 crypt32 bcrypt ntdll userenv advapi32 secur32 ncrypt ole32 avrt)
 elseif(APPLE)
-    target_link_libraries(MusicEngine INTERFACE "-framework Security" "-framework CoreFoundation" "-framework SystemConfiguration" iconv)
+    target_link_libraries(MusicEngine INTERFACE "-framework Security" "-framework CoreFoundation" "-framework SystemConfiguration" "-framework AudioToolbox" iconv)
+    if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
+        target_link_libraries(MusicEngine INTERFACE "-framework AVFoundation" "-framework MediaPlayer")
+    else()
+        target_link_libraries(MusicEngine INTERFACE "-framework CoreAudio")
+    endif()
+elseif(ANDROID)
+    target_link_libraries(MusicEngine INTERFACE aaudio log)
+else()
+    target_link_libraries(MusicEngine INTERFACE asound)
 endif()

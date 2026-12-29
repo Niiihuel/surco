@@ -94,9 +94,10 @@ if(APPLE)
         set(musicIdentifier io.github.niiihuel.surco.music)
         set(MUSIC_BUILD 1 CACHE STRING "Which build of this version it is, for TestFlight")
         add_executable(Music MACOSX_BUNDLE Platform/iOS/main.mm Platform/iOS/Sound.mm
-            Platform/iOS/SignIn.mm Platform/iOS/Avatar.mm ${musicDemo})
+            Platform/iOS/SignIn.mm Platform/iOS/Avatar.mm Platform/iOS/LocalFiles.mm ${musicDemo})
         target_link_libraries(Music PRIVATE MusicApp Morphglass::UIKit "-framework UIKit" "-framework AVFoundation"
-            "-framework WebKit" "-framework AuthenticationServices" "-framework PhotosUI")
+            "-framework AVKit" "-framework MediaPlayer" "-framework WebKit" "-framework AuthenticationServices"
+            "-framework PhotosUI" "-framework UniformTypeIdentifiers")
         set_target_properties(Music PROPERTIES
             MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Platform/iOS/Info.plist"
             XCODE_ATTRIBUTE_PRODUCT_BUNDLE_IDENTIFIER ${musicIdentifier}

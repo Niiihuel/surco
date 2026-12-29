@@ -194,7 +194,7 @@ void setSaved(const Item &item, bool saved) {
 
 bool canAddToPlaylist(const Item &item) {
     const bool has = item.kind == MusicKindAlbum || item.kind == MusicKindPlaylist;
-    return Engine::shared().state().library && (item.isSong() || (has && isCatalog(item.address)));
+    return Engine::shared().state().library && !isLocal(item.address) && (item.isSong() || (has && isCatalog(item.address)));
 }
 
 void addToPlaylist(const Item &item, const Item &playlist, std::function<void(bool done)> answer) {
@@ -351,6 +351,45 @@ void share(const Item &item, std::weak_ptr<View> source) {
                           std::shared_ptr<const Image> image
                       ) { offer(title, url, std::move(image), source); };
     item.cover.empty() || Engine::shared().systemShare() ? show(nullptr) : Engine::shared().picture(smallCover(item.cover), show);
+}
+
+void importLocal(const std::vector<std::string> &paths) {
+    std::string joined;
+    for (const auto &path : paths) {
+        if (!path.empty()) {
+            if (!joined.empty()) {
+                joined += '\n';
+            }
+            joined += path;
+        }
+    }
+    if (joined.empty()) {
+        return;
+    }
+    perform(MusicActionImportLocal, 0, joined, tr("Could Not Import Music"), [](const std::string &count) {
+        Engine::shared().changed("local");
+        const auto text = count == "0" ? std::string(tr("Local Library Updated"))
+                                       : tr(count + (count == "1" ? " Song Imported" : " Songs Imported"));
+        showNotice({text, tr("Local Music"), {}, "folder", nullptr});
+    });
+}
+
+void removeLocal(const Item &item) {
+    perform(MusicActionRemoveLocal, 0, item.address, tr("Could Not Remove the Song"), [item](const auto &) {
+        Engine::shared().changed("local");
+        if (!item.isSong()) {
+            Engine::shared().changed(item.address, true);
+        }
+        showNotice({tr("Removed from Local Library"), item.name, item.cover, {}, nullptr});
+    });
+}
+
+void rescanLocal() {
+    perform(MusicActionRescanLocal, 0, {}, tr("Could Not Import Music"), [](const std::string &count) {
+        Engine::shared().changed("local");
+        const auto detail = tr(count + (count == "1" ? " song" : " songs"));
+        showNotice({tr("Local Library Updated"), detail, {}, "arrow.clockwise", nullptr});
+    });
 }
 
 } // namespace music

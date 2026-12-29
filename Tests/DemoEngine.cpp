@@ -368,6 +368,9 @@ void musicPage(Music *music, uint64_t request, const char *text) {
         page.add("", others, *music);
     } else if (address == "library" || address == "library:albums") {
         page.add(address == "library" ? "Recently Added" : "", MusicLookGrid, MusicKindAlbum, "deezer:album:", 0, 12);
+    } else if (address == "local") {
+        page.add("Albums", MusicLookShelf, MusicKindAlbum, "local:album:", 0, 2);
+        page.add("Songs", MusicLookSongs, MusicKindTrack, "", 0, 4);
     } else if (address == "news") {
         // MUSIC_NEWS=3 has as many new albums.
         const char *news = std::getenv("MUSIC_NEWS");
@@ -591,6 +594,18 @@ void musicPerform(Music *music, uint64_t request, uint32_t action, double number
             return;
         case MusicActionSignOut: music->signedIn = false; break;
         case MusicActionSetAvatar: music->avatar = "demo:cover:5"; break;
+        case MusicActionImportLocal: {
+            size_t count = 0;
+            for (const auto &line : lines(text, 64)) {
+                if (!line.empty()) {
+                    ++count;
+                }
+            }
+            answer = std::to_string(count);
+            break;
+        }
+        case MusicActionRemoveLocal: break;
+        case MusicActionRescanLocal: answer = "4"; break;
         default: break;
     }
     music->publish();
@@ -598,4 +613,8 @@ void musicPerform(Music *music, uint64_t request, uint32_t action, double number
 }
 
 void musicSaid(Music *, int64_t, const char *) {}
+
+#ifdef __ANDROID__
+void musicAndroidContext(void *, void *) {}
+#endif
 }

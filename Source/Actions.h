@@ -37,6 +37,13 @@ std::string linkOf(const std::string &address);
 // Offers the link of the item.
 void share(const Item &item, std::weak_ptr<morphglass::View> source);
 
+// Imports audio files or folders into the offline local music library.
+void importLocal(const std::vector<std::string> &paths);
+// Removes a local track, album or artist from the offline local library.
+void removeLocal(const Item &item);
+// Re-scans all imported local folders.
+void rescanLocal();
+
 // Says why something was not done, with a way to sign in where that is what it takes.
 void showProblem(const std::string &title, const std::string &reason);
 

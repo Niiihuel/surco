@@ -184,8 +184,19 @@ typedef enum {
     // a line.
     MusicActionChooseArtists,
     // The text is the file of the picture, a JPEG or a PNG, which Deezer keeps as the one of the account.
-    MusicActionSetAvatar
+    MusicActionSetAvatar,
+    // The text has one or more audio file or folder paths, each on its own line. Answers with how many new songs were imported.
+    MusicActionImportLocal,
+    // The text is a `local:` track, album or artist address to remove from the local library.
+    MusicActionRemoveLocal,
+    // Re-scans all imported local folders and answers with how many local songs are indexed.
+    MusicActionRescanLocal
 } MusicAction;
+
+#ifdef __ANDROID__
+// Must be called once before `musicOpen` so offline local audio can access Android's AAudio service.
+void musicAndroidContext(void *vm, void *context);
+#endif
 
 // Null when it cannot start, for the reason that `failed` gets.
 Music *musicOpen(const MusicConfiguration *configuration, void (*failed)(void *context, const char *reason));
