@@ -17,6 +17,10 @@ if (window === top && location.host === "www.deezer.com" && !window.surco) (() =
     });
   }
 
+  // Deezer takes Linux on ARM with a touch screen for a phone that says it is a computer, and does not make its player
+  // there. A television of 32 bits is one too.
+  if (/arm/.test(navigator.platform)) Object.defineProperty(navigator, "platform", { configurable: true, value: "Linux x86_64" });
+
   // An iPhone only has this one, which asks for what plays to stay in it.
   if (!window.MediaSource && window.ManagedMediaSource) {
     window.MediaSource = ManagedMediaSource;

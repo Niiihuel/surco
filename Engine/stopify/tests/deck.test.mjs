@@ -6,7 +6,7 @@ import { Script } from "node:vm";
 
 const script = new Script(readFileSync(new URL("../src/deck.js", import.meta.url), "utf8"));
 
-function page({ early = false, limited = false, host = "www.deezer.com", mediaSession, managed = false } = {}) {
+function page({ early = false, limited = false, host = "www.deezer.com", mediaSession, managed = false, platform } = {}) {
   const events = [], loads = [], stops = [];
   let tick;
   class Media {
@@ -49,7 +49,7 @@ function page({ early = false, limited = false, host = "www.deezer.com", mediaSe
   const document = new EventTarget();
   document.querySelectorAll = () => [];
   const window = {
-    location: { host }, HTMLMediaElement: Media, document, navigator: { mediaSession },
+    location: { host }, HTMLMediaElement: Media, document, navigator: { mediaSession, platform },
     addEventListener(name, fn) { this[name] = fn; },
     setInterval(fn) { tick = fn; }, clearInterval() {}, queueMicrotask,
     surcoTell(text) { events.push(JSON.parse(text)); },
@@ -200,6 +200,11 @@ test("while the break closes only the latest selection, pause, seek and volume t
   assert.equal(player.position, 27);
   assert.equal(player.volume, 0.2);
   assert.equal(player.playing, true);
+});
+
+test("a television of 32 bits is a computer for Deezer, and an iPhone is still one", () => {
+  assert.equal(page({ platform: "Linux armv7l" }).window.navigator.platform, "Linux x86_64");
+  assert.equal(page({ platform: "iPhone" }).window.navigator.platform, "iPhone");
 });
 
 test("a missing stop method leaves a silent break out of song time and history", async () => {
