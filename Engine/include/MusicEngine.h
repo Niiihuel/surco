@@ -109,16 +109,18 @@ typedef struct {
     float update;
     // The picture of whoever signed in. Empty without one.
     const char *avatar;
+    // Where the music comes from: "Deezer" or "Spotify".
+    const char *service;
 } MusicState;
 
-// A page for the web view of a phone, that nobody sees and where Deezer's own player plays: as a computer gets it, with
-// nothing that an old one left, and with this script in it before its own code.
+// A page for the web view of a phone, that nobody sees and where the songs play: as a computer gets it, with nothing that
+// an old one left, and with this script in it before its own code.
 typedef struct {
     int64_t page;
     const char *address;
     // It says how it goes to a function of the page, `surcoTell`, in one text, which goes to `musicSaid`.
     const char *script;
-    // For the cookie `arl` of .deezer.com. Empty when nobody signed in.
+    // For the cookie `arl` of .deezer.com. Empty when nobody signed in, and for the page of Spotify.
     const char *login;
 } MusicSite;
 
@@ -158,7 +160,8 @@ typedef enum {
     MusicActionSkipTo,
     MusicActionPlayNext,
     MusicActionEnqueue,
-    // With the cookie `arl` of Deezer, or without it in a window of the browser. Answers with who signed in.
+    // With the cookies of the service, as `name=value; name=value`, of which Deezer's is `arl` and Spotify's are `sp_dc`,
+    // `sp_key` and `sp_t`, or without a text in a window of the browser. Answers with who signed in.
     MusicActionSignIn,
     MusicActionSignOut,
     // Puts an album, a playlist or an artist in the library, or with 0 takes it out.
@@ -186,14 +189,16 @@ typedef enum {
     // Puts the one that was found in the place of this app. Answers with what to open once this one closes, which on
     // Android is what the system installs.
     MusicActionUpdate,
-    // Puts artists in the library, and has what Deezer recommends begin with them. The text has the address of each in
-    // a line.
+    // Only with Deezer: puts artists in the library, and has what it recommends begin with them. The text has the address
+    // of each in a line.
     MusicActionChooseArtists,
-    // The text is the file of the picture, a JPEG or a PNG, which Deezer keeps as the one of the account.
+    // Only with Deezer: the text is the file of the picture, a JPEG or a PNG, which it keeps as the one of the account.
     MusicActionSetAvatar,
     // Opens what plays before there is a song. It takes a television longer than a song, and stays in its
     // memory from then on.
-    MusicActionPrepare
+    MusicActionPrepare,
+    // Has the music come from the service with the name of the text. What plays stops, and each one keeps its account.
+    MusicActionSetService
 } MusicAction;
 
 // Null when it cannot start, for the reason that `failed` gets.
@@ -201,7 +206,7 @@ Music *musicOpen(const MusicConfiguration *configuration, void (*failed)(void *c
 void musicClose(Music *music);
 // The page at an address: home, new, browse, radio, library, library:albums, liked, recent, queue, account,
 // search:words, which begins with what else those could be and with the best of what they find, find:words in the library, lyrics:song, translated:song with what its lyrics mean, suggested:playlist, or
-// one that an item has. For whoever signed in to choose from: artists, with their genres last, artists:genre, and
+// one that an item has. Only with Deezer, for whoever signed in to choose from: artists, with their genres last, artists:genre, and
 // similar:artist,artist… with those like the first one but the others, by the numbers of their addresses. Of
 // canvas:song the detail is the file of the video that goes behind it, or nothing, and of canvas:artist that of one of
 // their songs.

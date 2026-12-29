@@ -34,8 +34,12 @@ std::vector<uint8_t> meltedPicture(std::span<const uint8_t> cover, size_t width,
 constexpr size_t dimmedSide = 64;
 std::vector<uint8_t> dimmedPicture(std::span<const uint8_t> pixels, size_t width);
 
-// How much of the height of a still of a film, in BGRA, each of its black bars is, or zero without them.
-double barsOf(std::span<const uint8_t> pixels, size_t width);
+// How much of the height of a still of a film, in BGRA, each of its black bars is, or zero without them. No film is so
+// wide that they are more than `most`.
+double barsOf(std::span<const uint8_t> pixels, size_t width, double most = 0.25);
+
+// Whether a still of a film, in BGRA, has black bars at its sides: what is seen of it is not as wide as the film.
+bool hasBarsBeside(std::span<const uint8_t> pixels, size_t width);
 
 // How much of the height of a cover, in BGRA, is of only one color from its top, and what can be read over it. Zero
 // when it is little or all of it.
@@ -76,6 +80,15 @@ class Artwork final : public morphglass::View {
     // the address of a picture of it, for one that can have black bars.
     void setFilm(const std::string &file, const std::string &still = {});
     void setFilmPlays(bool plays);
+    // Whether only a video that is wide goes over the picture, and not one that would have to be cut for it.
+    void setNeedsWideFilm(bool needs);
+    bool showsFilm() const {
+        return showsFilm_;
+    }
+    // Called while a video comes or goes, among its animations, for what has another place with it.
+    void setFilmHandler(std::function<void()> handler) {
+        filmChanged_ = std::move(handler);
+    }
     // What of it is seen now, of the video or the picture, and how much of its height each black bar is.
     std::pair<std::shared_ptr<const morphglass::Image>, double> still() const;
     // Whether a video melts into one color, for what goes on below with it, and not into its own of each moment. The
@@ -96,6 +109,8 @@ class Artwork final : public morphglass::View {
         double outside = 0;
         // How much of the picture is out of sight, above.
         double above = 0;
+        // Where the words begin that go over a video that is wider than what is beside them. None with 0.
+        double words = 0;
     };
     void setEdge(const Edge &edge);
 
@@ -136,6 +151,10 @@ class Artwork final : public morphglass::View {
     std::optional<Shades> filmShades_;
     double filmBars_ = 0;
     double filmTime_ = 0;
+    bool needsWideFilm_ = false;
+    // Whether its still, if there is one, told what bars it has.
+    bool filmKnown_ = false;
+    std::function<void()> filmChanged_;
     // From its first picture.
     bool showsFilm_ = false;
     // Once it came in, when nothing but its own color is seen away from it.

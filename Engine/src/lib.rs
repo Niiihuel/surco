@@ -1,6 +1,6 @@
 //! Stopify's engine behind `include/MusicEngine.h`, for the app's C++.
 //!
-//! Deezer is the engine's business: this only turns its answers into pages and its player into calls.
+//! Deezer and Spotify are the engine's business: this only turns its answers into pages and its player into calls.
 
 mod ffi;
 mod lyrics;
@@ -20,7 +20,7 @@ use stopify_engine::chromium::{self, Chromium};
 use stopify_engine::deck::Deck;
 use stopify_engine::models::{Kind, Section, Track};
 use stopify_engine::player::Player;
-use stopify_engine::{Config, Engine, Error, Result};
+use stopify_engine::{Config, Engine, Error, Result, Service};
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, watch};
 
@@ -177,7 +177,7 @@ impl Inner {
 
     /// No, where it cannot be known: then it can still be saved.
     async fn saved(&self, address: &str) -> bool {
-        // Deezer does not say it for one: what it saved is in its library.
+        // Nobody says it for one: what was saved is in the library.
         self.engine.signed_in()
             && self.engine.library().await.is_ok_and(|entries| entries.iter().any(|entry| entry.item.uri == address))
     }
@@ -350,6 +350,17 @@ impl Inner {
             // What cannot be read is no picture either.
             27 => self.engine.set_avatar(&std::fs::read(&text).unwrap_or_default()).await?,
             28 => player.prepare(),
+            29 => {
+                let service = Service::ALL.into_iter().find(|service| service.name() == text);
+                let service = service.ok_or_else(|| Error::Data("no such service".into()))?;
+                if service != self.engine.service() {
+                    player.empty();
+                    self.failed(Ok(()));
+                    self.engine.choose_service(service)?;
+                    lock(&self.pages).clear();
+                    self.publish();
+                }
+            }
             _ => {}
         }
         Ok(String::new())
@@ -358,7 +369,7 @@ impl Inner {
     /// Tells the interface what plays.
     fn publish(&self) {
         let state = self.player.state().borrow().clone();
-        let avatar = self.engine.avatar().borrow().clone();
+        let avatar = self.engine.avatar();
         let mut texts = Texts::default();
         let failure = Some(self.failure.borrow().clone()).filter(|failure| !failure.is_empty());
         let mut queue = DefaultHasher::new();
@@ -385,6 +396,7 @@ impl Inner {
             library: self.engine.signed_in(),
             update: *self.updated.borrow(),
             avatar: texts.keep(if self.engine.signed_in() { &avatar } else { "" }),
+            service: texts.keep(self.engine.service().name()),
         };
         if let Some(track) = &state.track {
             shown.address = texts.keep(&track.uri);
@@ -401,16 +413,16 @@ impl Inner {
 
     /// Until the app closes: one change after the other, so the last one stays.
     async fn watch(self: Arc<Self>) {
-        let (mut states, mut failures, mut updated, mut login, mut avatar) =
-            (self.player.state(), self.failure.subscribe(), self.updated.subscribe(), self.engine.login(), self.engine.avatar());
+        let (mut states, mut failures, mut updated, mut moves, mut known) =
+            (self.player.state(), self.failure.subscribe(), self.updated.subscribe(), self.engine.moves(), self.engine.known());
         loop {
             self.publish();
             let changed = tokio::select! {
                 changed = states.changed() => changed,
                 changed = failures.changed() => changed,
                 changed = updated.changed() => changed,
-                changed = avatar.changed() => changed,
-                changed = login.changed() => {
+                changed = known.changed() => changed,
+                changed = moves.changed() => {
                     // What anybody sees is not the account's.
                     lock(&self.pages).clear();
                     changed
@@ -422,7 +434,7 @@ impl Inner {
             states.mark_unchanged();
             failures.mark_unchanged();
             updated.mark_unchanged();
-            avatar.mark_unchanged();
+            known.mark_unchanged();
         }
     }
 
@@ -488,9 +500,9 @@ fn open(configuration: &Configuration) -> Result<Music> {
     let heard = Arc::<Mutex<Heard>>::default();
     let inside = runtime.enter();
     let (output, mut events) = match configuration.open.zip(configuration.run) {
-        Some((open, run)) => Deck::new(Phone { context, open, run, heard: heard.clone() }, engine.login()),
+        Some((open, run)) => Deck::new(Phone { context, open, run, heard: heard.clone() }, engine.clone()),
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
-        None => Deck::new(Chromium::new(&engine), engine.login()),
+        None => Deck::new(Chromium::new(&engine), engine.clone()),
         #[cfg(any(target_os = "android", target_os = "ios"))]
         None => return Err(Error::Data("a phone plays in a web view of its own".into())),
     };

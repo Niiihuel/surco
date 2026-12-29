@@ -1,9 +1,9 @@
-//! Deezer's own sign-in page in a browser window, as the phones have it in a web view.
+//! The own sign-in page of Deezer or of Spotify in a browser window, as the phones have it in a web view.
 //!
 //! The window is a plain one. With a debugging port a browser tells every page it is automated, and
 //! Google refuses to sign in there, so its cookies are read after it closes.
 //!
-//! The browser stays until the user signs out, for the next time: it is not a new one for Deezer, and Google may still know
+//! The browser stays until the user signs out, for the next time: it is not a new one for either, and Google may still know
 //! the user. Only the login is taken out of it, or the next window would close at once with that one.
 
 use std::path::Path;
@@ -14,24 +14,50 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::{Engine, Error, Result};
+use crate::{Engine, Error, Result, Service};
 
-const PAGE: &str = "https://www.deezer.com/login?redirect_type=page&redirect_link=%2F%3Ffrom%3Dsign-in";
-/// Where only [`PAGE`] sends, once somebody signed in.
-const PLAYER: &[u8] = b"https://www.deezer.com/";
-const DOMAIN: &str = ".deezer.com";
-/// The cookie that is the login.
-const LOGIN: &str = "arl";
-/// What the browser saves once it has it. With its host, which goes before it: the name alone is too short to be only that.
-const ACCOUNT: &[u8] = b".deezer.comarl";
+/// What each service has for whoever signs in.
+struct Door {
+    page: &'static str,
+    /// Where only [`Door::page`] sends, with [`BACK`], once somebody signed in.
+    player: &'static [u8],
+    domain: &'static str,
+    /// The cookies that the engine needs, of which the first is the login.
+    cookies: &'static [&'static str],
+    /// What the browser saves once it has it. With its host, which goes before it: the name alone is too short to be only that.
+    saved: &'static [u8],
+}
+
+const DEEZER: Door = Door {
+    page: "https://www.deezer.com/login?redirect_type=page&redirect_link=%2F%3Ffrom%3Dsign-in",
+    player: b"https://www.deezer.com/",
+    domain: ".deezer.com",
+    cookies: &["arl"],
+    saved: b".deezer.comarl",
+};
+const SPOTIFY: Door = Door {
+    page: "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F%3Ffrom%3Dsign-in",
+    player: b"https://open.spotify.com/",
+    domain: ".spotify.com",
+    cookies: &["sp_dc", "sp_key", "sp_t"],
+    saved: b".spotify.comsp_dc",
+};
 const BACK: &[u8] = b"from=sign-in";
+
+fn door(service: Service) -> &'static Door {
+    match service {
+        Service::Deezer => &DEEZER,
+        Service::Spotify => &SPOTIFY,
+    }
+}
+
 /// Where the browser writes, some seconds later, the pages that are open. In Windows nobody else can read that while it is,
 /// but its history can be, which takes some more.
 const VISITED: &str = if cfg!(windows) { "Default/History" } else { "Default/Sessions" };
 /// Where the browser saves its cookies, up to half a minute after it gets them. Windows has the second.
 const SAVED: [&str; 2] = ["Default/Cookies", "Default/Network/Cookies"];
 
-/// The browser that is asked for the cookies opens Deezer's page again, by [`KEEP`]. With a network the page would get new
+/// The browser that is asked for the cookies opens that page again, by [`KEEP`]. With a network the page would get new
 /// ones for itself, and those already read could stop being good.
 const ALONE: &str = "--host-resolver-rules=MAP * ~NOTFOUND";
 
@@ -112,15 +138,16 @@ fn end(process: u32) {
     unsafe { EnumWindows(each, process as isize) };
 }
 
-/// Opens Deezer's sign-in page in a window of the browser, and signs the engine in once the user has done it there, or has
-/// closed the window.
+/// Opens the sign-in page of the service in a window of the browser, and signs the engine in once the user has done it there,
+/// or has closed the window.
 pub async fn sign_in(engine: &Engine) -> Result<()> {
-    let login = visit(engine, &["--window-size=1000,800", PAGE]).await?;
+    let door = door(engine.service());
+    let login = visit(engine, door, &["--window-size=1000,800", door.page]).await?;
     engine.sign_in(&login.ok_or_else(|| Error::Auth("the window closed before anybody signed in".into()))?).await
 }
 
-/// The login, if there is one after the user's visit.
-async fn visit(engine: &Engine, args: &[&str]) -> Result<Option<String>> {
+/// The login and what goes with it, as a page would send them, if there is one after the user's visit.
+async fn visit(engine: &Engine, door: &Door, args: &[&str]) -> Result<Option<String>> {
     let profile = engine.config.data_dir.join(crate::SIGN_IN);
     super::private(&profile)?;
     // The last time it was sent back too.
@@ -128,7 +155,7 @@ async fn visit(engine: &Engine, args: &[&str]) -> Result<Option<String>> {
     let _ = if cfg!(windows) { std::fs::remove_file(visited) } else { std::fs::remove_dir_all(visited) };
     let mut window = Browser::open(&profile, args)?;
     while window.0.try_wait()?.is_none() {
-        if sent_back(&profile) || signed(&profile).await {
+        if sent_back(&profile, door) || signed(&profile, door).await {
             window.close().await?;
             break;
         }
@@ -137,28 +164,28 @@ async fn visit(engine: &Engine, args: &[&str]) -> Result<Option<String>> {
     drop(window);
     let _ = std::fs::remove_file(profile.join("DevToolsActivePort"));
     let mut reader = Browser::open(&profile, &["--headless=new", "--remote-debugging-port=0", KEEP, ALONE, "about:blank"])?;
-    let login = tokio::time::timeout(Duration::from_secs(20), async { take(&mut connect(&profile).await?).await }).await;
+    let login = tokio::time::timeout(Duration::from_secs(20), async { take(&mut connect(&profile).await?, door).await }).await;
     reader.gone().await?;
     drop(reader);
     // The next window would close at once, with a login that is old by then.
-    if signed(&profile).await {
+    if signed(&profile, door).await {
         let _ = std::fs::remove_dir_all(&profile);
     }
     login.unwrap_or_else(|_| Err(Error::Data("the browser did not give its cookies".into())))
 }
 
-/// Whether Deezer's page is done. The browser has the login by then, but only saves it every half a minute, or as it closes.
-fn sent_back(profile: &Path) -> bool {
+/// Whether the page is done. The browser has the login by then, but only saves it every half a minute, or as it closes.
+fn sent_back(profile: &Path, door: &Door) -> bool {
     let visited = profile.join(VISITED);
     let inside = std::fs::read_dir(&visited).into_iter().flatten().flatten().map(|file| file.path());
-    inside.chain([visited]).filter_map(|file| std::fs::read(file).ok()).any(|pages| ends_in_player(&pages))
+    inside.chain([visited]).filter_map(|file| std::fs::read(file).ok()).any(|pages| ends_in_player(&pages, door.player))
 }
 
-fn ends_in_player(pages: &[u8]) -> bool {
+fn ends_in_player(pages: &[u8], player: &[u8]) -> bool {
     // Inside another address it says nothing. What goes before a whole one, there, is its length or its kind.
     let whole = |at: usize| at.checked_sub(1).is_none_or(|before| !pages[before].is_ascii_graphic());
-    pages.windows(PLAYER.len()).enumerate().filter(|(at, text)| *text == PLAYER && whole(*at)).any(|(at, _)| {
-        let rest = &pages[at + PLAYER.len()..];
+    pages.windows(player.len()).enumerate().filter(|(at, text)| *text == player && whole(*at)).any(|(at, _)| {
+        let rest = &pages[at + player.len()..];
         let address = &rest[..rest.iter().position(|byte| !byte.is_ascii_graphic()).unwrap_or(rest.len())];
         address.windows(BACK.len()).any(|text| text == BACK)
     })
@@ -166,10 +193,10 @@ fn ends_in_player(pages: &[u8]) -> bool {
 
 /// Whether the login is saved, which in Windows is only known once the browser is closed. Values are encrypted there, but
 /// names are not. The web player being open says nothing: it opens without an account too.
-async fn signed(profile: &Path) -> bool {
+async fn signed(profile: &Path, door: &Door) -> bool {
     for file in SAVED {
         let saved = tokio::fs::read(profile.join(file)).await.unwrap_or_default();
-        if saved.windows(ACCOUNT.len()).any(|name| name == ACCOUNT) {
+        if saved.windows(door.saved.len()).any(|name| name == door.saved) {
             return true;
         }
     }
@@ -188,12 +215,17 @@ async fn connect(profile: &Path) -> Result<Socket> {
     Ok(socket)
 }
 
-/// The login, which is deleted from the browser. That closes.
-async fn take(socket: &mut Socket) -> Result<Option<String>> {
+/// The login and what goes with it, which are deleted from the browser. That closes.
+async fn take(socket: &mut Socket, door: &Door) -> Result<Option<String>> {
     let mut cookies = ask(socket, "Storage.getCookies", json!({})).await?["cookies"].take();
     let cookies = cookies.as_array_mut().ok_or_else(|| Error::Data("the browser did not give its cookies".into()))?;
-    cookies.retain(|cookie| cookie["name"] == LOGIN && cookie["domain"].as_str().is_some_and(|domain| domain.ends_with(DOMAIN)));
-    let found = cookies.first().and_then(|cookie| Some(cookie["value"].as_str()?.to_owned()));
+    let value = |cookies: &[Value], name: &str| cookies.iter().find(|cookie| cookie["name"] == name)?["value"].as_str().map(str::to_owned);
+    cookies.retain(|cookie| {
+        door.cookies.iter().any(|name| cookie["name"] == *name) && cookie["domain"].as_str().is_some_and(|domain| domain.ends_with(door.domain))
+    });
+    let all: Vec<_> = door.cookies.iter().filter_map(|name| Some(format!("{name}={}", value(cookies, name)?))).collect();
+    // The rest are given to anybody.
+    let found = value(cookies, door.cookies[0]).map(|_| all.join("; "));
     // One that expired long ago takes the place of the one that is there, and goes with it.
     cookies.iter_mut().for_each(|cookie| cookie["expires"] = json!(1));
     if !cookies.is_empty() {
@@ -239,7 +271,7 @@ mod tests {
         let profile = dir.join("sign-in");
         // In Windows, where only it tells that somebody signed in, it takes the network too.
         let open = if cfg!(windows) { "https://www.deezer.com/?from=sign-in" } else { "about:blank" };
-        let visiting = tokio::spawn(async move { visit(&engine, &["--headless=new", "--remote-debugging-port=0", open]).await });
+        let visiting = tokio::spawn(async move { visit(&engine, &DEEZER, &["--headless=new", "--remote-debugging-port=0", open]).await });
         // The part of Deezer's page.
         let mut page = connect(&profile).await.unwrap();
         if cfg!(windows) {
@@ -251,9 +283,9 @@ mod tests {
         let other = json!({ "name": "SID", "value": "g", "domain": ".google.com", "path": "/", "secure": true, "expires": 4_000_000_000_u32 });
         ask(&mut page, "Storage.setCookies", json!({ "cookies": [login, other] })).await.unwrap();
         let login = tokio::time::timeout(Duration::from_secs(50), visiting).await.unwrap().unwrap().unwrap();
-        assert_eq!(login.as_deref(), Some("v"));
+        assert_eq!(login.as_deref(), Some("arl=v"));
         // Or the next window would close at once, with this login.
-        assert!(!signed(&profile).await);
+        assert!(!signed(&profile, &DEEZER).await);
         let saved = SAVED.iter().find_map(|file| std::fs::read(profile.join(file)).ok()).unwrap();
         assert!(saved.windows(11).any(|host| host == b".google.com"));
         std::fs::remove_dir_all(dir).unwrap();
@@ -261,12 +293,46 @@ mod tests {
 
     #[test]
     fn only_the_player_after_the_sign_in_page_counts() {
-        assert!(ends_in_player(b"\x25\0\0\0https://www.deezer.com/es/?from=sign-in\0\0"));
+        let deezer = |pages: &[u8]| ends_in_player(pages, DEEZER.player);
+        assert!(deezer(b"\x25\0\0\0https://www.deezer.com/es/?from=sign-in\0\0"));
         // In the history, before the title of the page.
-        assert!(ends_in_player(b"\x06\x08https://www.deezer.com/?from=sign-inDeezer | Music"));
-        assert!(!ends_in_player(b"\x19\0\0\0https://www.deezer.com/\0from=sign-in"));
-        assert!(!ends_in_player(format!("\0{PAGE}\0").as_bytes()));
-        assert!(!ends_in_player(b"\0https://accounts.example/login?continue=https://www.deezer.com/?from=sign-in"));
+        assert!(deezer(b"\x06\x08https://www.deezer.com/?from=sign-inDeezer | Music"));
+        assert!(!deezer(b"\x19\0\0\0https://www.deezer.com/\0from=sign-in"));
+        assert!(!deezer(b"\0https://accounts.example/login?continue=https://www.deezer.com/?from=sign-in"));
+        assert!(ends_in_player(b"\x34\0\0\0https://open.spotify.com/intl-es/?from=sign-in\0\0", SPOTIFY.player));
+        for service in Service::ALL {
+            let door = door(service);
+            assert!(!ends_in_player(format!("\0{}\0", door.page).as_bytes(), door.player));
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs Chromium"]
+    async fn spotifys_login_goes_with_its_other_cookies_and_none_of_them_is_one_by_itself() {
+        for (names, expected) in [(&["sp_t"][..], None), (&["sp_t", "sp_key", "sp_dc"], Some("sp_dc=v; sp_key=v; sp_t=v"))] {
+            let (engine, dir) = engine("cookies");
+            let profile = dir.join("sign-in");
+            let visiting = tokio::spawn(async move { visit(&engine, &SPOTIFY, &["--headless=new", "--remote-debugging-port=0", "about:blank"]).await });
+            let mut page = connect(&profile).await.unwrap();
+            let cookie = |name: &&str| json!({ "name": name, "value": "v", "domain": ".spotify.com", "path": "/", "secure": true, "expires": 4_000_000_000_u32 });
+            ask(&mut page, "Storage.setCookies", json!({ "cookies": names.iter().map(cookie).collect::<Vec<_>>() })).await.unwrap();
+            let _ = ask(&mut page, "Browser.close", json!({})).await;
+            let login = tokio::time::timeout(Duration::from_secs(50), visiting).await.unwrap().unwrap().unwrap();
+            assert_eq!(login.as_deref(), expected);
+            assert!(!signed(&profile, &SPOTIFY).await);
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "network and Chromium"]
+    async fn the_window_closes_soon_once_spotify_sends_back() {
+        let (engine, dir) = engine("back-spotify");
+        let begun = std::time::Instant::now();
+        // As nobody signs in, there is no login, only the cookie that anybody gets.
+        assert_eq!(visit(&engine, &SPOTIFY, &["--headless=new", "https://open.spotify.com/?from=sign-in"]).await.unwrap(), None);
+        assert!(begun.elapsed() < Duration::from_secs(if cfg!(windows) { 45 } else { 15 }));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -275,7 +341,7 @@ mod tests {
         let (engine, dir) = engine("back");
         let begun = std::time::Instant::now();
         // As nobody signs in, there is no login.
-        assert_eq!(visit(&engine, &["--headless=new", "https://www.deezer.com/?from=sign-in"]).await.unwrap(), None);
+        assert_eq!(visit(&engine, &DEEZER, &["--headless=new", "https://www.deezer.com/?from=sign-in"]).await.unwrap(), None);
         println!("{:?}", begun.elapsed());
         assert!(begun.elapsed() < Duration::from_secs(if cfg!(windows) { 45 } else { 15 }));
         std::fs::remove_dir_all(dir).unwrap();
@@ -286,11 +352,11 @@ mod tests {
     async fn deezers_window_stays_while_nobody_signs_in_and_closes_with_its_login() {
         let (engine, dir) = engine("deezer");
         let profile = dir.join("sign-in");
-        let visiting = tokio::spawn(async move { visit(&engine, &["--headless=new", "--remote-debugging-port=0", PAGE]).await });
+        let visiting = tokio::spawn(async move { visit(&engine, &DEEZER, &["--headless=new", "--remote-debugging-port=0", DEEZER.page]).await });
         let mut page = connect(&profile).await.unwrap();
         // Longer than a browser takes to save the cookies the page gives to anybody.
         tokio::time::sleep(Duration::from_secs(35)).await;
-        assert!(!visiting.is_finished() && !signed(&profile).await);
+        assert!(!visiting.is_finished() && !signed(&profile, &DEEZER).await);
         let login = json!({ "name": "arl", "value": "v", "domain": ".deezer.com", "path": "/", "secure": true, "httpOnly": true, "expires": 4_000_000_000_u32 });
         ask(&mut page, "Storage.setCookies", json!({ "cookies": [login] })).await.unwrap();
         if cfg!(windows) {
@@ -298,8 +364,8 @@ mod tests {
             let _ = ask(&mut page, "Browser.close", json!({})).await;
         }
         let login = tokio::time::timeout(Duration::from_secs(50), visiting).await.unwrap().unwrap().unwrap();
-        assert_eq!(login.as_deref(), Some("v"));
-        assert!(!signed(&profile).await);
+        assert_eq!(login.as_deref(), Some("arl=v"));
+        assert!(!signed(&profile, &DEEZER).await);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -309,7 +375,7 @@ mod tests {
         let (engine, dir) = engine("dropped");
         let profile = dir.join("sign-in");
         let same = engine.clone();
-        let visiting = tokio::spawn(async move { visit(&same, &["--headless=new", "about:blank"]).await });
+        let visiting = tokio::spawn(async move { visit(&same, &DEEZER, &["--headless=new", "about:blank"]).await });
         tokio::time::sleep(Duration::from_secs(2)).await;
         assert!(profile.exists() && !visiting.is_finished());
         visiting.abort();
@@ -325,7 +391,7 @@ mod tests {
     async fn a_window_the_user_closes_ends_the_wait() {
         let (engine, dir) = engine("closed");
         let profile = dir.join("sign-in");
-        let visiting = tokio::spawn(async move { visit(&engine, &["--headless=new", "about:blank"]).await });
+        let visiting = tokio::spawn(async move { visit(&engine, &DEEZER, &["--headless=new", "about:blank"]).await });
         tokio::time::sleep(Duration::from_secs(2)).await;
         assert!(!visiting.is_finished());
         assert!(browsers(&profile, true));

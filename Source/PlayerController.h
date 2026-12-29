@@ -5,6 +5,7 @@
 #include "LyricsView.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Events/Timer/Timer.h"
+#include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/LongPressGestureRecognizer/LongPressGestureRecognizer.h"
 #include "Morphglass/Views/Slider/Slider.h"
 
@@ -69,20 +70,27 @@ class PlayerController final : public morphglass::ViewController {
     void showTranslation();
     // Of lyrics that came without one. `asked` when somebody just did, who is told if there is none.
     void askTranslation(bool asked);
-    // Over the words of a phone, and on a television, the controls leave some time after the last touch, and any other
+    // Over the words of a phone, on a television, and over a picture alone, the controls leave some time after the last touch, and any other
     // brings them back.
     void updateRest();
     void setAway(bool away);
     void touched(morphglass::LongPressGestureRecognizer &gesture);
+    // A mouse brings them back without a click.
+    void hovered(morphglass::HoverGestureRecognizer &gesture);
+    // As large as it is framed. The one of the last song stays until this one is at hand.
+    void showCover();
     void place();
     morphglass::EdgeInsets safeArea();
     // As the player of a phone on its side: the picture at the left, and all the rest beside it.
     void placeLow();
-    // As the player of an Apple TV: the picture over its name, the words large beside them, and the controls below.
-    void placeOnTelevision();
+    // As the player of an Apple TV: the picture over its name, the words large beside them, and the controls below. A
+    // wide window has it for the picture alone.
+    void placeAsTelevision();
     // The name of the song leaves one place and comes to the other, and does not cross the cover on its way.
     void moveName(bool down);
     void placeName();
+    // The video of a framed cover, from edge to edge: dark from `name` down, and behind the words that begin at `words`.
+    void placeFilm(double name, double words);
     // Where the words and the queue go, and the line that is sung. The buttons over the queue have their own top.
     void placeWords(double begin, double room, double above, double below, double anchor, double options, double end);
     bool isLow() const {
@@ -92,18 +100,33 @@ class PlayerController final : public morphglass::ViewController {
     bool isWide() const {
         return size_.width >= 900 && !isLow();
     }
+    // Whether the cover is over its name as it is, and does not melt into the page. Only a video fills the page then.
+    bool isFramed() const {
+        return isWide() || isOnTelevision();
+    }
     // Whether the picture is large, and not beside the name.
     bool isWhole() const {
-        return !isOnTelevision() && (isWide() || isLow() || mode_ == PlayerMode::Cover);
+        return !isFramed() && (isLow() || mode_ == PlayerMode::Cover);
     }
-    // What shows. Beside the picture there is always something: the words or, for a song without them, what follows. A
-    // television has the picture alone in the middle then.
+    // Or behind all, with a video.
+    bool isLarge() const {
+        return isWhole() || (isFramed() && artwork_->showsFilm());
+    }
+    // Whether a wide window has the picture alone, without the words or what follows.
+    bool isAlone() const {
+        return alone_ && isWide() && !isOnTelevision();
+    }
+    // What shows. Beside the picture there is the words or, for a song without them, what follows, until both are put
+    // out. A television has the picture alone in the middle for such a song.
     PlayerMode shown() const {
         if (isOnTelevision()) {
             return mode_ == PlayerMode::Lyrics && (wordless_ || address_.empty()) ? PlayerMode::Cover : mode_;
         }
         if (!isWide()) {
             return mode_;
+        }
+        if (alone_) {
+            return PlayerMode::Cover;
         }
         return mode_ == PlayerMode::Queue || wordless_ || address_.empty() ? PlayerMode::Queue : PlayerMode::Lyrics;
     }
@@ -112,7 +135,7 @@ class PlayerController final : public morphglass::ViewController {
 
     PlayerMode mode_ = PlayerMode::Cover;
     lightmorph::Size size_{0, 0};
-    // Where the picture is whole.
+    // Where the picture is whole, or the cover that a video takes the place of.
     lightmorph::Rect picture_;
     std::shared_ptr<PlayerTransition> transition_;
     // The safe area it keeps while it moves over the screen.
@@ -129,8 +152,13 @@ class PlayerController final : public morphglass::ViewController {
     // What was last shown.
     bool lyricsShown_ = false;
     bool queueShown_ = false;
-    bool whole_ = true;
+    bool large_ = true;
+    bool alone_ = false;
+    bool aloneShown_ = false;
+    bool hidesPointer_ = false;
+    lightmorph::Point pointer_;
     bool nameMoves_ = false;
+    bool nameCentered_ = false;
     lightmorph::Rect titlePlace_;
     lightmorph::Rect artistPlace_;
     bool away_ = false;
@@ -149,6 +177,7 @@ class PlayerController final : public morphglass::ViewController {
     std::shared_ptr<morphglass::Button> close_;
     // Beside the name, while the words or the queue show.
     std::shared_ptr<morphglass::AsyncImageView> cover_;
+    std::string coverURL_;
     std::shared_ptr<morphglass::Label> title_;
     std::shared_ptr<morphglass::Label> artist_;
     std::shared_ptr<morphglass::Button> favorite_;

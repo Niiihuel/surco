@@ -137,6 +137,15 @@ void PlayerController::viewDidLoad() {
         View::animate(0.4, [this] { view()->setBackgroundColor(shades_.back); });
         updateColors();
     });
+    artwork_->setFilmHandler([this] {
+        place();
+        if (isFramed()) {
+            large_ = isLarge();
+            artwork_->setHidden(false);
+            artwork_->setAlpha(large_ ? 1 : 0);
+            cover_->setAlpha(large_ ? 0 : 1);
+        }
+    });
     stage_->addSubview(artwork_);
 
     lyrics_ = std::make_shared<LyricsView>();
@@ -205,11 +214,16 @@ void PlayerController::viewDidLoad() {
     });
     const auto toggle = [this](PlayerMode mode) {
         return [this, mode] {
-            const auto other = isOnTelevision() && mode == PlayerMode::Queue ? PlayerMode::Lyrics
-                               : !isWide() || isOnTelevision() ? PlayerMode::Cover
-                               : mode == PlayerMode::Lyrics ? PlayerMode::Queue
-                                                            : PlayerMode::Lyrics;
-            setMode(shown() == mode ? other : mode, true);
+            // The button leaves the pointer, and what it says would stay without it.
+            const auto &button = mode == PlayerMode::Queue ? queueButton_ : lyricsButton_;
+            setToolTip(button, "");
+            setToolTip(button, mode == PlayerMode::Queue ? tr("Playing Next") : tr("Lyrics"));
+            const bool off = shown() == mode;
+            alone_ = off && isWide() && !isOnTelevision();
+            const auto other = alone_                                             ? mode_
+                               : isOnTelevision() && mode == PlayerMode::Queue ? PlayerMode::Lyrics
+                                                                               : PlayerMode::Cover;
+            setMode(off ? other : mode, true);
         };
     };
     lyricsButton_ = makeSymbolButton("quote.bubble", 20, tr("Lyrics"), toggle(PlayerMode::Lyrics));
@@ -253,11 +267,12 @@ void PlayerController::viewDidLoad() {
     touch->setSimultaneousRecognition([](const auto &) { return true; });
     touch->addTarget(std::static_pointer_cast<PlayerController>(shared_from_this()), &PlayerController::touched);
     view()->addGestureRecognizer(touch);
+    const auto pointer = std::make_shared<HoverGestureRecognizer>();
+    pointer->addTarget(std::static_pointer_cast<PlayerController>(shared_from_this()), &PlayerController::hovered);
+    view()->addGestureRecognizer(pointer);
     if (isOnTelevision()) {
         // It has the cover instead, whose colors this one says.
         artwork_->setHidden(true);
-        title_->setTextAlignment(TextAlignment::Center);
-        artist_->setTextAlignment(TextAlignment::Center);
         const auto seeker = std::make_shared<Seeker>();
         seeker->setAccessibilityLabel(tr("Position"));
         seeker->focusChanged = [this](bool focused) {
@@ -341,16 +356,19 @@ void PlayerController::setMode(PlayerMode mode, bool animated) {
         // A remote only goes to the page in front, which one that cannot be seen would still be.
         queue_->view()->setHidden(isOnTelevision() && !queue);
     }
-    const bool whole = isWhole();
-    if (std::exchange(whole_, whole) != whole) {
+    const bool large = isLarge();
+    if (std::exchange(large_, large) != large) {
         // The cover is there before it flies to its place beside the name, and until the large one is.
-        View::animate(animated ? whole ? 0.2 : 0.12 : 0, animated && whole ? 0.2 : 0, {}, [&] {
-            cover_->setAlpha(whole ? 0 : 1);
+        View::animate(animated ? large ? 0.2 : 0.12 : 0, animated && large ? 0.2 : 0, {}, [&] {
+            cover_->setAlpha(large ? 0 : 1);
         });
-        View::animate(animated ? 0.3 : 0, [&] { artwork_->setAlpha(whole ? 1 : 0); });
+        View::animate(animated ? 0.3 : 0, [&] { artwork_->setAlpha(large ? 1 : 0); });
         if (animated) {
-            moveName(whole);
+            moveName(large);
         }
+    }
+    if (std::exchange(aloneShown_, isAlone()) != isAlone() && animated) {
+        moveName(isAlone());
     }
     animated ? void(View::animateSpring(0.45, 0.1, 0, 0, {}, [this] { place(); })) : place();
     updateFilm();
@@ -391,6 +409,9 @@ void PlayerController::moveName(bool down) {
 
 void PlayerController::placeName() {
     if (!nameMoves_) {
+        for (const auto &label : {title_, artist_}) {
+            label->setTextAlignment(nameCentered_ ? TextAlignment::Center : TextAlignment::Natural);
+        }
         title_->setFrame(titlePlace_);
         artist_->setFrame(artistPlace_);
     }
@@ -398,16 +419,14 @@ void PlayerController::placeName() {
 
 void PlayerController::updateFilm() {
     const auto &state = Engine::shared().state();
-    const bool seen = appeared_ && isWhole();
+    const bool seen = appeared_ && (isWhole() || isFramed());
     artwork_->setFilmPlays(seen && state.playing && !state.buffering);
-    if (filmAddress_ != state.address) {
+    const bool shows = Engine::shared().settings().showsVideos;
+    if (filmAddress_ != state.address || !shows) {
         filmAddress_.clear();
         artwork_->setFilm({});
     }
-#ifndef __ANDROID__
-    // shortcut: none on Android, where the kit's player would stop the song to have the sound for itself; until a
-    // muted one of Morphglass does not ask for it.
-    if (!seen || state.address.empty() || !filmAddress_.empty()) {
+    if (!seen || !shows || state.address.empty() || !filmAddress_.empty()) {
         return;
     }
     filmAddress_ = state.address;
@@ -418,7 +437,6 @@ void PlayerController::updateFilm() {
             controller->artwork_->setFilm(page.detail, page.cover);
         }
     });
-#endif
 }
 
 void PlayerController::updateTranslation() {
@@ -469,7 +487,7 @@ void PlayerController::updateRest() {
     // shortcut: they leave under a screen reader too, until something is touched; when Morphglass tells whether there
     // is one, keep them.
     const bool over = isOnTelevision() ? shown() != PlayerMode::Queue
-                                       : mode_ == PlayerMode::Lyrics && !isWide() && !isLow() && !wordless_ && !isOnDesktop();
+                                       : isAlone() || (mode_ == PlayerMode::Lyrics && !isWide() && !isLow() && !wordless_ && !isOnDesktop());
     const bool rests = appeared_ && window && over && Engine::shared().state().playing;
     if (rest_) {
         std::exchange(rest_, nullptr)->invalidate();
@@ -490,6 +508,15 @@ void PlayerController::updateRest() {
 void PlayerController::touched(LongPressGestureRecognizer &) {
     setAway(false);
     updateRest();
+}
+
+void PlayerController::hovered(HoverGestureRecognizer &gesture) {
+    // What moves under a pointer that is still says it too.
+    const auto place = gesture.locationInView(view()).value_or(pointer_);
+    if (std::exchange(pointer_, place) != place && isAlone()) {
+        setAway(false);
+        updateRest();
+    }
 }
 
 bool PlayerController::handleKeyEvent(const KeyEvent &event) {
@@ -567,7 +594,7 @@ void PlayerController::stateChanged() {
     }
     backdrop_->setURL(state.cover);
     artwork_->setURL(state.cover);
-    cover_->setURL(isOnTelevision() ? largeCover(state.cover) : state.cover);
+    showCover();
     title_->setText(state.heading());
     artist_->setText(state.artist);
     favorite_->setEnabled(!state.address.empty());
@@ -654,26 +681,48 @@ void PlayerController::viewDidLayoutSubviews() {
     if (stage_ != view()) {
         enlarge(*stage_, whole);
     }
+    showCover();
     was == std::pair(isWide(), isWhole()) ? place() : setMode(mode_, false);
 }
 
+void PlayerController::showCover() {
+    const auto &cover = Engine::shared().state().cover;
+    const auto url = isFramed() ? largeCover(cover) : cover;
+    if (std::exchange(coverURL_, url) == url) {
+        return;
+    }
+    if (url.empty()) {
+        cover_->setURL({});
+        return;
+    }
+    const auto weak = std::weak_ptr(std::static_pointer_cast<PlayerController>(shared_from_this()));
+    Engine::shared().picture(url, [weak, url](const std::shared_ptr<const Image> &) {
+        if (const auto controller = weak.lock(); controller && controller->coverURL_ == url) {
+            controller->cover_->setURL(url);
+        }
+    });
+}
+
 PlayerController::Picture PlayerController::picture() const {
-    return {isWhole() ? picture_ : cover_->frame(), isWhole(), artwork_->image()};
+    return {
+        isLarge() ? picture_ : cover_->frame(), isLarge(),
+        isLarge() || !isFramed() ? artwork_->image() : cover_->imageView()->image()
+    };
 }
 
 void PlayerController::placePicture(const std::optional<lightmorph::Rect> &rect, double alpha) {
     if (!rect) {
         held_.reset();
         artwork_->setTransform({});
-        artwork_->setAlpha(isWhole() ? 1 : 0);
-        cover_->setAlpha(isWhole() ? 0 : 1);
+        artwork_->setAlpha(isLarge() ? 1 : 0);
+        cover_->setAlpha(isLarge() ? 0 : 1);
         view()->setNeedsLayout();
         return;
     }
     if (!held_) {
         held_ = view()->safeAreaInsets();
     }
-    if (!isWhole()) {
+    if (!isLarge()) {
         // What flies is in its place.
         cover_->setAlpha(0);
         return;
@@ -736,23 +785,19 @@ void PlayerController::placeLow() {
     placeWords(begin, width, name + 56, last - 28, (last - 84 - name) * 0.17, name + 60, last - 28);
 }
 
-void PlayerController::placeOnTelevision() {
+void PlayerController::placeAsTelevision() {
     // Measured on pictures of tvOS 27, as parts of the screen.
     const auto size = size_;
     const auto mode = shown();
     const bool alone = mode == PlayerMode::Cover;
     const double edge = size.width * 0.077;
-    const double side = size.height * (alone ? 0.52 : 0.485);
+    // In a low window its name does not reach the line.
+    const double side = alone ? std::min(size.height * 0.52, size.height * 0.85 - 208) : size.height * 0.485;
     const double left = alone ? (size.width - side) / 2 : edge;
     const double top = size.height * (alone ? 0.15 : 0.2);
-    cover_->setFrame({left, top, side, side});
+    picture_ = {left, top, side, side};
+    cover_->setFrame(picture_);
     cover_->layoutIfNeeded();
-    artwork_->setMetrics(0, side, side, 1);
-    artwork_->setFrame({0, 0, side, side});
-    titlePlace_ = {left - 40, top + side + 14, side + 80, 25};
-    artistPlace_ = {left - 40, top + side + 39, side + 80, 24};
-    placeName();
-
     // In one row, below the line.
     const double away = away_ ? awayDistance : 0;
     const double row = size.height - std::max(safeArea().bottom, 24.0) - 34 + away;
@@ -763,7 +808,6 @@ void PlayerController::placeOnTelevision() {
     };
     // Its transform is that of the focus.
     put(timeline_, {edge, line - 14, end - edge, 28});
-    seeker_->setFrame({edge, line - 14, end - edge, 28});
     elapsed_->setFrame({edge, line + 10, 80, 16});
     remaining_->setFrame({end - 80, line + 10, 80, 16});
     middle(backward_, size.width / 2 - 86, 60, 60);
@@ -771,25 +815,58 @@ void PlayerController::placeOnTelevision() {
     middle(forward_, size.width / 2 + 86, 60, 60);
     const double begin = size.width * 0.438;
     const double room = size.width - begin - 90;
-    placeWords(begin, room, 0, away_ ? size.height : line - 16, size.height * 0.27, 0, size.height);
+    const double list = left + side + 20;
+    const bool film = artwork_->showsFilm();
+    placeFilm(line - away - 100, alone ? 0 : mode == PlayerMode::Queue ? list : begin);
+    // Over the line, where the video leaves it.
+    titlePlace_ = film ? lightmorph::Rect{edge, line - away - 76, begin - edge - 40, 25}
+                       : lightmorph::Rect{left - 40, top + side + 14, side + 80, 25};
+    artistPlace_ = {titlePlace_.origin.x, titlePlace_.origin.y + 25, titlePlace_.size.width, 24};
+    nameCentered_ = !film;
+    placeName();
     middle(lyricsButton_, edge + 20, 40, 40);
     middle(queueButton_, edge + 74, 40, 40);
+    middle(more_, end - 22, 44, 44);
+    middle(favorite_, end - 76, 44, 44);
+    if (!isOnTelevision()) {
+        // The words and what follows leave from where they were.
+        volume_->setFrame({edge + 112, row - 17, 130, 34});
+        middle(routes_, end - 130, 48, 48);
+        showTranslation();
+        return;
+    }
+    seeker_->setFrame({edge, line - 14, end - edge, 28});
+    seeker_->setUserInteractionEnabled(!away_);
+    placeWords(begin, room, 0, away_ ? size.height : line - 16, size.height * 0.27, 0, size.height);
     double x = edge + 142;
     for (const auto &button : {shuffle_, repeat_, autoplay_}) {
         middle(button, x, 56, 36);
         x += 66;
     }
-    middle(more_, end - 22, 44, 44);
-    middle(favorite_, end - 76, 44, 44);
     middle(translate_, end - 130, 34, 34);
-    seeker_->setUserInteractionEnabled(!away_);
-    for (const auto &button : {favorite_, more_}) {
-        button->setAlpha(away_ ? 0 : 1);
-    }
     // A row of covers, whose middle is that of the picture.
     const double scale = pageScale();
-    const double list = left + side + 20;
     put(queue_->view(), {list * scale, (top + 20) * scale, (size.width - list) * scale, (side + 60) * scale});
+}
+
+void PlayerController::placeFilm(double name, double words) {
+    if (!artwork_->showsFilm() && artwork_->alpha() <= 0) {
+        // Its picture is not seen, and only gives its colors.
+        artwork_->setMetrics(0, picture_.size.width, picture_.size.width, 1);
+        artwork_->setFrame({0, 0, picture_.size.width, picture_.size.width});
+        return;
+    }
+    // At once in its place, where it comes and goes.
+    View::performWithoutAnimation([&] {
+        // A little of it is out of sight: its dark copy is drawn small, and fades in the last of its pixels.
+        constexpr double hidden = 8;
+        artwork_->setMetrics(0, size_.width + hidden, name, 0.85);
+        artwork_->setEdge({.words = words});
+        if (!held_) {
+            put(artwork_, {0, 0, size_.width + hidden, size_.height + hidden});
+        }
+        artwork_->layoutIfNeeded();
+    });
 }
 
 void PlayerController::placeWords(
@@ -821,7 +898,8 @@ void PlayerController::place() {
     const auto safe = safeArea();
     backdrop_->setFrame({0, 0, size.width, size.height});
     const bool wide = isWide();
-    const bool whole = isWhole();
+    // Where there is room for all of one, it is not cut into a square: the picture stays.
+    artwork_->setNeedsWideFilm(isFramed());
     grabber_->setHidden(wide);
     close_->setHidden(!wide || isOnTelevision());
     volume_->setHidden(isOnTelevision());
@@ -838,8 +916,18 @@ void PlayerController::place() {
     for (const auto &button : {lyricsButton_, routes_, queueButton_}) {
         button->setAlpha(away_ ? 0 : 1);
     }
-    if (isOnTelevision()) {
-        placeOnTelevision();
+    const bool asTelevision = isOnTelevision() || isAlone();
+    for (const auto &button : {favorite_, more_}) {
+        button->setAlpha(away_ && asTelevision ? 0 : 1);
+    }
+    close_->setAlpha(away_ ? 0 : 1);
+    const bool hides = away_ && isAlone();
+    if (std::exchange(hidesPointer_, hides) != hides && shell().showPointer) {
+        shell().showPointer(!hides);
+    }
+    nameCentered_ = false;
+    if (asTelevision) {
+        placeAsTelevision();
         return;
     }
     if (isLow()) {
@@ -848,9 +936,12 @@ void PlayerController::place() {
     }
 
     // Those of a phone are measured on a recording of an iPhone, and those of a wide window on the player of a Mac.
-    const double width = wide ? std::clamp(size.height * 0.6, 400.0, 660.0) : std::min(size.width - 58, 440.0);
-    const double center = wide ? std::max(width / 2 + 60, size.width * 0.275) : size.width / 2;
+    // As wide as the cover, which has all the height that the rest leaves it.
+    const double width = wide ? std::clamp(size.height - 424, 360.0, std::min(800.0, size.width * 0.42))
+                              : std::min(size.width - 58, 440.0);
+    const double center = wide ? std::max(width / 2 + 84, size.width * 0.275) : size.width / 2;
     const double left = center - width / 2;
+    const double begin = wide ? std::max(center + width / 2 + 72, size.width * 0.51) : left;
     const double tight = size.height < 780 ? 16 : 0;
     const double away = away_ ? awayDistance : 0;
     double y = size.height - std::max(safe.bottom + 10, 44.0) + away;
@@ -880,16 +971,25 @@ void PlayerController::place() {
     constexpr double buttons = 90;
     const double top = safe.top + 33;
     const double name = y - 81;
-    if (whole) {
+    if (wide || isWhole()) {
         titlePlace_ = {left, name, width - buttons, 26};
         artistPlace_ = {left, name + 24, width - buttons, 25};
         placeButtons(name + 25);
+    }
+    if (wide) {
+        constexpr double gap = 28;
+        const double side = std::min(width, name - gap - std::max(safe.top, 20.0));
+        picture_ = {center - side / 2, name - gap - side, side, side};
+        cover_->setFrame(picture_);
+        cover_->layoutIfNeeded();
+        placeFilm(name + 10, begin);
+    } else if (isWhole()) {
         cover_->setFrame({0, 0, size.width, size.width});
         cover_->layoutIfNeeded();
-        // Without its edges, if it has to be larger to reach the name. A wide window has it whole.
-        const double side = wide ? name - 30 : std::clamp(name - 40, size.width, size.width * 1.25);
-        artwork_->setMetrics(center - side / 2, side, wide ? side : name + 10, 0.85, wide ? 0 : name + 50);
-        artwork_->setEdge(wide ? Artwork::Edge{64, 64, 70} : Artwork::Edge{});
+        // Without its edges, if it has to be larger to reach the name.
+        const double side = std::clamp(name - 40, size.width, size.width * 1.25);
+        artwork_->setMetrics(center - side / 2, side, name + 10, 0.85, name + 50);
+        artwork_->setEdge({});
         if (!held_) {
             put(artwork_, {0, 0, size.width, size.height});
         }
@@ -906,7 +1006,6 @@ void PlayerController::place() {
     placeName();
 
     // Where the words and the queue go.
-    const double begin = wide ? std::max(center + width / 2 + 72, size.width * 0.51) : left;
     const double room = wide ? std::min(size.width - begin - 56, 720.0) : width;
     const double above = wide ? std::max(safe.top, 20.0) : top + 66;
     const double below = wide ? size.height - 20 : away_ ? size.height : y - 10;

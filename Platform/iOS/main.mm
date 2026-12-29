@@ -39,7 +39,7 @@ std::string start() {
     };
     options.open = phoneOpen;
     options.run = phoneRun;
-    options.signIn = [] { phoneSignIn(front()); };
+    options.signIn = [](bool spotify) { phoneSignIn(front(), spotify); };
     options.pickAvatar = [] { phonePickAvatar(front()); };
     options.routes = phoneRoutes;
     options.share = [](const std::string &, const std::string &url) {

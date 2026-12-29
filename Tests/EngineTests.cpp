@@ -83,18 +83,19 @@ int testEngine() {
     const auto links = [](const char *address, const char *link) { return music::linkOf(address) == link; };
     check(
         links("deezer:track:1", "https://www.deezer.com/track/1") && links("deezer:mix:daily-1", "") &&
+            links("spotify:album:1", "https://open.spotify.com/album/1") &&
             links("radio:deezer:track:1", "") && links("liked", ""),
         "a link does not go where its address says"
     );
     engine.rememberSearch(song("deezer:track:1"));
-    // As an older version left it.
-    std::ofstream(data / "searches.txt", std::ios::app) << "0\tspotify:track:a\tA\n4\tdeezer:playlist:2\tB\n";
+    std::ofstream(data / "searches.txt", std::ios::app) << "0\tspotify:track:a\tA\n4\tdeezer:playlist:2\tB\n0\tother:track:a\tC\n";
     auto settings = engine.settings();
-    check(settings.autoplay && settings.checksForUpdates && settings.tellsAlbums, "the settings do not begin on");
+    check(settings.autoplay && settings.checksForUpdates && settings.tellsAlbums && settings.showsVideos, "the settings do not begin on");
     check(!settings.welcomed, "the first screens do not show the first time");
     settings.appearance = morphglass::UserInterfaceStyle::Dark;
     settings.checksForUpdates = false;
     settings.tellsAlbums = false;
+    settings.showsVideos = false;
     settings.translatesLyrics = true;
     settings.welcomed = true;
     engine.setSettings(settings);
@@ -104,14 +105,27 @@ int testEngine() {
     finish();
     check(
         engine.settings().appearance == morphglass::UserInterfaceStyle::Dark && !engine.settings().checksForUpdates && engine.settings().translatesLyrics &&
-            engine.settings().welcomed && !engine.settings().tellsAlbums &&
+            engine.settings().welcomed && !engine.settings().tellsAlbums && !engine.settings().showsVideos &&
             !engine.settings().autoplay && !engine.state().autoplay,
         "the settings are not kept"
     );
     check(
         engine.searches().size() == 2 && engine.searches()[0].address == "deezer:track:1" && engine.searches()[1].name == "B",
-        "the searches are not kept, or those of other services are"
+        "the searches are not kept, or those of the other service show"
     );
+    engine.setFavorite(song("demo:track:1"), true);
+    finish();
+    engine.perform(MusicActionSetService, 0, "Spotify");
+    finish();
+    check(
+        engine.state().isSpotify() && !engine.isFavorite(song("demo:track:1")) && engine.searches().size() == 1 &&
+            engine.searches()[0].address == "spotify:track:a" && engine.named("Sign In to Deezer") == "Sign In to Spotify",
+        "the other service is not there, or has something of the first"
+    );
+    engine.forgetSearches();
+    engine.perform(MusicActionSetService, 0, "Deezer");
+    finish();
+    check(engine.searches().size() == 2, "the searches of one service go with those of the other");
     check(
         music::tellsVersion("0.0.2") && !music::tellsVersion("0.0.2") && music::tellsVersion("0.0.3"),
         "a version is told again, or the next one is not"
@@ -121,7 +135,9 @@ int testEngine() {
     // The words of the app, and those of the engine that count something.
     music::setLanguage("es-AR");
     check(music::tr(std::string("Home")) == "Inicio" && music::tr(std::string("1,234 songs")) == "1.234 canciones" &&
-              music::tr(std::string("12 Monkeys")) == "12 Monkeys" && music::radioOf("Ana") == "Radio de Ana",
+              music::tr(std::string("12 Monkeys")) == "12 Monkeys" &&
+              music::tr(std::string("Spotify did not play it")) == "Spotify no la reprodujo" &&
+              music::tr(std::string("Spotify, live")) == "Spotify, live" && music::radioOf("Ana") == "Radio de Ana",
           "the words are not in Spanish");
     music::setLanguage("en-US");
     check(music::tr(std::string("1,234 songs")) == "1,234 songs" && std::string(music::catalogLanguage()) == "en",

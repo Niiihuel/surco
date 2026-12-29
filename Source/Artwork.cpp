@@ -25,6 +25,11 @@ double blurReachOf(double side) {
 // How far after its end the color is all that it will be.
 constexpr double usualBeyond = 110;
 
+// How far before the words that go over a video it begins to be dark and blurred for them.
+constexpr double wordsReach = 200;
+// And how much of that is there: the video goes on under them.
+constexpr double wordsDepth = 0.82;
+
 // The seconds without a frame after which a video goes on from where it was seen.
 constexpr double mostFilmGap = 0.3;
 // What a video becomes behind the words. White, at this light, still leaves them more than four times as bright.
@@ -49,6 +54,11 @@ std::shared_ptr<lightmorph::Filter> glowColors() {
     auto filter = std::make_shared<lightmorph::ColorMatrixFilter>();
     filter->setColorMatrix(concat(lightmorph::ColorMatrix::saturation(glowSaturation), light));
     return filter;
+}
+
+// One of 4:3 would lose too much to fill a window.
+bool isWide(const std::shared_ptr<const Image> &film) {
+    return film && film->size().width >= film->size().height * 1.5;
 }
 
 Color fromHSL(double hue, double saturation, double lightness) {
@@ -282,7 +292,7 @@ std::vector<uint8_t> meltedPicture(std::span<const uint8_t> cover, size_t width,
     return result;
 }
 
-double barsOf(std::span<const uint8_t> pixels, size_t width) {
+double barsOf(std::span<const uint8_t> pixels, size_t width, double part) {
     const size_t stride = width * 4;
     const size_t height = stride ? pixels.size() / stride : 0;
     const auto isBlack = [&](size_t y) {
@@ -293,8 +303,7 @@ double barsOf(std::span<const uint8_t> pixels, size_t width) {
         }
         return sum < 10 * 3 * width;
     };
-    // No film is so wide that they are more than this.
-    const size_t most = height / 4;
+    const auto most = size_t(double(height) * part);
     size_t above = 0;
     size_t below = 0;
     while (above < most && isBlack(above)) {
@@ -309,6 +318,16 @@ double barsOf(std::span<const uint8_t> pixels, size_t width) {
     }
     // And the row that is half a bar.
     return double(std::max(above, below) + 1) / double(height);
+}
+
+bool hasBarsBeside(std::span<const uint8_t> pixels, size_t width) {
+    const size_t height = width ? pixels.size() / (width * 4) : 0;
+    std::vector<uint8_t> turned(width * height * 4);
+    for (size_t i = 0; i < width * height; ++i) {
+        std::copy_n(pixels.begin() + std::ptrdiff_t(i * 4), 4, turned.begin() + std::ptrdiff_t((i % width * height + i / width) * 4));
+    }
+    // One for a phone leaves a third at each side.
+    return barsOf(turned, height, 0.45) > 0;
 }
 
 Blank blankOf(std::span<const uint8_t> pixels, size_t width) {
@@ -524,6 +543,9 @@ void Artwork::setFilm(const std::string &file, const std::string &still) {
                 glow->setAlpha(0);
                 shade_->setAlpha(1);
                 sides_->setAlpha(1);
+                if (filmChanged_) {
+                    filmChanged_();
+                }
                 setNeedsLayout();
                 layoutIfNeeded();
             },
@@ -539,14 +561,23 @@ void Artwork::setFilm(const std::string &file, const std::string &still) {
     filmBars_ = 0;
     filmTime_ = 0;
     filmShades_.reset();
+    filmKnown_ = still.empty();
     if (!still.empty()) {
         const auto weak = std::weak_ptr(std::static_pointer_cast<Artwork>(shared_from_this()));
         Engine::shared().picture(still, [weak, file](const std::shared_ptr<const Image> &image) {
             const auto view = weak.lock();
             std::vector<uint8_t> pixels;
             const auto size = image ? image->pixelSize() : lightmorph::Size{};
+            if (view && view->filmFile_ == file) {
+                view->filmKnown_ = true;
+                view->setNeedsAnimationUpdate();
+            }
             if (view && view->filmFile_ == file && image &&
                 image->source()->rasterize(size_t(size.width), size_t(size.height), size, pixels)) {
+                if (view->needsWideFilm_ && hasBarsBeside(pixels, size_t(size.width))) {
+                    view->setFilm({});
+                    return;
+                }
                 view->filmBars_ = barsOf(pixels, size_t(size.width));
                 view->setNeedsLayout();
                 if (view->keepsColor_) {
@@ -614,6 +645,12 @@ void Artwork::setFilmPlays(bool plays) {
     }
 }
 
+void Artwork::setNeedsWideFilm(bool needs) {
+    if (std::exchange(needsWideFilm_, needs) != needs && needs && showsFilm_ && !isWide(film_->player()->frame())) {
+        setFilm({});
+    }
+}
+
 bool Artwork::advanceAnimations(double timestamp) {
     if (film_) {
         // Its time goes on while the window is not drawn, and the player would show all that was missed at once.
@@ -632,7 +669,11 @@ bool Artwork::advanceAnimations(double timestamp) {
         setFilm({});
         return true;
     }
-    if (!showsFilm_ && player->frame()) {
+    if (!showsFilm_ && player->frame() && needsWideFilm_ && !isWide(player->frame())) {
+        setFilm({});
+        return true;
+    }
+    if (!showsFilm_ && player->frame() && (filmKnown_ || !needsWideFilm_)) {
         showsFilm_ = true;
         const auto weak = std::weak_ptr(std::static_pointer_cast<Artwork>(shared_from_this()));
         View::animate(
@@ -644,6 +685,9 @@ bool Artwork::advanceAnimations(double timestamp) {
                 sides_->setAlpha(keepsColor_ ? 1 : 0);
                 if (filmShades_) {
                     setShades(*filmShades_);
+                }
+                if (filmChanged_) {
+                    filmChanged_();
                 }
                 setNeedsLayout();
                 layoutIfNeeded();
@@ -851,12 +895,17 @@ void Artwork::updateShade() {
         const double inside = edge_.inside > 0 ? edge_.left : reach;
         add(left_ > 0 ? t : 0, left_ + inside - (inside + usualBeyond) * t);
     }
+    const double words = edge_.words;
     for (int i = 0; i <= steps; ++i) {
         const double t = double(i) / steps;
-        add(right < size.width ? t : 0, right - reach + (reach + beyond) * t);
+        if (words > 0) {
+            across.push_back({back_.withAlphaComponent(float(depth_ * wordsDepth * t * t * (3 - 2 * t))), std::clamp((words - wordsReach * (1 - t)) / size.width, 0.0, 1.0)});
+        } else {
+            add(right < size.width ? t : 0, right - reach + (reach + beyond) * t);
+        }
     }
     across.push_back(
-        {back_.withAlphaComponent(right < size.width ? 1 : 0),
+        {back_.withAlphaComponent(words > 0 ? float(depth_ * wordsDepth) : right < size.width ? 1 : 0),
          std::clamp((right + side_ * 0.9) / size.width, 0.0, 1.0)}
     );
     if (glow_) {

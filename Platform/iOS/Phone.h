@@ -3,11 +3,11 @@
 #import <UIKit/UIKit.h>
 #include "MusicEngine.h"
 
-// What the engine asks of the web view where Deezer plays, from any thread.
+// What the engine asks of the web view where the songs play, from any thread.
 void phoneOpen(void *context, const MusicSite *site);
 void phoneRun(void *context, const char *code);
-// Shows Deezer's own page over `front`.
-void phoneSignIn(UIViewController *front);
+// Shows the own page of Deezer or of Spotify over `front`.
+void phoneSignIn(UIViewController *front, bool spotify);
 // Shows the photos over `front`, for the picture of the account.
 void phonePickAvatar(UIViewController *front);
 // Shows the system's list of AirPlay, unless nothing was played yet.

@@ -152,7 +152,7 @@ class PageController final : public morphglass::ViewController,
     bool isArtist() const {
         return address_.find(":artist:") != std::string::npos;
     }
-    // Where the picture is: in the middle, or from edge to edge.
+    // Where the picture is: in the middle, from edge to edge, or in the header.
     struct Hero {
         double left = 0;
         double side = 0;
@@ -162,6 +162,8 @@ class PageController final : public morphglass::ViewController,
         Artwork::Edge edge;
         // Of an artist where there is room: from side to side, with the name over it.
         bool whole = false;
+        // Of anything else where there is room: the cover as it is, which goes with the list.
+        bool framed = false;
     };
     Hero hero() const;
     // The header, wherever it is. Null while it is out of sight.
@@ -279,6 +281,7 @@ class PageController final : public morphglass::ViewController,
     bool loaded_ = false;
     double messageTop_ = 0;
     bool library_ = false;
+    std::string service_;
     // The button that leads to a later version of the app is there.
     bool updates_ = false;
     // A playlist that can be changed.

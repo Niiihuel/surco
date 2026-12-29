@@ -3,23 +3,21 @@
 //! The audio is not here. Deezer ciphers it with a key that only its own player has, so [`crate::deck`] has that player
 //! play it, and nothing reads it.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::NaiveDate;
-use futures_util::{StreamExt, stream};
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::sync::watch;
 
 use crate::models::{Category, Found, Item, Kind, LibraryEntry, LyricLine, Lyrics, Profile, Section, Sheet, Track};
-use crate::parse::{id, list, text};
-use crate::{BROWSER, Engine, Error, Result, now_ms};
+use crate::parse::{counted, id, list, text};
+use crate::service::{Service, is_new, news};
+use crate::{BROWSER, Error, Result, Shared};
 
-pub const SCHEME: &str = "deezer:";
+const SCHEME: &str = "deezer:";
 /// What is told when Deezer refuses the saved login.
-pub const LOGIN_ENDED: &str = "Deezer ended this login. Sign in again.";
+const LOGIN_ENDED: &str = "Deezer ended this login. Sign in again.";
 const GATE: &str = "https://www.deezer.com/ajax/gw-light.php";
 /// Where the site puts the picture that a user chooses.
 const UPLOAD: &str = "https://upload.deezer.com/";
@@ -27,57 +25,30 @@ const UPLOAD: &str = "https://upload.deezer.com/";
 const CATALOG: &str = "https://api.deezer.com";
 /// All of a list, in one answer.
 const MOST: usize = 10_000;
+/// How much of what was heard is asked for.
 const HISTORY: usize = 100;
 /// The version of the pages this knows, and what it shows of each kind of shelf.
 const PAGES: &str = "2.5";
 const SHELVES: [&str; 7] = ["filterable-grid", "grid", "horizontal-grid", "horizontal-list", "large-card", "long-card-horizontal-grid", "slideshow"];
 /// Where the artists are chosen, as Deezer calls it: by somebody who already has an account.
 const CHOOSING: &str = "improve";
-/// For how many days an album is new.
-const NEW: i64 = 14;
-/// Of how many artists the new albums are looked for, and of how many at the same time.
-// shortcut: those who follow more artists hear only of the last ones they added, raise it if Deezer takes more requests.
-const FOLLOWED: usize = 200;
 /// How many searches are proposed for some words.
 const QUERIES: usize = 3;
 /// Who makes the playlist of an artist.
 const EDITOR: &str = "Deezer Artist Editor";
-const TOGETHER: usize = 4;
 const CARDS: [&str; 7] = ["album", "artist", "channel", "flow", "playlist", "smarttracklist", "track"];
 
-/// What is kept of whoever signed in.
-#[derive(Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Account {
-    /// The cookie of its site with that name, which lasts for months. Empty without an account.
-    pub arl: String,
-    pub profile: Option<Profile>,
-    /// Track ids.
-    pub favorites: BTreeSet<String>,
-    /// Newest first.
-    pub history: Vec<Track>,
-}
-
-impl Account {
-    fn heard(&mut self, track: Track) {
-        self.history.retain(|played| played.uri != track.uri);
-        self.history.insert(0, track);
-        self.history.truncate(HISTORY);
-    }
-}
-
-pub struct State {
+pub struct Deezer {
+    shared: Arc<Shared>,
     /// Held while Deezer opens one, so callers queue behind it.
     visit: tokio::sync::Mutex<Option<Visit>>,
-    arl: watch::Sender<String>,
-    /// The address of the user's picture. Empty without one.
-    avatar: watch::Sender<String>,
 }
 
-impl State {
-    pub fn new(saved: &Account) -> Self {
-        let avatar = saved.profile.as_ref().and_then(|profile| profile.avatar_url.clone()).unwrap_or_default();
-        Self { visit: tokio::sync::Mutex::default(), arl: watch::Sender::new(saved.arl.clone()), avatar: watch::Sender::new(avatar) }
+impl std::ops::Deref for Deezer {
+    type Target = Shared;
+
+    fn deref(&self) -> &Shared {
+        &self.shared
     }
 }
 
@@ -187,7 +158,7 @@ fn new_albums(rows: &Value, today: NaiveDate) -> Vec<(NaiveDate, Item)> {
     let day = |value: &Value| NaiveDate::parse_from_str(value.as_str()?, "%Y-%m-%d").ok();
     let new = |album: &Value| {
         let (first, here) = (day(&album["ORIGINAL_RELEASE_DATE"])?, day(&album["DIGITAL_RELEASE_DATE"])?);
-        let is_new = here <= today && (today - first).num_days() < NEW;
+        let is_new = here <= today && is_new(first, today);
         // Neither singles, which have other types, nor those of others where the artist only sings.
         (is_new && number(&album["TYPE"]) == 1 && number(&album["ROLE_ID"]) == 0).then(|| Some((here, item(album)?)))?
     };
@@ -339,10 +310,6 @@ fn entry(uri: &str) -> Value {
     json!([id(uri), 0])
 }
 
-fn counted(songs: usize) -> String {
-    format!("{songs} {}", if songs == 1 { "song" } else { "songs" })
-}
-
 impl From<Track> for Item {
     fn from(track: Track) -> Self {
         Self {
@@ -357,12 +324,16 @@ impl From<Track> for Item {
     }
 }
 
-impl Engine {
+impl Deezer {
+    pub fn new(shared: Arc<Shared>) -> Self {
+        Self { shared, visit: tokio::sync::Mutex::default() }
+    }
+
     /// One operation as Deezer's site sends it. `more` goes in the address.
     async fn knock(&self, visit: &Visit, operation: &str, more: &[(&str, &str)], body: &Value) -> Result<reqwest::Response> {
         let ask = self.http.post(GATE).query(&[("method", operation), ("input", "3"), ("api_version", "1.0"), ("api_token", &visit.token)]);
         let ask = ask.query(more).header("User-Agent", BROWSER).header("Accept-Language", &self.config.language);
-        Ok(ask.header("Cookie", &visit.cookies).json(body).send().await?.error_for_status()?)
+        Ok(self.patience.send(ask.header("Cookie", &visit.cookies).json(body)).await?.error_for_status()?)
     }
 
     async fn enter(&self, arl: &str) -> Result<Visit> {
@@ -387,40 +358,30 @@ impl Engine {
 
     /// The visit in use, or a new one with the saved login.
     async fn visit(&self) -> Result<Visit> {
-        let mut slot = self.account.visit.lock().await;
+        let mut slot = self.visit.lock().await;
         if let Some(visit) = slot.as_ref() {
             return Ok(visit.clone());
         }
-        let arl = self.store.read(|saved| saved.deezer.arl.clone());
+        let arl = self.account(Service::Deezer, |account| account.login.clone());
         let mut visit = self.enter(&arl).await?;
         if !arl.is_empty() && visit.user.is_none() {
             // One answer can be wrong, and another login costs the user.
             tokio::time::sleep(Duration::from_secs(1)).await;
             visit = self.enter(&arl).await?;
             if visit.user.is_none() {
-                self.store.update(|saved| saved.deezer.arl.clear())?;
-                self.account.arl.send_replace(String::new());
+                self.change(Service::Deezer, |account| account.login.clear())?;
+                self.moved();
                 return Err(Error::Auth(LOGIN_ENDED.into()));
             }
         }
         if let Some(user) = &visit.user {
             // It can be changed elsewhere, and is only kept for the next time.
-            if let Err(error) = self.know(user.profile.clone()) {
+            if let Err(error) = self.know(Service::Deezer, user.profile.clone()) {
                 log::warn!("the account was not kept: {error}");
             }
         }
         *slot = Some(visit.clone());
         Ok(visit)
-    }
-
-    /// Keeps who the user is, whose picture is shown at once.
-    fn know(&self, profile: Profile) -> Result<()> {
-        let avatar = profile.avatar_url.clone().unwrap_or_default();
-        if self.store.read(|saved| saved.deezer.profile.as_ref() != Some(&profile)) {
-            self.store.update(|saved| saved.deezer.profile = Some(profile))?;
-        }
-        self.account.avatar.send_if_modified(|last| std::mem::replace(last, avatar.clone()) != avatar);
-        Ok(())
     }
 
     /// The answer to one operation. A visit that ended is replaced once.
@@ -436,7 +397,7 @@ impl Engine {
             let ended = name == "VALID_TOKEN_REQUIRED" || (name == "NEED_USER_AUTH_REQUIRED" && visit.user.is_some());
             if again && ended {
                 again = false;
-                self.account.visit.lock().await.take_if(|current| current.token == visit.token);
+                self.visit.lock().await.take_if(|current| current.token == visit.token);
                 continue;
             }
             if name == "NEED_USER_AUTH_REQUIRED" {
@@ -450,13 +411,14 @@ impl Engine {
         self.visit().await?.user.ok_or_else(|| Error::Auth("Sign in to see your library".into()))
     }
 
-    /// Signs in with the `arl` cookie of Deezer's site. Nothing changes when Deezer refuses it.
+    /// With the `arl` cookie of Deezer's site, by its name or without it.
     pub async fn sign_in(&self, arl: &str) -> Result<()> {
+        let arl = arl.strip_prefix("arl=").unwrap_or(arl);
         // It goes in a header.
         if arl.is_empty() || !arl.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
             return Err(Error::Auth("no arl cookie in that text".into()));
         }
-        let mut slot = self.account.visit.lock().await;
+        let mut slot = self.visit.lock().await;
         // The browser no longer has this login: a network that fails for a moment must not cost the user another.
         let mut attempt = 0;
         let visit = loop {
@@ -468,56 +430,30 @@ impl Engine {
             tokio::time::sleep(Duration::from_secs(1)).await;
         };
         let profile = visit.user.as_ref().ok_or_else(|| Error::Auth("Deezer did not take this login".into()))?.profile.clone();
-        self.store.update(|saved| {
-            // Somebody else may come in: what the other one had here goes.
-            if saved.deezer.profile.as_ref().is_none_or(|before| before.id != profile.id) {
-                saved.deezer = Account::default();
-            }
-            saved.deezer.arl = arl.to_owned();
-        })?;
-        self.know(profile)?;
+        self.shared.enter(Service::Deezer, arl.to_owned(), profile)?;
         *slot = Some(visit);
-        self.account.arl.send_replace(arl.to_owned());
         Ok(())
     }
 
-    /// Forgets the account and everything of it. The browser that plays it closes.
     pub async fn sign_out(&self) -> Result<()> {
-        let mut slot = self.account.visit.lock().await;
-        self.store.update(|saved| saved.deezer = Account::default())?;
+        let mut slot = self.visit.lock().await;
         *slot = None;
-        self.account.arl.send_replace(String::new());
-        self.account.avatar.send_replace(String::new());
-        self.forget_browser()
-    }
-
-    /// The login that plays, which is empty while there is none.
-    pub fn login(&self) -> watch::Receiver<String> {
-        self.account.arl.subscribe()
-    }
-
-    pub fn signed_in(&self) -> bool {
-        !self.account.arl.borrow().is_empty()
+        self.leave(Service::Deezer)
     }
 
     /// Who is signed in. The last answer is kept for when there is no network.
     pub async fn profile(&self) -> Result<Profile> {
         match self.user().await {
-            Err(Error::Network(text)) => self.store.read(|saved| saved.deezer.profile.clone()).ok_or(Error::Network(text)),
+            Err(Error::Network(text)) => self.account(Service::Deezer, |account| account.profile.clone()).ok_or(Error::Network(text)),
             user => Ok(user?.profile),
         }
-    }
-
-    /// The address of the picture of whoever is signed in. Empty without one.
-    pub fn avatar(&self) -> watch::Receiver<String> {
-        self.account.avatar.subscribe()
     }
 
     /// Puts a picture in the account, where everyone sees it, as Deezer's site does.
     pub async fn set_avatar(&self, picture: &[u8]) -> Result<()> {
         let kind = image_type(picture).ok_or_else(|| Error::Data("Choose a JPEG or PNG picture".into()))?;
         // The session of a visit ends long before its login.
-        *self.account.visit.lock().await = None;
+        *self.visit.lock().await = None;
         let visit = self.visit().await?;
         let mut profile = visit.user.ok_or_else(|| Error::Auth("Sign in to see your library".into()))?.profile;
         let name = format!("picture.{kind}");
@@ -536,11 +472,11 @@ impl Engine {
             return Err(Error::Data(format!("Deezer: {}", reason.as_str().unwrap_or(name))));
         }
         // It has another address now, which is the answer or what the next visit tells.
-        *self.account.visit.lock().await = None;
+        *self.visit.lock().await = None;
         match self::picture("user", &answer["results"]) {
             Some(address) => {
                 profile.avatar_url = Some(address);
-                self.know(profile)
+                self.know(Service::Deezer, profile)
             }
             None => self.visit().await.map(drop),
         }
@@ -570,7 +506,7 @@ impl Engine {
 
     async fn catalog(&self, what: &str) -> Result<Vec<Value>> {
         let ask = self.http.get(format!("{CATALOG}/{what}")).header("Accept-Language", &self.config.language);
-        let answer: Value = ask.send().await?.error_for_status()?.json().await?;
+        let answer: Value = self.patience.send(ask).await?.error_for_status()?.json().await?;
         Ok(list(&answer).to_vec())
     }
 
@@ -605,21 +541,12 @@ impl Engine {
 
     /// The new albums of the artists of the library, the last one first.
     pub async fn new_albums(&self) -> Result<Vec<Item>> {
-        let mut artists = self.library().await?;
-        artists.retain(|entry| entry.item.kind == Kind::Artist);
-        artists.sort_by_key(|entry| std::cmp::Reverse(entry.added_at));
-        let today = chrono::DateTime::from_timestamp_millis(now_ms() as i64).unwrap_or_default().date_naive();
-        let of = async |artist: LibraryEntry| {
+        let of = |artist: String, today| async move {
             // The albums come before the singles, and the newest first.
-            let body = json!({ "ART_ID": id(&artist.item.uri), "filter_role_id": [0], "nb": 3, "nb_songs": 0, "start": 0 });
-            self.gate("album.getDiscography", &[], body).await.map(|rows| new_albums(&rows, today))
+            let body = json!({ "ART_ID": id(&artist), "filter_role_id": [0], "nb": 3, "nb_songs": 0, "start": 0 });
+            Ok(new_albums(&self.gate("album.getDiscography", &[], body).await?, today))
         };
-        // One that fails is only one that is not told.
-        let found = stream::iter(artists.into_iter().take(FOLLOWED).map(of)).buffer_unordered(TOGETHER);
-        let mut albums: Vec<_> = found.filter_map(async |albums| albums.ok()).collect::<Vec<_>>().await.concat();
-        albums.sort_by(|one, other| other.0.cmp(&one.0));
-        let mut seen = HashSet::new();
-        Ok(albums.into_iter().map(|(_, album)| album).filter(|album| seen.insert(album.uri.clone())).collect())
+        Ok(news(self.library().await?, of).await)
     }
 
     /// Puts the artists that somebody likes in the library, and has Deezer recommend by them.
@@ -777,30 +704,15 @@ impl Engine {
         Ok(songs)
     }
 
-    /// A few songs that would go well with those of a playlist, `own`, others each time: what follows one of `heard`.
-    pub async fn like_these(&self, own: Vec<Track>, heard: &[Track]) -> Result<Vec<Track>> {
-        let Some(seed) = fastrand::choice(heard) else { return Ok(Vec::new()) };
-        let skip = own.into_iter().map(|track| track.uri).collect();
-        let mut next = self.autoplay(seed, &skip).await?;
-        next.truncate(6);
-        Ok(next)
-    }
-
     /// The songs behind some addresses.
     pub async fn tracks(&self, uris: &[String]) -> Result<Vec<Track>> {
         let songs: Vec<_> = uris.iter().map(|uri| id(uri)).collect();
         Ok(tracks(&self.gate("song.getListData", &[], json!({ "sng_ids": songs })).await?))
     }
 
-    /// The lyrics of a song. Kept while the app runs.
-    pub async fn lyrics(&self, track: &Track) -> Result<Arc<Lyrics>> {
-        if let Some(lyrics) = self.lyrics.lock().unwrap().get(&track.id) {
-            return Ok(lyrics.clone());
-        }
+    pub async fn lyrics(&self, track: &Track) -> Result<Lyrics> {
         let answer = self.gate("song.getLyrics", &[], json!({ "sng_id": track.id })).await?;
-        let lyrics = Arc::new(lyrics(&answer).ok_or_else(|| Error::Data("no lyrics".into()))?);
-        self.lyrics.lock().unwrap().insert(track.id.clone(), lyrics.clone());
-        Ok(lyrics)
+        lyrics(&answer).ok_or_else(|| Error::Data("no lyrics".into()))
     }
 
     /// Playlists, albums and artists. The playlist of the liked songs has a page of its own.
@@ -832,7 +744,7 @@ impl Engine {
         let mut rows = answer["data"].as_array().cloned().ok_or_else(|| Error::Data("Deezer did not send the library".into()))?;
         rows.sort_by_key(|row| std::cmp::Reverse(number(&row["DATE_ADD"])));
         let tracks: Vec<_> = rows.iter().filter_map(track).collect();
-        self.store.update(|saved| saved.deezer.favorites = tracks.iter().map(|track| track.id.clone()).collect())?;
+        self.change(Service::Deezer, |account| account.favorites = tracks.iter().map(|track| track.id.clone()).collect())?;
         Ok(tracks)
     }
 
@@ -841,20 +753,8 @@ impl Engine {
         let answer = self.gate("user.getSongsHistory", &[], json!({ "start": 0, "nb": HISTORY })).await?;
         let mut seen = HashSet::new();
         // What sounds here may not be there yet.
-        let here = self.store.read(|saved| saved.deezer.history.first().cloned());
+        let here = self.account(Service::Deezer, |account| account.history.first().cloned());
         Ok(here.into_iter().chain(tracks(&answer)).filter(|track| seen.insert(track.uri.clone())).collect())
-    }
-
-    /// Whether a song is liked, by the last this device knows.
-    pub fn is_favorite(&self, uri: &str) -> bool {
-        self.store.read(|saved| saved.deezer.favorites.contains(id(uri)))
-    }
-
-    /// Likes a song or takes the like back. This device only remembers it once Deezer has.
-    pub async fn set_favorite(&self, uri: &str, on: bool) -> Result<()> {
-        self.save(uri, on).await?;
-        self.store.update(|saved| if on { saved.deezer.favorites.insert(id(uri).to_owned()) } else { saved.deezer.favorites.remove(id(uri)) })?;
-        Ok(())
     }
 
     /// Puts a song, an album, a playlist or an artist in the library, or takes it out.
@@ -871,11 +771,11 @@ impl Engine {
             }
             _ => return Err(Error::Data("Deezer cannot keep this".into())),
         };
-        self.change(operation[usize::from(on)], body).await.map(drop)
+        self.alter(operation[usize::from(on)], body).await.map(drop)
     }
 
     /// A change to the account, which answers `false` when it was not made.
-    async fn change(&self, operation: &str, body: Value) -> Result<Value> {
+    async fn alter(&self, operation: &str, body: Value) -> Result<Value> {
         match self.gate(operation, &[], body).await? {
             Value::Bool(false) => Err(Error::Data(format!("Deezer did not do it: {operation}"))),
             answer => Ok(answer),
@@ -885,7 +785,7 @@ impl Engine {
     /// Makes a playlist. Gives its address.
     pub async fn create_playlist(&self, name: &str, description: &str, public: bool) -> Result<String> {
         let body = json!({ "title": name, "description": description, "songs": [], "status": u8::from(!public) });
-        let made = word(&self.change("playlist.create", body).await?).ok_or_else(|| Error::Data("Deezer did not make the playlist".into()))?;
+        let made = word(&self.alter("playlist.create", body).await?).ok_or_else(|| Error::Data("Deezer did not make the playlist".into()))?;
         Ok(format!("{SCHEME}playlist:{made}"))
     }
 
@@ -893,30 +793,20 @@ impl Engine {
         // Who can see it goes in the same change, and stays as it was.
         let status = self.playlist(id(playlist), 1).await?["DATA"]["STATUS"].take();
         let body = json!({ "playlist_id": id(playlist), "title": name, "description": description, "status": number(&status) });
-        self.change("playlist.update", body).await.map(drop)
+        self.alter("playlist.update", body).await.map(drop)
     }
 
     pub async fn add_to_playlist(&self, playlist: &str, tracks: &[String]) -> Result<()> {
         let songs: Vec<_> = tracks.iter().map(|uri| entry(uri)).collect();
-        self.change("playlist.addSongs", json!({ "playlist_id": id(playlist), "songs": songs, "offset": -1 })).await.map(drop)
+        self.alter("playlist.addSongs", json!({ "playlist_id": id(playlist), "songs": songs, "offset": -1 })).await.map(drop)
     }
 
     pub async fn remove_from_playlist(&self, playlist: &str, track: &str) -> Result<()> {
-        self.change("playlist.deleteSongs", json!({ "playlist_id": id(playlist), "songs": [entry(track)] })).await.map(drop)
+        self.alter("playlist.deleteSongs", json!({ "playlist_id": id(playlist), "songs": [entry(track)] })).await.map(drop)
     }
 
     pub async fn delete_playlist(&self, playlist: &str) -> Result<()> {
-        self.change("playlist.delete", json!({ "playlist_id": id(playlist) })).await.map(drop)
-    }
-
-    /// What was played here, newest first.
-    pub fn history(&self) -> Vec<Track> {
-        self.store.read(|saved| saved.deezer.history.clone())
-    }
-
-    pub(crate) fn record_play(&self, track: &Track) -> Result<()> {
-        let track = Track { played_at: now_ms(), ..track.clone() };
-        Ok(self.store.update(|saved| saved.deezer.heard(track))?)
+        self.alter("playlist.delete", json!({ "playlist_id": id(playlist) })).await.map(drop)
     }
 }
 
@@ -1029,13 +919,6 @@ mod tests {
         let artists = json!([{ "id": 27, "name": "Zoé", "picture_big": "https://a/b.jpg" }, { "name": "Luis" }]);
         let read = cataloged(list(&artists));
         assert_eq!((read.len(), read[0].uri.as_str(), read[0].cover_url.as_deref()), (1, "deezer:artist:27", Some("https://a/b.jpg")));
-    }
-
-    #[test]
-    fn what_is_played_again_goes_first_and_once() {
-        let mut account = Account::default();
-        ["a", "b", "a"].iter().for_each(|uri| account.heard(Track { uri: (*uri).into(), ..Track::default() }));
-        assert_eq!(account.history.iter().map(|track| track.uri.as_str()).collect::<String>(), "ab");
     }
 
     #[test]

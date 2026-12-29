@@ -9,6 +9,7 @@
 #include "Morphglass/Controllers/Presentation/SheetPresentationController.h"
 #include "Morphglass/Controllers/RoutePickerController/RoutePickerController.h"
 #include "Morphglass/Controllers/TabBarController/TabBarController.h"
+#include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "News.h"
 #include "PageController.h"
 #include "PlayerController.h"
@@ -74,11 +75,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         );
         search_ = std::make_shared<SearchTab>([](Tab &) { return makeNavigation(PageController::createSearch()); });
         search_->setTitle(tr("Search"));
-        if (isOnTelevision()) {
-            settings_ = std::make_shared<Tab>(tr("Settings"), symbol("gearshape"), "settings", [](Tab &) {
-                return makeNavigation(makeSettings());
-            });
-        }
+        settings_ = std::make_shared<Tab>(tr("Settings"), symbol("gearshape"), "settings", [](Tab &) {
+            return makeNavigation(makeSettings());
+        });
         setMode(TabBarControllerMode::TabSidebar);
         setDelegate(self());
         setTabBarMinimizeBehavior(TabBarMinimizeBehavior::WhileScrollingDown);
@@ -116,6 +115,14 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             setBottomAccessory(std::make_shared<TabAccessory>(transport_));
         }
 
+        if (isOnDesktop()) {
+            const auto click = std::make_shared<TapGestureRecognizer>();
+            click->setCancelsPointersInView(false);
+            click->setSimultaneousRecognition([](const auto &) { return true; });
+            click->addTarget(self(), &App::clicked);
+            view()->addGestureRecognizer(click);
+        }
+
         KeyCommand space;
         space.key = Key::Space;
         space.modifiers = 0;
@@ -125,9 +132,10 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         KeyCommand settings;
         settings.input = ",";
         settings.title = tr("Settings…");
-        settings.handler = [weak] { isOnTelevision() ? weak.lock()->go(weak.lock()->settings_) : showSettings(); };
+        settings.handler = [weak] { weak.lock()->openSettings(); };
         addKeyCommand(settings);
 
+        shell().settings = [weak] { weak.lock()->openSettings(); };
         shell().player = [weak] { weak.lock()->openPlayer(PlayerMode::Cover); };
         shell().open = [weak](const Item &item) { weak.lock()->openFromAnywhere(item); };
         shell().transport = [weak] { return weak.lock()->transportPoint(); };
@@ -276,6 +284,12 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             ground.horizontalSizeClass = UserInterfaceSizeClass::Regular;
             setSidebarHidden(true);
         }
+        // On a phone, and in a window as narrow, they are a sheet.
+        const bool phone = window && window->traitCollection().userInterfaceIdiom == UserInterfaceIdiom::Phone;
+        settings_->setHidden(!isOnTelevision() && (compact || phone));
+        if (settings_->isHidden() && selectedTab() == settings_) {
+            setSelectedTab(home_);
+        }
         setTraitOverrides(ground);
     }
 
@@ -314,11 +328,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         }
         playlists_ = std::make_shared<TabGroup>(tr("Playlists"), symbol(playlists.symbol), "group:playlists", children);
         playlists_->setHidden(traitCollection().horizontalSizeClass != UserInterfaceSizeClass::Regular);
-        std::vector<std::shared_ptr<Tab>> tabs{search_, home_, new_, radio_, library_, playlists_};
-        if (settings_) {
-            tabs.insert(tabs.begin() + 4, settings_);
-        }
-        setTabs(std::move(tabs));
+        setTabs({search_, home_, new_, radio_, settings_, library_, playlists_});
     }
 
     // Of what it presents too.
@@ -337,8 +347,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             waitsForSong_ = false;
             openPlayer(PlayerMode::Cover);
         }
-        if (state.library != hasLibrary_) {
+        if (state.library != hasLibrary_ || state.service != service_) {
             hasLibrary_ = state.library;
+            service_ = state.service;
             setPlaylists({});
             Engine::shared().setPlaylists({});
             if (hasLibrary_) {
@@ -365,9 +376,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     }
 
     void readPlaylists() {
-        Engine::shared().page(playlists.address, [weak = std::weak_ptr(self())](Page page) {
+        Engine::shared().page(playlists.address, [weak = std::weak_ptr(self()), service = service_](Page page) {
             const auto app = weak.lock();
-            if (app && app->hasLibrary_ && page.error.empty()) {
+            if (app && app->hasLibrary_ && app->service_ == service && page.error.empty()) {
                 auto items = page.sections.empty() ? std::vector<Item>() : std::move(page.sections[0].items);
                 app->setPlaylists(items);
                 Engine::shared().setPlaylists(std::move(items));
@@ -410,6 +421,17 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     void openSidebar() {
         const auto weak = std::weak_ptr(self());
         present(makeSidebar(tabs(), selectedTab(), [weak](const std::shared_ptr<Tab> &tab) { weak.lock()->go(tab); }), false);
+    }
+
+    void openSettings() {
+        if (settings_->isHidden()) {
+            showSettings();
+            return;
+        }
+        if (presentedViewController()) {
+            dismiss();
+        }
+        isOnTelevision() ? go(settings_) : setSelectedTab(settings_);
     }
 
     // Of a television, to another part of the app or to where this one begins.
@@ -458,6 +480,20 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         ));
     }
 
+    // A click beside the field that is written in leaves it, and with it a search without words.
+    void clicked(GestureRecognizer &click) {
+        const auto window = view()->window();
+        const auto field = window ? std::dynamic_pointer_cast<View>(window->firstResponder()) : nullptr;
+        if (!field || !window->windowScene()->textInput()) {
+            return;
+        }
+        const auto place = click.locationInView(field);
+        const auto size = field->bounds().size;
+        if (place && (place->x < 0 || place->y < 0 || place->x > size.width || place->y > size.height)) {
+            field->resignFirstResponder();
+        }
+    }
+
     void openRoutes(const std::shared_ptr<View> &source) {
         const auto front = this->front();
         // Over the player, whose picture is dark.
@@ -501,11 +537,11 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     std::shared_ptr<TabGroup> library_;
     std::shared_ptr<TabGroup> playlists_;
     std::shared_ptr<SearchTab> search_;
-    // Only of a television: elsewhere they are over everything.
     std::shared_ptr<Tab> settings_;
     std::shared_ptr<Transport> transport_;
     std::string error_;
     bool hasLibrary_ = false;
+    std::string service_ = Engine::shared().state().service;
     bool waitsForSong_ = false;
     unsigned change_ = 0;
     bool watches_ = false;

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Writes the symbols that Morphglass lacks, from Phosphor's icons (MIT License), as its own are made.
+"""Writes the symbols that Morphglass lacks, from Phosphor's icons (MIT License), as its own are made. And the marks of the
+services, from Simple Icons (CC0) and svgl (MIT License), which does not have Deezer's.
 
     symbols.py <checkout of Morphglass> <checkout of https://github.com/phosphor-icons/core>
+               <checkout of https://github.com/simple-icons/simple-icons> <checkout of https://github.com/pheralb/svgl>
 """
 import json
 import pathlib
@@ -36,7 +38,12 @@ import_phosphor.SYMBOLS = {
     "facebook": ("facebook-logo", False, 1),
 }
 import_phosphor.FILLED = {}
-(HERE / "System.json").write_text('{"images": [], "symbols": []}\n')
+images = json.loads((HERE / "System.json").read_text())["images"]
+(HERE / "System.json").write_text(json.dumps({"images": images, "symbols": []}))
+services = {
+    "deezer": (pathlib.Path(sys.argv[3]) / "icons/deezer.svg", 24, "Simple Icons"),
+    "spotify": (pathlib.Path(sys.argv[4]) / "static/library/spotify.svg", 256, "svgl"),
+}
 sys.argv = [sys.argv[0], sys.argv[2], "--output", str(HERE / "Symbols")]
 import_phosphor.main()
 
@@ -75,4 +82,13 @@ bubble_file.write_text(json.dumps(bubble, indent=2) + "\n")
 quotes_file.unlink()
 catalog = json.loads((HERE / "System.json").read_text())
 catalog["symbols"].remove("quotes")
+
+# Each fills its square, and Phosphor's circles one of 208 with its middle at 128.
+for name, (file, side, source) in services.items():
+    outline = re.search(r'<path d="([^"]+)"', file.read_text()).group(1)
+    path = [(command, tuple(value * 208 / side + 24 for value in values)) for command, values in import_phosphor.parse(outline)]
+    variants = [import_phosphor.variant([path], "regular", scale, 1, import_phosphor.ROOM) for scale in import_phosphor.SCALES]
+    mark = {"name": name, "source": f"{source}, {name}", "variants": variants}
+    (HERE / f"Symbols/{name}.json").write_text(json.dumps(mark, separators=(",", ":")) + "\n")
+    catalog["symbols"] = sorted([*catalog["symbols"], name])
 (HERE / "System.json").write_text(json.dumps(catalog, indent=2) + "\n")

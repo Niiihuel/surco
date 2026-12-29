@@ -54,7 +54,7 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
     private long handle;
     /** What the window opened with, over the view until that has something to show. */
     private View opening;
-    /** Deezer's page over all of it, on a television. */
+    /** The page of a service over all of it: Spotify's, or Deezer's on a television. */
     private SignIn page;
     /** The browser is asked for a login. */
     private boolean signingIn;
@@ -200,13 +200,13 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
 
     /**
      * Deezer's own page in the phone's browser, which knows the accounts and the passwords of its owner. Google only signs in
-     * there: it refuses a web view.
+     * there: it refuses a web view. Spotify's is in one all the same, as it hands its login to no app.
      */
-    void signIn() {
+    void signIn(boolean spotify) {
         // A television has no browser, only something that says so.
-        if (getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
+        if (spotify || getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
             if (page != null) return;
-            page = new SignIn(this, this::closePage);
+            page = new SignIn(this, spotify, this::closePage);
             all.addView(page, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             all.requestApplyInsets();
             page.requestFocus();

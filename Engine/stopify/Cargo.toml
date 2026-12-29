@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT"
 publish = false
-description = "Deezer's session, catalog and library, the queue and the audio, on what Stopify's engine was. No UI."
+description = "The sessions, catalogs and libraries of Deezer and Spotify, the queue and the audio. No UI."
 
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["std"] }
@@ -15,6 +15,7 @@ log = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "json", "query"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha1 = "0.10"
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 
 [target.'cfg(target_os = "android")'.dependencies]

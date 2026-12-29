@@ -86,6 +86,7 @@ struct Music {
     // MUSIC_SIGNED_OUT begins without an account, and the first time nobody signs in.
     bool signedIn = !std::getenv("MUSIC_SIGNED_OUT");
     std::string avatar = "demo:cover:2";
+    std::string service = "Deezer";
     bool refuses = !signedIn;
     float updated = 0;
     std::jthread updating;
@@ -172,7 +173,7 @@ struct Music {
             song.address.c_str(), song.name.c_str(), song.artist.c_str(), song.cover.c_str(), error.c_str(),
             at(), song.length, queue(), "Paper Lanterns", "deezer:album:2", "deezer:artist:0", volume, playing,
             false, shuffle, repeat, autoplay, now < songs().size() && favorites[now],
-            signedIn, updated, signedIn ? avatar.c_str() : "",
+            signedIn, updated, signedIn ? avatar.c_str() : "", service.c_str(),
         };
         configuration.state(configuration.context, &state);
     }
@@ -626,6 +627,12 @@ void musicPerform(Music *music, uint64_t request, uint32_t action, double number
             });
             return;
         case MusicActionSignOut: music->signedIn = false; break;
+        case MusicActionSetService:
+            music->service = text;
+            music->now = SIZE_MAX;
+            next.clear();
+            music->set(0, false);
+            break;
         case MusicActionSetAvatar: music->avatar = "demo:cover:5"; break;
         default: break;
     }

@@ -1,4 +1,4 @@
-//! Deezer's site on a computer: in a Chromium without a window, which is told through a pipe. A port could be used by the
+//! The page that plays, on a computer: in a Chromium without a window, which is told through a pipe. A port could be used by the
 //! other users of this computer.
 
 use std::ffi::OsString;
@@ -9,8 +9,8 @@ use std::process::{Child, Command, Stdio};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use crate::deck::{Browser, PAGE, SCRIPT};
-use crate::{Engine, Error, Result};
+use crate::deck::Browser;
+use crate::{Engine, Error, Result, Service, Site};
 
 mod login;
 pub use login::sign_in;
@@ -79,20 +79,21 @@ const ARGUMENTS: [&str; 10] = [
 ];
 
 pub struct Chromium {
-    profile: PathBuf,
+    /// Where the folder of each service goes.
+    folder: PathBuf,
     page: Option<Page>,
 }
 
 impl Chromium {
     pub fn new(engine: &Engine) -> Self {
-        Self { profile: engine.config.data_dir.join("deezer"), page: None }
+        Self { folder: engine.config.data_dir.clone(), page: None }
     }
 }
 
 impl Browser for Chromium {
-    async fn open(&mut self, login: &str) -> Result<mpsc::UnboundedReceiver<String>> {
+    async fn open(&mut self, site: &Site) -> Result<mpsc::UnboundedReceiver<String>> {
         let program = find().ok_or_else(|| Error::Data("Install Chromium or Chrome to play here".into()))?;
-        let (page, said) = Page::open(&program, &self.profile, login).await?;
+        let (page, said) = Page::open(&program, &self.folder.join(site.service.folder()), site).await?;
         self.page = Some(page);
         Ok(said)
     }
@@ -108,7 +109,9 @@ impl Browser for Chromium {
     }
 
     fn forget(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.profile);
+        for service in Service::ALL {
+            let _ = std::fs::remove_dir_all(self.folder.join(service.folder()));
+        }
     }
 }
 
@@ -126,7 +129,21 @@ fn private(folder: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Deezer's site, open in the browser.
+/// Has a new profile use the Widevine that a Chromium of this user already has. It installs it in each profile some minutes
+/// after it opens, and a file in it says where it is. Chrome and Edge come with theirs.
+#[cfg(target_os = "linux")]
+fn lend_widevine(profile: &Path) -> std::io::Result<()> {
+    const HINT: &str = "WidevineCdm/latest-component-updated-widevine-cdm";
+    let Some(home) = std::env::home_dir() else { return Ok(()) };
+    let known = ["chromium", "BraveSoftware/Brave-Browser"].map(|browser| home.join(".config").join(browser).join(HINT));
+    if let Some(hint) = known.iter().find(|hint| hint.is_file()) {
+        std::fs::create_dir_all(profile.join("WidevineCdm"))?;
+        std::fs::copy(hint, profile.join(HINT))?;
+    }
+    Ok(())
+}
+
+/// The page, open in the browser.
 struct Page {
     child: Child,
     to: PipeWriter,
@@ -143,8 +160,10 @@ impl Drop for Page {
 }
 
 impl Page {
-    async fn open(program: &Path, profile: &Path, login: &str) -> Result<(Self, mpsc::UnboundedReceiver<String>)> {
+    async fn open(program: &Path, profile: &Path, site: &Site) -> Result<(Self, mpsc::UnboundedReceiver<String>)> {
         private(profile)?;
+        #[cfg(target_os = "linux")]
+        lend_widevine(profile)?;
         let mut arguments = vec![OsString::from("--user-data-dir=")];
         arguments[0].push(profile);
         arguments.extend(ARGUMENTS.map(OsString::from));
@@ -158,7 +177,7 @@ impl Page {
                 message.pop();
                 let Ok(heard) = serde_json::from_slice::<Value>(&message) else { return };
                 if let Some(why) = heard["result"]["exceptionDetails"]["exception"]["description"].as_str() {
-                    log::warn!("Deezer's player: {why}");
+                    log::warn!("the player: {why}");
                 }
                 let gone = if heard["method"] == "Runtime.bindingCalled" {
                     tell.send(heard["params"]["payload"].as_str().unwrap_or_default().to_owned()).is_err()
@@ -174,9 +193,9 @@ impl Page {
             }
         });
         let mut page = Self { child, to, answers, session: None, asked: 0 };
-        if !login.is_empty() {
+        if !site.login.is_empty() {
             // Without an end, so it is never written to the disk.
-            let cookie = json!({ "name": "arl", "value": login, "domain": ".deezer.com", "path": "/", "secure": true, "httpOnly": true });
+            let cookie = json!({ "name": "arl", "value": site.login, "domain": ".deezer.com", "path": "/", "secure": true, "httpOnly": true });
             page.ask("Storage.setCookies", json!({ "cookies": [cookie] })).await?;
         }
         let target = page.ask("Target.createTarget", json!({ "url": "about:blank" })).await?;
@@ -185,8 +204,8 @@ impl Page {
         page.ask("Runtime.enable", json!({})).await?;
         page.ask("Runtime.addBinding", json!({ "name": "surcoTell" })).await?;
         page.ask("Page.enable", json!({})).await?;
-        page.ask("Page.addScriptToEvaluateOnNewDocument", json!({ "source": SCRIPT })).await?;
-        page.send("Page.navigate", json!({ "url": PAGE }))?;
+        page.ask("Page.addScriptToEvaluateOnNewDocument", json!({ "source": site.script })).await?;
+        page.send("Page.navigate", json!({ "url": site.address }))?;
         page.answers.close();
         Ok((page, said))
     }

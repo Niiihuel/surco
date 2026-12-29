@@ -1,4 +1,4 @@
-//! What survives a restart, in one JSON file: the account, with its favourites and its history.
+//! What survives a restart, in one JSON file: the accounts, each with its favourites and its history.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -6,14 +6,37 @@ use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
-use crate::deezer::Account;
+use crate::service::{Account, Service};
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Saved {
+    pub service: Service,
     pub deezer: Account,
+    pub spotify: Account,
+    /// The last that Spotify's codes were made with, and its version.
+    pub secret: Option<(u32, String)>,
+    /// How Spotify tells this device from others. An older version wrote other things as `device` and `device_id`.
+    pub spotify_device: String,
 }
 
+impl Saved {
+    pub fn account(&self, service: Service) -> &Account {
+        match service {
+            Service::Deezer => &self.deezer,
+            Service::Spotify => &self.spotify,
+        }
+    }
+
+    pub fn account_mut(&mut self, service: Service) -> &mut Account {
+        match service {
+            Service::Deezer => &mut self.deezer,
+            Service::Spotify => &mut self.spotify,
+        }
+    }
+}
+
+/// Only an older version wrote it.
 const DEVICE_ID: &[u8] = b"\"device_id\":";
 
 pub struct Store {
@@ -45,7 +68,11 @@ impl Store {
             Err(error) => return Err(error),
         };
         let store = Self { path, saved: Mutex::new(saved) };
-        store.update(|_| ())?;
+        store.update(|saved| {
+            if saved.spotify_device.is_empty() {
+                saved.spotify_device = format!("{:032x}", fastrand::u128(..));
+            }
+        })?;
         Ok(store)
     }
 
@@ -87,9 +114,10 @@ mod tests {
         let before = r#"{"device_id":"1","cookies":"sp_dc=x","device":{"liked":[{"uri":"youtube:track:a"}]},"deezer":{"arl":"b"}}"#;
         std::fs::write(dir.join("state.json"), before).unwrap();
         for _ in 0..2 {
-            assert_eq!(Store::open(&dir).unwrap().read(|saved| saved.deezer.arl.clone()), "b");
+            assert_eq!(Store::open(&dir).unwrap().read(|saved| saved.deezer.login.clone()), "b");
         }
         assert!(!read("state.json").unwrap().contains("sp_dc"));
+        assert_eq!(Store::open(&dir).unwrap().read(|saved| saved.service), Service::Deezer);
         assert_eq!(read("state.before-deezer.json").unwrap(), before);
 
         std::fs::write(dir.join("state.json"), "{ nope").unwrap();

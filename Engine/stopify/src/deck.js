@@ -33,7 +33,12 @@ if (window === top && location.host === "www.deezer.com" && !window.surco) (() =
   const maxLooks = 150; // Fifteen seconds, before the engine's load timeout.
   const tell = (name, value) => surcoTell(JSON.stringify({ load: song?.load ?? 0, name, value }));
 
-  const open = (id, more) => dzPlayer.loadTracks({ type: "track", id, index: 0, context: { ID: id, TYPE: "song_page" }, ...more });
+  const open = (id, more) => {
+    // Whoever never chose a quality on Deezer's site hears 128 kbit/s, also with an account for more. This asks for 320, and
+    // the player itself lowers it to what the account can hear.
+    if (dzPlayer.control.getAudioQuality?.() !== "lossless") dzPlayer.control.setAudioQuality?.("high");
+    dzPlayer.loadTracks({ type: "track", id, index: 0, context: { ID: id, TYPE: "song_page" }, ...more });
+  };
   // One that is not in this country is played by another, which remembers whose place it has.
   const on = (id) => String(dzPlayer.getSongId()) === id || String(dzPlayer.getCurrentSong("SNG_ID_ORIGIN")) === id;
   const at = () => Number(dzPlayer.getPosition()) || 0;

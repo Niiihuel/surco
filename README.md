@@ -30,7 +30,8 @@ in `Platform`.
   translation is turned on.
 - **A player that grows from its capsule**: only the cover flies, nothing is scaled, and a drag takes it back.
 - **One search for everything**: artists, albums, songs and playlists together, or only one of them.
-- **The music of Deezer**, with an account: its pages, its search and your library.
+- **The music of Deezer or of Spotify**, with an account: their pages, their search and your library. The settings choose,
+  and each keeps its own session.
 - **The video of a song behind its player**, where it has one: a stretch of the official one in YouTube, without its sound.
   The page of an artist opens with that of one of their songs, and takes its color. Where YouTube refuses it the picture
   stays. Not on Android yet.
@@ -82,24 +83,32 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
 ## Before using it
 
 - It is an experiment to learn from and to try Morphglass, **not an official app**. It is not affiliated with Deezer,
-  YouTube, Google or Apple, nor endorsed by them, and all trademarks belong to their owners.
-- It takes your own account of Deezer. It signs in on Deezer's own page, and the session stays on your device. On a
-  computer that page opens in a browser of the app's own, which remembers you for the next time, Google account included,
-  until you sign out in the app. On a phone it opens in the phone's browser, with the accounts it already has. That one
-  still knows you after you sign out in the app: to use another account, sign out at deezer.com too.
-- Songs play in Deezer's web player, in a hidden Chromium, Chrome or Edge window on a computer and in the system's web
+  Spotify, YouTube, Google or Apple, nor endorsed by them, and all trademarks belong to their owners.
+- It takes your own account of Deezer or of Spotify. It signs in on the service's own page, and the session stays on your
+  device. On a computer that page opens in a browser of the app's own, which remembers you for the next time, Google account included,
+  until you sign out in the app. On a phone Deezer's opens in the phone's browser, with the accounts it already has. That one
+  still knows you after you sign out in the app: to use another account, sign out at deezer.com too. Spotify's opens
+  inside the app there, only for an email and a password: Google and the others refuse to sign in like that.
+- Songs of Deezer play in Deezer's web player, in a hidden Chromium, Chrome or Edge window on a computer and in the system's web
   view on a phone. Your account determines how much of each song plays. Without one, previews last thirty seconds.
-- Surco filters audio ads in that player. If a break was already queued, Surco tries to mute it and return to the song.
+  They sound at 320 kbit/s if your account has it, or at 128. If you chose lossless at deezer.com, that is what plays.
+- Songs of Spotify play in the same hidden browser, with a player of Surco's own, and only with an account. The browser's own
+  DRM opens them, Widevine or FairPlay, and nothing here breaks it: Chromium on Linux takes it from the one that is
+  installed, which has to have been opened once. They sound at 256 kbit/s with Premium, the most of Spotify's own web
+  player, and at 128 without it. Surco does not tell Spotify what was
+  played, nor shows among its devices. A free account would hear no ads, which Spotify may take badly.
+- Surco filters audio ads in Deezer's player. If a break was already queued, Surco tries to mute it and return to the song.
   The filter depends on Deezer's web player and may stop working if it changes.
-- It uses interfaces of Deezer and of YouTube that are not public, so it can stop working at any time, and using it may go
-  against [Deezer's terms](https://www.deezer.com/legal/cgu) or [YouTube's](https://www.youtube.com/t/terms). That is up to
-  you, and at your own risk.
+- It uses interfaces of Deezer, of Spotify and of YouTube that are not public, so it can stop working at any time, and using
+  it may go against [Deezer's terms](https://www.deezer.com/legal/cgu),
+  [Spotify's](https://www.spotify.com/legal/end-user-agreement/) or [YouTube's](https://www.youtube.com/t/terms), and cost
+  you the account. That is up to you, and at your own risk.
 
 ## Tests
 
 `ninja -C .build/linux MusicTests && .build/linux/MusicTests` checks the colors taken from the covers, the picture of
 the lock screen, the favorites, the playlists, the links and the settings. In `Engine`, run `cargo test --workspace --locked`
-for the engine and `node --test stopify/tests/deck.test.mjs` for the web player bridge. The latter uses Node.js with no
+for the engine and `node --test stopify/tests/*.test.mjs` for what runs in the hidden page. The latter uses Node.js with no
 extra packages, account or network connection.
 
 ## Support

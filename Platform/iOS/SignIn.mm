@@ -1,4 +1,5 @@
 #import <AuthenticationServices/AuthenticationServices.h>
+#import <WebKit/WebKit.h>
 
 #import "Phone.h"
 #include "Engine.h"
@@ -46,6 +47,102 @@ static NSString *const page =
 
 @end
 
-void phoneSignIn(UIViewController *front) {
-    if (front) [SignInPage.only openOver:front.view.window];
+/// Spotify's own page, which hands its login to no app: it is read from the cookies of a web view, that go with it. Google and
+/// the others refuse to sign in here: it is for the email and the password.
+@interface SpotifyPage : UIViewController <WKNavigationDelegate, WKHTTPCookieStoreObserver, UIAdaptivePresentationControllerDelegate>
+@end
+
+static NSString *const spotifyPage = @"https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
+static __weak SpotifyPage *shownPage;
+
+@implementation SpotifyPage {
+    WKWebView *_web;
+    BOOL _over;
+}
+
+- (void)loadView {
+    WKWebViewConfiguration *configuration = [WKWebViewConfiguration new];
+    configuration.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    _web = [[WKWebView alloc] initWithFrame:UIScreen.mainScreen.bounds configuration:configuration];
+    _web.navigationDelegate = self;
+    _web.allowsBackForwardNavigationGestures = YES;
+    self.view = _web;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
+                                                                                          target:self
+                                                                                          action:@selector(close)];
+    [_web.configuration.websiteDataStore.httpCookieStore addObserver:self];
+    [_web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:spotifyPage]]];
+}
+
+- (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
+    // Whose page asks for the password.
+    self.navigationItem.title = web.URL.host;
+}
+
+- (void)webView:(WKWebView *)web
+    decidePolicyForNavigationAction:(WKNavigationAction *)action
+                    decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    // Not into other apps.
+    NSString *scheme = action.request.URL.scheme;
+    decide([@[ @"https", @"about" ] containsObject:scheme] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+}
+
+- (void)cookiesDidChangeInCookieStore:(WKHTTPCookieStore *)store {
+    __weak SpotifyPage *me = self;
+    [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
+      NSMutableArray<NSString *> *found = [NSMutableArray array];
+      BOOL login = NO;
+      for (NSHTTPCookie *cookie in cookies) {
+          if (![cookie.domain isEqualToString:@"spotify.com"] && ![cookie.domain hasSuffix:@".spotify.com"]) continue;
+          login |= [cookie.name isEqualToString:@"sp_dc"];
+          [found addObject:[NSString stringWithFormat:@"%@=%@", cookie.name, cookie.value]];
+      }
+      // The engine takes from them what it needs.
+      if (login) [me signInWith:[found componentsJoinedByString:@"; "]];
+    }];
+}
+
+- (void)signInWith:(NSString *)cookies {
+    if (_over) return;
+    _over = YES;
+    [self end];
+    // What says how it went comes over the app, once this is gone.
+    [self.navigationController dismissViewControllerAnimated:YES
+                                                  completion:^{ music::Engine::shared().signIn(cookies.UTF8String); }];
+}
+
+- (void)close {
+    if (_over) return;
+    _over = YES;
+    [self end];
+    [self.navigationController dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)end {
+    [_web.configuration.websiteDataStore.httpCookieStore removeObserver:self];
+    [_web stopLoading];
+}
+
+- (void)presentationControllerDidDismiss:(UIPresentationController *)controller {
+    [self close];
+}
+
+@end
+
+void phoneSignIn(UIViewController *front, bool spotify) {
+    if (!front) return;
+    if (!spotify) {
+        [SignInPage.only openOver:front.view.window];
+        return;
+    }
+    if (shownPage) return;
+    SpotifyPage *made = [SpotifyPage new];
+    shownPage = made;
+    UINavigationController *over = [[UINavigationController alloc] initWithRootViewController:made];
+    over.presentationController.delegate = made;
+    [front presentViewController:over animated:YES completion:nil];
 }

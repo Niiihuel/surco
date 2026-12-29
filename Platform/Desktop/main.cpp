@@ -83,6 +83,7 @@ int main(int, char **) {
     }
     options.dispatch = dispatch;
     options.pickAvatar = pickAvatar;
+    music::shell().showPointer = [](bool shows) { shows ? SDL_ShowCursor() : SDL_HideCursor(); };
     std::weak_ptr<morphglass::SDLHost> shown;
     std::string next;
     options.restart = [&](const std::string &program) {

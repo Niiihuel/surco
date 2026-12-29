@@ -38,9 +38,9 @@ struct Item {
     }
 };
 
-// Whether an address is of Deezer, and not of a page that only this app has.
+// Whether an address is of Deezer or of Spotify, and not of a page that only this app has.
 inline bool isCatalog(const std::string &address) {
-    return address.starts_with("deezer:");
+    return address.starts_with("deezer:") || address.starts_with("spotify:");
 }
 
 // Whether it is one of Deezer's radios, which are others each time: there is nothing to keep or to share.
@@ -92,6 +92,12 @@ struct State {
     double update = 0;
     // The picture of whoever signed in. Empty without one.
     std::string avatar;
+    // Whose music it is, "Deezer" or "Spotify".
+    std::string service = "Deezer";
+
+    bool isSpotify() const {
+        return service == "Spotify";
+    }
 
     // What plays, as a page would have it.
     Item song() const;
@@ -108,6 +114,8 @@ struct Settings {
     // Whether it says when the artists of the library have a new album.
     bool tellsAlbums = true;
     bool translatesLyrics = false;
+    // Behind a song and an artist, or only their pictures.
+    bool showsVideos = true;
     // Whether the first screens were seen.
     bool welcomed = false;
 };
@@ -121,11 +129,11 @@ class Engine {
         std::string translation;
         // Runs it later on the thread of the interface. Called from any thread.
         std::function<void(std::function<void()>)> dispatch;
-        // The web view of a phone where Deezer plays. Without it the engine opens a Chromium.
+        // The web view of a phone where the songs play. Without it the engine opens a Chromium.
         void (*open)(void *context, const MusicSite *site) = nullptr;
         void (*run)(void *context, const char *code) = nullptr;
-        // Shows Deezer's page, whose login goes to MusicActionSignIn. Without it the engine opens a browser.
-        std::function<void()> signIn;
+        // Shows the page of Deezer or of Spotify, whose login goes to MusicActionSignIn. Without it the engine opens a browser.
+        std::function<void(bool spotify)> signIn;
         // Lets the user choose a picture for the account, whose file goes to `setAvatar` of the actions.
         std::function<void()> pickAvatar;
         // Hears what somebody says, which goes to `heard`. Only a television shows a button for it.
@@ -158,7 +166,7 @@ class Engine {
     // Gets why it was not done, or nothing, and what it made.
     using Done = std::function<void(const std::string &error, const std::string &answer)>;
     void perform(MusicAction action, double number, const std::string &text, Done done);
-    // With the login of Deezer's page, or without it where that page is still to show.
+    // With the login of the service's page, or without it where that page is still to show.
     void signIn(const std::string &login = {});
     // Shows that somebody is signing in, with the login or, without it, in a window of the browser.
     void setSigningIn(std::function<void(const std::string &login)> handler) {
@@ -206,6 +214,9 @@ class Engine {
         return isPlayerShown_;
     }
 
+    // What the app says, with the service that was chosen where the text names Deezer.
+    std::string named(const char *english) const;
+
     bool isFavorite(const Item &song) const;
     // It shows at once, and goes back if it was not done.
     void setFavorite(const Item &song, bool favorite, Done done = {});
@@ -227,10 +238,8 @@ class Engine {
     }
     void changed(const std::string &address, bool gone = false);
 
-    // What was opened from a search, the last first. It outlives the app.
-    const std::vector<Item> &searches() const {
-        return searches_;
-    }
+    // What was opened from a search in the service that was chosen, the last first. It outlives the app.
+    std::vector<Item> searches() const;
     void rememberSearch(const Item &item);
     void forgetSearches();
 

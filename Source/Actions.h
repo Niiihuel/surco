@@ -32,7 +32,7 @@ void chooseSongs(const Item &playlist);
 void deletePlaylist(
     const Item &playlist, std::weak_ptr<morphglass::View> source, std::weak_ptr<morphglass::BarButtonItem> button = {}
 );
-// Its address in Deezer's site, or nothing where it has none.
+// Its address in the site of its service, or nothing where it has none.
 std::string linkOf(const std::string &address);
 // Offers the link of the item.
 void share(const Item &item, std::weak_ptr<morphglass::View> source);

@@ -1,21 +1,25 @@
-//! What plays: Deezer's own web player, with the login of the user.
+//! What plays: a web page of the service that the user chose.
 //!
-//! Its audio is ciphered with a key that only that player has, so it is that player who plays it. This says what, and hears
-//! how it goes. Where the site opens is a [`Browser`] of each system.
+//! Deezer's audio is ciphered with a key that only its own web player has, so it is that player who plays it, with the login
+//! of the user. Spotify's opens with the module that every browser has for that, in a page with a player of ours. This says
+//! what, and hears how it goes. Where the page opens is a [`Browser`] of each system.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use futures_util::StreamExt as _;
+use futures_util::future::BoxFuture;
+use futures_util::stream::FuturesUnordered;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use tokio::task::AbortHandle;
 
-use crate::Result;
 use crate::models::Track;
 use crate::player::{AudioEvent, AudioOutput, OPEN_TIMEOUT};
+use crate::{Engine, Result, Service, Site};
 
-/// What goes into the site before its own code. It says how it goes to a function of the browser, `surcoTell`, in a text.
+/// What goes into Deezer's site before its own code. It says how it goes to a function of the browser, `surcoTell`, in a text.
 pub const SCRIPT: &str = include_str!("deck.js");
 /// A page of the site that is there for anybody, and is light.
 pub const PAGE: &str = "https://www.deezer.com/en/channels/explore";
@@ -25,9 +29,9 @@ const PATIENCE: Duration = Duration::from_secs(15);
 
 /// Where the site opens: a Chromium without a window on a computer, and a web view that nobody sees on a phone.
 pub trait Browser: Send + 'static {
-    /// Opens [`PAGE`] with [`SCRIPT`] in it, and with this login in the cookie `arl` if it is not empty. Gives what the script
-    /// says from then on, until the page is gone.
-    fn open(&mut self, login: &str) -> impl Future<Output = Result<mpsc::UnboundedReceiver<String>>> + Send;
+    /// Opens the page of a site with its script in it, and with its login in the cookie `arl` of Deezer if it is not empty.
+    /// Gives what the script says from then on, until the page is gone.
+    fn open(&mut self, site: &Site) -> impl Future<Output = Result<mpsc::UnboundedReceiver<String>>> + Send;
     /// Runs some code in the page.
     fn run(&mut self, code: &str) -> Result<()>;
     fn close(&mut self);
@@ -54,10 +58,10 @@ pub struct Deck {
 
 impl Deck {
     /// The events go to [`crate::player::Player::on_audio`].
-    pub fn new(browser: impl Browser, login: watch::Receiver<String>) -> (Self, mpsc::UnboundedReceiver<AudioEvent>) {
+    pub fn new(browser: impl Browser, engine: Arc<Engine>) -> (Self, mpsc::UnboundedReceiver<AudioEvent>) {
         let ((orders, asked), (events, heard)) = (mpsc::unbounded_channel(), mpsc::unbounded_channel());
-        let open = Arc::<AtomicBool>::default();
-        let stage = Stage { browser, login, events, said: None, born: Instant::now(), open: open.clone(), song: None, volume: 1.0 };
+        let stage = Stage::new(browser, engine, events);
+        let open = stage.open.clone();
         (Self { orders, loads: AtomicU64::new(1), open, task: tokio::spawn(stage.run(asked)).abort_handle() }, heard)
     }
 
@@ -65,6 +69,12 @@ impl Deck {
         // It only ends with this.
         let _ = self.orders.send(order);
     }
+}
+
+/// What the system shows of a song, where the page tells it: as the metadata of the browser's media session.
+fn about(track: &Track) -> Value {
+    let artwork: Vec<_> = track.cover_url.iter().map(|cover| json!({ "src": cover })).collect();
+    json!({ "title": track.name, "artist": track.artist, "album": track.album, "artwork": artwork })
 }
 
 impl AudioOutput for Deck {
@@ -78,11 +88,11 @@ impl AudioOutput for Deck {
 
     fn load(&self, track: &Track, position_ms: u64, play: bool) {
         let load = self.loads.fetch_add(1, Ordering::Relaxed);
-        self.give(Order::Load(json!({ "id": track.id, "load": load, "position": position_ms, "play": play })));
+        self.give(Order::Load(json!({ "id": track.id, "load": load, "position": position_ms, "play": play, "about": about(track) })));
     }
 
     fn preload(&self, track: &Track) {
-        self.give(Order::Do("preload", json!({ "id": track.id })));
+        self.give(Order::Do("preload", json!({ "id": track.id, "about": about(track) })));
     }
 
     fn clear_preload(&self) {
@@ -115,7 +125,10 @@ impl Drop for Deck {
 
 struct Stage<B> {
     browser: B,
-    login: watch::Receiver<String>,
+    engine: Arc<Engine>,
+    moves: watch::Receiver<()>,
+    /// Whose page it is.
+    service: Service,
     events: mpsc::UnboundedSender<AudioEvent>,
     /// What the page says, while there is one, and since when.
     said: Option<mpsc::UnboundedReceiver<String>>,
@@ -124,10 +137,31 @@ struct Stage<B> {
     open: Arc<AtomicBool>,
     /// What plays, with where it is: a page that opens again goes on from there.
     song: Option<Value>,
+    /// The one that was given to follow it.
+    next: Option<Value>,
+    /// What the page asked of some songs, by their ids.
+    sources: FuturesUnordered<BoxFuture<'static, (String, Result<Value>)>>,
     volume: f32,
 }
 
 impl<B: Browser> Stage<B> {
+    fn new(browser: B, engine: Arc<Engine>, events: mpsc::UnboundedSender<AudioEvent>) -> Self {
+        Self {
+            browser,
+            moves: engine.moves(),
+            service: engine.service(),
+            engine,
+            events,
+            said: None,
+            born: Instant::now(),
+            open: Arc::default(),
+            song: None,
+            next: None,
+            sources: FuturesUnordered::new(),
+            volume: 1.0,
+        }
+    }
+
     async fn run(mut self, mut orders: mpsc::UnboundedReceiver<Order>) {
         loop {
             tokio::select! {
@@ -144,13 +178,19 @@ impl<B: Browser> Stage<B> {
                     Some(message) => self.hear(&message),
                     None => self.fail("the browser that plays the audio closed"),
                 },
-                changed = self.login.changed() => {
-                    if changed.is_err() {
-                        return;
-                    }
+                Some((song, source)) = self.sources.next() => {
+                    let mut source = source.unwrap_or_else(|error| json!({ "error": error.to_string() }));
+                    source["id"] = json!(song);
+                    self.tell("source", &source);
+                }
+                // The engine stays while this does.
+                _ = self.moves.changed() => {
                     // Of another account, or of none: what played waits to be asked again.
                     self.close();
                     self.browser.forget();
+                    if self.engine.service() != self.service {
+                        self.song = None;
+                    }
                     if let Some(song) = &mut self.song {
                         song["play"] = json!(false);
                         let _ = self.events.send(AudioEvent::Paused);
@@ -162,6 +202,8 @@ impl<B: Browser> Stage<B> {
 
     fn close(&mut self) {
         self.said = None;
+        self.next = None;
+        self.sources.clear();
         self.open.store(false, Ordering::Relaxed);
         self.browser.close();
     }
@@ -178,6 +220,7 @@ impl<B: Browser> Stage<B> {
             Order::Prepare if self.said.is_none() => self.start().await,
             Order::Prepare => {}
             Order::Load(song) => {
+                self.next = None;
                 self.song = Some(song);
                 self.start().await;
             }
@@ -186,6 +229,7 @@ impl<B: Browser> Stage<B> {
                 match what {
                     "play" | "pause" => song["play"] = json!(what == "play"),
                     "seek" => song["position"] = how["position"].clone(),
+                    "preload" => self.next = Some(how.clone()),
                     _ => {}
                 }
                 if what == "play" && self.said.is_none() {
@@ -208,8 +252,10 @@ impl<B: Browser> Stage<B> {
             self.close();
         }
         if self.said.is_none() {
-            let login = self.login.borrow_and_update().clone();
-            match tokio::time::timeout(PATIENCE, self.browser.open(&login)).await {
+            self.moves.mark_unchanged();
+            let site = self.engine.site();
+            self.service = site.service;
+            match tokio::time::timeout(PATIENCE, self.browser.open(&site)).await {
                 Ok(Ok(said)) => (self.said, self.born) = (Some(said), Instant::now()),
                 Ok(Err(error)) => self.fail(&error.to_string()),
                 Err(_) => self.fail("the browser did not start"),
@@ -229,7 +275,7 @@ impl<B: Browser> Stage<B> {
         if self.open.load(Ordering::Relaxed)
             && let Err(error) = self.browser.run(&format!("surco.{what}({how})"))
         {
-            log::warn!("Deezer's player did not hear {what}: {error}");
+            log::warn!("the player did not hear {what}: {error}");
         }
     }
 
@@ -252,13 +298,26 @@ impl<B: Browser> Stage<B> {
                 song["position"] = json!(number.unwrap_or(0));
                 AudioEvent::Position(number.unwrap_or(0))
             }
+            "source" => {
+                let (engine, id) = (self.engine.clone(), said["value"].as_str().unwrap_or_default().to_owned());
+                return self.sources.push(Box::pin(async move {
+                    let source = engine.source(&id).await;
+                    (id, source)
+                }));
+            }
             "advanced" => {
-                (song["id"], song["position"]) = (said["value"].clone(), json!(0));
+                let about = self.next.take().map(|mut next| next["about"].take()).unwrap_or_default();
+                (song["id"], song["position"], song["about"]) = (said["value"].clone(), json!(0), about);
                 AudioEvent::Advanced
             }
             "ended" => AudioEvent::Ended,
-            "stalled" => return self.fail("Deezer did not resume playback"),
-            "failed" => AudioEvent::Failed("Deezer did not play it".into()),
+            "stalled" => return self.fail(&format!("{} did not resume playback", self.service.name())),
+            "failed" => {
+                log::warn!("a song failed: {}", said["value"]);
+                // Only what is for the user comes as a text.
+                let why = said["value"].as_str().map(str::to_owned);
+                AudioEvent::Failed(why.unwrap_or_else(|| format!("{} did not play it", self.service.name())))
+            }
             "next" => AudioEvent::Next,
             "previous" => AudioEvent::Previous,
             _ => return,
@@ -271,17 +330,20 @@ impl<B: Browser> Stage<B> {
 mod tests {
     use super::*;
 
+    #[derive(Default)]
     struct Page {
         closed: bool,
+        told: Vec<String>,
     }
 
     impl Browser for Page {
-        async fn open(&mut self, _: &str) -> Result<mpsc::UnboundedReceiver<String>> {
+        async fn open(&mut self, _: &Site) -> Result<mpsc::UnboundedReceiver<String>> {
             unreachable!("the page is already open")
         }
 
-        fn run(&mut self, _: &str) -> Result<()> {
-            unreachable!("only listening for events")
+        fn run(&mut self, code: &str) -> Result<()> {
+            self.told.push(code.into());
+            Ok(())
         }
 
         fn close(&mut self) {
@@ -289,35 +351,32 @@ mod tests {
         }
     }
 
+    /// With a page that is open.
+    fn stage(service: Service) -> (Stage<Page>, mpsc::UnboundedReceiver<AudioEvent>) {
+        let data_dir = std::env::temp_dir().join(format!("stopify-deck-{:x}", fastrand::u64(..)));
+        let engine = Engine::new(crate::Config { data_dir: data_dir.clone(), language: "en".into() }).unwrap();
+        engine.choose_service(service).unwrap();
+        std::fs::remove_dir_all(data_dir).unwrap();
+        let (events, heard) = mpsc::unbounded_channel();
+        let mut stage = Stage::new(Page::default(), engine, events);
+        stage.said = Some(mpsc::unbounded_channel().1);
+        stage.open = Arc::new(true.into());
+        (stage, heard)
+    }
+
     #[tokio::test]
     async fn a_slow_page_goes_on_opening_when_the_song_is_tried_again() {
-        let mut stage = Stage {
-            browser: Page { closed: false },
-            login: watch::channel(String::new()).1,
-            events: mpsc::unbounded_channel().0,
-            said: Some(mpsc::unbounded_channel().1),
-            born: Instant::now() - Duration::from_secs(60),
-            open: Arc::default(),
-            song: None,
-            volume: 1.0,
-        };
+        let (mut stage, _) = stage(Service::Deezer);
+        stage.open = Arc::default();
+        stage.born = Instant::now() - Duration::from_secs(60);
         stage.obey(Order::Load(json!({ "load": 2 }))).await;
-        assert!(!stage.browser.closed && stage.said.is_some());
+        assert!(!stage.browser.closed && stage.said.is_some() && stage.browser.told.is_empty());
     }
 
     #[test]
     fn only_the_current_load_can_interrupt_playback_or_restart_the_page() {
-        let (events, mut heard) = mpsc::unbounded_channel();
-        let mut stage = Stage {
-            browser: Page { closed: false },
-            login: watch::channel(String::new()).1,
-            events,
-            said: Some(mpsc::unbounded_channel().1),
-            born: Instant::now(),
-            open: Arc::new(true.into()),
-            song: Some(json!({ "load": 2, "position": 7000 })),
-            volume: 0.4,
-        };
+        let (mut stage, mut heard) = stage(Service::Deezer);
+        stage.song = Some(json!({ "load": 2, "position": 7000 }));
         stage.hear(r#"{"load":1,"name":"buffering"}"#);
         stage.hear(r#"{"load":1,"name":"stalled"}"#);
         assert!(heard.try_recv().is_err());
@@ -326,8 +385,25 @@ mod tests {
         stage.hear(r#"{"load":2,"name":"buffering"}"#);
         assert_eq!(heard.try_recv().unwrap(), AudioEvent::Buffering);
         stage.hear(r#"{"load":2,"name":"stalled"}"#);
-        assert!(matches!(heard.try_recv().unwrap(), AudioEvent::Failed(_)));
+        assert_eq!(heard.try_recv().unwrap(), AudioEvent::Failed("Deezer did not resume playback".into()));
         assert!(stage.browser.closed && !stage.open.load(Ordering::Relaxed) && stage.said.is_none());
         assert_eq!(stage.song.unwrap()["position"], 7000);
+    }
+
+    #[tokio::test]
+    async fn the_page_is_told_why_a_song_has_no_audio_and_the_one_that_follows_takes_its_place() {
+        let (mut stage, mut heard) = stage(Service::Spotify);
+        stage.song = Some(json!({ "load": 1, "id": "a", "about": "A" }));
+        stage.obey(Order::Do("preload", json!({ "id": "b", "about": "B" }))).await;
+        // Nobody signed in.
+        stage.hear(r#"{"load":1,"name":"source","value":"b"}"#);
+        let (id, source) = stage.sources.next().await.unwrap();
+        assert!(id == "b" && matches!(source, Err(crate::Error::Auth(_))));
+        stage.hear(r#"{"load":1,"name":"failed","value":{"error":"TypeError"}}"#);
+        assert_eq!(heard.try_recv().unwrap(), AudioEvent::Failed("Spotify did not play it".into()));
+
+        stage.hear(r#"{"load":1,"name":"advanced","value":"b"}"#);
+        let song = stage.song.unwrap();
+        assert_eq!((&song["id"], &song["about"]), (&json!("b"), &json!("B")));
     }
 }

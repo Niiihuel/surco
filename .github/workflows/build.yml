@@ -130,7 +130,7 @@ jobs:
       - name: Test
         run: |
           export CARGO_TARGET_DIR="$PWD/.build/engine"
-          node --test Engine/stopify/tests/deck.test.mjs
+          node --test Engine/stopify/tests/deck.test.mjs Engine/stopify/tests/spotify.test.mjs
           cd Engine && cargo test --locked && cargo test -p stopify-engine --locked
       - name: Build for an iPhone
         run: cd Engine && cargo build --release --lib --locked --target aarch64-apple-ios --target-dir ../.build/engine

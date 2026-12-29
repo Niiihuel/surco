@@ -14,9 +14,10 @@
 #include "Morphglass/Views/CollectionViewDiffableDataSource/CollectionViewDiffableDataSource.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Morphglass/Views/SearchTextField/SearchTextField.h"
+#include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
+#include "Scene/ColorMatrixFilter.h"
 #include "Scene/GradientLayer.h"
-#include "Water.h"
 #include "Words.h"
 #include <algorithm>
 #include <map>
@@ -48,11 +49,6 @@ constexpr bool isComputer = false;
 constexpr bool isComputer = true;
 #endif
 
-// Of the lines about something. The usual one is too faint over the water.
-Color softColor() {
-    return Color::white().withAlphaComponent(0.8f);
-}
-
 ButtonConfiguration buttonNamed(const std::string &title, bool prominent) {
     auto configuration = ButtonConfiguration::glass(
         prominent ? ButtonConfiguration::Style::ProminentGlass : ButtonConfiguration::Style::Glass
@@ -62,7 +58,7 @@ ButtonConfiguration buttonNamed(const std::string &title, bool prominent) {
     return configuration;
 }
 
-// What the pages share: the colors, a title, a line about it and what goes on or leaves.
+// What the pages share: a title, a line about it and what goes on or leaves.
 class Stage : public ViewController {
     public:
     void setFinished(std::function<void()> finished) {
@@ -73,17 +69,16 @@ class Stage : public ViewController {
     Stage() {
         setModalPresentationStyle(PresentationStyle::OverFullScreen);
         setModalPresentationCapturesStatusBarAppearance(true);
-        setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
     }
 
     void viewDidLoad() override {
         ViewController::viewDidLoad();
         view()->setTintColor(accentColor());
-        // The same behind the greeting and the pages that follow, so that only what is over it changes.
-        colors_ = WaterView::create();
+        // As the greeting's, so that only what is over it changes.
+        view()->setBackgroundColor(Color::systemBackground());
         title_ = makeLabel(32, FontWeight::Bold);
         title_->setNumberOfLines(2);
-        text_ = makeLabel(17, FontWeight::Regular, softColor());
+        text_ = makeLabel(17, FontWeight::Regular, Color::secondaryLabel());
         text_->setNumberOfLines(3);
         for (const auto &label : {title_, text_}) {
             label->setTextAlignment(TextAlignment::Center);
@@ -98,7 +93,6 @@ class Stage : public ViewController {
         key.key = Key::Escape;
         second_->setKeyboardShortcut(key);
         second_->setAction([this](const std::shared_ptr<Control> &) { finish(); });
-        view()->addSubview(colors_);
     }
 
     bool isWide() {
@@ -120,7 +114,6 @@ class Stage : public ViewController {
     // The buttons, at the foot of the page. Gives where they begin.
     double placeButtons() {
         const auto size = view()->bounds().size;
-        colors_->setFrame({0, 0, size.width, size.height});
         // A keyboard covers them, and leaves its room to what is looked for.
         const double bottom = view()->safeAreaInsets().bottom;
         const double foot = size.height - (bottom > leastKeyboard ? 34 : std::max(bottom, 16.0)) - 8;
@@ -142,7 +135,6 @@ class Stage : public ViewController {
         }
     }
 
-    std::shared_ptr<View> colors_;
     std::shared_ptr<Label> title_;
     std::shared_ptr<Label> text_;
     std::shared_ptr<Button> first_;
@@ -309,7 +301,7 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
         genreMask_->setEndPoint({1, 0.5});
         genreRoom_->layer()->setMask(genreMask_);
         genreRoom_->addSubview(genres_);
-        message_ = makeLabel(17, FontWeight::Regular, softColor());
+        message_ = makeLabel(17, FontWeight::Regular, Color::secondaryLabel());
         message_->setTextAlignment(TextAlignment::Center);
         message_->setNumberOfLines(3);
         wheel_ = std::make_shared<ActivityIndicatorView>(ActivityIndicatorViewStyle::Large);
@@ -538,7 +530,6 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
             configuration.title = name;
             configuration.titleFont = Font::systemFont(14, FontWeight::Medium);
             configuration.cornerRadius = ButtonConfiguration::capsule;
-            configuration.foregroundColor = Color::white();
             configuration.contentInsets = {7, 14, 7, 14};
             button->setConfiguration(configuration);
             genres_->addSubview(button);
@@ -557,7 +548,8 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
             const bool now = address == genre_;
             auto configuration = *button->configuration();
             configuration.style = ButtonConfiguration::Style::Filled;
-            configuration.backgroundColor = now ? accentColor() : Color::white().withAlphaComponent(0.14);
+            configuration.backgroundColor = now ? accentColor() : Color::tertiarySystemFill();
+            configuration.foregroundColor = now ? Color::white() : Color::label();
             button->setConfiguration(configuration);
             button->setAccessibilityTraits(
                 now ? AccessibilityTraits::Button | AccessibilityTraits::Selected : AccessibilityTraits::Button
@@ -680,7 +672,7 @@ class ArtistsPage final : public Stage, public CollectionViewDelegate, public Se
             count == 0 ? tr("Choose up to 10. Deezer adds them to your library and recommends music by them.")
                        : std::to_string(count) + tr(" of ") + std::to_string(mostArtists)
         );
-        text_->setTextColor(softColor());
+        text_->setTextColor(Color::secondaryLabel());
         navigationItem()->setSubtitle(count == 0 ? tr("Choose up to 10") : text_->text());
         const auto next = failed_ ? tr("Try Again") : tr("Continue");
         const bool goes = failed_ || (count > 0 && !saving_);
@@ -789,7 +781,6 @@ void presentArtists(const std::shared_ptr<ViewController> &over, std::function<v
     const auto navigation = std::make_shared<NavigationController>();
     navigation->setModalPresentationStyle(PresentationStyle::OverFullScreen);
     navigation->setModalPresentationCapturesStatusBarAppearance(true);
-    navigation->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
     navigation->setNavigationBarHidden(true);
     navigation->pushViewController(artists, false);
     navigation->view()->setTintColor(accentColor());
@@ -816,13 +807,19 @@ class AccountPage final : public Stage {
     void viewDidLoad() override {
         Stage::viewDidLoad();
         const auto weak = std::weak_ptr(self());
-        icon_ = makeAppIcon(iconSide);
-        title_->setText(tr("Sign In to Deezer"));
-        text_->setText(tr("Your library, your playlists and full songs need a Deezer account."));
+        icon_ = std::make_shared<ImageView>();
+        icon_->setContentGravity(lightmorph::ContentGravity::Center);
+        service_ = std::make_shared<SegmentedControl>();
+        service_->setSegments({{"Deezer"}, {"Spotify"}});
+        service_->setAccessibilityLabel(tr("Service"));
+        service_->addAction([](const std::shared_ptr<Control> &control) {
+            const auto chosen = std::static_pointer_cast<SegmentedControl>(control)->selectedSegmentIndex();
+            Engine::shared().perform(MusicActionSetService, 0, chosen == 1 ? "Spotify" : "Deezer");
+        }, ControlEvent::ValueChanged);
         first_->setConfiguration(buttonNamed(tr("Sign In"), true));
         first_->setAction([](const std::shared_ptr<Control> &) { Engine::shared().signIn(); });
         wheel_ = std::make_shared<ActivityIndicatorView>(ActivityIndicatorViewStyle::Large);
-        const std::vector<std::shared_ptr<View>> views{icon_, title_, text_, first_, second_, wheel_};
+        const std::vector<std::shared_ptr<View>> views{icon_, title_, text_, service_, first_, second_, wheel_};
         for (const auto &item : views) {
             view()->addSubview(item);
         }
@@ -842,16 +839,20 @@ class AccountPage final : public Stage {
         const double left = (size.width - width) / 2;
         const double titleHeight = title_->sizeThatFits({width, 100}).height;
         const double textHeight = text_->sizeThatFits({width, 100}).height;
-        double y = std::round((foot - iconSide - 28 - titleHeight - 10 - textHeight) / 2);
+        const auto service = service_->sizeThatFits({serviceWidth, 100});
+        double y = std::round((foot - iconSide - 28 - titleHeight - 10 - textHeight - 28 - service.height) / 2);
         icon_->setFrame({(size.width - iconSide) / 2, y, iconSide, iconSide});
         y += iconSide + 28;
         title_->setFrame({left, y, width, titleHeight});
         text_->setFrame({left, y + titleHeight + 10, width, textHeight});
+        y += titleHeight + 10 + textHeight + 28;
+        service_->setFrame({(size.width - serviceWidth) / 2, y, serviceWidth, service.height});
         wheel_->setCenter({size.width / 2, size.height / 2});
     }
 
     private:
-    static constexpr double iconSide = 112;
+    static constexpr double iconSide = 96;
+    static constexpr double serviceWidth = 260;
 
     std::shared_ptr<AccountPage> self() {
         return std::static_pointer_cast<AccountPage>(shared_from_this());
@@ -859,10 +860,16 @@ class AccountPage final : public Stage {
 
     void update() {
         const bool library = Engine::shared().state().library;
+        title_->setText(Engine::shared().named("Sign In to Deezer"));
+        text_->setText(Engine::shared().named("Your library, your playlists and full songs need a Deezer account."));
+        const bool spotify = Engine::shared().state().isSpotify();
+        service_->setSelectedSegmentIndex(spotify, true);
+        icon_->setImage(symbol(spotify ? "spotify" : "deezer", iconSide));
+        icon_->setTintColor(spotify ? Color(0.12f, 0.84f, 0.38f) : Color(0.64f, 0.22f, 1));
         // It comes once the greeting is gone, and not for whoever is in already.
         View::animate(fading, [&] {
             for (const auto &item : view()->subviews()) {
-                item->setAlpha(item == colors_ || item == wheel_ || (begun_ && !library) ? 1 : 0);
+                item->setAlpha(item == wheel_ || (begun_ && !library) ? 1 : 0);
             }
         });
         // Once the sheet that says who came in is gone.
@@ -872,7 +879,8 @@ class AccountPage final : public Stage {
         // That sheet is still ending its own way out.
         view()->window()->eventDispatcher()->addTimer(Timer::create(0, false, [weak = std::weak_ptr(self())](Timer &) {
             if (const auto page = weak.lock()) {
-                page->askForArtists();
+                // Spotify asks for them by itself.
+                Engine::shared().state().isSpotify() ? page->finish() : page->askForArtists();
             }
         }));
     }
@@ -897,7 +905,8 @@ class AccountPage final : public Stage {
         });
     }
 
-    std::shared_ptr<View> icon_;
+    std::shared_ptr<ImageView> icon_;
+    std::shared_ptr<SegmentedControl> service_;
     std::shared_ptr<ActivityIndicatorView> wheel_;
     bool begun_ = false;
     bool chooses_ = false;
@@ -945,15 +954,22 @@ void welcome(const std::shared_ptr<ViewController> &app, std::function<void()> f
             account->begin();
         }
     });
-    greeting->setBackgroundView(WaterView::create());
     if (isComputer) {
         TraitCollection computer;
         computer.userInterfaceIdiom = UserInterfaceIdiom::Mac;
         greeting->setTraitOverrides(computer);
     } else {
-        // The clock and the battery are over its colors.
+        // shortcut: black also in the light theme, as the kit writes "Swipe up" in white; follow the theme once it does not.
         greeting->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
     }
+    // Its glass has nothing to show over a plain background: the word is dark over white, and white over black.
+    const bool dark = !isComputer || app->traitCollection().userInterfaceStyle == UserInterfaceStyle::Dark;
+    const float light = dark ? 2.1f : 0.2f;
+    lightmorph::ColorMatrix matrix;
+    matrix.m11 = matrix.m22 = matrix.m33 = light;
+    const auto ink = std::make_shared<lightmorph::ColorMatrixFilter>();
+    ink->setColorMatrix(matrix);
+    greeting->handwritingView()->layer()->setFilters({ink});
     app->present(account, false, [account, greeting](bool) { account->present(greeting, false); });
 }
 

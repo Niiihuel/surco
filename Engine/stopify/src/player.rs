@@ -204,6 +204,20 @@ impl Player {
         }
     }
 
+    /// Nothing plays any more, nor follows.
+    pub fn empty(&self) {
+        let mut tasks = self.tasks.lock().unwrap();
+        let old = std::mem::take(&mut *tasks);
+        old.load.into_iter().chain(old.fill).for_each(|task| task.abort());
+        self.progress.lock().unwrap().phase = Phase::Waiting;
+        self.output.pause();
+        self.queue.lock().unwrap().empty();
+        self.state.send_modify(|state| {
+            let PlayerState { volume, shuffle, repeat, autoplay, .. } = *state;
+            *state = PlayerState { volume, shuffle, repeat, autoplay, ..PlayerState::default() };
+        });
+    }
+
     pub fn prepare(&self) {
         self.output.prepare();
     }
@@ -640,6 +654,27 @@ mod tests {
         tokio::time::sleep(OPEN_TIMEOUT + Duration::from_secs(2)).await;
         assert_eq!(loads(), 2);
         assert!(player.state().borrow().error.is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn nothing_of_what_played_is_left_in_an_empty_player() {
+        let (player, fake, tracks, dir) = player("empty");
+        player.set_repeat(true);
+        player.play_list(tracks, Some(0));
+        fake.until("load a 0 true").await;
+        on(&player).await;
+        player.empty();
+        player.on_audio(AudioEvent::Position(9000));
+        player.on_audio(AudioEvent::Ended);
+        player.toggle();
+        player.next();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let state = player.state().borrow().clone();
+        assert!(state.track.is_none() && state.upcoming.is_empty() && state.position_ms == 0 && state.repeat);
+        let calls = fake.0.lock().unwrap().clone();
+        assert_eq!(calls.last().unwrap(), "pause");
+        assert_eq!(calls.iter().filter(|call| call.starts_with("load")).count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

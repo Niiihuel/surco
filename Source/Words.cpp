@@ -141,6 +141,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Appears On", "Aparece en"},
     {"Similar Artists", "Artistas similares"},
     {"Browse Categories", "Explorar categorías"},
+    {"Quick Access", "Acceso rápido"},
     {"From What Plays", "A partir de lo que suena"},
     {"song", "canción"},
     {"songs", "canciones"},
@@ -185,6 +186,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Choose a JPEG or PNG picture", "La foto tiene que ser JPEG o PNG"},
 
     // The settings.
+    {"Service", "Servicio"},
     {"Settings", "Ajustes"},
     {"Settings…", "Ajustes…"},
     {"Music", "Música"},
@@ -195,6 +197,7 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"System", "Sistema"},
     {"Light", "Claro"},
     {"Dark", "Oscuro"},
+    {"Light, dark, or as the system is.", "Claro, oscuro o como esté el sistema."},
     {"Playback", "Reproducción"},
     {"Autoplay", "Reproducción automática"},
     {"When what you chose ends, music like it goes on.", "Cuando termine lo que elegiste, seguirá música parecida."},
@@ -204,6 +207,10 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Licenses", "Licencias"},
 
     // What is new.
+    {"Videos", "Videos"},
+    {"Show Videos", "Mostrar videos"},
+    {"Behind the songs and the artists that have one. Without them, only pictures.",
+     "Detrás de las canciones y los artistas que tengan uno. Sin ellos, solo las imágenes."},
     {"New Music", "Música nueva"},
     {"Tell Me About New Albums", "Avisar de álbumes nuevos"},
     {"When one of the artists of your library has one.", "Cuando un artista de tu biblioteca saque uno."},
@@ -250,12 +257,21 @@ const std::unordered_map<std::string_view, const char *> spanish{
     {"Sign in to see your library", "Inicia sesión para ver tu biblioteca"},
     {"Deezer ended this login. Sign in again.", "Deezer cerró esta sesión. Vuelve a iniciarla."},
     {"Deezer did not take this login", "Deezer no aceptó esta sesión"},
+    {"Deezer refused the login", "Deezer no aceptó esta sesión"},
     {"Deezer did not play it", "Deezer no la reprodujo"},
     {"Deezer did not resume playback", "Deezer no reanudó la reproducción"},
     {"the song took too long to load", "La canción tardó demasiado en cargar"},
     {"the browser did not start", "El navegador que reproduce no arrancó"},
     {"the browser that plays the audio closed", "Se cerró el navegador que reproduce"},
     {"Deezer cannot keep this", "Deezer no puede guardar esto"},
+    {"Deezer has nothing like this", "Deezer no tiene nada así"},
+    {"Deezer did not send the library", "Deezer no envió la biblioteca"},
+    {"Sign in to Spotify to play its songs", "Inicia sesión en Spotify para reproducir sus canciones"},
+    {"Spotify does not let this account play it", "Spotify no permite reproducirla con esta cuenta"},
+    {"Spotify has no audio of this song here", "Spotify no tiene el audio de esta canción aquí"},
+    {"This browser has no Widevine. Open Chromium once and let it install it, or use Chrome.",
+     "Este navegador no tiene Widevine. Abre Chromium una vez y deja que lo instale, o usa Chrome."},
+    {"Too many requests. Try again in a while.", "Demasiados pedidos. Prueba de nuevo en un rato."},
     {"Deezer has no radio there", "Deezer no tiene una radio de eso"},
     {"Install Chromium or Chrome to play here", "Instala Chromium o Chrome para reproducir aquí"},
     {"install Chromium or Chrome to sign in", "Instala Chromium o Chrome para iniciar sesión"},
@@ -285,7 +301,22 @@ const char *tr(const char *english) {
     return found == spanish.end() ? english : found->second;
 }
 
+// What both services say is written once, with the name of the first.
+constexpr std::string_view written = "Deezer";
+
+std::string trFor(const std::string &service, const char *english) {
+    std::string text = tr(english);
+    if (const auto at = text.find(written); at != std::string::npos) {
+        text.replace(at, written.size(), service);
+    }
+    return text;
+}
+
 std::string tr(const std::string &english) {
+    const std::string service = "Spotify";
+    if (const auto at = english.find(service); at != std::string::npos && !spanish.contains(english)) {
+        return trFor(service, std::string(english).replace(at, service.size(), written).c_str());
+    }
     const auto space = english.find(' ');
     if (!inSpanish() || space == std::string::npos || english.find_first_not_of("0123456789,") != space) {
         return tr(english.c_str());

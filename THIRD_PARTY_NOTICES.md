@@ -5,7 +5,7 @@ Surco is under the MIT License (`LICENSE`). It has or uses the work of others, e
 ## Stopify
 
 - **Location:** `Engine/stopify`, a copy of its engine that this app changed: the queue and what keeps it are
-  Stopify's, and Deezer and the videos are not
+  Stopify's, and Deezer, Spotify and the videos are not
 - **Upstream:** https://github.com/myself-tsuki/Stopify
 - **License:** MIT License, Copyright (c) 2026 Shashwat (`Engine/stopify/LICENSE`)
 
@@ -48,6 +48,18 @@ Surco is under the MIT License (`LICENSE`). It has or uses the work of others, e
 - **Upstream:** https://github.com/phosphor-icons/core
 - **License:** MIT License, Copyright (c) 2023 Phosphor Icons (`Resources/Symbols/LICENSE`)
 
+## Simple Icons
+
+- **Location:** `deezer` in `Resources/Symbols`, converted by `Resources/symbols.py`
+- **Upstream:** https://github.com/simple-icons/simple-icons
+- **License:** CC0 1.0 Universal
+
+## svgl
+
+- **Location:** `spotify` in `Resources/Symbols`, converted by `Resources/symbols.py`
+- **Upstream:** https://github.com/pheralb/svgl
+- **License:** MIT License, Copyright (c) 2022 Pablo Hdez (`Resources/Symbols/LICENSE.svgl`)
+
 ## LyricsPlus
 
 - **Location:** a service that the engine asks for the words of a song and when each is sung (`Engine/src/lyrics.rs`).
@@ -59,9 +71,16 @@ Surco is under the MIT License (`LICENSE`). It has or uses the work of others, e
 - **Location:** a service that the engine asks what the words of a song mean, once somebody turns the translation on
   (`Engine/src/lyrics.rs`). Nothing of it is in this repository
 
+## spot-secrets-go
+
+- **Location:** a file that the engine reads from the network to open a session of Spotify
+  (`Engine/stopify/src/spotify/session.rs`), and the last of its numbers that is there for when that fails
+- **Upstream:** https://github.com/xyloflake/spot-secrets-go
+
 ## Trademarks
 
-Deezer is a trademark of Deezer SA. YouTube, YouTube Music and Google Translate are trademarks of Google LLC. Apple,
+Deezer is a trademark of Deezer SA. Spotify is a trademark of Spotify AB. YouTube, YouTube Music and Google Translate are trademarks of Google LLC. Apple,
 Apple Music, AirPlay, Dynamic Island, iPhone, iPad and macOS are trademarks of Apple Inc. WhatsApp, Telegram, X and
-Facebook, and their marks where a link is shared, belong to their owners. This project is not affiliated with any of
+Facebook, and their marks where a link is shared, belong to their owners, as do those of Deezer and Spotify where one
+chooses between them. This project is not affiliated with any of
 them, nor endorsed or sponsored by them.

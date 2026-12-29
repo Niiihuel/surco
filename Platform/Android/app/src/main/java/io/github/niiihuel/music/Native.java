@@ -134,9 +134,9 @@ final class Native {
         Installer.install(app, text(file));
     }
 
-    private static void signIn() {
+    private static void signIn(boolean spotify) {
         MAIN.post(() -> {
-            if (activity != null) activity.signIn();
+            if (activity != null) activity.signIn(spotify);
         });
     }
 

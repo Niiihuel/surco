@@ -158,7 +158,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     phone.page = env->GetStaticMethodID(phone.native, "page", "(J[B[B[B)V");
     phone.script = env->GetStaticMethodID(phone.native, "script", "(J[B)V");
     phone.state = env->GetStaticMethodID(phone.native, "state", "([B[B[B[B[BJJZZ)V");
-    phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "()V");
+    phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "(Z)V");
     phone.pickAvatar = env->GetStaticMethodID(phone.native, "pickAvatar", "()V");
     phone.listen = env->GetStaticMethodID(phone.native, "listen", "()V");
     phone.routes = env->GetStaticMethodID(phone.native, "routes", "()Z");
@@ -178,9 +178,9 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jbyteArray files, jbyteArra
     options.dispatch = dispatch;
     options.open = open;
     options.run = run;
-    options.signIn = [] {
+    options.signIn = [](bool spotify) {
         if (const auto env = currentJNIEnv()) {
-            env->CallStaticVoidMethod(phone.native, phone.signIn);
+            env->CallStaticVoidMethod(phone.native, phone.signIn, jboolean(spotify));
             clearJNIException(env);
         }
     };

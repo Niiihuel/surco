@@ -93,6 +93,19 @@ int main() {
         std::puts("the bars of a film are not those it has");
         ++failures;
     }
+    // One of 40 by 32 whose light is only in some of its columns, as a video for a phone in a wide one.
+    const auto barsBeside = [](size_t first, size_t end) {
+        std::vector<uint8_t> still;
+        for (size_t i = 0; i < 40 * 32; ++i) {
+            const uint8_t light = i % 40 >= first && i % 40 < end ? 90 : 3;
+            still.insert(still.end(), {light, light, light, 255});
+        }
+        return music::hasBarsBeside(still, 40);
+    };
+    if (!barsBeside(5, 35) || barsBeside(0, 40) || barsBeside(8, 40) || !barsBeside(14, 26) || music::hasBarsBeside({}, 0)) {
+        std::puts("the bars beside a film are not told");
+        ++failures;
+    }
     // A cover of 20 by 20 with as many rows of one color, but for the noise of a JPEG, at its top.
     const auto blank = [](size_t rows, uint8_t light) {
         std::vector<uint8_t> cover;

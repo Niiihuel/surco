@@ -76,13 +76,13 @@ void SignInController::viewDidDisappear(bool animated) {
 
 void SignInController::start() {
     if (step_ == Step::Failed && !login_.empty()) {
-        // It did not work: from Deezer's page again.
+        // It did not work: from the service's page again.
         dismiss(true, [](bool) { Engine::shared().signIn(); });
         return;
     }
     const bool browser = login_.empty();
     show(
-        Step::Waiting, browser ? tr("Sign In to Deezer") : tr("Signing In…"),
+        Step::Waiting, browser ? Engine::shared().named("Sign In to Deezer") : tr("Signing In…"),
         browser ? tr("Finish in the window that just opened. This one will tell you when you are in.")
                 : tr("Checking your account. It only takes a moment.")
     );

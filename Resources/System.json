@@ -2,11 +2,10 @@
   "images": [
     {"name": "lens", "path": "lens.png", "scale": 1},
     {"name": "record-black", "path": "record-black.jpg", "scale": 1},
-    {"name": "record-pearl", "path": "record-pearl.jpg", "scale": 1},
-    {"name": "water", "path": "water.jpg", "scale": 1},
-    {"name": "waves", "path": "waves.png", "scale": 1}
+    {"name": "record-pearl", "path": "record-pearl.jpg", "scale": 1}
   ],
   "symbols": [
+    "deezer",
     "facebook",
     "infinity",
     "laptopcomputer",
@@ -18,6 +17,7 @@
     "repeat",
     "repeat.1",
     "shuffle",
+    "spotify",
     "telegram",
     "text.badge.plus",
     "text.line.first.and.arrowtriangle.forward",

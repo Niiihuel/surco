@@ -15,6 +15,8 @@ struct Shell {
     std::function<std::shared_ptr<morphglass::ViewController>()> front;
     // Goes to a page, from under what was presented.
     std::function<void(const Item &item)> open;
+    // Shows the settings, in their page or in a sheet.
+    std::function<void()> settings;
     // Shows the whole player, if something plays.
     std::function<void()> player;
     // Shows every part of the app, on a television.
@@ -24,6 +26,8 @@ struct Shell {
     // Only on a phone, which says it: the hole of the camera in the middle of the top of the screen, or nothing as large
     // as 0 where there is none.
     std::optional<lightmorph::Rect> camera;
+    // Only on a computer: takes the pointer of its mouse out of sight, or brings it back.
+    std::function<void(bool shows)> showPointer;
     // Only Android says it, whose kit knows it once the first pages are already made.
     bool television = false;
 };

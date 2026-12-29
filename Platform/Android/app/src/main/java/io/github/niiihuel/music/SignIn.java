@@ -23,15 +23,15 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Deezer's own page inside the app, for a television. It closes once it has a login, and the account is not left signed in
- * there. Google and the others refuse to sign in here: it is for the email and the password.
+ * Spotify's own page inside the app, or Deezer's for a television. It closes once it has a login, and the account is not left
+ * signed in there. Google and the others refuse to sign in here: it is for the email and the password.
  */
 @SuppressLint("ViewConstructor")
 final class SignIn extends LinearLayout {
-    private static final String PAGE = "https://www.deezer.com/login?redirect_type=page&redirect_link=%2F%3Ffrom%3Dsign-in";
-    /** The cookie that is the login. */
-    private static final String LOGIN = "arl=";
+    private static final String DEEZER = "https://www.deezer.com/login?redirect_type=page&redirect_link=%2F%3Ffrom%3Dsign-in";
+    private static final String SPOTIFY = "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
 
+    private final boolean spotify;
     private final Runnable close;
     private final WebView web;
     private final TextView address;
@@ -47,8 +47,9 @@ final class SignIn extends LinearLayout {
     private boolean answered;
 
     @SuppressLint({"SetJavaScriptEnabled", "SetTextI18n"})
-    SignIn(MusicActivity activity, Runnable close) {
+    SignIn(MusicActivity activity, boolean spotify, Runnable close) {
         super(activity);
+        this.spotify = spotify;
         this.close = close;
         setOrientation(VERTICAL);
         setBackgroundColor(Color.BLACK);
@@ -103,7 +104,7 @@ final class SignIn extends LinearLayout {
             }
         });
         addView(web, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
-        CookieManager.getInstance().removeAllCookies(gone -> web.loadUrl(PAGE));
+        CookieManager.getInstance().removeAllCookies(gone -> web.loadUrl(spotify ? SPOTIFY : DEEZER));
     }
 
     /** Clear of the bars, the camera and the keyboard. */
@@ -208,11 +209,13 @@ final class SignIn extends LinearLayout {
     }
 
     private void look() {
-        String cookies = CookieManager.getInstance().getCookie("https://www.deezer.com/");
+        String cookies = CookieManager.getInstance().getCookie(spotify ? "https://open.spotify.com/" : "https://www.deezer.com/");
         if (cookies == null) return;
+        // The cookie that is the login. The engine takes from the others what it needs.
+        String login = spotify ? "sp_dc=" : "arl=";
         for (String cookie : cookies.split("; ")) {
-            if (cookie.startsWith(LOGIN) && cookie.length() > LOGIN.length()) {
-                answer(cookie.substring(LOGIN.length()));
+            if (cookie.startsWith(login) && cookie.length() > login.length()) {
+                answer(spotify ? cookies : cookie);
                 return;
             }
         }

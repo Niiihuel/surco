@@ -35,6 +35,11 @@ impl Queue {
         self.fixed = false;
     }
 
+    /// How it plays stays, and what it plays does not.
+    pub fn empty(&mut self) {
+        *self = Self { shuffle: self.shuffle, repeat: self.repeat, autoplay: self.autoplay, ..Self::default() };
+    }
+
     /// A song the user picked on its own: what they queued stays, autoplay's picks go.
     pub fn choose(&mut self, track: Track) {
         self.upcoming.retain(|entry| !entry.auto);

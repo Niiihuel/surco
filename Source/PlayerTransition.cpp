@@ -203,7 +203,10 @@ class PlayerGrowth final : public AnimatedTransitioning {
         flying_->setFrame(place.picture);
         // The one of the page is only under it, as it melts into the color of a page that is not as wide yet.
         const double melted = whole_ ? part(place.openness, melting, 1) : 0;
-        flying_->layer()->setCornerRadius(coverRadius * (1 - melted));
+        // One that stays as it is ends with the corners that the page gives it.
+        flying_->layer()->setCornerRadius(
+            whole_ ? coverRadius * (1 - melted) : std::lerp(coverRadius, framedRadius, place.openness)
+        );
         flying_->setAlpha(1 - melted);
         auto picture = place.picture;
         picture.origin.x -= beside;
@@ -211,6 +214,7 @@ class PlayerGrowth final : public AnimatedTransitioning {
     }
 
     static constexpr double coverRadius = 6;
+    static constexpr double framedRadius = 12;
 
     std::shared_ptr<PlayerController> player_;
     std::shared_ptr<Transport> capsule_;

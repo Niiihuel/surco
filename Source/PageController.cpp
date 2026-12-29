@@ -76,8 +76,8 @@ Item withKind(Item item) {
 }
 
 std::shared_ptr<BarButtonItem> accountItem() {
-    // On a phone it is all in the sheet.
-    auto item = std::make_shared<BarButtonItem>(tr("Account"), isOnDesktop() ? std::function<void()>() : [] { showSettings(); });
+    // On a phone it is all in the settings.
+    auto item = std::make_shared<BarButtonItem>(tr("Account"), isOnDesktop() ? std::function<void()>() : [] { shell().settings(); });
     item->setSharesBackground(false);
     // Whoever signed in, or somebody.
     const auto look = [weak = std::weak_ptr(item), shown = std::make_shared<std::optional<std::string>>()] {
@@ -104,7 +104,7 @@ std::shared_ptr<BarButtonItem> accountItem() {
         item->setMenu(Menu::create({DeferredMenuElement::createUncached([](const auto &show) {
             const bool in = Engine::shared().state().library;
             std::vector<std::shared_ptr<MenuElement>> app{
-                Action::create(tr("Settings…"), symbol("gearshape"), {}, [](Action &) { showSettings(); })
+                Action::create(tr("Settings…"), symbol("gearshape"), {}, [](Action &) { shell().settings(); })
             };
             if (canUpdate()) {
                 app.push_back(Action::create(updateTitle(), symbol("arrow.clockwise"), {}, [](Action &) { showUpdate(); }));
@@ -408,7 +408,7 @@ void PageController::viewDidLoad() {
     if (results_) {
         const auto search = SearchController::create(results_);
         search->searchBar()->setPlaceholder(tr("Artists, Songs, and More"));
-        search->searchBar()->setScopeButtonTitles({"Deezer", tr("Your Library")});
+        search->searchBar()->setScopeButtonTitles({Engine::shared().state().service, tr("Your Library")});
         search->setSearchResultsUpdater(self());
         search->setDelegate(self());
         // The words do not go up beside the tabs, which would cover the long ones.
@@ -471,6 +471,7 @@ void PageController::viewDidLoad() {
         navigationItem()->setTitle({});
     }
     library_ = Engine::shared().state().library;
+    service_ = Engine::shared().state().service;
     own_ = Engine::shared().isOwn(address_);
     change_ = Engine::shared().change().count;
     found_ = Engine::shared().searches();
@@ -699,6 +700,10 @@ PageController::Hero PageController::hero() const {
         // The name is over it, and has to be read. All of the color is there where it ends, or its mirror image shows.
         return {left, side, end, 0, {0, std::max(150.0, end * 0.36), 0, (side - end) * 0.22}, true};
     }
+    if (width >= 720 && !low && !isCompact() && !isOnTelevision()) {
+        const double side = std::round(std::clamp(page.height * 0.34, 220.0, 320.0));
+        return {0, side, side, HeaderCell::besideCover(side), {}, false, true};
+    }
     // In the middle, with what it is about below it. A square is a bit narrow for a picture that is taller than it is
     // wide.
     const double end = std::min({width * 1.03, width < 720 ? 600.0 : 400.0, most});
@@ -739,9 +744,11 @@ void PageController::placeArtwork() {
         return;
     }
     auto place = hero();
-    if (!hasPicture()) {
+    if (!hasPicture() && !place.framed) {
         place.beside = -1;
     }
+    // Then it only gives its colors.
+    artwork_->setHidden(!hasPicture() || place.framed);
     const double height = place.end + 110;
     const double moved = scrolled();
     const double scale = 1 + std::max(0.0, -moved) / place.end;
@@ -763,10 +770,13 @@ void PageController::placeArtwork() {
 }
 
 void PageController::updateFilm() {
-#ifndef __ANDROID__
-    // shortcut: none on Android, as in the player, nor on a television, whose pages are drawn slowly already; until its
-    // engine is faster.
+    // shortcut: none on a television, whose pages are drawn slowly already; until its engine is faster.
     if (!isArtist() || !hasPicture() || isOnTelevision() || traitCollection().accessibilityReduceMotion) {
+        return;
+    }
+    if (!Engine::shared().settings().showsVideos) {
+        filmed_ = false;
+        artwork_->setFilm({});
         return;
     }
     const bool seen = appeared_ && !Engine::shared().isPlayerShown();
@@ -778,11 +788,10 @@ void PageController::updateFilm() {
     }
     Engine::shared().page("canvas:" + address_, [weak = std::weak_ptr(self())](const Page &page) {
         // Not every artist has one.
-        if (const auto controller = weak.lock()) {
+        if (const auto controller = weak.lock(); controller && controller->filmed_) {
             controller->artwork_->setFilm(page.detail, page.cover);
         }
     });
-#endif
 }
 
 void PageController::placePortrait() {
@@ -1026,7 +1035,7 @@ void PageController::placeWhere() {
     // Beside the title there is not room for all.
     bar->setPlaceholder(isCompact() ? tr("Artists, Songs, Lyrics, and More") : tr("Artists, Songs, and More"));
     where_->setHidden(!results_->submitted_ || bar->text().empty());
-    where_->setText(bar->selectedScopeButtonIndex() == 1 ? tr("in Your Library") : tr("in Deezer"));
+    where_->setText(bar->selectedScopeButtonIndex() == 1 ? tr("in Your Library") : Engine::shared().named("in Deezer"));
     where_->setFont(field->font());
     Label words;
     words.setFont(field->font());
@@ -1324,8 +1333,18 @@ void PageController::stateChanged() {
     if (updates_ != hasUpdate()) {
         viewWillAppear(false);
     }
-    if (state.library != library_) {
+    if (state.service != service_ || state.library != library_) {
+        const bool moved = std::exchange(service_, state.service) != state.service;
         library_ = state.library;
+        const auto navigation = moved ? navigationController() : nullptr;
+        if (navigation && navigation->viewControllers().front() != self()) {
+            // What it is about is only in the other service.
+            navigation->popToRootViewController(false);
+            return;
+        }
+        if (moved && results_) {
+            navigationItem()->searchController()->searchBar()->setScopeButtonTitles({state.service, tr("Your Library")});
+        }
         if (!address_.empty() && !hasHeader(address_)) {
             load();
         }
@@ -1691,6 +1710,10 @@ std::vector<DragItem> PageController::itemsForBeginningDrag(CollectionView &, co
         section.look == Look::Add || section.look == Look::Categories || section.look == Look::Queries) {
         return {};
     }
+    // The mouse drags the whole row.
+    if (isOnDesktop() && (section.look == Look::Shelf || section.look == Look::Feature)) {
+        return {};
+    }
     const auto &item = section.items[path.item];
     return canAddToPlaylist(item) ? std::vector{DragItem{SharedItem{item.name}, item}} : std::vector<DragItem>();
 }
@@ -2034,9 +2057,13 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
         }
     }
     if (section.look == Look::Shelf || section.look == Look::Feature) {
+        // A mouse drags it, as its wheel only goes up and down, and leaves it anywhere: a few notches of a wheel would
+        // not get to the next cover, and it would come back.
+        using Behavior = CollectionLayoutSectionOrthogonalScrollingBehavior;
         result->setOrthogonalScrollingBehavior(
-            CollectionLayoutSectionOrthogonalScrollingBehavior::ContinuousGroupLeadingBoundary
+            isOnDesktop() ? Behavior::Continuous : Behavior::ContinuousGroupLeadingBoundary
         );
+        result->setOrthogonalScrollingProperties({.supportsPointerDragScrolling = isOnDesktop()});
         result->setInterGroupSpacing(scaled(spacing));
     }
     // Without a name over them, the first covers would come closer over the bar, or touch the line of the kinds.

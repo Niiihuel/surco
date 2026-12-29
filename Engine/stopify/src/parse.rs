@@ -13,3 +13,7 @@ pub fn list(value: &Value) -> &[Value] {
 pub fn id(uri: &str) -> &str {
     uri.rsplit(':').next().unwrap_or(uri)
 }
+
+pub fn counted(songs: usize) -> String {
+    format!("{songs} {}", if songs == 1 { "song" } else { "songs" })
+}

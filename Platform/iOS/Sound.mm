@@ -4,7 +4,7 @@
 #import "Phone.h"
 #include "Engine.h"
 
-/// Where it sounds: Deezer's own site in a web view that nobody sees, which the engine drives. WebKit shows what plays on the
+/// Where it sounds: the service's own site in a web view that nobody sees, which the engine drives. WebKit shows what plays on the
 /// lock screen, and stops for a call or when the headphones go away. All of it is for the main thread.
 @interface Sound : NSObject <WKScriptMessageHandler, WKNavigationDelegate>
 @end

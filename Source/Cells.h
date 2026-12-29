@@ -334,6 +334,7 @@ class SongCell final : public PageCell {
 class HeaderCell final : public PageCell {
     public:
     // The picture is behind the page. All is beside it, from there on, or in the middle below it if that is negative.
+    // With `besideCover()` the header has it, as it is.
     // `save` is told whether to keep it in the library. Null where it cannot be.
     void configure(const Page &page, const std::string &address, double beside, std::function<void(bool)> save);
     void setBeside(double beside);
@@ -354,6 +355,10 @@ class HeaderCell final : public PageCell {
     }
     // Of what is in place of the picture that a playlist does not have yet.
     static constexpr double tileSide = 220;
+    // Where all begins beside a cover with this side.
+    static constexpr double besideCover(double side) {
+        return side + coverSpacing;
+    }
     // `room` is what the picture takes of it.
     static double heightFor(const Page &page, double width, double beside, double room);
 
@@ -361,9 +366,18 @@ class HeaderCell final : public PageCell {
     void layoutSubviews() override;
 
     private:
+    static constexpr double coverSpacing = 28;
+    // Zero for a picture that is behind.
+    double coverSide() const {
+        return std::max(0.0, beside_ - coverSpacing);
+    }
+
     std::string address_;
     std::optional<Shades> shades_;
     bool hasCover_ = false;
+    std::string coverURL_;
+    std::shared_ptr<morphglass::AsyncImageView> cover_;
+    std::shared_ptr<CoverName> name_;
     // In place of the picture that a playlist does not have yet.
     std::shared_ptr<morphglass::View> tile_;
     std::shared_ptr<morphglass::ImageView> mark_;

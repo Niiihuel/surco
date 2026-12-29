@@ -13,9 +13,11 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ServiceWorkerClient;
 import android.webkit.ServiceWorkerController;
+import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -39,10 +41,11 @@ import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
 
 import java.io.File;
+import java.util.Arrays;
 import java.util.Collections;
 
 /**
- * Where it sounds: Deezer's own site in a web view that nobody sees, which the engine drives, and the session that the lock
+ * Where it sounds: the service's own site in a web view that nobody sees, which the engine drives, and the session that the lock
  * screen reads. All of it is for the UI thread.
  */
 @OptIn(markerClass = UnstableApi.class)
@@ -168,6 +171,18 @@ final class Sound {
                 Native.said(number, Native.utf8(text));
             }
         }, "surcoHost");
+        page.setWebChromeClient(new WebChromeClient() {
+            /** Spotify's songs are locked, and the module of the phone that opens them asks first. Nothing else is given. */
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                String[] module = {PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID};
+                if ("open.spotify.com".equals(request.getOrigin().getHost()) && Arrays.equals(request.getResources(), module)) {
+                    request.grant(module);
+                } else {
+                    request.deny();
+                }
+            }
+        });
         page.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {

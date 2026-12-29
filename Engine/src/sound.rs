@@ -1,10 +1,10 @@
-//! The web view of a phone, that nobody sees and where Deezer's own player plays.
+//! The web view of a phone, that nobody sees and where the songs play.
 
 use std::ffi::{c_char, c_void};
 use std::sync::{Arc, Mutex};
 
-use stopify_engine::Result;
-use stopify_engine::deck::{Browser, PAGE, SCRIPT};
+use stopify_engine::deck::Browser;
+use stopify_engine::{self as engine, Result};
 use tokio::sync::mpsc;
 
 use crate::ffi::{Site, Texts};
@@ -40,7 +40,7 @@ pub struct Phone {
 unsafe impl Send for Phone {}
 
 impl Browser for Phone {
-    async fn open(&mut self, login: &str) -> Result<mpsc::UnboundedReceiver<String>> {
+    async fn open(&mut self, site: &engine::Site) -> Result<mpsc::UnboundedReceiver<String>> {
         let (by, said) = mpsc::unbounded_channel();
         let page = {
             let mut heard = lock(&self.heard);
@@ -48,7 +48,7 @@ impl Browser for Phone {
             heard.page
         };
         let mut texts = Texts::default();
-        let site = Site { page, address: texts.keep(PAGE), script: texts.keep(SCRIPT), login: texts.keep(login) };
+        let site = Site { page, address: texts.keep(site.address), script: texts.keep(site.script), login: texts.keep(&site.login) };
         (self.open)(self.context, &raw const site);
         Ok(said)
     }
@@ -83,16 +83,17 @@ mod tests {
 
     #[tokio::test]
     async fn what_an_old_page_says_does_not_matter() {
+        let site = engine::Site { service: engine::Service::Spotify, address: "", script: "", login: String::new() };
         let heard = Arc::<Mutex<Heard>>::default();
         let mut emptied = 0_u32;
         let mut phone = Phone { context: (&raw mut emptied).cast(), open, run, heard: heard.clone() };
         let say = |page, text: Option<&str>| lock(&heard).said(page, text.map(str::to_owned));
-        let mut first = phone.open("").await.unwrap();
+        let mut first = phone.open(&site).await.unwrap();
         say(1, Some("a"));
         assert_eq!(first.recv().await.as_deref(), Some("a"));
         phone.close();
         assert_eq!(first.recv().await, None);
-        let mut second = phone.open("").await.unwrap();
+        let mut second = phone.open(&site).await.unwrap();
         say(1, None);
         say(1, Some("b"));
         say(2, Some("c"));

@@ -11,7 +11,7 @@ namespace music {
 // Says that somebody is signing in, and then who did or why nobody could.
 class SignInController final : public morphglass::ViewController {
     public:
-    // With the login of Deezer's page, or without it where that opens in a window of the browser.
+    // With the login of the service's page, or without it where that opens in a window of the browser.
     static std::shared_ptr<SignInController> create(std::string login);
 
     protected:

@@ -258,6 +258,12 @@ void enlarge(View &view, lightmorph::Size size) {
 }
 
 std::string smallCover(std::string url) {
+    // Spotify has a number for each kind and size: these are of an album and of an artist.
+    for (const auto &[large, small] : {std::pair{"ab67616d0000b273", "ab67616d00001e02"}, {"ab6761610000e5eb", "ab67616100005174"}}) {
+        if (const auto at = url.find(large); at != std::string::npos) {
+            return url.replace(at, std::string_view(large).size(), small);
+        }
+    }
     return sized(std::move(url), "/250x250-");
 }
 
@@ -974,6 +980,14 @@ std::optional<FocusEffect> KindCell::focusEffect() const {
 
 // MARK: SongCell
 
+// A mouse drags it too: its wheel only goes up and down.
+class KindList final : public CollectionView {
+    public:
+    explicit KindList(std::shared_ptr<CollectionViewLayout> layout) : CollectionView(std::move(layout)) {
+        setSupportsPointerDragScrolling(true);
+    }
+};
+
 std::shared_ptr<KindBar>
 KindBar::create(const std::shared_ptr<ScrollView> &over, std::function<void(size_t)> choose) {
     const auto bar = std::make_shared<KindBar>();
@@ -1002,7 +1016,7 @@ KindBar::create(const std::shared_ptr<ScrollView> &over, std::function<void(size
         },
         configuration
     );
-    bar->list_ = std::make_shared<CollectionView>(layout);
+    bar->list_ = std::make_shared<KindList>(layout);
     bar->list_->setBackgroundColor(Color::clear());
     bar->list_->setShowsHorizontalScrollIndicator(false);
     bar->list_->setAlwaysBounceHorizontal(true);
@@ -1223,6 +1237,9 @@ constexpr double headerButton = 46;
 constexpr double headerPlay = 150;
 constexpr double headerSpacing = 14;
 constexpr double headerBelow = 8;
+constexpr double headerAbove = 8;
+// Under a cover, where the songs begin.
+constexpr double coverBelow = 20;
 
 std::shared_ptr<Label> makeHeaderTitle() {
     auto title = makeLabel(22, FontWeight::Bold);
@@ -1287,11 +1304,17 @@ void HeaderCell::configure(
         mark_->setContentGravity(lightmorph::ContentGravity::Center);
         tile_->addSubview(mark_);
         contentView()->addSubview(tile_);
+        cover_ = makeCover(10);
+        name_ = std::make_shared<CoverName>();
+        cover_->addSubview(name_);
+        contentView()->addSubview(cover_);
     }
     address_ = address;
     save_ = std::move(save);
     saved_ = page.saved;
     hasCover_ = !page.cover.empty();
+    coverURL_ = largeCover(page.cover);
+    name_->show({.address = address, .name = page.title, .cover = page.cover});
     plays_ = !page.sections.empty();
     tile_->setHidden(hasCover_ || page.title.empty());
     title_->setText(page.title);
@@ -1307,6 +1330,11 @@ void HeaderCell::configure(
 
 void HeaderCell::setBeside(double beside) {
     beside_ = beside;
+    const bool framed = hasCover_ && coverSide() > 0;
+    cover_->setHidden(!framed);
+    if (framed) {
+        cover_->setURL(coverURL_);
+    }
     title_->setFont(Font::systemFont(beside >= 0 ? 34 : 22, FontWeight::Bold));
     for (const auto &label : {title_, subtitle_, detail_}) {
         label->setTextAlignment(beside >= 0 ? TextAlignment::Natural : TextAlignment::Center);
@@ -1356,6 +1384,9 @@ double HeaderCell::heightFor(const Page &page, double width, double beside, doub
     if (page.cover.empty() && page.title.empty()) {
         return headerButton + 20;
     }
+    if (beside > coverSpacing) {
+        return headerAbove + beside - coverSpacing + coverBelow;
+    }
     if (page.cover.empty()) {
         room = tileSide + (beside >= 0 ? 20 : 28);
     }
@@ -1377,14 +1408,18 @@ void HeaderCell::layoutSubviews() {
     const bool words = !title_->isHidden();
     const bool middle = words && beside_ < 0;
     const double left = words ? std::max(0.0, beside_) : 0;
-    tile_->setFrame({middle ? (size.width - tileSide) / 2 : 0, 8, tileSide, tileSide});
-    mark_->setFrame({0, 0, tileSide, tileSide});
+    const double side = coverSide() > 0 ? coverSide() : tileSide;
+    tile_->setFrame({middle ? (size.width - side) / 2 : 0, headerAbove, side, side});
+    mark_->setFrame({0, 0, side, side});
+    cover_->setFrame(tile_->frame());
+    name_->setFrame({0, 0, side, side});
     const double width = std::max(0.0, size.width - left);
     const double subtitle = subtitle_->text().empty() ? 0 : 27;
     const double detail = detail_->text().empty() ? 0 : 22;
     // Up from the buttons: the picture takes what is left.
-    const double buttons = words ? size.height - headerBelow - headerButton : 0;
-    const double bottom = plays_ ? buttons - (middle ? headerSpacing : 20) : size.height - headerBelow;
+    const double below = coverSide() > 0 ? coverBelow : headerBelow;
+    const double buttons = words ? size.height - below - headerButton : 0;
+    const double bottom = plays_ ? buttons - (middle ? headerSpacing : 20) : size.height - below;
     if (words) {
         const double title = titleHeight(*title_, width);
         detail_->setFrame({left, bottom - 18, width, 18});

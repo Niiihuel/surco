@@ -44,6 +44,8 @@ function page({ early = false, limited = false, host = "www.deezer.com", mediaSe
       play() { player.playing = true; },
       seek(fraction) { player.position = fraction * (limited ? 30 : 180); },
       setVolume(level) { player.volume = level; },
+      getAudioQuality: () => player.quality,
+      setAudioQuality(quality) { player.quality = quality; },
     },
   };
   const document = new EventTarget();
@@ -67,6 +69,16 @@ function page({ early = false, limited = false, host = "www.deezer.com", mediaSe
   }
   return { window, deck: window.surco, player, events, loads, stops, step, start, Media };
 }
+
+test("a song is asked for in 320 kbit/s, and one who chose more keeps it", () => {
+  for (const [chosen, heard] of [["standard", "high"], ["lossless", "lossless"]]) {
+    const { player, start, loads } = page();
+    player.quality = chosen;
+    start();
+    assert.equal(player.quality, heard);
+    assert.deepEqual(loads, ["a"]);
+  }
+});
 
 test("the ad check is off before the site first uses the player and on late injection", () => {
   for (const early of [true, false]) {

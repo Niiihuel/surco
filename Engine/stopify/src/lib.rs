@@ -1,7 +1,8 @@
 //! The engine of the music, the same on Android, iOS, Linux and macOS.
 //!
-//! It signs in to Deezer, reads its catalog and the library, and keeps the queue. It never decrypts audio: Deezer's own
-//! player plays it, in a [`deck::Browser`] of each system. On computers that is [`chromium::Chromium`].
+//! It signs in to Deezer or to Spotify, as the user chooses, reads the catalog and the library, and keeps the queue. It never
+//! decrypts audio: a browser plays it, with Deezer's own player or with the module that browsers have for Spotify's songs. That
+//! is a [`deck::Browser`] of each system. On computers, [`chromium::Chromium`].
 //!
 //! Every method must be called inside a Tokio runtime.
 
@@ -13,8 +14,11 @@ mod film;
 pub mod models;
 mod mp4;
 mod parse;
+mod patience;
 pub mod player;
 mod queue;
+mod service;
+mod spotify;
 mod store;
 
 use std::collections::HashMap;
@@ -22,9 +26,11 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-pub use deezer::LOGIN_ENDED;
+use tokio::sync::watch;
 
-/// Deezer's site is asked as a browser of a computer does.
+pub use service::{Service, Site};
+
+/// The services' sites are asked as a browser of a computer does.
 const BROWSER: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36";
 /// The folder of the browser that signs in.
 const SIGN_IN: &str = "sign-in";
@@ -84,20 +90,37 @@ impl From<std::io::Error> for Error {
 pub struct Config {
     /// The app's private folder.
     pub data_dir: PathBuf,
-    /// Deezer's labels and shelves come in this language, such as `es`.
+    /// Labels and shelves come in this language, such as `es`.
     pub language: String,
 }
 
-pub struct Engine {
+/// What both services use.
+pub struct Shared {
     config: Config,
     http: reqwest::Client,
+    patience: patience::Patience,
     store: store::Store,
+    moves: watch::Sender<()>,
+    known: watch::Sender<()>,
+}
+
+pub struct Engine {
+    shared: Arc<Shared>,
+    deezer: deezer::Deezer,
+    spotify: Arc<spotify::Spotify>,
     lyrics: Mutex<HashMap<String, Arc<models::Lyrics>>>,
-    account: deezer::State,
     /// The name YouTube gives this device. Held while it does, so callers queue behind it.
     visitor: tokio::sync::Mutex<String>,
     /// Reads the videos.
     families: film::Families,
+}
+
+impl std::ops::Deref for Engine {
+    type Target = Shared;
+
+    fn deref(&self) -> &Shared {
+        &self.shared
+    }
 }
 
 /// Checks certificates against the authorities of the system. Android's own check downloads the list of
@@ -131,24 +154,22 @@ impl Engine {
             let tls = tls()?;
             move || client().tls_backend_preconfigured(tls.clone())
         };
-        let store = store::Store::open(&config.data_dir)?;
-        Ok(Arc::new(Self {
+        let shared = Arc::new(Shared {
             http: client().build()?,
+            patience: patience::Patience::default(),
+            store: store::Store::open(&config.data_dir)?,
+            moves: watch::Sender::default(),
+            known: watch::Sender::default(),
+            config,
+        });
+        Ok(Arc::new(Self {
+            deezer: deezer::Deezer::new(shared.clone()),
+            spotify: spotify::Spotify::new(shared.clone()),
             families: film::Families::new(client)?,
             lyrics: Mutex::default(),
-            account: store.read(|saved| deezer::State::new(&saved.deezer)),
             visitor: tokio::sync::Mutex::default(),
-            config,
-            store,
+            shared,
         }))
-    }
-
-    /// Deletes the browser that signed in, which may know other accounts of the user.
-    fn forget_browser(&self) -> Result<()> {
-        match std::fs::remove_dir_all(self.config.data_dir.join(SIGN_IN)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
-            _ => Ok(()),
-        }
     }
 
     /// For what the app reads by itself.

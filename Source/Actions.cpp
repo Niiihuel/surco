@@ -338,7 +338,7 @@ std::string linkOf(const std::string &address) {
     if (!isCatalog(address) || isPassing(address) || !name) {
         return {};
     }
-    return "https://www.deezer.com/" + address.substr(kind, name - kind - 1) + "/" + address.substr(name);
+    return (address.starts_with("spotify:") ? "https://open.spotify.com/" : "https://www.deezer.com/") + address.substr(kind, name - kind - 1) + "/" + address.substr(name);
 }
 
 void share(const Item &item, std::weak_ptr<View> source) {

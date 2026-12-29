@@ -6,6 +6,7 @@
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Controllers/TabBarController/TabBarController.h"
+#include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/Form/Form.h"
 #include "PageController.h"
@@ -22,16 +23,18 @@ constexpr double buttonHeight = 36;
 constexpr const char *source = "https://github.com/Niiihuel/surco";
 constexpr const char *licenses = "https://github.com/Niiihuel/surco/blob/main/THIRD_PARTY_NOTICES.md";
 
-// At the left of a television, what the row with the remote is about: its picture and what it does, in the middle.
+// At the left of a page, what the row with the remote or the pointer is about: its picture and what it does, in the middle.
 class TopicView final : public View {
     public:
-    static constexpr double side = 300;
+    static double side() {
+        return isOnTelevision() ? 300 : 132;
+    }
 
     void create(std::shared_ptr<View> picture, const std::string &title, const std::string &detail) {
         picture_ = std::move(picture);
-        title_ = makeLabel(48, FontWeight::Bold);
+        title_ = makeLabel(isOnTelevision() ? 48 : 26, FontWeight::Bold);
         title_->setText(title);
-        detail_ = makeLabel(29, FontWeight::Regular, Color::secondaryLabel());
+        detail_ = makeLabel(isOnTelevision() ? 29 : 15, FontWeight::Regular, Color::secondaryLabel());
         detail_->setText(detail);
         for (const auto &label : {title_, detail_}) {
             label->setNumberOfLines(0);
@@ -47,13 +50,16 @@ class TopicView final : public View {
         const auto size = bounds().size;
         const double title = title_->sizeThatFits({size.width, size.height}).height;
         const double detail = detail_->sizeThatFits({size.width, size.height}).height;
-        const double top = (size.height - side - 40 - title - 12 - detail) / 2;
+        const double side = TopicView::side();
+        const double below = isOnTelevision() ? 40 : 20;
+        const double between = isOnTelevision() ? 12 : 6;
+        const double top = (size.height - side - below - title - between - detail) / 2;
         // The next one may have taken it already.
         if (picture_->superview().get() == this) {
             picture_->setFrame({(size.width - side) / 2, top, side, side});
         }
-        title_->setFrame({0, top + side + 40, size.width, title});
-        detail_->setFrame({0, top + side + 40 + title + 12, size.width, detail});
+        title_->setFrame({0, top + side + below, size.width, title});
+        detail_->setFrame({0, top + side + below + title + between, size.width, detail});
     }
 
     private:
@@ -62,9 +68,11 @@ class TopicView final : public View {
     std::shared_ptr<Label> detail_;
 };
 
-// For a navigation controller of its own, or the one of a tab on a television.
+// For a sheet with a navigation controller of its own, or a page in the one of its tab.
 class SettingsController final : public ViewController {
     public:
+    explicit SettingsController(bool page) : page_(page) {}
+
     // Where a remote begins, each time the page comes.
     std::shared_ptr<View> preferredFocusedView() override {
         return std::exchange(focused_, true) ? nullptr : form_;
@@ -80,12 +88,12 @@ class SettingsController final : public ViewController {
                 controller->dismiss(true);
             }
         };
-        if (!isOnTelevision()) {
+        if (!page_) {
             navigationItem()->setLeftBarButtonItem(BarButtonItem::systemItem(BarButtonSystemItem::Close, close));
         }
         account_ = std::make_shared<LeadRow>();
         picture_ = AsyncImageView::create();
-        const double side = isOnTelevision() ? TopicView::side : LeadRow::side;
+        const double side = page_ ? TopicView::side() : LeadRow::side;
         const auto nobody = std::make_shared<ImageView>(symbol("person.crop.circle.fill", side));
         nobody->setTintColor(Color::secondaryLabel());
         picture_->setPlaceholder(nobody);
@@ -104,8 +112,13 @@ class SettingsController final : public ViewController {
                 command.handler = [this, key] { move(key == Key::Up ? FocusHeading::Up : FocusHeading::Down); };
                 addKeyCommand(command);
             }
-        } else {
+        }
+        if (!page_) {
             account_->create(picture_);
+        } else if (isOnDesktop()) {
+            const auto pointer = std::make_shared<HoverGestureRecognizer>();
+            pointer->addTarget(self(), &SettingsController::pointed);
+            form_->addGestureRecognizer(pointer);
         }
         view()->addSubview(form_);
         setContentScrollView(form_, ScreenEdge::Top);
@@ -126,7 +139,7 @@ class SettingsController final : public ViewController {
         Engine::shared().observe(self(), [weak] {
             const auto controller = weak.lock();
             const auto &state = Engine::shared().state();
-            if (controller && controller->library_ != state.library) {
+            if (controller && (controller->library_ != state.library || controller->service_ != state.service)) {
                 controller->update();
             } else if (controller) {
                 controller->picture_->setURL(state.avatar);
@@ -136,7 +149,7 @@ class SettingsController final : public ViewController {
 
     void viewWillAppear(bool animated) override {
         ViewController::viewWillAppear(animated);
-        const bool desktop = isOnDesktop();
+        const bool desktop = isOnDesktop() && !page_;
         navigationController()->setNavigationBarHidden(desktop);
         heading_->setHidden(!desktop);
         done_->setHidden(!desktop);
@@ -150,6 +163,8 @@ class SettingsController final : public ViewController {
             const bool plays = !Engine::shared().state().address.empty();
             navigationItem()->setRightBarButtonItem(plays ? playingItem() : nullptr);
             focused_ = false;
+        } else if (page_) {
+            navigationItem()->setLargeTitleDisplayMode(LargeTitleDisplayMode::Inline);
         }
         update();
     }
@@ -165,6 +180,19 @@ class SettingsController final : public ViewController {
             }
             // Not to the edge: what is beyond the safe area would let it scroll to that side.
             form_->setFrame({beside, 0, size.width - safe.right - beside, size.height});
+            return;
+        }
+        if (page_) {
+            // Both in the middle of a wide window: a row as long as that is hard to read.
+            const auto safe = view()->safeAreaInsets();
+            const double room = size.width - safe.left - safe.right;
+            const double topic = std::clamp(room * 0.34, 180.0, 320.0);
+            const double width = std::min(room - topic - margin, 640.0);
+            const double left = safe.left + (room - topic - width) / 2;
+            if (topicView_) {
+                topicView_->setFrame({left, safe.top, topic, size.height - safe.top - safe.bottom});
+            }
+            form_->setFrame({left + topic, 0, width, size.height});
             return;
         }
         if (heading_->isHidden()) {
@@ -185,22 +213,33 @@ class SettingsController final : public ViewController {
     }
 
     void update() {
-        library_ = Engine::shared().state().library;
-        picture_->setURL(Engine::shared().state().avatar);
+        const auto &state = Engine::shared().state();
+        library_ = state.library;
+        if (std::exchange(service_, state.service) != state.service) {
+            name_.clear();
+        }
+        picture_->setURL(state.avatar);
         FormSection account{tr("Account"), {}, {}};
+        account.rows.push_back(FormRow::picker(tr("Service"), {{"Deezer"}, {"Spotify"}}, state.isSpotify(), [](size_t chosen) {
+            Engine::shared().perform(MusicActionSetService, 0, chosen ? "Spotify" : "Deezer");
+        }));
         if (library_) {
-            // A television has it larger, and no photos.
-            if (!isOnTelevision()) {
+            // A page has it larger beside this, and a television has no photos.
+            if (!page_) {
                 account.rows.push_back(FormRow::content(account_));
+            }
+            if (!isOnTelevision() && !state.isSpotify()) {
                 account.rows.push_back(FormRow::button(tr("Change Photo…"), [] { Engine::shared().pickAvatar(); }));
             }
-            account.rows.push_back(FormRow::button(tr("Choose Artists…"), [] { chooseArtists(); }));
+            if (!state.isSpotify()) {
+                account.rows.push_back(FormRow::button(tr("Choose Artists…"), [] { chooseArtists(); }));
+            }
             account.rows.push_back(
                 FormRow::button(tr("Sign Out"), [] { Engine::shared().perform(MusicActionSignOut); }, true)
             );
         } else {
             account.rows.push_back(FormRow::button(tr("Sign In…"), [] { Engine::shared().signIn(); }));
-            account.footer = tr("Your library, your playlists and full songs need a Deezer account.");
+            account.footer = Engine::shared().named("Your library, your playlists and full songs need a Deezer account.");
         }
         std::vector<FormSection> sections{std::move(account)};
 
@@ -218,6 +257,11 @@ class SettingsController final : public ViewController {
         sections.push_back({tr("Playback"), {FormRow::toggle(tr("Autoplay"), Engine::shared().state().autoplay, [](bool on) {
             Engine::shared().perform(MusicActionAutoplay, on);
         })}, {}});
+        sections.push_back({tr("Videos"), {FormRow::toggle(tr("Show Videos"), Engine::shared().settings().showsVideos, [](bool on) {
+            auto settings = Engine::shared().settings();
+            settings.showsVideos = on;
+            Engine::shared().setSettings(settings);
+        })}, tr("Behind the songs and the artists that have one. Without them, only pictures.")});
         if (library_) {
             sections.push_back({tr("New Music"), {FormRow::toggle(
                 tr("Tell Me About New Albums"), Engine::shared().settings().tellsAlbums, [](bool on) {
@@ -251,25 +295,34 @@ class SettingsController final : public ViewController {
             FormRow::link(tr("Source Code"), "GitHub", visit("Source Code", source)),
             FormRow::link(tr("Licenses"), {}, visit("Licenses", licenses)),
         }, {}});
-        if (!isOnTelevision()) {
+        if (!page_) {
             // Which says it at the left.
             auto &rows = sections.back().rows;
             rows.insert(rows.begin(), FormRow::labeled(tr("Version"), MUSIC_VERSION));
         }
-        if (isOnTelevision()) {
+        if (page_) {
             topics_.clear();
             for (auto &section : sections) {
-                // It is said at the left.
-                topics_.push_back({section.header, std::exchange(section.footer, {})});
+                // It is said at the left, where a finger only gets that of the first one.
+                const bool beside = topics_.empty() || isOnTelevision() || isOnDesktop();
+                topics_.push_back({section.header, beside ? std::exchange(section.footer, {}) : std::string()});
             }
         }
         form_->setSections(std::move(sections));
-        if (isOnTelevision()) {
-            showTopic(0);
+        if (page_) {
+            showTopic(topic_ < topics_.size() ? topic_ : 0);
         }
         // It may answer at once.
         if (library_) {
             readAccount();
+        }
+    }
+
+    void pointed(GestureRecognizer &pointer) {
+        const auto place = pointer.locationInView(form_);
+        const auto path = place ? form_->indexPathForRowAtPoint(*place) : std::nullopt;
+        if (path && path->section != topic_ && path->section < topics_.size()) {
+            showTopic(path->section, true);
         }
     }
 
@@ -295,11 +348,11 @@ class SettingsController final : public ViewController {
         auto [title, detail] = topics_[section];
         std::shared_ptr<View> picture;
         const auto plate = [&](const char *name) {
-            const auto image = std::make_shared<ImageView>(symbol(name, TopicView::side * 0.44));
+            const auto image = std::make_shared<ImageView>(symbol(name, TopicView::side() * 0.44));
             image->setContentGravity(lightmorph::ContentGravity::Center);
             image->setTintColor(Color::label());
             image->setBackgroundColor(Color::tertiarySystemFill());
-            image->layer()->setCornerRadius(TopicView::side * 0.225);
+            image->layer()->setCornerRadius(TopicView::side() * 0.225);
             image->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
             picture = image;
         };
@@ -307,11 +360,17 @@ class SettingsController final : public ViewController {
             picture = picture_;
             if (library_) {
                 title = name_.empty() ? tr("Your Account") : name_;
-                detail = "Deezer";
+                detail = service_;
             }
+        } else if (title == tr("General")) {
+            plate("circle.righthalf.filled");
+            detail = tr("Light, dark, or as the system is.");
         } else if (title == tr("Playback")) {
             plate("infinity");
             detail = tr("When what you chose ends, music like it goes on.");
+        } else if (title == tr("Videos")) {
+            plate("video.fill");
+            detail = tr("Behind the songs and the artists that have one. Without them, only pictures.");
         } else if (title == tr("New Music")) {
             plate("sparkles");
             detail = tr("Surco tells you when an artist of your library has a new album.");
@@ -319,7 +378,7 @@ class SettingsController final : public ViewController {
             plate("arrow.clockwise");
             detail = tr("Surco looks for new versions and tells you when there is one.");
         } else {
-            picture = makeAppIcon(TopicView::side);
+            picture = makeAppIcon(TopicView::side());
             title = "Surco";
             detail = std::string(tr("Version")) + " " + MUSIC_VERSION;
         }
@@ -350,20 +409,21 @@ class SettingsController final : public ViewController {
             if (!controller) {
                 return;
             }
-            if (!isOnTelevision()) {
-                controller->account_->configure(page.title.empty() ? tr("Your Account") : page.title, "Deezer");
+            if (!controller->page_) {
+                controller->account_->configure(page.title.empty() ? tr("Your Account") : page.title, controller->service_);
             } else if (std::exchange(controller->name_, page.title) != page.title && controller->topic_ == 0) {
                 controller->showTopic(0);
             }
         });
     }
 
+    const bool page_;
     std::shared_ptr<LeadRow> account_;
     std::shared_ptr<AsyncImageView> picture_;
     std::shared_ptr<Form> form_;
     std::shared_ptr<Label> heading_;
     std::shared_ptr<Button> done_;
-    // Only on a television: what each section says at the left, the one that shows, and whose account it is.
+    // Only of a page: what each section says at the left, the one that shows, and whose account it is.
     static constexpr double topicWidth = 560;
     struct Topic {
         std::string title;
@@ -375,12 +435,13 @@ class SettingsController final : public ViewController {
     std::string name_;
     bool focused_ = false;
     bool library_ = false;
+    std::string service_;
 };
 } // namespace
 
 void showSettings() {
     const auto navigation = std::make_shared<NavigationController>();
-    navigation->pushViewController(std::make_shared<SettingsController>(), false);
+    navigation->pushViewController(std::make_shared<SettingsController>(false), false);
     navigation->setModalPresentationStyle(PresentationStyle::FormSheet);
     navigation->setPreferredContentSize({460, 600});
     closeWithEscape(*navigation);
@@ -389,7 +450,7 @@ void showSettings() {
 }
 
 std::shared_ptr<ViewController> makeSettings() {
-    return std::make_shared<SettingsController>();
+    return std::make_shared<SettingsController>(true);
 }
 
 } // namespace music

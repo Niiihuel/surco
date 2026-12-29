@@ -18,7 +18,7 @@ size_t bytesOf(const morphglass::Image &image) {
 constexpr size_t mostSearches = 30;
 
 Page copy(const MusicPage &page) {
-    Page result{tr(page.error), page.title, page.subtitle, tr(std::string(page.detail)), page.description, page.cover, {}, page.saved};
+    Page result{tr(std::string(page.error)), page.title, page.subtitle, tr(std::string(page.detail)), page.description, page.cover, {}, page.saved};
     for (size_t i = 0; i < page.count; ++i) {
         const auto &from = page.sections[i];
         Section section{tr(from.title), static_cast<Look>(from.look), {}};
@@ -54,11 +54,11 @@ Page copy(const MusicPage &page) {
 
 State copy(const MusicState &state) {
     return {
-        state.address,      state.title,         state.artist,  state.cover,    tr(state.error),
+        state.address,      state.title,         state.artist,  state.cover,    tr(std::string(state.error)),
         state.position,     state.duration,      state.queue,   state.album,
         state.albumAddress, state.artistAddress, state.volume,  state.playing,  state.buffering,
         state.shuffle,      state.repeat,        state.autoplay, state.favorite, state.library,
-        state.update,       state.avatar
+        state.update,       state.avatar,        state.service
     };
 }
 } // namespace
@@ -128,7 +128,7 @@ std::string Engine::start(Options options) {
     };
     configuration.done = [](void *context, uint64_t request, const char *error, const char *answer) {
         const auto self = static_cast<Engine *>(context);
-        self->options_.dispatch([self, request, error = std::string(tr(error)), answer = std::string(answer)] {
+        self->options_.dispatch([self, request, error = tr(std::string(error)), answer = std::string(answer)] {
             if (const auto found = self->done_.extract(request)) {
                 found.mapped()(error, answer);
             }
@@ -211,7 +211,11 @@ void Engine::perform(MusicAction action, double number, const std::string &text,
 }
 
 void Engine::signIn(const std::string &login) {
-    login.empty() && options_.signIn ? options_.signIn() : signingIn_(login);
+    login.empty() && options_.signIn ? options_.signIn(state_.isSpotify()) : signingIn_(login);
+}
+
+std::string Engine::named(const char *english) const {
+    return trFor(state_.service, english);
 }
 
 bool Engine::isFavorite(const Item &song) const {
@@ -258,6 +262,17 @@ void Engine::changed(const std::string &address, bool gone) {
 static constexpr std::array searchParts{&Item::address, &Item::name,         &Item::subtitle,     &Item::cover,
                                         &Item::detail,  &Item::albumAddress, &Item::artistAddress};
 
+// Its address says nothing to the service that was chosen.
+static bool isOfTheOther(const Item &item) {
+    return isCatalog(item.address) && item.address.starts_with("spotify:") != Engine::shared().state().isSpotify();
+}
+
+std::vector<Item> Engine::searches() const {
+    auto own = searches_;
+    std::erase_if(own, isOfTheOther);
+    return own;
+}
+
 void Engine::rememberSearch(const Item &item) {
     std::erase_if(searches_, [&](const Item &other) { return other.address == item.address; });
     searches_.insert(searches_.begin(), item);
@@ -267,7 +282,7 @@ void Engine::rememberSearch(const Item &item) {
 }
 
 void Engine::forgetSearches() {
-    searches_.clear();
+    std::erase_if(searches_, [](const Item &item) { return !isOfTheOther(item); });
     writeSearches();
     notify();
 }
@@ -285,7 +300,7 @@ void Engine::readSearches() {
             std::getline(parts, item.*part, '\t');
         }
         item.isExplicit = parts.get() == '1';
-        // Older versions also searched in other services.
+        // Nor what is not known.
         if (kind >= MusicKindTrack && kind <= MusicKindPlaylist && isCatalog(item.address)) {
             item.kind = static_cast<MusicKind>(kind);
             searches_.push_back(std::move(item));
@@ -325,6 +340,8 @@ void Engine::readSettings() {
             settings_.tellsAlbums = number != 0;
         } else if (name == "translation") {
             settings_.translatesLyrics = number != 0;
+        } else if (name == "videos") {
+            settings_.showsVideos = number != 0;
         } else if (name == "welcomed") {
             settings_.welcomed = number != 0;
         }
@@ -336,7 +353,7 @@ void Engine::setSettings(const Settings &settings) {
     std::ofstream file(std::filesystem::path(options_.dataDirectory) / "settings.txt", std::ios::trunc);
     file << "appearance " << int(settings.appearance) << "\nautoplay " << settings.autoplay << "\nupdates "
          << settings.checksForUpdates << "\nalbums " << settings.tellsAlbums << "\ntranslation " << settings.translatesLyrics
-         << "\nwelcomed " << settings.welcomed << '\n';
+         << "\nvideos " << settings.showsVideos << "\nwelcomed " << settings.welcomed << '\n';
     if (options_.appearance) {
         options_.appearance(settings.appearance);
     }
@@ -364,7 +381,7 @@ void Engine::observe(const std::shared_ptr<void> &owner, std::function<void()> c
 }
 
 void Engine::take(State state) {
-    if (state.library != state_.library) {
+    if (state.library != state_.library || state.service != state_.service) {
         favorites_.clear();
     } else if (state.address == state_.address && state.favorite != state_.favorite) {
         favorites_[state.address] = state.favorite;
