@@ -51,6 +51,7 @@ pub struct Row {
     pub enabled: bool,
     pub favorite: bool,
     pub explicit: bool,
+    pub offline: bool,
 }
 
 #[derive(Debug)]
@@ -146,6 +147,19 @@ impl Page {
                 Part::songs("Songs", &tracks),
             ])
         }
+    }
+
+    /// The songs on the disk, after those that are on their way there.
+    pub fn downloads(waiting: &[Track], tracks: Vec<Track>) -> Self {
+        let mut coming = Part::songs("Downloading", waiting);
+        // A song can finish between reading the queue and listing the files.
+        let ready: HashSet<_> = tracks.iter().map(|track| &track.uri).collect();
+        coming.rows.retain(|row| !ready.contains(&row.address));
+        coming.rows.iter_mut().for_each(|row| row.enabled = false);
+        let mut here = Part::songs("Available Offline", &tracks);
+        here.rows.iter_mut().for_each(|row| row.offline = true);
+        let tracks = tracks;
+        Self { tracks, ..Self::of(vec![coming, here]) }
     }
 
     /// The library, the last added first, or only one kind of it.
@@ -278,6 +292,16 @@ impl From<Section> for Part {
 }
 
 impl Row {
+    pub fn catalog_song(&self) -> Option<Track> {
+        let (_, id) = self.address.split_once(":track:")?;
+        Some(Track {
+            id: id.into(), uri: self.address.clone(), name: self.name.clone(), artist: self.subtitle.clone(), album: self.detail.clone(),
+            cover_url: self.cover.clone(), duration_ms: self.milliseconds, playable: self.enabled, explicit: self.explicit,
+            album_uri: (!self.album.is_empty()).then(|| self.album.clone()), artist_uri: (!self.artist.is_empty()).then(|| self.artist.clone()),
+            ..Track::default()
+        })
+    }
+
     pub fn new(address: String, name: String, subtitle: String, cover: Option<String>, kind: What) -> Self {
         Self {
             address,
@@ -293,6 +317,7 @@ impl Row {
             enabled: true,
             favorite: false,
             explicit: false,
+            offline: false,
         }
     }
 }
@@ -403,6 +428,19 @@ mod tests {
         let page = Page::radio(Some(track.clone()), &[track.clone(), track], &[]);
         assert_eq!(page.parts[0].rows.iter().map(|row| row.address.as_str()).collect::<Vec<_>>(), ["radio:t", "radio:x"]);
         assert_eq!(page.parts[1].rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(), ["Ana Radio"]);
+    }
+
+    #[test]
+    fn downloads_show_each_song_once_and_all_of_them_play_offline() {
+        let song = |id: u32| Track { uri: format!("deezer:track:{id}"), playable: true, ..Track::default() };
+        let page = Page::downloads(&[song(1), song(2)], vec![song(2), song(3)]);
+        assert_eq!(page.parts.len(), 2);
+        assert_eq!(page.parts[0].rows.len(), 1);
+        assert!(!page.parts[0].rows[0].enabled);
+        assert_eq!(page.parts[0].rows[0].address, "deezer:track:1");
+        assert!(page.parts[1].rows.iter().all(|row| row.offline && row.enabled));
+        assert_eq!(page.tracks, [song(2), song(3)]);
+        assert!(Page::downloads(&[], vec![]).parts.is_empty());
     }
 
     #[test]

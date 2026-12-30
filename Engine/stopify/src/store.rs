@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::local;
-use crate::service::{Account, Service};
+use crate::service::{Account, Quality, Service};
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,6 +15,8 @@ pub struct Saved {
     pub service: Service,
     pub deezer: Account,
     pub spotify: Account,
+    pub deezer_quality: Quality,
+    pub spotify_quality: Quality,
     /// The last that Spotify's codes were made with, and its version.
     pub secret: Option<(u32, String)>,
     /// How Spotify tells this device from others. An older version wrote other things as `device` and `device_id`.
@@ -27,6 +29,13 @@ impl Saved {
         match service {
             Service::Deezer => &self.deezer,
             Service::Spotify => &self.spotify,
+        }
+    }
+
+    pub fn quality_mut(&mut self, service: Service) -> &mut Quality {
+        match service {
+            Service::Deezer => &mut self.deezer_quality,
+            Service::Spotify => &mut self.spotify_quality,
         }
     }
 

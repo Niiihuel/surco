@@ -70,14 +70,25 @@ function page({ early = false, limited = false, host = "www.deezer.com", mediaSe
   return { window, deck: window.surco, player, events, loads, stops, step, start, Media };
 }
 
-test("a song is asked for in 320 kbit/s, and one who chose more keeps it", () => {
-  for (const [chosen, heard] of [["standard", "high"], ["lossless", "lossless"]]) {
-    const { player, start, loads } = page();
-    player.quality = chosen;
-    start();
-    assert.equal(player.quality, heard);
-    assert.deepEqual(loads, ["a"]);
-  }
+test("each song is asked for in the quality that was chosen by then, and says the one that came", () => {
+  const { player, deck, events, step } = page();
+  const formats = () => events.filter(({ name }) => name === "format").map(({ value }) => value);
+  deck.load({ id: "a", load: 1, position: 0, play: true, quality: "lossless" });
+  assert.equal(player.quality, "lossless");
+  step(2);
+  assert.deepEqual(formats(), []);
+  // The account or the song had less.
+  player.logTrack = { media: { format: "MP3_320" } };
+  step(3);
+  assert.deepEqual(formats(), ["MP3_320"]);
+  deck.preload({ id: "b", quality: "standard" });
+  assert.equal(player.quality, "standard");
+  Object.assign(player, { id: "b", index: 1, logTrack: { media: {} } });
+  step(2);
+  assert.deepEqual(formats(), ["MP3_320"]);
+  player.logTrack.media.format = "MP3_128";
+  step(2);
+  assert.deepEqual(formats(), ["MP3_320", "MP3_128"]);
 });
 
 test("the ad check is off before the site first uses the player and on late injection", () => {

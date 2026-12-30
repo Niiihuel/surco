@@ -41,6 +41,7 @@ pub struct FfiItem {
     enabled: bool,
     favorite: bool,
     explicit: bool,
+    offline: bool,
 }
 
 #[repr(C)]
@@ -88,6 +89,10 @@ pub struct State {
     pub update: f32,
     pub avatar: *const c_char,
     pub service: *const c_char,
+    pub downloads: u64,
+    pub can_download: bool,
+    pub format: *const c_char,
+    pub quality: u32,
 }
 
 #[repr(C)]
@@ -157,6 +162,7 @@ impl Host {
                         enabled: row.enabled,
                         favorite: row.favorite,
                         explicit: row.explicit,
+                        offline: row.offline,
                     })
                     .collect::<Vec<_>>(),
             );

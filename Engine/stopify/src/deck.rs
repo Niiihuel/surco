@@ -17,6 +17,7 @@ use tokio::task::AbortHandle;
 
 use crate::models::Track;
 use crate::player::{AudioEvent, AudioOutput, OPEN_TIMEOUT};
+use crate::service::format_label;
 use crate::{Engine, Result, Service, Site};
 
 /// What goes into Deezer's site before its own code. It says how it goes to a function of the browser, `surcoTell`, in a text.
@@ -139,8 +140,8 @@ struct Stage<B> {
     song: Option<Value>,
     /// The one that was given to follow it.
     next: Option<Value>,
-    /// What the page asked of some songs, by their ids.
-    sources: FuturesUnordered<BoxFuture<'static, (String, Result<Value>)>>,
+    /// What the page asked of some songs: where they are, and pieces of those that are on the disk.
+    asked: FuturesUnordered<BoxFuture<'static, (&'static str, Value)>>,
     volume: f32,
 }
 
@@ -157,7 +158,7 @@ impl<B: Browser> Stage<B> {
             open: Arc::default(),
             song: None,
             next: None,
-            sources: FuturesUnordered::new(),
+            asked: FuturesUnordered::new(),
             volume: 1.0,
         }
     }
@@ -178,11 +179,7 @@ impl<B: Browser> Stage<B> {
                     Some(message) => self.hear(&message),
                     None => self.fail("the browser that plays the audio closed"),
                 },
-                Some((song, source)) = self.sources.next() => {
-                    let mut source = source.unwrap_or_else(|error| json!({ "error": error.to_string() }));
-                    source["id"] = json!(song);
-                    self.tell("source", &source);
-                }
+                Some((what, answer)) = self.asked.next() => self.tell(what, &answer),
                 // The engine stays while this does.
                 _ = self.moves.changed() => {
                     // Of another account, or of none: what played waits to be asked again.
@@ -203,7 +200,7 @@ impl<B: Browser> Stage<B> {
     fn close(&mut self) {
         self.said = None;
         self.next = None;
-        self.sources.clear();
+        self.asked.clear();
         self.open.store(false, Ordering::Relaxed);
         self.browser.close();
     }
@@ -220,6 +217,7 @@ impl<B: Browser> Stage<B> {
             Order::Prepare if self.said.is_none() => self.start().await,
             Order::Prepare => {}
             Order::Load(song) => {
+                self.asked.clear();
                 self.next = None;
                 self.song = Some(song);
                 self.start().await;
@@ -230,6 +228,7 @@ impl<B: Browser> Stage<B> {
                     "play" | "pause" => song["play"] = json!(what == "play"),
                     "seek" => song["position"] = how["position"].clone(),
                     "preload" => self.next = Some(how.clone()),
+                    "clear" => self.next = None,
                     _ => {}
                 }
                 if what == "play" && self.said.is_none() {
@@ -272,9 +271,19 @@ impl<B: Browser> Stage<B> {
 
     /// Once the page is open, which gets the song that is asked for by then.
     fn tell(&mut self, what: &str, how: &Value) {
-        if self.open.load(Ordering::Relaxed)
-            && let Err(error) = self.browser.run(&format!("surco.{what}({how})"))
-        {
+        if !self.open.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut more;
+        let how = if self.service == Service::Deezer && matches!(what, "load" | "preload") {
+            // What the account can hear, which the player of Deezer lowers by itself.
+            more = how.clone();
+            more["quality"] = self.engine.quality_of(Service::Deezer).name().into();
+            &more
+        } else {
+            how
+        };
+        if let Err(error) = self.browser.run(&format!("surco.{what}({how})")) {
             log::warn!("the player did not hear {what}: {error}");
         }
     }
@@ -289,23 +298,26 @@ impl<B: Browser> Stage<B> {
         }
         // Said by a song that was replaced meanwhile.
         let Some(song) = self.song.as_mut().filter(|song| song["load"] == said["load"]) else { return };
+        let known = |id: &Value| id.is_string() && (song["id"] == *id || self.next.as_ref().is_some_and(|next| next["id"] == *id));
         let event = match said["name"].as_str().unwrap_or_default() {
             "buffering" => AudioEvent::Buffering,
             "ready" => AudioEvent::Ready { duration_ms: number },
+            "format" => AudioEvent::Format(format_label(said["value"].as_str().unwrap_or_default())),
             "playing" => AudioEvent::Playing,
             "paused" => AudioEvent::Paused,
             "position" => {
                 song["position"] = json!(number.unwrap_or(0));
                 AudioEvent::Position(number.unwrap_or(0))
             }
-            "source" => {
+            "source" if self.service == Service::Spotify && known(&said["value"]) => {
                 let (engine, id) = (self.engine.clone(), said["value"].as_str().unwrap_or_default().to_owned());
-                return self.sources.push(Box::pin(async move {
-                    let source = engine.source(&id).await;
-                    (id, source)
+                return self.asked.push(Box::pin(async move {
+                    let mut source = engine.source(&id).await.unwrap_or_else(|error| json!({ "error": error.to_string() }));
+                    source["id"] = json!(id);
+                    ("source", source)
                 }));
             }
-            "advanced" => {
+            "advanced" if self.next.as_ref().is_some_and(|next| next["id"] == said["value"]) => {
                 let about = self.next.take().map(|mut next| next["about"].take()).unwrap_or_default();
                 (song["id"], song["position"], song["about"]) = (said["value"].clone(), json!(0), about);
                 AudioEvent::Advanced
@@ -391,14 +403,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_spotify_asks_for_its_source_and_only_of_the_songs_in_the_player() {
+        let (mut stage, _) = stage(Service::Deezer);
+        stage.song = Some(json!({ "load": 1, "id": "8" }));
+        stage.hear(r#"{"load":1,"name":"source","value":"8"}"#);
+        stage.hear(r#"{"load":1,"name":"source","value":"9"}"#);
+        stage.obey(Order::Do("preload", json!({ "id": "9" }))).await;
+        stage.hear(r#"{"load":1,"name":"source","value":"9"}"#);
+        // Deezer's player finds its places by itself.
+        assert!(stage.asked.is_empty());
+        assert_eq!(stage.browser.told.iter().filter(|told| told.starts_with("source")).count(), 0);
+    }
+
+    #[tokio::test]
     async fn the_page_is_told_why_a_song_has_no_audio_and_the_one_that_follows_takes_its_place() {
         let (mut stage, mut heard) = stage(Service::Spotify);
         stage.song = Some(json!({ "load": 1, "id": "a", "about": "A" }));
         stage.obey(Order::Do("preload", json!({ "id": "b", "about": "B" }))).await;
         // Nobody signed in.
         stage.hear(r#"{"load":1,"name":"source","value":"b"}"#);
-        let (id, source) = stage.sources.next().await.unwrap();
-        assert!(id == "b" && matches!(source, Err(crate::Error::Auth(_))));
+        let (what, source) = stage.asked.next().await.unwrap();
+        assert!(what == "source" && source["id"] == "b" && source["error"].is_string());
         stage.hear(r#"{"load":1,"name":"failed","value":{"error":"TypeError"}}"#);
         assert_eq!(heard.try_recv().unwrap(), AudioEvent::Failed("Spotify did not play it".into()));
 

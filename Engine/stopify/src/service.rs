@@ -52,6 +52,44 @@ impl Service {
     }
 }
 
+/// The most that is asked for, which goes down to what the account and the song have.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Quality {
+    /// 128 kbit/s.
+    Standard,
+    /// Deezer's 320 kbit/s, or the 256 of Spotify's web player.
+    #[default]
+    High,
+    /// FLAC where there is. Spotify's web player has nothing over the one before.
+    Lossless,
+}
+
+impl Quality {
+    pub const ALL: [Self; 3] = [Self::Standard, Self::High, Self::Lossless];
+
+    /// As Deezer calls it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::High => "high",
+            Self::Lossless => "lossless",
+        }
+    }
+}
+
+/// What the interface shows for the name that a service gives a format. Empty for one that is not known.
+pub(crate) fn format_label(name: &str) -> &'static str {
+    match name {
+        "FLAC" => "FLAC",
+        "MP3_320" => "MP3 320 kbps",
+        "MP3_128" => "MP3 128 kbps",
+        "AAC_256" => "AAC 256 kbps",
+        "AAC_128" => "AAC 128 kbps",
+        _ => "",
+    }
+}
+
 /// What is kept of whoever signed in to one of them.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -64,6 +102,8 @@ pub struct Account {
     pub favorites: BTreeSet<String>,
     /// Newest first.
     pub history: Vec<Track>,
+    /// Links in Downloads to the user's own music. The files stay in the local library.
+    pub offline: Vec<Track>,
 }
 
 impl Account {
@@ -94,6 +134,13 @@ impl Shared {
         self.store.read(|saved| saved.service)
     }
 
+    pub(crate) fn quality_of(&self, service: Service) -> Quality {
+        self.store.read(|saved| match service {
+            Service::Deezer => saved.deezer_quality,
+            Service::Spotify => saved.spotify_quality,
+        })
+    }
+
     pub(crate) fn account<T>(&self, service: Service, pick: impl FnOnce(&Account) -> T) -> T {
         self.store.read(|saved| pick(saved.account(service)))
     }
@@ -104,6 +151,7 @@ impl Shared {
 
     /// Somebody else is in, or nobody.
     pub(crate) fn moved(&self) {
+        self.downloads.send_modify(Vec::clear);
         self.moves.send_replace(());
     }
 
@@ -289,6 +337,18 @@ impl Engine {
         Ok(())
     }
 
+    /// Of the service that is chosen. It outlives the account.
+    pub fn quality(&self) -> Quality {
+        self.quality_of(self.service())
+    }
+
+    /// For the songs that load from now on.
+    pub fn set_quality(&self, quality: Quality) -> Result<()> {
+        self.store.update(|saved| *saved.quality_mut(saved.service) = quality)?;
+        self.known.send_replace(());
+        Ok(())
+    }
+
     pub fn site(&self) -> Site {
         match self.service() {
             service @ Service::Deezer => {
@@ -322,7 +382,7 @@ impl Engine {
 
     /// What a page that plays needs for a song, where the service has it ask.
     pub(crate) async fn source(&self, song: &str) -> Result<Value> {
-        self.spotify.source(song).await
+        self.spotify.source(song, self.quality_of(Service::Spotify)).await
     }
 
     /// The lyrics of a song. Kept while the app runs.

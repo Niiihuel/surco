@@ -1,8 +1,10 @@
 //! The engine of the music, the same on Android, iOS, Linux and macOS.
 //!
-//! It signs in to Deezer or to Spotify, as the user chooses, reads the catalog and the library, and keeps the queue. It never
-//! decrypts audio: a browser plays it, with Deezer's own player or with the module that browsers have for Spotify's songs. That
-//! is a [`deck::Browser`] of each system. On computers, [`chromium::Chromium`].
+//! It signs in to Deezer or to Spotify, as the user chooses, reads the catalog and the library, and keeps the queue. What plays
+//! now is never opened here: a browser plays it, with Deezer's own player or with the module that browsers have for Spotify's
+//! songs. That is a [`deck::Browser`] of each system. On computers, [`chromium::Chromium`]. What is kept for later is another
+//! matter: [`downloads`] asks for the audio as zotify and deezer-downloader ask, opens it as it arrives, and it plays on the
+//! engine's own, without a browser.
 //!
 //! Every method must be called inside a Tokio runtime.
 
@@ -10,6 +12,7 @@
 pub mod chromium;
 pub mod deck;
 mod deezer;
+mod downloads;
 mod film;
 pub mod local;
 pub mod local_audio;
@@ -30,7 +33,7 @@ use std::time::Duration;
 
 use tokio::sync::watch;
 
-pub use service::{Service, Site};
+pub use service::{Quality, Service, Site};
 
 /// The services' sites are asked as a browser of a computer does.
 const BROWSER: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36";
@@ -104,6 +107,8 @@ pub struct Shared {
     store: store::Store,
     moves: watch::Sender<()>,
     known: watch::Sender<()>,
+    /// An account or service change cancels the queue along with the browser session.
+    downloads: watch::Sender<Vec<Arc<models::Track>>>,
 }
 
 pub struct Engine {
@@ -115,6 +120,8 @@ pub struct Engine {
     visitor: tokio::sync::Mutex<String>,
     /// Reads the videos.
     families: film::Families,
+    /// Only one song writes to disk at a time.
+    turn: tokio::sync::Mutex<()>,
 }
 
 impl std::ops::Deref for Engine {
@@ -162,14 +169,17 @@ impl Engine {
             store: store::Store::open(&config.data_dir)?,
             moves: watch::Sender::default(),
             known: watch::Sender::default(),
+            downloads: watch::Sender::default(),
             config,
         });
         Ok(Arc::new(Self {
-            deezer: deezer::Deezer::new(shared.clone()),
+            // Neither a licence nor a signed download request should follow a redirect.
+            deezer: deezer::Deezer::new(shared.clone(), client().redirect(reqwest::redirect::Policy::none()).build()?),
             spotify: spotify::Spotify::new(shared.clone()),
             families: film::Families::new(client)?,
             lyrics: Mutex::default(),
             visitor: tokio::sync::Mutex::default(),
+            turn: tokio::sync::Mutex::default(),
             shared,
         }))
     }

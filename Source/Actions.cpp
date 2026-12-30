@@ -12,6 +12,7 @@
 #include "PlaylistEditor.h"
 #include "Words.h"
 #include <algorithm>
+#include <string_view>
 
 using namespace morphglass;
 
@@ -351,6 +352,67 @@ void share(const Item &item, std::weak_ptr<View> source) {
                           std::shared_ptr<const Image> image
                       ) { offer(title, url, std::move(image), source); };
     item.cover.empty() || Engine::shared().systemShare() ? show(nullptr) : Engine::shared().picture(smallCover(item.cover), show);
+}
+
+bool canDownload(const Item &item) {
+    const auto &state = Engine::shared().state();
+    if (!item.offline && (!state.library || !state.canDownload)) {
+        return false;
+    }
+    if (item.address == "liked") {
+        return item.kind == MusicKindAlbum || item.kind == MusicKindPlaylist;
+    }
+    std::string_view address = item.address;
+    const std::string_view service = state.isSpotify() ? "spotify:" : "deezer:";
+    if (!address.starts_with(service)) {
+        return false;
+    }
+    address.remove_prefix(service.size());
+    const std::string_view kind = item.isSong() && item.enabled ? "track:"
+                                  : item.kind == MusicKindAlbum ? "album:"
+                                  : item.kind == MusicKindPlaylist ? "playlist:"
+                                                                  : "";
+    if (kind.empty() || !address.starts_with(kind)) {
+        return false;
+    }
+    const auto id = address.substr(kind.size());
+    if (id.empty()) {
+        return false;
+    }
+    if (state.isSpotify()) {
+        return id.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == id.npos;
+    }
+    return id.front() != '0' && id.find_first_not_of("0123456789") == id.npos;
+}
+
+const char *downloadTitle(const Item &item) {
+    if (item.offline && item.isSong()) {
+        return tr("Keep Offline");
+    }
+    return Engine::shared().state().canDownload ? tr("Download") : tr("Keep Local Matches");
+}
+
+void download(const Item &item) {
+    Item page;
+    page.address = "downloads";
+    page.name = tr("Downloads");
+    page.kind = MusicKindPlaylist;
+    const bool local = item.offline && (item.isSong() || !Engine::shared().state().canDownload);
+    if (!local) {
+        showNotice({tr("Downloading"), item.name, {}, "arrow.down.circle", opening(page)});
+    }
+    // It answers when all are here, which can be long after.
+    perform(MusicActionDownload, local ? 2 : 1, item.address, tr("Could Not Download"), [item, page, local](const std::string &count) {
+        if (local && count != "0") {
+            showNotice({tr(count + (count == "1" ? " Song Available Offline" : " Songs Available Offline")), item.name, {}, "arrow.down.circle", opening(page)});
+        } else if (count != "0") {
+            showNotice({tr(count + (count == "1" ? " Song Downloaded" : " Songs Downloaded")), item.name, {}, "arrow.down.circle", opening(page)});
+        }
+    });
+}
+
+void removeDownload(const Item &item) {
+    perform(MusicActionDownload, 0, item.address, tr("Could Not Remove the Download"), [](const auto &) {});
 }
 
 void importLocal(const std::vector<std::string> &paths) {

@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
@@ -84,6 +85,45 @@ pub struct Library {
     pub favorites: BTreeSet<String>,
     /// Canonical paths explicitly removed from the library so rescanning a watched folder does not re-add them.
     pub excluded: BTreeSet<String>,
+    /// Rebuilt once after a scan, even when a playlist has thousands of songs.
+    #[serde(skip)]
+    recordings: OnceLock<HashMap<(String, String), Vec<usize>>>,
+}
+
+// Some RIFF INFO fields include their terminating NUL, also in older library indexes.
+fn tag_text(text: &str) -> &str {
+    text.trim_matches(|c: char| c == '\0' || c.is_whitespace())
+}
+
+// Keep version names, guest artists and punctuation. A live take is a different recording.
+fn normalized(text: &str) -> String {
+    tag_text(text).split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+impl Library {
+    fn recording(&self, title: &str, artist: &str, album: &str, duration: u64) -> Option<&LocalTrack> {
+        if self.tracks.is_empty() || tag_text(title).is_empty() || tag_text(artist).is_empty() || duration == 0 {
+            return None;
+        }
+        let index = self.recordings.get_or_init(|| {
+            let mut index = HashMap::new();
+            for (at, entry) in self.tracks.iter().enumerate() {
+                let key = (normalized(&entry.track.name), normalized(&entry.track.artist));
+                index.entry(key).or_insert_with(Vec::new).push(at);
+            }
+            index
+        });
+        let candidates = index.get(&(normalized(title), normalized(artist)))?;
+        let album = normalized(album);
+        let mut same = candidates.iter().filter_map(|&at| self.tracks.get(at)).filter(|entry| {
+            let song = &entry.track;
+            // The catalog can round a duration to whole seconds.
+            song.duration_ms > 0 && song.duration_ms.abs_diff(duration) <= 1500
+                && (album.is_empty() || song.album.is_empty() || normalized(&song.album) == album)
+        });
+        let only = same.next()?;
+        same.next().is_none().then_some(only)
+    }
 }
 
 /// Deterministic 24-character lowercase hex identifier (two salted 64-bit FNV-1a passes).
@@ -172,7 +212,7 @@ impl Tags {
     fn absorb(&mut self, revision: &MetadataRevision) {
         for tag in revision.tags() {
             let value = match &tag.value {
-                Value::String(text) => text.trim().to_owned(),
+                Value::String(text) => tag_text(text).to_owned(),
                 Value::UnsignedInt(num) => num.to_string(),
                 Value::SignedInt(num) => num.to_string(),
                 _ => continue,
@@ -570,6 +610,7 @@ impl Engine {
 
         let managed = canonical_string(&self.managed_local_dir());
         self.store.update(|saved| {
+            saved.local.recordings.take();
             for root in requested_roots {
                 // Files inside the managed dir are already scanned automatically via `managed_local_dir`.
                 if root != managed && !root.starts_with(&format!("{managed}{}", std::path::MAIN_SEPARATOR))
@@ -593,6 +634,7 @@ impl Engine {
                 }
             }
         })?;
+        self.downloads.send_modify(|_| {});
         Ok(added)
     }
 
@@ -641,11 +683,13 @@ impl Engine {
 
         let count = next_tracks.len();
         self.store.update(|saved| {
+            saved.local.recordings.take();
             saved.local.roots.retain(|root| Path::new(root).exists());
             let alive_ids: HashSet<String> = next_tracks.iter().map(|t| t.track.id.clone()).collect();
             saved.local.favorites.retain(|fav| alive_ids.contains(fav));
             saved.local.tracks = next_tracks;
         })?;
+        self.downloads.send_modify(|_| {});
         Ok(count)
     }
 
@@ -655,6 +699,7 @@ impl Engine {
         let managed = canonical_string(&self.managed_local_dir());
         let managed_prefix = format!("{managed}{}", std::path::MAIN_SEPARATOR);
         let removed_paths = self.store.update(|saved| {
+            saved.local.recordings.take();
             let mut removed = Vec::new();
             saved.local.tracks.retain(|entry| {
                 let matches = entry.track.uri == uri
@@ -679,6 +724,7 @@ impl Engine {
                 let _ = std::fs::remove_file(&path);
             }
         }
+        self.downloads.send_modify(|_| {});
         Ok(())
     }
 
@@ -852,6 +898,23 @@ impl Engine {
         self.store.read(|saved| saved.local.tracks.iter().find(|entry| entry.track.uri == uri).map(|entry| entry.track.clone()))
     }
 
+    /// Only an unambiguous, unchanged file the user imported can stand in for a catalog song.
+    pub fn matching_file(&self, title: &str, artist: &str, album: &str, duration: u64) -> Option<Track> {
+        let (track, path, size, modified) = self.store.read(|saved| {
+            let entry = saved.local.recording(title, artist, album, duration)?;
+            Some((entry.track.clone(), entry.path.clone(), entry.size, entry.modified_ms))
+        })?;
+        let file = std::fs::metadata(path).ok()?;
+        (file.is_file() && size > 0 && file.len() == size && modified_ms(&file) == modified).then_some(track)
+    }
+
+    pub fn local_copy(&self, song: &Track) -> Option<Track> {
+        if !song.uri.starts_with("spotify:track:") && !song.uri.starts_with("deezer:track:") {
+            return None;
+        }
+        self.matching_file(&song.name, &song.artist, &song.album, song.duration_ms)
+    }
+
     pub fn local_path(&self, uri: &str) -> Option<PathBuf> {
         self.store.read(|saved| saved.local.tracks.iter().find(|entry| entry.track.uri == uri).map(|entry| PathBuf::from(&entry.path)))
     }
@@ -985,6 +1048,57 @@ pub(crate) mod tests {
             wav.extend_from_slice(&sample.to_le_bytes());
         }
         wav
+    }
+
+    /// The scanner gets the same metadata as the catalog, from a generated test tone.
+    pub(crate) fn tagged_wav(duration_ms: u32, title: &str, artist: &str, album: &str) -> Vec<u8> {
+        let mut wav = make_wav(duration_ms);
+        let mut info = b"LIST\0\0\0\0INFO".to_vec();
+        for (name, value) in [(b"INAM", title), (b"IART", artist), (b"IPRD", album)] {
+            info.extend_from_slice(name);
+            info.extend_from_slice(&(value.len() as u32 + 1).to_le_bytes());
+            info.extend_from_slice(value.as_bytes());
+            info.push(0);
+            if info.len() % 2 == 1 {
+                info.push(0);
+            }
+        }
+        let length = info.len() as u32 - 8;
+        info[4..8].copy_from_slice(&length.to_le_bytes());
+        wav.splice(36..36, info);
+        let length = wav.len() as u32 - 8;
+        wav[4..8].copy_from_slice(&length.to_le_bytes());
+        wav
+    }
+
+    #[test]
+    fn a_catalog_match_needs_one_unchanged_file_of_the_same_recording() {
+        let (engine, dir) = temp_engine("match");
+        let one = dir.join("one.wav");
+        let two = dir.join("two.wav");
+        let file = tagged_wav(6000, "South Wind", "Sol", "Summer");
+        std::fs::write(&one, &file).unwrap();
+        engine.import_local(std::slice::from_ref(&one)).unwrap();
+        let found = || engine.matching_file(" SOUTH   wind ", "SOL", "summer", 5700);
+        assert_eq!(found().unwrap().uri, engine.local_tracks()[0].uri);
+        assert_eq!(found().unwrap().artist, "Sol");
+        assert_eq!(normalized("Sol\0 "), "sol");
+        for (title, artist, album, duration) in [
+            ("South Wind (Live)", "Sol", "Summer", 6000), ("South Wind", "", "Summer", 6000),
+            ("South Wind", "Sol", "Winter", 6000), ("South Wind", "Sol", "Summer", 0),
+            ("South Wind", "Sol", "Summer", 8000), ("South Wind", "Luna", "Summer", 6000),
+        ] {
+            assert!(engine.matching_file(title, artist, album, duration).is_none());
+        }
+        std::fs::write(&two, &file).unwrap();
+        engine.import_local(std::slice::from_ref(&two)).unwrap();
+        assert!(found().is_none());
+        std::fs::remove_file(&two).unwrap();
+        engine.rescan_local().unwrap();
+        assert!(found().is_some());
+        std::fs::write(&one, b"changed").unwrap();
+        assert!(found().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn temp_engine(name: &str) -> (std::sync::Arc<Engine>, PathBuf) {

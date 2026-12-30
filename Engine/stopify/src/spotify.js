@@ -106,7 +106,10 @@ if (window === top && location.host === "open.spotify.com" && !window.surco) (()
     // A song that waits its turn says nothing.
     say(name, value) { if (this === current) tell(name, value); }
 
-    tellReady() { this.say("ready", Math.round(this.audio.duration * 1000)); }
+    tellReady() {
+      this.say("format", this.format);
+      this.say("ready", Math.round(this.audio.duration * 1000));
+    }
 
     fail(why) {
       if (!this.audio) return;
@@ -120,7 +123,14 @@ if (window === top && location.host === "open.spotify.com" && !window.surco) (()
     // Where its audio is, which the engine finds out. An address only lasts some hours.
     find() {
       return this.source = new Promise((done, fail) => {
-        this.found = ({ error, ...source }) => error ? fail(error) : done(source);
+        this.found = ({ error, ...source }) => {
+          if (error) return fail(error);
+          // With another quality its places are others: the engine loads it again from where it was.
+          if (this.file && this.file !== source.file) return this.fail(new Error("the file is another"));
+          this.file = source.file;
+          this.format = source.format;
+          done(source);
+        };
         tell("source", this.id);
       });
     }

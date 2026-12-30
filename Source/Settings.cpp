@@ -257,6 +257,21 @@ class SettingsController final : public ViewController {
         sections.push_back({tr("Playback"), {FormRow::toggle(tr("Autoplay"), Engine::shared().state().autoplay, [](bool on) {
             Engine::shared().perform(MusicActionAutoplay, on);
         })}, {}});
+        {
+            // The best first. Spotify's web player has nothing over the second one of the engine.
+            const bool spotify = state.isSpotify();
+            const std::vector<MusicQuality> qualities =
+                spotify ? std::vector{MusicQualityHigh, MusicQualityStandard}
+                        : std::vector{MusicQualityLossless, MusicQualityHigh, MusicQualityStandard};
+            const auto chosen = std::ranges::find_if(qualities, [&](auto quality) { return quality <= state.quality; });
+            sections.push_back({tr("Audio Quality"), {FormRow::picker(
+                tr("Quality"),
+                spotify ? std::vector<PickerOption>{{tr("Best Available")}, {"AAC 128 kbps"}}
+                        : std::vector<PickerOption>{{tr("Best Available")}, {"MP3 320 kbps"}, {"MP3 128 kbps"}},
+                size_t(chosen - qualities.begin()),
+                [qualities](size_t index) { Engine::shared().perform(MusicActionSetQuality, qualities.at(index)); }
+            )}, qualityDetail()});
+        }
         sections.push_back({tr("Videos"), {FormRow::toggle(tr("Show Videos"), Engine::shared().settings().showsVideos, [](bool on) {
             auto settings = Engine::shared().settings();
             settings.showsVideos = on;
@@ -331,6 +346,14 @@ class SettingsController final : public ViewController {
         }
     }
 
+    std::string qualityDetail() const {
+        return tr(
+            service_ == "Spotify" ? "Up to AAC 256 kbps with Premium. It counts from the next song, and for new downloads."
+                                  : "Up to FLAC, if your account and the song have it, or else the next one below. It counts from "
+                                    "the next song, and for new downloads."
+        );
+    }
+
     void pointed(GestureRecognizer &pointer) {
         const auto place = pointer.locationInView(form_);
         const auto path = place ? form_->indexPathForRowAtPoint(*place) : std::nullopt;
@@ -381,6 +404,9 @@ class SettingsController final : public ViewController {
         } else if (title == tr("Playback")) {
             plate("infinity");
             detail = tr("When what you chose ends, music like it goes on.");
+        } else if (title == tr("Audio Quality")) {
+            plate("waveform");
+            detail = qualityDetail();
         } else if (title == tr("Videos")) {
             plate("video.fill");
             detail = tr("Behind the songs and the artists that have one. Without them, only pictures.");

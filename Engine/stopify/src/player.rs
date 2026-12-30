@@ -50,6 +50,8 @@ pub enum AudioEvent {
     Buffering,
     /// The song can play; its length, when the audio tells it.
     Ready { duration_ms: Option<u64> },
+    /// The format the player actually received, which can be lower than the preference.
+    Format(&'static str),
     Playing,
     Paused,
     /// Sent about twice a second while it plays.
@@ -67,6 +69,7 @@ pub enum AudioEvent {
 #[derive(Clone, Debug, Default)]
 pub struct PlayerState {
     pub track: Option<Track>,
+    pub format: &'static str,
     /// It sounds, or will as soon as it has loaded.
     pub playing: bool,
     pub buffering: bool,
@@ -281,6 +284,7 @@ impl Player {
         };
         match event {
             AudioEvent::Buffering => self.state.send_modify(|state| state.buffering = true),
+            AudioEvent::Format(format) => self.state.send_modify(|state| state.format = format),
             AudioEvent::Ready { duration_ms } => {
                 self.state.send_modify(|state| {
                     state.buffering = false;
@@ -319,7 +323,8 @@ impl Player {
                 let next = self.queue.lock().unwrap().advance();
                 if let Some(track) = next {
                     self.tasks.lock().unwrap().preloaded = false;
-                    self.show(&track, 0, Phase::On);
+                    let file = self.engine.local_copy(&track).or_else(|| self.engine.download_copy(&track));
+                    self.show(&track, file.as_ref(), 0, Phase::On);
                     self.begun(track);
                 }
             }
@@ -356,6 +361,10 @@ impl Player {
             if step <= 2000 {
                 progress.heard += step;
             }
+            // Some web views say that the audio waits, and not that it goes on: the video behind it would stay still.
+            if step > 0 && matches!(progress.phase, Phase::On) {
+                self.state.send_if_modified(|state| state.playing && std::mem::take(&mut state.buffering));
+            }
         }
         let duration = self.state.borrow().duration_ms;
         if duration > 0 && position + PRELOAD_MS >= duration {
@@ -387,17 +396,25 @@ impl Player {
         if let Some(old) = tasks.load.take() {
             old.abort();
         }
-        self.show(&track, position_ms, Phase::Waiting);
+        // What is here of the user or of the service plays from its file, without a network.
+        let file = self.engine.local_copy(&track).or_else(|| self.engine.download_copy(&track));
+        self.show(&track, file.as_ref(), position_ms, Phase::Waiting);
         self.output.pause();
-        tasks.load = Some(tokio::spawn(self.clone().load(track)).abort_handle());
+        tasks.load = Some(tokio::spawn(self.clone().load(track, file)).abort_handle());
     }
 
-    fn show(&self, track: &Track, position_ms: u64, phase: Phase) {
+    fn show(&self, track: &Track, file: Option<&Track>, position_ms: u64, phase: Phase) {
         let buffering = !matches!(phase, Phase::On);
         *self.progress.lock().unwrap() = Progress { phase, mended: false, heard: 0, last: position_ms };
         let queue = self.queue.lock().unwrap();
         self.state.send_modify(|state| {
-            state.track = Some(track.clone());
+            // Keep the catalog identity for favorites, history and the queue.
+            let mut shown = track.clone();
+            if let Some(cover) = file.and_then(|copy| copy.cover_url.clone()) {
+                shown.cover_url = Some(cover);
+            }
+            state.track = Some(shown);
+            state.format = if file.is_some() || crate::local::owns(&track.uri) { "Local File" } else { "" };
             state.buffering = buffering;
             state.playing = true;
             state.position_ms = position_ms;
@@ -407,7 +424,7 @@ impl Player {
         });
     }
 
-    async fn load(self: Arc<Self>, track: Track) {
+    async fn load(self: Arc<Self>, track: Track, file: Option<Track>) {
         let mut failure = String::new();
         let begun = Instant::now();
         for attempt in 0..3 {
@@ -422,7 +439,12 @@ impl Player {
             };
             let (done, mut result) = oneshot::channel();
             self.progress.lock().unwrap().phase = Phase::Loading(done);
-            self.output.load(&track, from, play);
+            // One's own file that does not open leaves its place to the service.
+            let file = file.as_ref().filter(|_| attempt == 0);
+            if file.is_none() && !crate::local::owns(&track.uri) {
+                self.state.send_modify(|state| state.format = "");
+            }
+            self.output.load(file.unwrap_or(&track), from, play);
             let answer = loop {
                 let open = self.output.is_open();
                 let patience = if open { LOAD_TIMEOUT } else { Duration::from_secs(1) };
@@ -490,10 +512,17 @@ impl Player {
             let queue = self.queue.lock().unwrap();
             let Some(track) = queue.low().cloned() else { return };
             let recent = self.engine.history();
-            let skip: HashSet<String> = queue.around().chain(recent.iter().take(30)).map(|track| track.uri.clone()).collect();
+            // With the files of the user that play in their place, or one would come twice.
+            let skip: HashSet<String> = queue
+                .around()
+                .chain(recent.iter().take(30))
+                .flat_map(|track| [Some(track.uri.clone()), self.engine.local_copy(track).map(|file| file.uri)])
+                .flatten()
+                .collect();
             (track, skip)
         };
-        match self.engine.autoplay(&track, &skip).await {
+        let file = self.engine.local_copy(&track);
+        match self.engine.autoplay(file.as_ref().unwrap_or(&track), &skip).await {
             Ok(tracks) => {
                 let mut queue = self.queue.lock().unwrap();
                 if queue.low() == Some(&track) {
@@ -513,12 +542,14 @@ impl Player {
             return;
         }
         if let Some(track) = queue.next() {
-            self.output.preload(track);
+            let file = self.engine.local_copy(track).or_else(|| self.engine.download_copy(track));
+            self.output.preload(file.as_ref().unwrap_or(track));
             tasks.preloaded = true;
         }
     }
 
-    fn drop_preload(&self) {
+    /// What follows is loaded again when its time comes, as with another quality.
+    pub fn drop_preload(&self) {
         if std::mem::take(&mut self.tasks.lock().unwrap().preloaded) {
             self.output.clear_preload();
         }
@@ -599,6 +630,68 @@ mod tests {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         }).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn catalog_matches_load_and_preload_the_imported_file_with_the_catalog_identity() {
+        let (player, audio, mut tracks, dir) = player("offline-catalog");
+        let file = dir.join("current.wav");
+        std::fs::write(&file, crate::local::tests::tagged_wav(100_000, "South Wind", "Sol", "Summer")).unwrap();
+        player.engine.import_local(&[file]).unwrap();
+        let id = player.engine.local_tracks()[0].id.clone();
+        tracks.truncate(2);
+        for (track, service) in tracks.iter_mut().zip(["deezer", "spotify"]) {
+            track.uri = format!("{service}:track:42");
+            track.name = "South Wind".into();
+            track.artist = "Sol".into();
+        }
+        player.play_list(tracks.clone(), Some(0));
+        audio.until(&format!("load {id} 0 true")).await;
+        ready(&player).await;
+        assert_eq!(player.state().borrow().track.as_ref().unwrap().uri, tracks[0].uri);
+        assert_eq!(player.state().borrow().format, "Local File");
+        player.on_audio(AudioEvent::Position(75_000));
+        audio.until(&format!("preload {id}")).await;
+        player.on_audio(AudioEvent::Advanced);
+        assert_eq!(player.state().borrow().track.as_ref().unwrap().uri, tracks[1].uri);
+        assert_eq!(player.state().borrow().format, "Local File");
+
+        // One that does not open leaves its place to the service, whose format shows.
+        player.play_track(tracks[0].clone());
+        while !matches!(player.progress.lock().unwrap().phase, Phase::Loading(_)) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        player.on_audio(AudioEvent::Failed("damaged".into()));
+        audio.until("load a 0 true").await;
+        assert_eq!(player.state().borrow().format, "");
+        player.on_audio(AudioEvent::Format("MP3 320 kbps"));
+        ready(&player).await;
+        assert_eq!(player.state().borrow().format, "MP3 320 kbps");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn similar_songs_do_not_repeat_the_files_that_play_for_those_of_the_queue() {
+        let (player, audio, mut tracks, dir) = player("offline-similar");
+        for (at, name) in ["South Wind", "North Wind", "East Wind"].into_iter().enumerate() {
+            let file = dir.join(format!("{at}.wav"));
+            std::fs::write(&file, crate::local::tests::tagged_wav(100_000, name, "Sol", "Summer")).unwrap();
+            player.engine.import_local(&[file]).unwrap();
+            (tracks[at].name, tracks[at].artist) = (name.into(), "Sol".into());
+        }
+        player.play_list(tracks[..2].to_vec(), Some(0));
+        let file = player.engine.local_copy(&tracks[0]).unwrap();
+        audio.until(&format!("load {} 0 true", file.id)).await;
+        ready(&player).await;
+        player.set_autoplay(true);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while player.queue.lock().unwrap().upcoming().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        let names: Vec<_> = player.queue.lock().unwrap().upcoming().into_iter().map(|track| track.name).collect();
+        assert_eq!(names, ["North Wind", "East Wind"]);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     async fn on(player: &Arc<Player>) {
@@ -727,6 +820,11 @@ mod tests {
         assert_eq!(player.state().borrow().track.as_ref().unwrap().id, "a");
         assert_eq!(player.state().borrow().position_ms, 12500);
         assert!(player.state().borrow().buffering);
+        player.on_audio(AudioEvent::Position(12500));
+        assert!(player.state().borrow().buffering);
+        player.on_audio(AudioEvent::Position(13000));
+        assert!(player.state().borrow().playing && !player.state().borrow().buffering);
+        player.on_audio(AudioEvent::Buffering);
         player.pause();
         player.seek(5000);
         fake.until("seek 5000").await;

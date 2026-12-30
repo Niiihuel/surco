@@ -430,6 +430,19 @@ std::shared_ptr<Action> shareAction(const Item &item, std::weak_ptr<View> source
 }
 
 // A computer has the playlists in the menu, and the others in a sheet.
+std::shared_ptr<MenuElement> downloadAction(const Item &item) {
+    const auto now = Engine::shared().downloadOf(item.address);
+    if (now == Engine::Download::None) {
+        return Action::create(downloadTitle(item), symbol("arrow.down.circle"), {}, [item](Action &) { download(item); });
+    }
+    const auto name = now == Engine::Download::Coming ? tr("Cancel Download")
+                      : item.offline                  ? tr("Remove from Downloads")
+                                                      : tr("Remove Download");
+    auto remove = Action::create(name, symbol("trash"), {}, [item](Action &) { removeDownload(item); });
+    remove->setAttributes(MenuElementAttributes::Destructive);
+    return remove;
+}
+
 std::shared_ptr<MenuElement> addToPlaylistElement(const Item &item) {
     const auto image = symbol("text.badge.plus");
     if (!isOnDesktop()) {
@@ -498,6 +511,11 @@ std::shared_ptr<Menu> songMenu(
 
     if (canAddToPlaylist(item)) {
         groups.push_back(group({addToPlaylistElement(item)}));
+    }
+
+    // What is here can be removed also without an account.
+    if (!upcoming && (canDownload(item) || Engine::shared().downloadOf(item.address) != Engine::Download::None)) {
+        groups.push_back(group({downloadAction(item)}));
     }
 
     std::vector<std::shared_ptr<MenuElement>> later;
@@ -572,6 +590,9 @@ void PlayingMenu::update(const std::shared_ptr<Button> &button, const std::funct
         said += *part + '\n';
     }
     said += Engine::shared().isFavorite(song) ? '1' : '0';
+    said += char('0' + int(Engine::shared().downloadOf(song.address)));
+    said += canDownload(song) ? '1' : '0';
+    said += song.offline ? '1' : '0';
     for (const auto &playlist : Engine::shared().playlists()) {
         said += playlist.enabled ? playlist.address + '\n' + playlist.name + '\n' : "";
     }
@@ -612,6 +633,9 @@ pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonIt
     }
     if (canAddToPlaylist(item)) {
         library.push_back(addToPlaylistElement(item));
+    }
+    if (canDownload(item)) {
+        library.push_back(downloadAction(item));
     }
     if (!library.empty()) {
         groups.push_back(group(std::move(library)));
@@ -1149,7 +1173,7 @@ void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> 
     title_->setText(item.name);
     explicit_->setHidden(!item.isExplicit);
     explicit_->setAccessibilityLabel(tr("Explicit"));
-    subtitle_->setText(item.subtitle);
+    subtitle_->setText(item.offline ? item.subtitle + " · " + tr("Local File") : item.subtitle);
     more_->setHidden(!menu);
     arrow_->setHidden(item.isSong());
     more_->setImage(symbol("ellipsis", 17));

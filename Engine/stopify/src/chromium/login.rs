@@ -19,8 +19,10 @@ use crate::{Engine, Error, Result, Service};
 /// What each service has for whoever signs in.
 struct Door {
     page: &'static str,
-    /// Where only [`Door::page`] sends, with [`BACK`], once somebody signed in.
+    /// Where [`Door::page`] sends once somebody signed in, with [`BACK`] if it takes a place to send to.
     player: &'static [u8],
+    /// Whether the first page of the player says it too, in any language.
+    home: bool,
     domain: &'static str,
     /// The cookies that the engine needs, of which the first is the login.
     cookies: &'static [&'static str],
@@ -29,8 +31,10 @@ struct Door {
 }
 
 const DEEZER: Door = Door {
-    page: "https://www.deezer.com/login?redirect_type=page&redirect_link=%2F%3Ffrom%3Dsign-in",
+    // Deezer refuses this page with anything after it, such as where to send back to: then it sends to its first page.
+    page: "https://account.deezer.com/en/login/",
     player: b"https://www.deezer.com/",
+    home: true,
     domain: ".deezer.com",
     cookies: &["arl"],
     saved: b".deezer.comarl",
@@ -38,6 +42,7 @@ const DEEZER: Door = Door {
 const SPOTIFY: Door = Door {
     page: "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F%3Ffrom%3Dsign-in",
     player: b"https://open.spotify.com/",
+    home: false,
     domain: ".spotify.com",
     cookies: &["sp_dc", "sp_key", "sp_t"],
     saved: b".spotify.comsp_dc",
@@ -142,7 +147,8 @@ fn end(process: u32) {
 /// or has closed the window.
 pub async fn sign_in(engine: &Engine) -> Result<()> {
     let door = door(engine.service());
-    let login = visit(engine, door, &["--window-size=1000,800", door.page]).await?;
+    // Spotify leaves the English of its address for the language of the browser on the way back from other pages.
+    let login = visit(engine, door, &["--window-size=1000,800", "--accept-lang=en-US,en", door.page]).await?;
     engine.sign_in(&login.ok_or_else(|| Error::Auth("the window closed before anybody signed in".into()))?).await
 }
 
@@ -178,16 +184,19 @@ async fn visit(engine: &Engine, door: &Door, args: &[&str]) -> Result<Option<Str
 fn sent_back(profile: &Path, door: &Door) -> bool {
     let visited = profile.join(VISITED);
     let inside = std::fs::read_dir(&visited).into_iter().flatten().flatten().map(|file| file.path());
-    inside.chain([visited]).filter_map(|file| std::fs::read(file).ok()).any(|pages| ends_in_player(&pages, door.player))
+    inside.chain([visited]).filter_map(|file| std::fs::read(file).ok()).any(|pages| ends_in_player(&pages, door))
 }
 
-fn ends_in_player(pages: &[u8], player: &[u8]) -> bool {
+fn ends_in_player(pages: &[u8], door: &Door) -> bool {
+    let player = door.player;
     // Inside another address it says nothing. What goes before a whole one, there, is its length or its kind.
     let whole = |at: usize| at.checked_sub(1).is_none_or(|before| !pages[before].is_ascii_graphic());
     pages.windows(player.len()).enumerate().filter(|(at, text)| *text == player && whole(*at)).any(|(at, _)| {
         let rest = &pages[at + player.len()..];
         let address = &rest[..rest.iter().position(|byte| !byte.is_ascii_graphic()).unwrap_or(rest.len())];
-        address.windows(BACK.len()).any(|text| text == BACK)
+        // Nothing, or a language: es/.
+        let first = address.is_empty() || (address.len() == 3 && address[2] == b'/');
+        address.windows(BACK.len()).any(|text| text == BACK) || (door.home && first)
     })
 }
 
@@ -293,16 +302,19 @@ mod tests {
 
     #[test]
     fn only_the_player_after_the_sign_in_page_counts() {
-        let deezer = |pages: &[u8]| ends_in_player(pages, DEEZER.player);
+        let deezer = |pages: &[u8]| ends_in_player(pages, &DEEZER);
         assert!(deezer(b"\x25\0\0\0https://www.deezer.com/es/?from=sign-in\0\0"));
         // In the history, before the title of the page.
         assert!(deezer(b"\x06\x08https://www.deezer.com/?from=sign-inDeezer | Music"));
-        assert!(!deezer(b"\x19\0\0\0https://www.deezer.com/\0from=sign-in"));
+        assert!(deezer(b"\x17\0\0\0https://www.deezer.com/\0") && deezer(b"\x1a\0\0\0https://www.deezer.com/es/\0"));
+        // Where its other links go.
+        assert!(!deezer(b"\0https://www.deezer.com/legal/cgu\0") && !deezer(b"\0https://www.deezer.com/en/offers\0"));
+        assert!(!ends_in_player(b"\x19\0\0\0https://open.spotify.com/\0from=sign-in", &SPOTIFY));
         assert!(!deezer(b"\0https://accounts.example/login?continue=https://www.deezer.com/?from=sign-in"));
-        assert!(ends_in_player(b"\x34\0\0\0https://open.spotify.com/intl-es/?from=sign-in\0\0", SPOTIFY.player));
+        assert!(ends_in_player(b"\x34\0\0\0https://open.spotify.com/intl-es/?from=sign-in\0\0", &SPOTIFY));
         for service in Service::ALL {
             let door = door(service);
-            assert!(!ends_in_player(format!("\0{}\0", door.page).as_bytes(), door.player));
+            assert!(!ends_in_player(format!("\0{}\0", door.page).as_bytes(), door));
         }
     }
 
@@ -337,11 +349,21 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     #[ignore = "network and Chromium"]
+    async fn the_window_stays_while_nobody_signs_in_to_deezer() {
+        let (engine, dir) = engine("stays");
+        let visiting = visit(&engine, &DEEZER, &["--headless=new", DEEZER.page]);
+        assert!(tokio::time::timeout(Duration::from_secs(40), visiting).await.is_err());
+        // The browser may still be ending.
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "network and Chromium"]
     async fn the_window_closes_soon_once_deezer_sends_back() {
         let (engine, dir) = engine("back");
         let begun = std::time::Instant::now();
         // As nobody signs in, there is no login.
-        assert_eq!(visit(&engine, &DEEZER, &["--headless=new", "https://www.deezer.com/?from=sign-in"]).await.unwrap(), None);
+        assert_eq!(visit(&engine, &DEEZER, &["--headless=new", "https://www.deezer.com/"]).await.unwrap(), None);
         println!("{:?}", begun.elapsed());
         assert!(begun.elapsed() < Duration::from_secs(if cfg!(windows) { 45 } else { 15 }));
         std::fs::remove_dir_all(dir).unwrap();

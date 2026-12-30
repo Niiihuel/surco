@@ -32,6 +32,7 @@ struct Item {
     bool enabled = true;
     bool favorite = false;
     bool isExplicit = false;
+    bool offline = false;
 
     bool isSong() const {
         return kind == MusicKindTrack;
@@ -99,6 +100,11 @@ struct State {
     std::string avatar;
     // Whose music it is, "Deezer" or "Spotify".
     std::string service = "Deezer";
+    // Changes with what the page downloads has.
+    uint64_t downloads = 0;
+    bool canDownload = false;
+    std::string format;
+    MusicQuality quality = MusicQualityHigh;
 
     bool isSpotify() const {
         return service == "Spotify";
@@ -108,6 +114,10 @@ struct State {
     Item song() const;
     // The song title or the label for an empty player.
     std::string heading() const;
+    // Its artist, and whether it is one's own file.
+    std::string byline() const;
+    // The quality that came, such as "MP3 320 kbps". Empty for one's own file, and until it is known.
+    std::string streamFormat() const;
 };
 
 // What was chosen for the app. It outlives it.
@@ -251,6 +261,9 @@ class Engine {
     }
     void setPlaylists(std::vector<Item> playlists);
     bool isOwn(const std::string &playlist) const;
+    // A song on the disk, or on its way there.
+    enum class Download { None, Coming, Here };
+    Download downloadOf(const std::string &song) const;
     // Something of the library is not as it was read. What is gone has no page any more.
     struct Change {
         unsigned count = 0;
@@ -290,6 +303,7 @@ class Engine {
     void take(State state);
     void keep(const std::string &url, std::shared_ptr<const morphglass::Image> image);
     void readSearches();
+    void readDownloads();
     void writeSearches() const;
     void readSettings();
 
@@ -300,6 +314,7 @@ class Engine {
     uint64_t requests_ = 0;
     // Those changed here, which the pages that were read before do not know.
     std::unordered_map<std::string, bool> favorites_;
+    std::unordered_map<std::string, Download> downloads_;
     std::vector<Item> playlists_;
     Change change_;
     std::function<void(const std::string &)> signingIn_;

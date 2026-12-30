@@ -172,6 +172,8 @@ void PlayerController::viewDidLoad() {
 
     cover_ = makeCover(12);
     title_ = makeLabel(20, FontWeight::Semibold);
+    title_->layer()->setShadowColor(lightmorph::Color{0, 0, 0, 1});
+    title_->layer()->setShadowRadius(6);
     artist_ = makeLabel(18, FontWeight::Regular, Color::secondaryLabel());
     const auto time = [] {
         auto label = makeLabel(12, FontWeight::Medium, Color::secondaryLabel());
@@ -180,6 +182,8 @@ void PlayerController::viewDidLoad() {
     elapsed_ = time();
     remaining_ = time();
     remaining_->setTextAlignment(TextAlignment::Right);
+    format_ = time();
+    format_->setTextAlignment(TextAlignment::Center);
     timeline_ = makeTimeline();
     volume_ = std::make_shared<Slider>();
     volume_->setSliderStyle(SliderStyle::Thumbless);
@@ -234,7 +238,7 @@ void PlayerController::viewDidLoad() {
     translate_->setShowsMenuAsPrimaryAction(true);
 
     const std::vector<std::shared_ptr<View>> views{
-        cover_,   title_,    artist_, favorite_, more_,   timeline_,     elapsed_, remaining_,   shuffle_, repeat_,
+        cover_,   title_,    artist_, favorite_, more_,   timeline_,     elapsed_, remaining_, format_, shuffle_, repeat_,
         autoplay_, backward_, play_,  forward_,  volume_, lyricsButton_, routes_,  queueButton_,
         translate_,
     };
@@ -398,10 +402,12 @@ void PlayerController::moveName(bool down) {
                 controller->title_->setTransform({});
                 controller->artist_->setTransform({});
                 controller->placeName();
+                // It comes with the title.
+                controller->artist_->setAlpha(0);
             });
             View::animate(0.25, [&] {
                 controller->title_->setAlpha(1);
-                controller->artist_->setAlpha(1);
+                controller->artist_->setAlpha(controller->isBare() ? 0 : 1);
             });
         }
     );
@@ -414,6 +420,11 @@ void PlayerController::placeName() {
         }
         title_->setFrame(titlePlace_);
         artist_->setFrame(artistPlace_);
+        artist_->setAlpha(isBare() ? 0 : 1);
+        // Any video can be behind it.
+        const bool bare = isBare();
+        title_->setTextColor(bare ? Color::white() : front_);
+        title_->layer()->setShadowOpacity(bare ? 0.6f : 0);
     }
 }
 
@@ -548,7 +559,11 @@ bool PlayerController::handleKeyEvent(const KeyEvent &event) {
 }
 
 void PlayerController::setAway(bool away) {
+    const bool bare = isBare();
     if (std::exchange(away_, away) != away) {
+        if (bare != isBare()) {
+            moveName(away);
+        }
         View::animateSpring(0.45, 0, 0, 0, {}, [this] { place(); });
     }
 }
@@ -596,7 +611,8 @@ void PlayerController::stateChanged() {
     artwork_->setURL(state.cover);
     showCover();
     title_->setText(state.heading());
-    artist_->setText(state.artist);
+    artist_->setText(state.byline());
+    format_->setText(state.streamFormat());
     favorite_->setEnabled(!state.address.empty());
     more_->setEnabled(!state.address.empty());
     menu_.update(more_, open_);
@@ -614,9 +630,10 @@ void PlayerController::stateChanged() {
 void PlayerController::updateColors() {
     const auto &state = Engine::shared().state();
     const Color front = shades_.front;
-    title_->setTextColor(front);
+    front_ = front;
+    title_->setTextColor(isBare() ? Color::white() : front);
     artist_->setTextColor(front.withAlphaComponent(0.75f));
-    for (const auto &label : {elapsed_, remaining_}) {
+    for (const auto &label : {elapsed_, remaining_, format_}) {
         label->setTextColor(front.withAlphaComponent(0.55f));
     }
     for (const auto &slider : {timeline_, volume_}) {
@@ -771,6 +788,7 @@ void PlayerController::placeLow() {
     timeline_->setFrame({begin, middle - 63, width, 28});
     elapsed_->setFrame({begin, middle - 38, 80, 16});
     remaining_->setFrame({begin + width - 80, middle - 38, 80, 16});
+    format_->setFrame({begin + 80, middle - 38, width - 160, 16});
     const auto put = [&](const std::shared_ptr<Button> &button, double part, double y, double side) {
         button->setFrame({begin + width * part - side / 2, y - side / 2, side, side});
     };
@@ -810,6 +828,8 @@ void PlayerController::placeAsTelevision() {
     put(timeline_, {edge, line - 14, end - edge, 28});
     elapsed_->setFrame({edge, line + 10, 80, 16});
     remaining_->setFrame({end - 80, line + 10, 80, 16});
+    // The buttons are in the middle.
+    format_->setFrame({end - 240, line + 10, 160, 16});
     middle(backward_, size.width / 2 - 86, 60, 60);
     middle(play_, size.width / 2, 68, 68);
     middle(forward_, size.width / 2 + 86, 60, 60);
@@ -823,6 +843,10 @@ void PlayerController::placeAsTelevision() {
                        : lightmorph::Rect{left - 40, top + side + 14, side + 80, 25};
     artistPlace_ = {titlePlace_.origin.x, titlePlace_.origin.y + 25, titlePlace_.size.width, 24};
     nameCentered_ = !film;
+    if (isBare()) {
+        titlePlace_ = {edge, size.height - std::max(safeArea().bottom, 24.0) - 30, end - edge, 30};
+        nameCentered_ = true;
+    }
     placeName();
     middle(lyricsButton_, edge + 20, 40, 40);
     middle(queueButton_, edge + 74, 40, 40);
@@ -900,6 +924,7 @@ void PlayerController::place() {
     const bool wide = isWide();
     // Where there is room for all of one, it is not cut into a square: the picture stays.
     artwork_->setNeedsWideFilm(isFramed());
+    artwork_->setBare(isBare());
     grabber_->setHidden(wide);
     close_->setHidden(!wide || isOnTelevision());
     volume_->setHidden(isOnTelevision());
@@ -909,7 +934,7 @@ void PlayerController::place() {
     // Beside a low picture there is only room for them or for the words.
     const double controls = away_ || (isLow() && mode_ != PlayerMode::Cover) ? 0 : 1;
     for (const auto &view : std::initializer_list<std::shared_ptr<View>>{
-             timeline_, elapsed_, remaining_, backward_, play_, forward_, volume_
+             timeline_, elapsed_, remaining_, format_, backward_, play_, forward_, volume_
          }) {
         view->setAlpha(controls);
     }
@@ -960,6 +985,7 @@ void PlayerController::place() {
     y -= 75 - tight;
     elapsed_->setFrame({left, y - 8, 80, 16});
     remaining_->setFrame({left + width - 80, y - 8, 80, 16});
+    format_->setFrame({left + 80, y - 8, width - 160, 16});
     y -= 20;
     timeline_->setFrame({left, y - 14, width, 28});
 

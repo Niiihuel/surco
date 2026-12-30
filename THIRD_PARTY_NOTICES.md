@@ -77,6 +77,30 @@ Surco is under the MIT License (`LICENSE`). It has or uses the work of others, e
   (`Engine/stopify/src/spotify/session.rs`), and the last of its numbers that is there for when that fails
 - **Upstream:** https://github.com/xyloflake/spot-secrets-go
 
+## librespot
+
+- **Location:** `Engine/stopify/vendor/librespot-core` and `Engine/stopify/vendor/librespot-oauth`, copies of the crates
+  0.8.0 that the downloads of Spotify use to ask for the song and for the key that opens it, the way zotify asks
+- **Upstream:** https://github.com/librespot-org/librespot
+- **License:** MIT License, Copyright (c) 2019 librespot Org (`Engine/stopify/vendor/librespot-core/src/lib.rs` says so,
+  and `Engine/THIRD_PARTY_LICENSES.md` has the whole of it with the other crates)
+- **Changed:** `check_catalogue` does not end the process for an account without a subscription, whose songs of the web
+  player and whose downloads are both heard at 160 kbit/s; the build does not read a git repository; and the OAuth crate
+  asks for no provider of its own, for the flow that is never used here
+
+## deezer-downloader
+
+- **Location:** a flow, not code: the licence, the answer of the media API and the Blowfish stripes of a download of
+  Deezer are asked the same way it does (`Engine/stopify/src/deezer/download.rs`, `Engine/stopify/src/downloads.rs`)
+- **Upstream:** https://github.com/kmille/deezer-downloader
+- **License:** MIT License
+
+## zotify
+
+- **Location:** a flow, not code: the encrypted Ogg Vorbis, the key of the song and the bytes of Spotify's own page are
+  asked the same way it does (`Engine/stopify/src/spotify/libre.rs`, `Engine/stopify/src/downloads.rs`)
+- **Upstream:** https://github.com/Googolplexed0/zotify
+
 ## Trademarks
 
 Deezer is a trademark of Deezer SA. Spotify is a trademark of Spotify AB. YouTube, YouTube Music and Google Translate are trademarks of Google LLC. Apple,

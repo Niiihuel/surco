@@ -71,7 +71,7 @@ void Transport::update() {
     const bool empty = state.address.empty();
     cover_->setURL(smallCover(state.cover));
     title_->setText(state.heading());
-    artist_->setText(state.artist);
+    artist_->setText(state.byline());
     play_->setImage(symbol(state.playing ? "pause.fill" : "play.fill", 22));
     setToolTip(play_, state.playing ? tr("Pause") : tr("Play"));
     shuffle_->setTintColor(state.shuffle ? accentColor() : Color::label());

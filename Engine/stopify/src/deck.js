@@ -33,10 +33,9 @@ if (window === top && location.host === "www.deezer.com" && !window.surco) (() =
   const maxLooks = 150; // Fifteen seconds, before the engine's load timeout.
   const tell = (name, value) => surcoTell(JSON.stringify({ load: song?.load ?? 0, name, value }));
 
-  const open = (id, more) => {
-    // Whoever never chose a quality on Deezer's site hears 128 kbit/s, also with an account for more. This asks for 320, and
-    // the player itself lowers it to what the account can hear.
-    if (dzPlayer.control.getAudioQuality?.() !== "lossless") dzPlayer.control.setAudioQuality?.("high");
+  const open = (id, quality, more) => {
+    // The player itself lowers it to what the account can hear and the song has.
+    if (quality) dzPlayer.control.setAudioQuality?.(quality);
     dzPlayer.loadTracks({ type: "track", id, index: 0, context: { ID: id, TYPE: "song_page" }, ...more });
   };
   // One that is not in this country is played by another, which remembers whose place it has.
@@ -106,21 +105,21 @@ if (window === top && location.host === "www.deezer.com" && !window.surco) (() =
   const busy = () => interrupted || advert() !== null;
   const start = () => {
     dzPlayer.control.setVolume(song.position || !song.play ? 0 : volume);
-    open(song.id, { autoplay: song.play });
+    open(song.id, song.quality, { autoplay: song.play });
   };
 
   window.surco = {
-    load({ id, load, position, play }) {
+    load({ id, load, position, play, quality }) {
       next = null;
       last = {};
-      song = { id, load, position: position / 1000, play, looks: 0, pending: busy() };
+      song = { id, load, position: position / 1000, play, quality, looks: 0, pending: busy() };
       if (!song.pending) start();
     },
-    preload({ id }) {
+    preload({ id, quality }) {
       if (!song?.ready || busy()) return;
       surco.clear();
-      next = id;
-      open(id, { autoplay: false, addQueue: true });
+      next = { id, quality };
+      open(id, quality, { autoplay: false, addQueue: true });
     },
     clear() {
       if (next && !busy() && dzPlayer.getNbSongs() > dzPlayer.getIndexSong() + 1) dzPlayer.removeTracks(dzPlayer.getIndexSong() + 1, 1);
@@ -165,7 +164,7 @@ if (window === top && location.host === "www.deezer.com" && !window.surco) (() =
   function begins() {
     const looks = song.looks;
     // Something of Deezer's own may have taken its place.
-    if (!on(song.id)) return looks % 15 === 14 && open(song.id, { autoplay: song.play }), false;
+    if (!on(song.id)) return looks % 15 === 14 && open(song.id, song.quality, { autoplay: song.play }), false;
     if (dzPlayer.isLoading() || !length()) return false;
     if (song.position >= length()) song.position = 0;
     // The audio only comes with the first time it plays, and a place asked for before is lost: it goes there without a sound.
@@ -203,9 +202,9 @@ if (window === top && location.host === "www.deezer.com" && !window.surco) (() =
     // A break can move the queue before the next song's details arrive. Never seek that song to the old position.
     const index = dzPlayer.getIndexSong();
     const advancing = next && index === song.index + 1;
-    if (advancing && on(next)) {
+    if (advancing && on(next.id)) {
       if (dzPlayer.isLoading() || !length()) return wait("failed");
-      song = { ...song, id: next, index, position: 0, at: 0, ready: true, looks: 0 };
+      song = { ...song, ...next, index, position: 0, at: 0, ready: true, looks: 0 };
       next = null;
       last = {};
       if (!song.play) dzPlayer.control.pause();
@@ -220,6 +219,9 @@ if (window === top && location.host === "www.deezer.com" && !window.surco) (() =
       ready();
       return;
     }
+    // What its player notes of each song for Deezer's own log, once it has begun to read it.
+    const format = dzPlayer.logTrack?.media?.format;
+    if (format && format !== last.format && on(song.id)) tell("format", last.format = format);
     const playing = dzPlayer.isPlaying();
     // Deezer goes on by itself with what it would play, but what follows is up to the engine. Or it stops at the start.
     if (!on(song.id) || (song.play && !playing && at() < 1 && song.at > length() - 2)) {

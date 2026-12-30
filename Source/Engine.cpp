@@ -38,7 +38,8 @@ Page copy(const MusicPage &page) {
                  item.milliseconds,
                  item.enabled,
                  item.favorite,
-                 item.isExplicit}
+                 item.isExplicit,
+                 item.offline}
             );
             // Those that the engine makes are named in English.
             constexpr std::string_view radio = " Radio";
@@ -58,10 +59,14 @@ State copy(const MusicState &state) {
         state.position,     state.duration,      state.queue,   state.album,
         state.albumAddress, state.artistAddress, state.volume,  state.playing,  state.buffering,
         state.shuffle,      state.repeat,        state.autoplay, state.favorite, state.library,
-        state.update,       state.avatar,        state.service
+        state.update,       state.avatar,        state.service, state.downloads, state.canDownload, state.format,
+        static_cast<MusicQuality>(state.quality)
     };
 }
 } // namespace
+
+// How the engine calls a file of the user in place of a format.
+static constexpr const char *localFile = "Local File";
 
 Item State::song() const {
     Item item;
@@ -75,11 +80,23 @@ Item State::song() const {
     item.kind = MusicKindTrack;
     item.milliseconds = duration;
     item.favorite = favorite;
+    item.offline = format == localFile;
     return item;
 }
 
 std::string State::heading() const {
     return address.empty() ? tr("Not Playing") : title;
+}
+
+std::string State::byline() const {
+    if (format != localFile) {
+        return artist;
+    }
+    return artist.empty() ? tr(format) : artist + " · " + tr(format);
+}
+
+std::string State::streamFormat() const {
+    return format == localFile ? std::string() : format;
 }
 
 Engine &Engine::shared() {
@@ -246,6 +263,31 @@ bool Engine::isOwn(const std::string &playlist) const {
     return std::ranges::any_of(playlists_, [&](const Item &item) { return item.enabled && item.address == playlist; });
 }
 
+Engine::Download Engine::downloadOf(const std::string &song) const {
+    const auto found = downloads_.find(song);
+    return found == downloads_.end() ? Download::None : found->second;
+}
+
+void Engine::readDownloads() {
+    // The first state can come before musicOpen returns.
+    if (!music_) {
+        return;
+    }
+    page("downloads", [this, service = state_.service, version = state_.downloads](const Page &page) {
+        if (service != state_.service || version != state_.downloads) {
+            return;
+        }
+        downloads_.clear();
+        for (const auto &section : page.sections) {
+            for (const auto &song : section.items) {
+                // Those on their way cannot play yet.
+                downloads_[song.address] = song.enabled ? Download::Here : Download::Coming;
+            }
+        }
+        changed("downloads");
+    });
+}
+
 void Engine::setPlaylists(std::vector<Item> playlists) {
     playlists_ = std::move(playlists);
     notify();
@@ -386,8 +428,16 @@ void Engine::take(State state) {
     } else if (state.address == state_.address && state.favorite != state_.favorite) {
         favorites_[state.address] = state.favorite;
     }
+    const bool account = state.service != state_.service || state.library != state_.library;
+    if (account) {
+        downloads_.clear();
+    }
+    const bool others = state.downloads != state_.downloads || account;
     state_ = std::move(state);
     stateTime_ = std::chrono::steady_clock::now();
+    if (others) {
+        readDownloads();
+    }
     notify();
 }
 

@@ -28,3 +28,9 @@ lto = "thin"
 panic = "abort"
 
 [workspace]
+
+# The copy of librespot whose accounts without a subscription do not end the app.
+[patch.crates-io]
+librespot-core = { path = "stopify/vendor/librespot-core" }
+librespot-oauth = { path = "stopify/vendor/librespot-oauth" }
+hyper-proxy2 = { path = "stopify/vendor/hyper-proxy2" }

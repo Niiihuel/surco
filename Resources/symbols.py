@@ -23,6 +23,7 @@ import_phosphor.SYMBOLS = {
     "translate": ("translate", False, 1),
     "infinity": ("infinity", False, 1),
     "plus.circle": ("plus-circle", False, 1),
+    "arrow.down.circle": ("arrow-circle-down", False, 1),
     "text.badge.plus": ("list-plus", False, 1),
     "text.line.first.and.arrowtriangle.forward": ("rows-plus-top", False, 1),
     "text.line.last.and.arrowtriangle.forward": ("rows-plus-bottom", False, 1),

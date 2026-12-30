@@ -37,6 +37,13 @@ std::string linkOf(const std::string &address);
 // Offers the link of the item.
 void share(const Item &item, std::weak_ptr<morphglass::View> source);
 
+// Whether it can be kept on the disk: a song of Spotify, or something with many.
+bool canDownload(const Item &item);
+const char *downloadTitle(const Item &item);
+void download(const Item &item);
+// Of a song, or of all of them with the address downloads. What is on its way stops.
+void removeDownload(const Item &item);
+
 // Imports audio files or folders into the offline local music library.
 void importLocal(const std::vector<std::string> &paths);
 // Removes a local track, album or artist from the offline local library.

@@ -87,6 +87,7 @@ struct Music {
     bool signedIn = !std::getenv("MUSIC_SIGNED_OUT");
     std::string avatar = "demo:cover:2";
     std::string service = "Deezer";
+    uint32_t qualities[2]{MusicQualityHigh, MusicQualityHigh};
     bool refuses = !signedIn;
     float updated = 0;
     std::jthread updating;
@@ -169,11 +170,13 @@ struct Music {
     void publish() {
         static const Song none{};
         const auto &song = now < songs().size() ? songs()[now] : none;
+        const bool any = now < songs().size();
         const MusicState state{
             song.address.c_str(), song.name.c_str(), song.artist.c_str(), song.cover.c_str(), error.c_str(),
             at(), song.length, queue(), "Paper Lanterns", "deezer:album:2", "deezer:artist:0", volume, playing,
             false, shuffle, repeat, autoplay, now < songs().size() && favorites[now],
-            signedIn, updated, signedIn ? avatar.c_str() : "", service.c_str(),
+            signedIn, updated, signedIn ? avatar.c_str() : "", service.c_str(), 0, signedIn,
+            any ? service == "Spotify" ? "AAC 256 kbps" : "MP3 320 kbps" : "", qualities[service == "Spotify"],
         };
         configuration.state(configuration.context, &state);
     }
@@ -636,6 +639,7 @@ void musicPerform(Music *music, uint64_t request, uint32_t action, double number
             next.clear();
             music->set(0, false);
             break;
+        case MusicActionSetQuality: music->qualities[music->service == "Spotify"] = uint32_t(number); break;
         case MusicActionSetAvatar: music->avatar = "demo:cover:5"; break;
         case MusicActionImportLocal: {
             size_t count = 0;

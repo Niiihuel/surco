@@ -261,6 +261,11 @@ impl LocalOutput {
         (Self { engine, tx }, events_rx)
     }
 
+    /// Whether a file of this song opens here: one of the user's, or one of the service's downloads.
+    fn can_play(&self, track: &Track) -> bool {
+        self.engine.audio_path(&track.uri).is_some()
+    }
+
     /// Stops local playback and releases the system audio output device.
     pub fn release(&self) {
         let _ = self.tx.send(Command::Release);
@@ -273,7 +278,7 @@ impl LocalOutput {
 
 impl AudioOutput for LocalOutput {
     fn load(&self, track: &Track, position_ms: u64, play: bool) {
-        match self.engine.local_path(&track.uri) {
+        match self.engine.audio_path(&track.uri) {
             Some(path) => self.send(Command::Load {
                 path,
                 position_ms,
@@ -290,7 +295,7 @@ impl AudioOutput for LocalOutput {
     }
 
     fn preload(&self, track: &Track) {
-        if let Some(path) = self.engine.local_path(&track.uri) {
+        if let Some(path) = self.engine.audio_path(&track.uri) {
             self.send(Command::Preload { path, fallback_duration_ms: track.duration_ms });
         }
     }
@@ -515,6 +520,12 @@ pub struct HybridOutput<R: AudioOutput> {
 }
 
 impl<R: AudioOutput> HybridOutput<R> {
+    /// Whether the native output opens a file of this song: one of the user's, or one that the
+    /// service's downloads left here.
+    fn local(&self, track: &Track) -> bool {
+        local::owns(&track.uri) || self.local.can_play(track)
+    }
+
     pub fn new(
         remote: R,
         mut remote_events: mpsc::UnboundedReceiver<AudioEvent>,
@@ -571,7 +582,7 @@ impl<R: AudioOutput> AudioOutput for HybridOutput<R> {
     }
 
     fn load(&self, track: &Track, position_ms: u64, play: bool) {
-        if local::owns(&track.uri) {
+        if self.local(track) {
             let prev = self.active.swap(ACTIVE_LOCAL, Ordering::SeqCst);
             if prev == ACTIVE_REMOTE {
                 self.remote.clear_preload();
@@ -588,7 +599,7 @@ impl<R: AudioOutput> AudioOutput for HybridOutput<R> {
     }
 
     fn preload(&self, track: &Track) {
-        match (self.active.load(Ordering::SeqCst), local::owns(&track.uri)) {
+        match (self.active.load(Ordering::SeqCst), self.local(track)) {
             (ACTIVE_LOCAL, true) => self.local.preload(track),
             (ACTIVE_REMOTE, false) => self.remote.preload(track),
             // Cross-backend transition: clear preload so `Ended` triggers `Player::next()` cleanly.

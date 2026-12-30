@@ -5,6 +5,7 @@
     {"name": "record-pearl", "path": "record-pearl.jpg", "scale": 1}
   ],
   "symbols": [
+    "arrow.down.circle",
     "deezer",
     "facebook",
     "infinity",

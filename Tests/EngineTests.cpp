@@ -131,10 +131,55 @@ int testEngine() {
             engine.searches()[0].address == "spotify:track:a" && music::isLocal(engine.searches()[1].address) && engine.named("Sign In to Deezer") == "Sign In to Spotify",
         "the other service is not there, or has something of the first"
     );
+    check(
+        music::canDownload(song("spotify:track:a")) && !music::canDownload(song("local:track:1")) && !music::canDownload(song("deezer:track:1")),
+        "a song that cannot be downloaded is offered to, or one that can is not"
+    );
     engine.forgetSearches();
     engine.perform(MusicActionSetService, 0, "Deezer");
     finish();
+    check(
+        music::canDownload(song("deezer:track:1")) && !music::canDownload(song("spotify:track:1")) &&
+            !music::canDownload(song("local:track:1")) && !music::canDownload(song("deezer:track:-1")),
+        "only a song of the selected service should be downloadable"
+    );
+    auto list = song("deezer:playlist:1");
+    list.kind = MusicKindPlaylist;
+    check(music::canDownload(list), "a Deezer playlist cannot be downloaded");
+    list.address = "deezer:playlist:";
+    check(!music::canDownload(list), "a playlist without an id is offered for download");
+    auto unavailable = song("deezer:track:1");
+    unavailable.enabled = false;
+    check(!music::canDownload(unavailable), "an unavailable song is offered for download");
+    list.address = "liked";
+    check(music::canDownload(list), "the liked songs cannot be downloaded");
+    list.address = "deezer:flow:default";
+    check(!music::canDownload(list), "a changing radio was offered for download");
+    list.address = "deezer:album:1";
+    list.kind = MusicKindAlbum;
+    check(music::canDownload(list), "a Deezer album cannot be downloaded");
     check(engine.searches().size() == 2, "the searches of one service go with those of the other");
+    engine.perform(MusicActionSignOut);
+    finish();
+    check(!music::canDownload(list) && !music::canDownload(song("deezer:track:1")), "a signed out user can download songs");
+    auto matched = song("deezer:track:1");
+    matched.offline = true;
+    check(music::canDownload(matched) && std::string(music::downloadTitle(matched)) == "Keep Offline", "a matching local file was not offered offline");
+    music::State playing;
+    playing.artist = "Mira";
+    playing.format = "Local File";
+    check(playing.song().offline && playing.byline() == "Mira · Local File", "the source is missing while a local copy plays");
+    check(playing.streamFormat().empty(), "a file of the user has the quality of a service");
+    playing.format = "FLAC";
+    check(!playing.song().offline && playing.byline() == "Mira" && playing.streamFormat() == "FLAC", "the quality that came does not show apart");
+    engine.perform(MusicActionSetQuality, MusicQualityLossless);
+    finish();
+    const bool kept = engine.state().quality == MusicQualityLossless;
+    engine.perform(MusicActionSetService, 0, "Spotify");
+    finish();
+    check(kept && engine.state().quality == MusicQualityHigh, "the services do not have a quality each");
+    engine.perform(MusicActionSetService, 0, "Deezer");
+    finish();
     check(
         music::tellsVersion("0.0.2") && !music::tellsVersion("0.0.2") && music::tellsVersion("0.0.3"),
         "a version is told again, or the next one is not"

@@ -43,6 +43,7 @@ constexpr Place albums{"library:albums", "Albums", "rectangle.stack", nullptr};
 constexpr Place songs{"liked", "Songs", "music.note", nullptr};
 constexpr Place playlists{"library:playlists", "Playlists", "music.note.list", nullptr};
 constexpr Place history{"recent", "Recently Played", "clock", nullptr};
+constexpr Place downloads{"downloads", "Downloads", "arrow.down.circle", nullptr};
 constexpr Place localMusic{"local", "Local Music", "folder", nullptr};
 
 class App final : public TabBarController, public TabBarControllerDelegate {
@@ -58,7 +59,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         radio_ = tab(radio);
         recent_ = std::make_shared<Tab>(tr(recent.name), symbol(recent.symbol), recent.address, [](Tab &) {
             std::vector<Item> links;
-            for (const auto &place : {playlists, artists, albums, songs, history, localMusic}) {
+            for (const auto &place : {playlists, artists, albums, songs, history, downloads, localMusic}) {
                 Item link;
                 link.address = place.address;
                 link.name = tr(place.name);
@@ -72,7 +73,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             tr("Library"),
             symbol("rectangle.stack.fill"),
             "group:library",
-            std::vector{recent_, tab(artists), tab(albums), tab(songs), tab(history), tab(localMusic)}
+            std::vector{recent_, tab(artists), tab(albums), tab(songs), tab(history), tab(downloads), tab(localMusic)}
         );
         search_ = std::make_shared<SearchTab>([](Tab &) { return makeNavigation(PageController::createSearch()); });
         search_->setTitle(tr("Search"));
@@ -481,7 +482,8 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         ));
     }
 
-    // A click beside the field that is written in leaves it, and with it a search without words.
+    // A click beside the field that is written in leaves it, and with it a search without words. A button of its bar does
+    // not: the bar would move under the menu of that button.
     void clicked(GestureRecognizer &click) {
         const auto window = view()->window();
         const auto field = window ? std::dynamic_pointer_cast<View>(window->firstResponder()) : nullptr;
@@ -491,6 +493,14 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         const auto place = click.locationInView(field);
         const auto size = field->bounds().size;
         if (place && (place->x < 0 || place->y < 0 || place->x > size.width || place->y > size.height)) {
+            const auto at = click.locationInView(window);
+            bool button = false;
+            for (auto view = at ? window->hitTest(*at) : nullptr; view; view = view->superview()) {
+                button = button || std::dynamic_pointer_cast<Button>(view);
+                if (button && std::dynamic_pointer_cast<NavigationBar>(view)) {
+                    return;
+                }
+            }
             field->resignFirstResponder();
         }
     }

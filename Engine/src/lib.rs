@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::ffi::{c_char, c_void};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -22,7 +23,7 @@ use stopify_engine::local;
 use stopify_engine::local_audio::{HybridOutput, LocalOutput};
 use stopify_engine::models::{Kind, LibraryEntry, Section, Track};
 use stopify_engine::player::Player;
-use stopify_engine::{Config, Engine, Error, Result, Service};
+use stopify_engine::{Config, Engine, Error, Quality, Result, Service};
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, watch};
 
@@ -58,6 +59,8 @@ struct Inner {
     failure: watch::Sender<String>,
     /// Nobody waits any more for whoever was signing in.
     unwanted: Notify,
+    /// How many times the songs on the disk were others.
+    downloads: AtomicU64,
     /// How much of the update is here.
     updated: watch::Sender<f32>,
     #[cfg(not(target_os = "ios"))]
@@ -73,6 +76,16 @@ impl Inner {
         let mut page = self.read_page(address).await?;
         for row in page.parts.iter_mut().flat_map(|part| &mut part.rows).filter(|row| row.kind == page::What::Track) {
             row.favorite = self.engine.is_favorite(&row.address);
+            if !local::owns(&row.address) && row.enabled
+                && let Some(file) = self.engine.matching_file(&row.name, &row.subtitle, &row.detail, row.milliseconds)
+            {
+                row.offline = true;
+                row.cover = file.cover_url.or_else(|| row.cover.take());
+                // A shelf has no play queue of its own. Remember the matching cards as singles.
+                if page.tracks.is_empty() && let Some(track) = row.catalog_song() {
+                    lock(&self.pages).insert(track.uri.clone(), vec![track]);
+                }
+            }
         }
         if !page.tracks.is_empty() {
             lock(&self.pages).insert(address.to_owned(), page.tracks.clone());
@@ -124,6 +137,11 @@ impl Inner {
                 "songs" => Ok(Page::songs(engine.local_tracks())),
                 _ => Ok(Page::from(engine.local_sheet(address)?)),
             },
+            "downloads" => {
+                let engine = engine.clone();
+                tokio::task::spawn_blocking(move || Page::downloads(&engine.waiting(), engine.downloaded()))
+                    .await.map_err(|error| Error::Data(error.to_string()))
+            }
             "new" => engine.page("new").await.map(Page::shelves),
             "news" => engine.new_albums().await.map(Page::covers),
             "browse" => engine.browse().await.map(Page::categories),
@@ -243,10 +261,16 @@ impl Inner {
             return Ok(());
         }
         let known = lock(&self.pages).get(address).cloned();
-        let tracks = match known {
+        let mut tracks = match known {
             Some(tracks) => tracks,
             None => self.read(address).await?.tracks,
         };
+        // Starting in the offline section should never queue tracks requiring the internet.
+        if address == "downloads" && tracks.iter().find(|track| song.as_ref().is_none_or(|uri| uri == &track.uri))
+            .is_some_and(|track| self.engine.local_copy(track).is_some())
+        {
+            tracks.retain(|track| self.engine.local_copy(track).is_some());
+        }
         let at = song.and_then(|song| tracks.iter().position(|track| track.uri == song));
         match at {
             Some(at) if address.starts_with(ALONE) => self.player.play_track(tracks[at].clone()),
@@ -256,10 +280,13 @@ impl Inner {
         Ok(())
     }
 
-    async fn song(&self, address: &str) -> Result<Track> {
+    fn known_song(&self, address: &str) -> Option<Track> {
         let known = lock(&self.pages).values().flatten().find(|track| track.uri == address).cloned();
-        let known = known.or_else(|| self.player.state().borrow().track.clone().filter(|track| track.uri == address));
-        if let Some(track) = known {
+        known.or_else(|| self.player.state().borrow().track.clone().filter(|track| track.uri == address))
+    }
+
+    async fn song(&self, address: &str) -> Result<Track> {
+        if let Some(track) = self.known_song(address) {
             return Ok(track);
         }
         let tracks = self.engine.tracks(&[address.to_owned()]).await?;
@@ -441,6 +468,37 @@ impl Inner {
                 lock(&self.pages).retain(|address, _| !address.starts_with("local"));
                 return Ok(count.to_string());
             }
+            33 if on => {
+                let session = self.engine.moves();
+                if !self.engine.service().download_address(&text) {
+                    return Err(Error::Data("Invalid download address".into()));
+                }
+                let local_only = number == 2.0;
+                let known = if text.contains(":track:") {
+                    self.known_song(&text).map(|track| vec![track])
+                } else {
+                    lock(&self.pages).get(&text).cloned()
+                };
+                let songs = match known {
+                    Some(tracks) => tracks,
+                    None if local_only => return Err(Error::Data("No matching local file was found.".into())),
+                    None => self.songs_of(&text).await?,
+                };
+                if session.has_changed().unwrap_or(true) {
+                    return Ok("0".into());
+                }
+                return Ok(self.engine.save_downloads(songs, local_only).await?.to_string());
+            }
+            33 => {
+                let engine = self.engine.clone();
+                let remove = move || engine.remove_download(&text);
+                tokio::task::spawn_blocking(remove).await.map_err(|error| Error::Data(error.to_string()))??;
+            }
+            34 => {
+                let quality = Quality::ALL.get(number as usize).ok_or_else(|| Error::Data("no such quality".into()))?;
+                self.engine.set_quality(*quality)?;
+                player.drop_preload();
+            }
             _ => {}
         }
         Ok(String::new())
@@ -477,6 +535,10 @@ impl Inner {
             update: *self.updated.borrow(),
             avatar: texts.keep(if self.engine.signed_in() { &avatar } else { "" }),
             service: texts.keep(self.engine.service().name()),
+            downloads: self.downloads.load(Ordering::Relaxed),
+            can_download: self.engine.can_download(),
+            format: texts.keep(state.format),
+            quality: self.engine.quality() as u32,
         };
         if let Some(track) = &state.track {
             shown.address = texts.keep(&track.uri);
@@ -495,6 +557,7 @@ impl Inner {
     async fn watch(self: Arc<Self>) {
         let (mut states, mut failures, mut updated, mut moves, mut known) =
             (self.player.state(), self.failure.subscribe(), self.updated.subscribe(), self.engine.moves(), self.engine.known());
+        let mut downloading = self.engine.downloading();
         loop {
             self.publish();
             let changed = tokio::select! {
@@ -502,6 +565,11 @@ impl Inner {
                 changed = failures.changed() => changed,
                 changed = updated.changed() => changed,
                 changed = known.changed() => changed,
+                changed = downloading.changed() => {
+                    lock(&self.pages).remove("downloads");
+                    self.downloads.fetch_add(1, Ordering::Relaxed);
+                    changed
+                }
                 changed = moves.changed() => {
                     // What anybody sees is not the account's.
                     lock(&self.pages).clear();
@@ -622,6 +690,8 @@ fn open(configuration: &Configuration) -> Result<Music> {
         pages: Mutex::default(),
         failure: watch::Sender::default(),
         unwanted: Notify::new(),
+        // The first ones are read too.
+        downloads: AtomicU64::new(1),
         updated: watch::Sender::default(),
         #[cfg(not(target_os = "ios"))]
         release: Mutex::default(),

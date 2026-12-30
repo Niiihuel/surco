@@ -116,6 +116,10 @@ class PlayerController final : public morphglass::ViewController {
     bool isAlone() const {
         return alone_ && isWide() && !isOnTelevision();
     }
+    // Whether nothing but the video is left, with the title below.
+    bool isBare() const {
+        return away_ && isAlone() && artwork_->showsFilm();
+    }
     // What shows. Beside the picture there is the words or, for a song without them, what follows, until both are put
     // out. A television has the picture alone in the middle for such a song.
     PlayerMode shown() const {
@@ -158,6 +162,7 @@ class PlayerController final : public morphglass::ViewController {
     bool hidesPointer_ = false;
     lightmorph::Point pointer_;
     bool nameMoves_ = false;
+    morphglass::Color front_ = morphglass::Color::label();
     bool nameCentered_ = false;
     lightmorph::Rect titlePlace_;
     lightmorph::Rect artistPlace_;
@@ -191,6 +196,8 @@ class PlayerController final : public morphglass::ViewController {
     std::shared_ptr<morphglass::Control> seeker_;
     std::shared_ptr<morphglass::Label> elapsed_;
     std::shared_ptr<morphglass::Label> remaining_;
+    // The quality that came, between both.
+    std::shared_ptr<morphglass::Label> format_;
     std::shared_ptr<morphglass::Button> shuffle_;
     std::shared_ptr<morphglass::Button> backward_;
     std::shared_ptr<morphglass::Button> play_;

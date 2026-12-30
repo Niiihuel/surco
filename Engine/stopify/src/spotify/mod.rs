@@ -1,12 +1,16 @@
 //! Spotify, asked as its web player asks: the catalog for anybody, and the library of whoever signed in.
 //!
-//! The audio is not here. It is locked, and only the module that a browser has for that opens it, with a licence that
-//! Spotify gives to the account or does not. [`SCRIPT`] has a browser do so, in [`crate::deck`], with what
-//! [`Spotify::source`] finds out about each song.
+//! The audio that plays is not here. It is locked, and only the module that a browser has for that opens it,
+//! with a licence that Spotify gives to the account or does not. [`SCRIPT`] has a browser do so, in [`crate::deck`],
+//! with what [`Spotify::source`] finds out about each song.
+//!
+//! The songs that stay here come from [`Spotify::download`], which asks [`libre`](self::libre) the way
+//! zotify asks librespot: the encrypted Ogg Vorbis of the account, its key, and nothing more.
 
 mod catalog;
 mod hashes;
 mod library;
+pub(crate) mod libre;
 mod parse;
 mod session;
 
@@ -19,7 +23,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::parse::{list, text};
-use crate::service::Service;
+use crate::service::{Quality, Service};
 use crate::{BROWSER, Error, Result, Shared, now_ms};
 use session::Session;
 
@@ -57,6 +61,8 @@ pub struct Spotify {
     rediscovered: tokio::sync::Mutex<Option<Instant>>,
     /// Whether an account is Premium, by the session that it was asked with.
     premium: tokio::sync::Mutex<(String, bool)>,
+    /// librespot's session of the downloads, made of the access token that the web player has.
+    librespot: tokio::sync::Mutex<Option<libre::Libre>>,
 }
 
 impl std::ops::Deref for Spotify {
@@ -77,6 +83,7 @@ impl Spotify {
             hashes: tokio::sync::RwLock::new(hashes::DEFAULT.into_iter().map(|(name, hash)| (name, hash.to_owned())).collect()),
             rediscovered: tokio::sync::Mutex::default(),
             premium: tokio::sync::Mutex::default(),
+            librespot: tokio::sync::Mutex::default(),
         })
     }
 
@@ -119,6 +126,7 @@ impl Spotify {
     pub async fn sign_out(&self) -> Result<()> {
         let mut slot = self.session.lock().await;
         *slot = None;
+        *self.librespot.lock().await = None;
         self.ended.send_replace(false);
         self.leave(Service::Spotify)
     }
@@ -312,7 +320,7 @@ impl Spotify {
     }
 
     /// Where the audio of a song is, and what the browser asks for the licence that opens it with.
-    pub async fn source(&self, song: &str) -> Result<Value> {
+    pub async fn source(&self, song: &str, most: Quality) -> Result<Value> {
         if !self.signed_in() {
             return Err(Error::Auth("Sign in to Spotify to play its songs".into()));
         }
@@ -321,7 +329,7 @@ impl Spotify {
         let url = format!("{SPCLIENT}/track-playback/v1/media/{uri}?manifestFileFormat=file_ids_mp4&manifestFileFormat=file_ids_mp4_cbcs");
         let (media, premium) = tokio::join!(self.read(&url), self.premium());
         let media: Value = serde_json::from_str(&media?)?;
-        let (format, file) = file(&media["media"], &uri, apple, premium).ok_or_else(|| Error::Data("Spotify has no audio of this song here".into()))?;
+        let (format, file) = file(&media["media"], &uri, apple, premium && most > Quality::Standard).ok_or_else(|| Error::Data("Spotify has no audio of this song here".into()))?;
         let url = format!("{AUDIO}/storage-resolve/v2/files/audio/interactive/{format}/{file}?version=10000000&product=9&platform=39&alt=json");
         let places: Value = serde_json::from_str(&self.read(&url).await?)?;
         let place = list(&places["cdnurl"]).iter().filter_map(text).find(|url| url.starts_with("https://"));
@@ -329,17 +337,18 @@ impl Spotify {
         let license = if apple { "fairplay-license/v1/audio/license?assetId=hex" } else { "widevine-license/v1/audio/license" };
         // The page is the one that asks, and it says by itself what page it is.
         let headers: HashMap<_, _> = self.session().await?.headers().into_iter().collect();
-        Ok(json!({ "file": file, "url": place, "license": format!("{AUDIO}/{license}"), "headers": headers,
+        let best = FORMATS[usize::from(apple)][0] == format;
+        Ok(json!({ "file": file, "format": if best { "AAC_256" } else { "AAC_128" }, "url": place, "license": format!("{AUDIO}/{license}"), "headers": headers,
             "certificate": apple.then(|| format!("{AUDIO}/fairplay-license/v1/application-certificate")) }))
     }
 }
 
 /// The format and the name of the file to play among those of an answer.
-fn file(media: &Value, uri: &str, apple: bool, premium: bool) -> Option<(u64, String)> {
+fn file(media: &Value, uri: &str, apple: bool, best: bool) -> Option<(u64, String)> {
     // A song that is not in this country can come as the one that takes its place, by its own address.
     let item = [&media[uri]].into_iter().chain(media.as_object()?.values()).map(|media| &media["item"]).find(|item| item.is_object())?;
     let files = &item["manifest"][if apple { "file_ids_mp4_cbcs" } else { "file_ids_mp4" }];
-    FORMATS[usize::from(apple)].into_iter().skip(usize::from(!premium)).find_map(|wanted| {
+    FORMATS[usize::from(apple)].into_iter().skip(usize::from(!best)).find_map(|wanted| {
         let file = list(files).iter().find(|file| file["format"].as_u64().or_else(|| file["format"].as_str()?.parse().ok()) == Some(wanted));
         // It goes in an address.
         let name = text(&file?["file_id"]).filter(|name| name.bytes().all(|byte| byte.is_ascii_hexdigit()))?;

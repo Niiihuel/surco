@@ -131,8 +131,8 @@ class PageController final : public morphglass::ViewController,
     bool isFound() const {
         return address_.starts_with("search:") || address_.starts_with("find:");
     }
-    void updateItems();
-    void setItems(std::vector<std::shared_ptr<morphglass::BarButtonItem>> items);
+    void updateItems(bool animated = false);
+    void setItems(std::vector<std::shared_ptr<morphglass::BarButtonItem>> items, bool animated = false);
     std::shared_ptr<morphglass::View> firstToFocus();
     void focusFirst();
     void makeVoice();
@@ -281,6 +281,7 @@ class PageController final : public morphglass::ViewController,
     bool loaded_ = false;
     double messageTop_ = 0;
     bool library_ = false;
+    bool canDownload_ = false;
     std::string service_;
     // The button that leads to a later version of the app is there.
     bool updates_ = false;

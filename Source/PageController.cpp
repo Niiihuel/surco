@@ -471,6 +471,7 @@ void PageController::viewDidLoad() {
         navigationItem()->setTitle({});
     }
     library_ = Engine::shared().state().library;
+    canDownload_ = Engine::shared().state().canDownload;
     service_ = Engine::shared().state().service;
     own_ = Engine::shared().isOwn(address_);
     change_ = Engine::shared().change().count;
@@ -566,13 +567,25 @@ void PageController::viewWillAppear(bool animated) {
         add->setMenu(Menu::create(std::move(actions)));
         items.push_back(std::move(add));
     }
+    if (!chosen_ && address_ == "downloads") {
+        auto more = std::make_shared<BarButtonItem>(tr("More"));
+        more->setImage(symbol("ellipsis", 18));
+        auto remove = Action::create(tr("Remove All Downloads"), symbol("trash"), {}, [](Action &) {
+            Item all;
+            all.address = "downloads";
+            removeDownload(all);
+        });
+        remove->setAttributes(MenuElementAttributes::Destructive);
+        more->setMenu(Menu::create({std::move(remove)}));
+        items.push_back(std::move(more));
+    }
     if (!items.empty() || isOnTelevision()) {
         setItems(std::move(items));
     }
     updateItems();
 }
 
-void PageController::setItems(std::vector<std::shared_ptr<BarButtonItem>> items) {
+void PageController::setItems(std::vector<std::shared_ptr<BarButtonItem>> items, bool animated) {
     if (isOnTelevision() && !Engine::shared().state().address.empty()) {
         if (!playing_) {
             playing_ = playingItem();
@@ -580,7 +593,7 @@ void PageController::setItems(std::vector<std::shared_ptr<BarButtonItem>> items)
         std::static_pointer_cast<PlayingButton>(playing_->customView())->setSmall(items.size() > 1);
         items.push_back(playing_);
     }
-    navigationItem()->setRightBarButtonItems(std::move(items));
+    navigationItem()->setRightBarButtonItems(std::move(items), animated);
 }
 
 // Where a remote begins: what the page is for, instead of its bar or the name of a section.
@@ -627,7 +640,7 @@ void PageController::focusFirst() {
     }
 }
 
-void PageController::updateItems() {
+void PageController::updateItems(bool animated) {
     if (results_) {
         navigationItem()->setPreferredSearchBarPlacement(
             isCompact() ? SearchBarPlacement::Stacked : SearchBarPlacement::Automatic
@@ -651,6 +664,10 @@ void PageController::updateItems() {
         }));
         items.back()->setImage(symbol("line.3.horizontal.decrease", 18));
     }
+    if (const auto item = subject(); canDownload(item)) {
+        items.push_back(std::make_shared<BarButtonItem>(downloadTitle(item), [item] { download(item); }));
+        items.back()->setImage(symbol("arrow.down.circle", 18));
+    }
     // There is nobody to send it to from a television.
     if (!linkOf(address_).empty() && !isOnTelevision()) {
         auto send = std::make_shared<BarButtonItem>(tr("Share"));
@@ -664,7 +681,7 @@ void PageController::updateItems() {
         send->setImage(symbol("square.and.arrow.up", 18));
         items.push_back(std::move(send));
     }
-    setItems(std::move(items));
+    setItems(std::move(items), animated);
 }
 
 Item PageController::subject() const {
@@ -673,6 +690,9 @@ Item PageController::subject() const {
     item.name = page_.title.empty() ? std::string(title()) : page_.title;
     item.subtitle = page_.subtitle;
     item.cover = page_.cover;
+    item.offline = std::ranges::any_of(page_.sections, [](const auto &section) {
+        return std::ranges::any_of(section.items, [](const Item &row) { return row.offline; });
+    });
     const auto is = [&](const char *kind) { return address_.find(kind) != std::string::npos; };
     item.kind = is(":artist:")     ? MusicKindArtist
                 : is(":playlist:") ? MusicKindPlaylist
@@ -1280,14 +1300,14 @@ void PageController::showFailure(const std::string &reason) {
 
 void PageController::rebuild() {
     sections_.clear();
-    // Without an account only Local Music leads somewhere on a phone.
+    // The user's files and links to them are available even without a session.
     if (!links_.empty() && isCompact()) {
         if (library_) {
             sections_.push_back({{}, Look::Links, links_});
         } else {
             std::vector<Item> offline;
             std::ranges::copy_if(links_, std::back_inserter(offline), [](const Item &item) {
-                return item.address == "local";
+                return item.address == "local" || item.address == "downloads";
             });
             if (!offline.empty()) {
                 sections_.push_back({{}, Look::Links, std::move(offline)});
@@ -1366,6 +1386,17 @@ void PageController::rebuild() {
                                                          : Engine::shared().pickLocalFolder();
                 };
             }
+        } else if (address_ == "downloads") {
+            empty.image = symbol("arrow.down.circle", 48);
+            empty.text = tr("No Downloads");
+            if (!library_) {
+                empty.secondaryText = Engine::shared().named("Sign in to Deezer to download music.");
+            } else if (!canDownload_) {
+                empty.secondaryText = Engine::shared().named("Downloads from Deezer are unavailable for this account or device.");
+            } else {
+                empty.secondaryText = tr("Download songs, albums and playlists to listen without a connection.");
+            }
+            *empty.secondaryText += std::string(" ") + tr("Import your own files to listen to matching songs offline.");
         } else {
             empty.text = address_ == "queue" ? tr("The Queue Is Empty") : tr("Nothing Here Yet");
         }
@@ -1375,6 +1406,12 @@ void PageController::rebuild() {
 
 void PageController::stateChanged() {
     const auto &state = Engine::shared().state();
+    if (std::exchange(canDownload_, state.canDownload) != state.canDownload) {
+        updateItems();
+        if (address_ == "downloads") {
+            rebuild();
+        }
+    }
     if (updates_ != hasUpdate()) {
         viewWillAppear(false);
     }
@@ -1430,7 +1467,7 @@ void PageController::libraryChanged() {
     if (std::exchange(change_, change.count) == change.count) {
         return;
     }
-    const bool library = address_.starts_with("library") && change.address != "liked" && change.address != "local";
+    const bool library = address_.starts_with("library") && change.address != "liked" && change.address != "local" && change.address != "downloads";
     const bool local = change.address == "local" && (address_ == "local" || isLocal(address_));
     if (change.address != address_ && !library && !local) {
         return;
@@ -1811,9 +1848,15 @@ void PageController::willDismissSearchController(SearchController &search) {
 
 void PageController::didDismissSearchController(SearchController &search) {
     if (&search == finder_.get() && traitCollection().userInterfaceIdiom != UserInterfaceIdiom::Phone) {
-        // The button is there again.
-        navigationItem()->setSearchController(nullptr);
-        updateItems();
+        // The button is there again. The others take the place of the field first: what is new in the bar would come from
+        // its corner in this animation.
+        View::animateSpring(0.35, 0.05, 0, 0, {}, [this] {
+            navigationItem()->setSearchController(nullptr);
+            if (const auto navigation = navigationController()) {
+                navigation->view()->layoutIfNeeded();
+            }
+        });
+        updateItems(true);
     }
 }
 
@@ -1821,7 +1864,7 @@ void PageController::didDismissSearchController(SearchController &search) {
 
 void PageController::makeFinder() {
     const bool artist = isArtist();
-    if (chosen_ || !(artist || address_ == "liked" || address_ == "local" || address_.find(":playlist:") != std::string::npos)) {
+    if (chosen_ || !(artist || address_ == "liked" || address_ == "local" || address_ == "downloads" || address_.find(":playlist:") != std::string::npos)) {
         return;
     }
     const auto weak = std::weak_ptr(self());
@@ -1836,7 +1879,7 @@ void PageController::makeFinder() {
     });
     finder_ = SearchController::create(matches_);
     finder_->searchBar()->setPlaceholder(
-        artist ? tr("Find in Artist") : (address_ == "liked" || address_ == "local") ? tr("Find in Songs") : tr("Find in Playlist")
+        artist ? tr("Find in Artist") : (address_ == "liked" || address_ == "local" || address_ == "downloads") ? tr("Find in Songs") : tr("Find in Playlist")
     );
     finder_->setSearchResultsUpdater(self());
     finder_->setDelegate(self());
@@ -1853,11 +1896,12 @@ void PageController::makeFinder() {
 }
 
 void PageController::showFinder() {
+    // It opens from where its button is, and closes to it.
     navigationItem()->setPreferredSearchBarPlacement(
-        isCompact() ? SearchBarPlacement::Stacked : SearchBarPlacement::Automatic
+        isCompact() ? SearchBarPlacement::Stacked : SearchBarPlacement::IntegratedButton
     );
     navigationItem()->setSearchController(finder_);
-    updateItems();
+    updateItems(true);
     // Its field has to be there to be written in.
     navigationController()->view()->layoutIfNeeded();
     finder_->setActive(true);

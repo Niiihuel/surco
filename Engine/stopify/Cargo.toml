@@ -8,10 +8,20 @@ publish = false
 description = "The sessions, catalogs and libraries of Deezer and Spotify, the queue and the audio. No UI."
 
 [dependencies]
+aes = "0.8"
+base64 = "0.23"
+blowfish = "0.10"
+cbc = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
+ctr = "0.9"
 fastrand = "2"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
+librespot-audio = { version = "0.8.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-core = { version = "0.8.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-metadata = { version = "0.8.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
 log = "0.4"
+lofty = "0.26"
+md-5 = "0.10"
 opus = "0.4.0"
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "json", "query"] }
 rodio = { version = "0.23.0", default-features = false, features = ["playback", "symphonia-all"] }

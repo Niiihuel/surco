@@ -55,6 +55,8 @@ typedef struct {
     bool favorite;
     // Of a song or an album, whether it says what not everybody wants to hear.
     bool isExplicit;
+    // A personal file can play this catalog song without a network.
+    bool offline;
 } MusicItem;
 
 typedef struct {
@@ -111,7 +113,25 @@ typedef struct {
     const char *avatar;
     // Where the music comes from: "Deezer" or "Spotify".
     const char *service;
+    // Changes with what the page downloads has.
+    uint64_t downloads;
+    // The current service and account allow new downloads on this device.
+    bool canDownload;
+    // The reported stream format or "Local File". Empty until known.
+    const char *format;
+    // What was chosen for this service, a MusicQuality.
+    uint32_t quality;
 } MusicState;
+
+// The most to ask for. What the account or the song does not have goes down to the next one.
+typedef enum {
+    // 128 kbit/s.
+    MusicQualityStandard,
+    // 320 kbit/s with Deezer, 256 with Spotify.
+    MusicQualityHigh,
+    // FLAC, only with Deezer.
+    MusicQualityLossless
+} MusicQuality;
 
 // A page for the web view of a phone, that nobody sees and where the songs play: as a computer gets it, with nothing that
 // an old one left, and with this script in it before its own code.
@@ -204,7 +224,15 @@ typedef enum {
     // The text is a `local:` track, album or artist address to remove from the local library.
     MusicActionRemoveLocal,
     // Re-scans all imported local folders and answers with how many local songs are indexed.
-    MusicActionRescanLocal
+    MusicActionRescanLocal,
+    // With 1 keeps a song, album, playlist or the liked songs and returns the count.
+    // With 2 only keeps links to matching imported files, without using the network. With 0 removes or
+    // cancels one track URI. Only "downloads" removes all for the active service. What lands on the
+    // disk is the audio as the service itself keeps it, opened while it arrives, with its tags written
+    // in. It plays without the service, without an account and without a network.
+    MusicActionDownload,
+    // The number is a MusicQuality, for the service that is chosen. It counts from the next song and the next download.
+    MusicActionSetQuality
 } MusicAction;
 
 #ifdef __ANDROID__
@@ -216,6 +244,7 @@ void musicAndroidContext(void *vm, void *context);
 Music *musicOpen(const MusicConfiguration *configuration, void (*failed)(void *context, const char *reason));
 void musicClose(Music *music);
 // The page at an address: home, new, browse, radio, library, library:albums, liked, recent, queue, account,
+// downloads, whose songs that are here play on their own,
 // search:words, which begins with what else those could be and with the best of what they find, find:words in the library, lyrics:song, translated:song with what its lyrics mean, suggested:playlist, or
 // one that an item has. Only with Deezer, for whoever signed in to choose from: artists, with their genres last, artists:genre, and
 // similar:artist,artist… with those like the first one but the others, by the numbers of their addresses. Of

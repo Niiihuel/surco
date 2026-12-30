@@ -96,6 +96,17 @@ test("an address that is over is asked for again, and only then", async () => {
   assert.deepEqual(asked.slice(0, 4).map(({ url }) => url), ["audio", "audio", "fresh", "fresh"]);
 });
 
+test("a song says its format, and one that comes back as another file is loaded again", async () => {
+  const { window, events, media, settle, source, names } = page({ answers: { audio: [500, 403] } });
+  window.surco.load({ id: "a", load: 1 });
+  source({ format: "AAC_256" });
+  media[0].dispatchEvent(new Event("canplay"));
+  assert.deepEqual(events.slice(1).map(({ name, value }) => [name, value]), [["format", "AAC_256"], ["ready", 15000]]);
+  await settle();
+  source({ file: "f2", format: "AAC_128" });
+  assert.equal(names().at(-1), "failed");
+});
+
 test("a licence renews its token once, and a refusal is told in words", async () => {
   const { window, asked, events, media, settle, source } = page({ answers: { licence: [401, 403] } });
   window.surco.load({ id: "a", load: 1 });

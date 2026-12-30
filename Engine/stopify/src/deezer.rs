@@ -1,10 +1,11 @@
 //! Deezer, asked as its own site asks: the catalog for anybody, and the library of whoever signed in.
 //!
-//! The audio is not here. Deezer ciphers it with a key that only its own player has, so [`crate::deck`] has that player
-//! play it, and nothing reads it.
+//! Only Deezer's player in [`crate::deck`] plays what streams. When the account allows downloads, [`download`] asks for the
+//! song the way deezer-downloader does, and what is kept opens in [`crate::downloads`], with [`crate::downloads::deezer_key`].
 
 use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use chrono::NaiveDate;
@@ -14,6 +15,8 @@ use crate::models::{Category, Found, Item, Kind, LibraryEntry, LyricLine, Lyrics
 use crate::parse::{counted, id, list, text};
 use crate::service::{Service, is_new, news};
 use crate::{BROWSER, Error, Result, Shared};
+
+mod download;
 
 const SCHEME: &str = "deezer:";
 /// What is told when Deezer refuses the saved login.
@@ -40,6 +43,8 @@ const CARDS: [&str; 7] = ["album", "artist", "channel", "flow", "playlist", "sma
 
 pub struct Deezer {
     shared: Arc<Shared>,
+    media: reqwest::Client,
+    can_download: AtomicBool,
     /// Held while Deezer opens one, so callers queue behind it.
     visit: tokio::sync::Mutex<Option<Visit>>,
 }
@@ -69,6 +74,7 @@ struct User {
     profile: Profile,
     /// The playlist that its liked songs also are.
     loved: String,
+    downloads: Option<Arc<download::Access>>,
 }
 
 /// An id, which comes as a text or as a number. 0 is none.
@@ -325,8 +331,20 @@ impl From<Track> for Item {
 }
 
 impl Deezer {
-    pub fn new(shared: Arc<Shared>) -> Self {
-        Self { shared, visit: tokio::sync::Mutex::default() }
+    pub fn new(shared: Arc<Shared>, media: reqwest::Client) -> Self {
+        Self { shared, media, can_download: AtomicBool::default(), visit: tokio::sync::Mutex::default() }
+    }
+
+    /// What Deezer confirmed for this session. Opening a saved profile alone grants nothing.
+    pub fn can_download(&self) -> bool {
+        self.can_download.load(Ordering::Relaxed)
+    }
+
+    fn update_downloads(&self, visit: Option<&Visit>) {
+        let allowed = visit.and_then(|v| v.user.as_ref()?.downloads.as_ref()).is_some();
+        if self.can_download.swap(allowed, Ordering::Relaxed) != allowed {
+            self.known.send_replace(());
+        }
     }
 
     /// One operation as Deezer's site sends it. `more` goes in the address.
@@ -352,6 +370,7 @@ impl Deezer {
         visit.user = word(&user["USER_ID"]).map(|id| User {
             profile: Profile { name: text(&user["BLOG_NAME"]).unwrap_or_else(|| id.clone()), avatar_url: picture("user", &user["USER_PICTURE"]), id },
             loved: word(&user["LOVEDTRACKS_ID"]).unwrap_or_default(),
+            downloads: download::Access::from_user(&answer["results"]).map(Arc::new),
         });
         Ok(visit)
     }
@@ -370,6 +389,7 @@ impl Deezer {
             visit = self.enter(&arl).await?;
             if visit.user.is_none() {
                 self.change(Service::Deezer, |account| account.login.clear())?;
+                self.update_downloads(None);
                 self.moved();
                 return Err(Error::Auth(LOGIN_ENDED.into()));
             }
@@ -380,6 +400,7 @@ impl Deezer {
                 log::warn!("the account was not kept: {error}");
             }
         }
+        self.update_downloads(Some(&visit));
         *slot = Some(visit.clone());
         Ok(visit)
     }
@@ -431,6 +452,7 @@ impl Deezer {
         };
         let profile = visit.user.as_ref().ok_or_else(|| Error::Auth("Deezer did not take this login".into()))?.profile.clone();
         self.shared.enter(Service::Deezer, arl.to_owned(), profile)?;
+        self.update_downloads(Some(&visit));
         *slot = Some(visit);
         Ok(())
     }
@@ -438,6 +460,7 @@ impl Deezer {
     pub async fn sign_out(&self) -> Result<()> {
         let mut slot = self.visit.lock().await;
         *slot = None;
+        self.update_downloads(None);
         self.leave(Service::Deezer)
     }
 
