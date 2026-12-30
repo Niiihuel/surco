@@ -174,6 +174,8 @@ class PageController final : public morphglass::ViewController,
         return lead_ && !(page_.cover.empty() && page_.title.empty());
     }
     void placeLead();
+    // On a television a page that says nothing of itself has its Play in the bar: a row of its own would touch the section's.
+    bool playsFromBar() const;
     // Whether it can be kept in the library.
     bool canSave() const {
         return isCatalog(address_) && !isPassing(address_) && library_ && !own_;
