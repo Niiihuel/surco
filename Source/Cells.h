@@ -299,6 +299,8 @@ class SongCell final : public PageCell {
     void setAdder(std::function<void()> add, bool added);
     // Whether it plays and is a favorite.
     void updateState();
+    // Opens what its three points do, which no remote gets to. False without a menu.
+    bool showMenu();
     static constexpr double height = 56;
     static constexpr double numberedHeight = 50;
     // Of those that are not all songs, which say what they are.

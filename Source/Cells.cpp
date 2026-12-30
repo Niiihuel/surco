@@ -503,7 +503,8 @@ std::shared_ptr<Menu> songMenu(
             [item, favorite](Action &) { setFavorite(item, !favorite); }
         ));
     }
-    if (!linkOf(item.address).empty()) {
+    // There is nobody to send it to from a television.
+    if (!linkOf(item.address).empty() && !isOnTelevision()) {
         first.push_back(shareAction(item, source));
     }
     std::vector<std::shared_ptr<MenuElement>> groups{group(std::move(first), true)};
@@ -612,7 +613,8 @@ pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonIt
         });
     };
     std::vector<std::shared_ptr<MenuElement>> first{play(tr("Play"), "play.fill", false), play(tr("Shuffle"), "shuffle", true)};
-    if (!linkOf(item.address).empty()) {
+    // There is nobody to send it to from a television.
+    if (!linkOf(item.address).empty() && !isOnTelevision()) {
         first.push_back(shareAction(item, source));
     }
     std::vector<std::shared_ptr<MenuElement>> groups{group(std::move(first), true)};
@@ -1207,6 +1209,10 @@ void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> 
     contentView()->setAlpha(item.enabled || !item.isSong() ? 1 : 0.4);
     updateState();
     setNeedsLayout();
+}
+
+bool SongCell::showMenu() {
+    return more_ && more_->menu() && !more_->isHidden() && more_->showMenu();
 }
 
 void SongCell::setAdder(std::function<void()> add, bool added) {

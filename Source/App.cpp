@@ -108,6 +108,18 @@ class App final : public TabBarController, public TabBarControllerDelegate {
                 }
             };
             addKeyCommand(left);
+            KeyCommand right;
+            right.key = Key::Right;
+            right.modifiers = 0;
+            right.handler = [weak] {
+                const auto app = weak.lock();
+                auto &focus = app->view()->window()->focusSystem();
+                const auto song = std::dynamic_pointer_cast<SongCell>(focus.focusedView());
+                if (!focus.moveFocus(FocusHeading::Right) && song && app->front() == app) {
+                    song->showMenu();
+                }
+            };
+            addKeyCommand(right);
             KeyCommand play;
             play.key = Key::PlayPause;
             play.modifiers = 0;
@@ -248,6 +260,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
 
     private:
     static constexpr double transportMargin = 20;
+    // The seconds without a remote after which the player comes back, and between two looks at it.
+    static constexpr double idleTime = 30;
+    static constexpr double idleStep = 5;
 
     // Nothing if it comes from another application.
     static const Item *draggedItem(const DragSession &session) {
@@ -361,6 +376,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             waitsForSong_ = false;
             openPlayer(PlayerMode::Cover);
         }
+        watchIdle(isOnTelevision() && state.playing);
         if (state.library != hasLibrary_ || state.service != service_) {
             hasLibrary_ = state.library;
             service_ = state.service;
@@ -388,6 +404,41 @@ class App final : public TabBarController, public TabBarControllerDelegate {
                 showProblem(tr("Cannot Play"), error_);
             }
         }
+    }
+
+    // While something plays, pages where nobody does anything give their place to the player.
+    void watchIdle(bool watches) {
+        const auto window = view()->window();
+        if (!watches || !window) {
+            if (idle_) {
+                std::exchange(idle_, nullptr)->invalidate();
+            }
+            return;
+        }
+        if (idle_) {
+            return;
+        }
+        quiet_ = 0;
+        idle_ = Timer::create(idleStep, true, [weak = std::weak_ptr(self())](Timer &) {
+            const auto app = weak.lock();
+            const auto window = app ? app->view()->window() : nullptr;
+            if (!window) {
+                return;
+            }
+            // shortcut: what a remote does is known by what it leaves focused; ask the kit for its last key once it tells.
+            const auto focused = window->focusSystem().focusedView();
+            const bool same = app->idleFocus_.lock() == focused;
+            app->idleFocus_ = focused;
+            // Neither over a menu nor over what somebody writes.
+            const bool rests = same && app->front() == app && !window->firstResponder() &&
+                               (!focused || focused->isDescendantOfView(app->view()));
+            app->quiet_ = rests ? app->quiet_ + idleStep : 0;
+            if (app->quiet_ >= idleTime) {
+                app->quiet_ = 0;
+                app->openPlayer(PlayerMode::Cover);
+            }
+        });
+        window->eventDispatcher()->addTimer(idle_);
     }
 
     void readPlaylists() {
@@ -569,6 +620,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
     bool waitsForSong_ = false;
     unsigned change_ = 0;
     bool watches_ = false;
+    std::shared_ptr<Timer> idle_;
+    std::weak_ptr<View> idleFocus_;
+    double quiet_ = 0;
 };
 } // namespace
 
