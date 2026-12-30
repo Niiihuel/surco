@@ -4,13 +4,13 @@
 #   --demo     with an engine that makes everything up: no network, account or sound
 #   --release  as people get it, which cannot be debugged
 #   --install  puts it on what `adb devices` shows, and opens it
-# JOBS says how many files are compiled at once, and MORPHGLASS where its checkout is.
+# JOBS says how many files are compiled at once. Morphglass comes from GitHub, or from the checkout that MORPHGLASS says.
 set -euo pipefail
 cd "$(dirname "$0")"
 root=$(cd ../.. && pwd)
 export ANDROID_HOME=${ANDROID_HOME:-$HOME/Android/Sdk}
 ndk=${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}
-morphglass=${MORPHGLASS:-$root/../UIKit-components}
+morphglass=${MORPHGLASS:-}
 abi=arm64-v8a demo=OFF install=false kind=debug task=assembleDebug
 for arg in "$@"; do
     case $arg in
@@ -28,6 +28,8 @@ cmake -G Ninja -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Release \
     -DANDROID_ABI="$abi" -DANDROID_PLATFORM=android-26 -DANDROID_STL=c++_static \
     -DMUSIC_MORPHGLASS="$morphglass" -DMUSIC_DEMO="$demo"
 cmake --build "$build" --target MusicAndroid --parallel "${JOBS:-8}"
+# Where CMake put GitHub's.
+morphglass=${morphglass:-$build/_deps/morphglass-src}
 rm -rf app/src/main/jniLibs
 mkdir -p "app/src/main/jniLibs/$abi"
 "$ndk"/toolchains/llvm/prebuilt/*/bin/llvm-strip "$build/libMusicAndroid.so" -o "app/src/main/jniLibs/$abi/libMusicAndroid.so"

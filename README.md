@@ -69,9 +69,10 @@ another app, and its library does not come over to this one.
 
 ## Build
 
-Morphglass comes from a checkout beside this one (`../UIKit-components`, or where `MORPHGLASS` says), or else from
-GitHub. It takes CMake, Ninja, Python and a C++20 compiler. On Linux it also takes SDL 3.4 and FFmpeg 7.1 or later,
-which the built app needs too, of the same major version.
+Morphglass comes from GitHub, at the commit in `cmake/Morphglass.commit`. To try a checkout of it, `MORPHGLASS` says
+where it is, or `-DMUSIC_MORPHGLASS=…` where CMake is called directly. It takes CMake, Ninja, Python and a C++20
+compiler. On Linux it also takes SDL 3.4 and FFmpeg 7.1 or later, which the built app needs too, of the same major
+version.
 
 The engine in `Engine` is written in Rust (`surco-core` in `Engine/core`, originally derived from
 [Stopify](https://github.com/myself-tsuki/Stopify)). Playback of local files, downloads and native service audio runs on the

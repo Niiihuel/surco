@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.22)
 project(Music VERSION 0.0.2 LANGUAGES CXX)
 
-# Morphglass from a checkout beside this one, or else from GitHub.
-set(MUSIC_MORPHGLASS "${CMAKE_CURRENT_SOURCE_DIR}/../UIKit-components" CACHE PATH "Checkout of Morphglass")
+# Morphglass from GitHub, or from a checkout of it to try a change.
+set(MUSIC_MORPHGLASS "" CACHE PATH "Checkout of Morphglass, in place of GitHub's")
 if(APPLE)
     enable_language(OBJCXX)
     if(CMAKE_SYSTEM_NAME STREQUAL "iOS")
@@ -19,12 +19,22 @@ if(WIN32)
 endif()
 set(MORPHGLASS_BUILD_TESTS OFF)
 set(MORPHGLASS_SYMBOL_SCAN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Source")
-if(EXISTS "${MUSIC_MORPHGLASS}/CMakeLists.txt")
+if(MUSIC_MORPHGLASS)
     add_subdirectory("${MUSIC_MORPHGLASS}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/morphglass-build" EXCLUDE_FROM_ALL)
 else()
     include(FetchContent)
     # The one that this was tried with, so that a version is always built from the same.
     file(STRINGS cmake/Morphglass.commit musicCommit)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS cmake/Morphglass.commit)
+    # A folder that was built with another one would keep its engine and its paths.
+    if(NOT musicCommit STREQUAL "${MUSIC_MORPHGLASS_COMMIT}")
+        file(REMOVE_RECURSE "${CMAKE_CURRENT_BINARY_DIR}/_deps/morphglass-src/External")
+        foreach(kept MORPHGLASS_LIGHTMORPH_SOURCE_DIR MORPHGLASS_LIGHTMORPH_GIT_TAG MORPHGLASS_SYSTEM_SYMBOLS_DIR
+                accesskit_DIR _accesskit_static_lib)
+            unset(${kept} CACHE)
+        endforeach()
+        set(MUSIC_MORPHGLASS_COMMIT "${musicCommit}" CACHE INTERNAL "The one that this folder was built with")
+    endif()
     FetchContent_Declare(morphglass GIT_REPOSITORY https://github.com/Niiihuel/Morphglass.git GIT_TAG ${musicCommit})
     FetchContent_MakeAvailable(morphglass)
     set(MUSIC_MORPHGLASS "${morphglass_SOURCE_DIR}")

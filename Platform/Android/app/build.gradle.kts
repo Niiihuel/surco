@@ -2,8 +2,8 @@ plugins {
     id("com.android.application")
 }
 
-// The checkout of Morphglass, whose view the activity shows.
-val morphglass = providers.gradleProperty("morphglass").getOrElse("$rootDir/../../../UIKit-components")
+// Morphglass, whose view the activity shows: build.sh says where, or else where it puts it.
+val morphglass = providers.gradleProperty("morphglass").getOrElse("$rootDir/../../.build/android-arm64-v8a/_deps/morphglass-src")
 
 android {
     namespace = "io.github.niiihuel.music"
