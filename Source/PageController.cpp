@@ -1,6 +1,7 @@
 #include "PageController.h"
 #include "Actions.h"
 #include "App.h"
+#include "MovingLabel.h"
 #include "Settings.h"
 #include "Updates.h"
 #include "Morphglass/Application/Window.h"
@@ -18,6 +19,7 @@
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Words.h"
 #include <algorithm>
+#include <ranges>
 #include <cmath>
 
 using namespace morphglass;
@@ -169,6 +171,54 @@ class PlateButton final : public Button {
     }
 };
 
+// The buttons of a page on a television, in one glass as the other systems have them: the bar would give one to each.
+class BarButtons final : public View {
+    public:
+    // The first of the items is the one at the end, as in the bar.
+    static std::shared_ptr<BarButtons> create(const std::vector<std::shared_ptr<BarButtonItem>> &items) {
+        auto view = std::make_shared<BarButtons>();
+        for (const auto &item : items | std::views::reverse) {
+            const auto button = std::make_shared<PlateButton>();
+            ButtonConfiguration configuration;
+            configuration.foregroundColor = Color::label();
+            configuration.image = item->image()->withConfiguration(ImageSymbolConfiguration::withPointSize(26, ImageSymbolWeight::Medium));
+            configuration.contentInsets = {};
+            configuration.cornerRadius = ButtonConfiguration::capsule;
+            button->setConfiguration(configuration);
+            button->setAccessibilityLabel(item->title());
+            if (item->menu()) {
+                button->setMenu(item->menu());
+                button->setShowsMenuAsPrimaryAction(true);
+            } else {
+                button->addAction([item](const std::shared_ptr<Control> &) { item->performAction(); }, ControlEvent::PrimaryActionTriggered);
+            }
+            view->addSubview(button);
+            view->buttons_.push_back(button);
+        }
+        return view;
+    }
+
+    lightmorph::Size sizeThatFits(lightmorph::Size) const override {
+        return {width * double(buttons_.size()) + 2 * edge, height};
+    }
+
+    protected:
+    void layoutSubviews() override {
+        View::layoutSubviews();
+        const double top = (bounds().size.height - height) / 2;
+        for (size_t i = 0; i < buttons_.size(); ++i) {
+            buttons_[i]->setFrame({edge + width * double(i), top, width, height});
+        }
+    }
+
+    private:
+    static constexpr double width = 84;
+    static constexpr double height = 60;
+    // The plate of what is focused does not touch the end of the glass.
+    static constexpr double edge = 5;
+    std::vector<std::shared_ptr<Button>> buttons_;
+};
+
 } // namespace
 
 std::shared_ptr<BarButtonItem> sidebarItem(const Tab &tab) {
@@ -231,9 +281,25 @@ class PlayingButton final : public Button {
         });
     }
 
+    protected:
+    void layoutSubviews() override {
+        Button::layoutSubviews();
+        const auto title = titleLabel();
+        if (!name_) {
+            name_ = MovingLabel::create(Font::systemFont(26, FontWeight::Medium));
+            title->superview()->addSubview(name_);
+        }
+        // In its place, and with the color that the focus gives it.
+        title->setHidden(true);
+        name_->setFrame(title->frame());
+        name_->setTextColor(title->textColor());
+        name_->setText(title->text());
+    }
+
     private:
     std::string shown_;
     bool small_ = false;
+    std::shared_ptr<MovingLabel> name_;
 };
 
 } // namespace
@@ -503,6 +569,7 @@ void PageController::placeTabs(bool animated) {
 
 void PageController::viewDidAppear(bool animated) {
     ViewController::viewDidAppear(animated);
+    holdBack(finder_ && finder_->isActive());
     const auto cell = isOnTelevision() ? header() : nullptr;
     if (cell && cell->title()) {
         // shortcut: the kit draws the button that gets the remote while its page comes in as if it had not; remove this
@@ -515,6 +582,7 @@ void PageController::viewDidAppear(bool animated) {
 
 void PageController::viewWillDisappear(bool animated) {
     ViewController::viewWillDisappear(animated);
+    holdBack(false);
     appeared_ = false;
     updateFilm();
 }
@@ -593,6 +661,17 @@ void PageController::setItems(std::vector<std::shared_ptr<BarButtonItem>> items,
         }
         std::static_pointer_cast<PlayingButton>(playing_->customView())->setSmall(items.size() > 1);
         items.push_back(playing_);
+    }
+    if (isOnTelevision()) {
+        // What has words, or a view of its own, stays apart.
+        std::vector<std::shared_ptr<BarButtonItem>> together;
+        std::ranges::copy_if(items, std::back_inserter(together), [](const auto &item) { return item->image() && !item->customView(); });
+        if (together.size() > 1) {
+            std::erase_if(items, [&](const auto &item) { return std::ranges::find(together, item) != together.end(); });
+            auto item = std::make_shared<BarButtonItem>(tr("More"));
+            item->setCustomView(BarButtons::create(together));
+            items.insert(items.begin(), std::move(item));
+        }
     }
     navigationItem()->setRightBarButtonItems(std::move(items), animated);
 }
@@ -1825,6 +1904,10 @@ std::vector<DragItem> PageController::itemsForBeginningDrag(CollectionView &, co
         section.look == Look::Add || section.look == Look::Categories || section.look == Look::Queries) {
         return {};
     }
+    // To hold the button of a remote is for the menu, and there is nowhere to take it.
+    if (isOnTelevision()) {
+        return {};
+    }
     // The mouse drags the whole row.
     if (isOnDesktop() && (section.look == Look::Shelf || section.look == Look::Feature)) {
         return {};
@@ -1880,6 +1963,7 @@ void PageController::willDismissSearchController(SearchController &search) {
 
 void PageController::didDismissSearchController(SearchController &search) {
     if (&search == finder_.get() && traitCollection().userInterfaceIdiom != UserInterfaceIdiom::Phone) {
+        holdBack(false);
         // The button is there again. The others take the place of the field first: what is new in the bar would come from
         // its corner in this animation.
         View::animateSpring(0.35, 0.05, 0, 0, {}, [this] {
@@ -1937,6 +2021,21 @@ void PageController::showFinder() {
     // Its field has to be there to be written in.
     navigationController()->view()->layoutIfNeeded();
     finder_->setActive(true);
+    holdBack(true);
+}
+
+// Its letters are all of the bar there, and the button of the remote that goes back the only way out of them.
+void PageController::holdBack(bool holds) {
+    const auto window = view()->window();
+    if (!isOnTelevision() || !window) {
+        return;
+    }
+    const auto leave = [weak = std::weak_ptr(finder_)] {
+        if (const auto finder = weak.lock()) {
+            finder->setActive(false);
+        }
+    };
+    window->setKeyCommand(this, holds ? std::optional(KeyCommand{.key = Key::Escape, .modifiers = 0, .handler = leave}) : std::nullopt);
 }
 
 double PageController::scrolled() const {

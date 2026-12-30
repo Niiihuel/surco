@@ -187,6 +187,8 @@ class PageController final : public morphglass::ViewController,
     // The search among the songs of the page. A phone has its field over the content, as far as it is pulled down.
     void makeFinder();
     void showFinder();
+    // Whether going back closes it, on a television.
+    void holdBack(bool holds);
     void placeFinder();
     void hideFinder();
     // With the content, and larger while it is pulled down.

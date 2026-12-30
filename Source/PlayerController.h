@@ -3,6 +3,7 @@
 #include "App.h"
 #include "Cells.h"
 #include "LyricsView.h"
+#include "MovingLabel.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
@@ -184,8 +185,8 @@ class PlayerController final : public morphglass::ViewController {
     // Beside the name, while the words or the queue show.
     std::shared_ptr<morphglass::AsyncImageView> cover_;
     std::string coverURL_;
-    std::shared_ptr<morphglass::Label> title_;
-    std::shared_ptr<morphglass::Label> artist_;
+    std::shared_ptr<MovingLabel> title_;
+    std::shared_ptr<MovingLabel> artist_;
     std::shared_ptr<morphglass::Button> favorite_;
     // What it shows, and of which song.
     bool favoriteShown_ = false;

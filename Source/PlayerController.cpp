@@ -171,10 +171,8 @@ void PlayerController::viewDidLoad() {
     queue_->didMoveToParent(std::static_pointer_cast<ViewController>(shared_from_this()));
 
     cover_ = makeCover(12);
-    title_ = makeLabel(20, FontWeight::Semibold);
-    title_->layer()->setShadowColor(lightmorph::Color{0, 0, 0, 1});
-    title_->layer()->setShadowRadius(6);
-    artist_ = makeLabel(18, FontWeight::Regular, Color::secondaryLabel());
+    title_ = MovingLabel::create(Font::systemFont(20, FontWeight::Semibold));
+    artist_ = MovingLabel::create(Font::systemFont(18));
     const auto time = [] {
         auto label = makeLabel(12, FontWeight::Medium, Color::secondaryLabel());
         return label;
@@ -424,7 +422,7 @@ void PlayerController::placeName() {
         // Any video can be behind it.
         const bool bare = isBare();
         title_->setTextColor(bare ? Color::white() : front_);
-        title_->layer()->setShadowOpacity(bare ? 0.6f : 0);
+        title_->setShadowOpacity(bare ? 0.6f : 0);
     }
 }
 
