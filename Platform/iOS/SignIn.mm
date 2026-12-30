@@ -52,7 +52,9 @@ static NSString *const page =
 @interface SpotifyPage : UIViewController <WKNavigationDelegate, WKHTTPCookieStoreObserver, UIAdaptivePresentationControllerDelegate>
 @end
 
-static NSString *const spotifyPage = @"https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F";
+// `continue` on open.spotify.com is an iOS Universal Link that hands the login to the official Spotify app before
+// this web view finishes its cookies. Stay on accounts.spotify.com and refuse any hop to open.spotify.com.
+static NSString *const spotifyPage = @"https://accounts.spotify.com/en/login?continue=https%3A%2F%2Faccounts.spotify.com%2Fstatus";
 static __weak UIViewController *shownPage;
 
 @implementation SpotifyPage {
@@ -81,29 +83,43 @@ static __weak UIViewController *shownPage;
 - (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
     // Whose page asks for the password.
     self.navigationItem.title = web.URL.host;
+    [self takeCookies];
 }
 
 - (void)webView:(WKWebView *)web
     decidePolicyForNavigationAction:(WKNavigationAction *)action
                     decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
-    // Not into other apps.
+    // Not into other apps: neither custom schemes nor the Universal Link that opens the Spotify app.
     NSString *scheme = action.request.URL.scheme;
-    decide([@[ @"https", @"about" ] containsObject:scheme] ? WKNavigationActionPolicyAllow : WKNavigationActionPolicyCancel);
+    NSString *host = action.request.URL.host;
+    if (![@[ @"https", @"about" ] containsObject:scheme] || [host isEqualToString:@"open.spotify.com"]) {
+        if ([host isEqualToString:@"open.spotify.com"]) [self takeCookies];
+        decide(WKNavigationActionPolicyCancel);
+        return;
+    }
+    decide(WKNavigationActionPolicyAllow);
+}
+
+- (void)takeCookies {
+    __weak SpotifyPage *me = self;
+    [_web.configuration.websiteDataStore.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
+      [me takeCookiesFrom:cookies];
+    }];
+}
+
+- (void)takeCookiesFrom:(NSArray<NSHTTPCookie *> *)cookies {
+    NSMutableArray<NSString *> *found = [NSMutableArray array];
+    BOOL login = NO;
+    for (NSHTTPCookie *cookie in cookies) {
+        if (![cookie.domain isEqualToString:@"spotify.com"] && ![cookie.domain hasSuffix:@".spotify.com"]) continue;
+        login |= [cookie.name isEqualToString:@"sp_dc"];
+        [found addObject:[NSString stringWithFormat:@"%@=%@", cookie.name, cookie.value]];
+    }
+    if (login) [self signInWith:[found componentsJoinedByString:@"; "]];
 }
 
 - (void)cookiesDidChangeInCookieStore:(WKHTTPCookieStore *)store {
-    __weak SpotifyPage *me = self;
-    [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
-      NSMutableArray<NSString *> *found = [NSMutableArray array];
-      BOOL login = NO;
-      for (NSHTTPCookie *cookie in cookies) {
-          if (![cookie.domain isEqualToString:@"spotify.com"] && ![cookie.domain hasSuffix:@".spotify.com"]) continue;
-          login |= [cookie.name isEqualToString:@"sp_dc"];
-          [found addObject:[NSString stringWithFormat:@"%@=%@", cookie.name, cookie.value]];
-      }
-      // The engine takes from them what it needs.
-      if (login) [me signInWith:[found componentsJoinedByString:@"; "]];
-    }];
+    [self takeCookies];
 }
 
 - (void)signInWith:(NSString *)cookies {

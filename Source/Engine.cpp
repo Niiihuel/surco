@@ -453,8 +453,13 @@ void Engine::take(State state) {
         downloads_.clear();
     }
     const bool others = state.downloads != state_.downloads || account;
+    // Position interpolates from stateTime_; resetting it when position did not change makes position jump back.
+    const bool positionMoved = state.position != state_.position || state.playing != state_.playing ||
+                               state.buffering != state_.buffering || state.address != state_.address;
     state_ = std::move(state);
-    stateTime_ = std::chrono::steady_clock::now();
+    if (positionMoved) {
+        stateTime_ = std::chrono::steady_clock::now();
+    }
     if (others) {
         readDownloads();
     }
