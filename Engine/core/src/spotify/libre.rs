@@ -110,7 +110,6 @@ async fn open_librespot(spotify: &Spotify) -> Result<Session> {
     {
         return Ok(session);
     }
-    clear_saved_credentials(&spotify.config.data_dir);
 
     let cookies = spotify.account(crate::Service::Spotify, |account| account.login.clone());
     let token = oauth::desktop_token_with_cookies(&cookies).await?;
@@ -120,7 +119,6 @@ async fn open_librespot(spotify: &Spotify) -> Result<Session> {
         return Err(libre_connect_error(error));
     }
     if !login5_ok(&session).await {
-        clear_saved_credentials(&spotify.config.data_dir);
         return Err(Error::Auth(LOGIN5_DENIED.into()));
     }
     Ok(session)
@@ -164,8 +162,9 @@ impl Spotify {
             match self.download_once(song, most).await {
             Ok(encrypted) => Ok(encrypted),
             Err(error) if login5_retry(&error) => {
+                // Back off before a fresh login5 instead of hammering it right after a refusal.
+                tokio::time::sleep(std::time::Duration::from_millis(fastrand::u64(1500..=3000))).await;
                 self.drop_librespot();
-                clear_saved_credentials(&self.config.data_dir);
                 self.download_once(song, most).await
             }
             Err(error) => Err(error),
@@ -174,9 +173,13 @@ impl Spotify {
     }
 
     async fn download_once(&self, song: &Track, most: Quality) -> Result<Encrypted> {
-        if self.ogg_keys_refused.load(std::sync::atomic::Ordering::Relaxed) {
+        // Only skip Ogg permanently where Widevine AAC can actually take over (CDM on desktop, or a .wvd).
+        let widevine_available = cfg!(any(target_os = "linux", target_os = "windows", target_os = "macos"))
+            || !self.wvd_path().trim().is_empty();
+        if widevine_available && self.ogg_keys_refused.load(std::sync::atomic::Ordering::Relaxed) {
             return self.download_aac(song.id.clone(), most, (0, 1, 0)).await;
         }
+        self.pace_libre().await;
         let session = self.libre().await?;
         let uri = SpotifyUri::from_uri(&format!("spotify:track:{}", song.id))?;
         let recording = match Recording::get(&session, &uri).await {
@@ -192,15 +195,17 @@ impl Spotify {
                 Ok(key) => key,
                 Err(error) if error.to_string().contains("audio key") => {
                     log::warn!("Spotify refused the desktop audio key for {}: {error}", song.id);
-                    self.ogg_keys_refused.store(true, std::sync::atomic::Ordering::Relaxed);
-                    // The desktop key was refused. Where the user keeps a Widevine device, the
-                    // song can still be had the web player's way, in AAC, opened by its license.
-                    let numbers = (
-                        recording.number.max(0) as u32,
-                        recording.disc_number.max(0) as u32,
-                        recording.album.date.year().max(0) as u32,
-                    );
-                    return self.download_aac(song.id.clone(), most, numbers).await;
+                    self.ogg_keys_refused.store(widevine_available, std::sync::atomic::Ordering::Relaxed);
+                    // The desktop key was refused. Where Widevine works, take the web player's AAC way.
+                    if widevine_available {
+                        let numbers = (
+                            recording.number.max(0) as u32,
+                            recording.disc_number.max(0) as u32,
+                            recording.album.date.year().max(0) as u32,
+                        );
+                        return self.download_aac(song.id.clone(), most, numbers).await;
+                    }
+                    continue;
                 }
                 Err(error) if absent(&error) => continue,
                 Err(error) => return Err(stopped(error)),
@@ -239,6 +244,17 @@ impl Spotify {
             }
         }
         Err(Error::Data(NO_AUDIO.into()))
+    }
+
+    /// Leaves a short, irregular breathing room after the previous librespot track pull.
+    async fn pace_libre(&self) {
+        let mut last = self.libre_pace.lock().await;
+        let target_gap = std::time::Duration::from_millis(fastrand::u64(900..=2200));
+        let elapsed = last.elapsed();
+        if elapsed < target_gap {
+            tokio::time::sleep(target_gap - elapsed).await;
+        }
+        *last = std::time::Instant::now();
     }
 }
 

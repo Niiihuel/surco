@@ -66,7 +66,9 @@ pub struct Spotify {
     premium: tokio::sync::Mutex<(String, bool)>,
     /// librespot's session of the downloads, made of the access token that the web player has.
     librespot: tokio::sync::Mutex<Option<libre::Libre>>,
-    /// Once Spotify refuses Ogg audio keys in a session, later downloads go straight to Widevine AAC.
+    /// Spreads back-to-back librespot track pulls so albums are not machine-gun key+CDN bursts.
+    libre_pace: tokio::sync::Mutex<std::time::Instant>,
+    /// Once Spotify refuses Ogg audio keys in a session, later downloads go straight to Widevine AAC where it works.
     ogg_keys_refused: std::sync::atomic::AtomicBool,
 }
 
@@ -89,6 +91,7 @@ impl Spotify {
             rediscovered: tokio::sync::Mutex::default(),
             premium: tokio::sync::Mutex::default(),
             librespot: tokio::sync::Mutex::default(),
+            libre_pace: tokio::sync::Mutex::new(std::time::Instant::now() - std::time::Duration::from_secs(30)),
             ogg_keys_refused: std::sync::atomic::AtomicBool::new(false),
         })
     }

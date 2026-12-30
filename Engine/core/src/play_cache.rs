@@ -1,10 +1,10 @@
 //! Playback cache for native audio of Deezer, Spotify and Apple Music.
 //!
-//! Songs play through [`crate::local_audio::LocalOutput`] from a bounded cache in `data_dir`, so
-//! the hidden browser or phone web view does not have to open for playback. Files are fetched and
-//! decrypted the same way [`crate::downloads`] fetches them, on every platform: Deezer in pure Rust
-//! Blowfish, Spotify in Widevine AAC where a CDM or `.wvd` is available and librespot AES-encrypted
-//! Vorbis otherwise, and Apple Music in Widevine AAC where a system CDM or `.wvd` is available.
+//! Desktop songs play through [`crate::local_audio::LocalOutput`] from a bounded cache in `data_dir`, so
+//! the hidden browser does not have to open for playback; on phones Spotify uses its own web player and
+//! only explicit downloads pull librespot files. Deezer in pure Rust Blowfish on every platform, Spotify
+//! in Widevine AAC where a desktop CDM is available (librespot on desktop otherwise), Apple Music in
+//! Widevine AAC where a desktop CDM or `.wvd` is available.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -45,7 +45,12 @@ impl Engine {
         match service {
             Service::Tidal | Service::Qobuz => true,
             Service::Deezer => self.account(Service::Deezer, |account| !account.login.is_empty()),
+            // On phones Spotify plays in its own web page (browser DRM at 1x), never by pulling whole
+            // librespot Ogg files to disk for listening; explicit downloads still use librespot/Widevine.
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
             Service::Spotify => self.spotify.signed_in(),
+            #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+            Service::Spotify => false,
             Service::AppleMusic => {
                 let signed_in = self.apple.signed_in();
                 #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
