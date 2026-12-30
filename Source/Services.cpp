@@ -4,10 +4,17 @@
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
+#include "Morphglass/Controllers/NavigationController/NavigationController.h"
+#include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/Button/Button.h"
+#include "Morphglass/Views/ListContent/ListContentConfiguration.h"
+#include "Morphglass/Views/TableView/TableView.h"
+#include "Morphglass/Views/TableView/TableViewCell.h"
 #include "Words.h"
 #include <algorithm>
 #include <array>
+#include <unordered_map>
+#include <unordered_set>
 
 using namespace morphglass;
 
@@ -228,9 +235,9 @@ void ServiceTiles::layoutSubviews() {
 }
 
 namespace {
-class ServicesController final : public ViewController {
+class TilesController final : public ViewController {
     public:
-    ServicesController() {
+    TilesController() {
         setModalPresentationStyle(PresentationStyle::OverFullScreen);
         setModalPresentationCapturesStatusBarAppearance(true);
     }
@@ -298,8 +305,8 @@ class ServicesController final : public ViewController {
     static constexpr double buttonWidth = 220;
     static constexpr double buttonHeight = 50;
 
-    std::shared_ptr<ServicesController> self() {
-        return std::static_pointer_cast<ServicesController>(shared_from_this());
+    std::shared_ptr<TilesController> self() {
+        return std::static_pointer_cast<TilesController>(shared_from_this());
     }
 
     void choose(const std::string &service) {
@@ -360,8 +367,228 @@ class ServicesController final : public ViewController {
 };
 } // namespace
 
+namespace {
+struct Row {
+    std::string service;
+    const char *symbol;
+    Color color;
+    bool signedIn = false;
+    std::string user;
+    std::string avatar;
+};
+
+class ServiceRows final : public TableViewDataSource, public TableViewDelegate {
+    public:
+    explicit ServiceRows(std::function<void(const std::string &)> choose) : choose_(std::move(choose)) {
+        for (const auto &mark : marks()) {
+            rows_.push_back(Row{mark.service, mark.symbol, mark.color, false, {}, {}});
+        }
+    }
+
+    void setTable(const std::weak_ptr<TableView> &table, const std::weak_ptr<ServiceRows> &self) {
+        table_ = table;
+        self_ = self;
+    }
+
+    void setChosen(const std::string &service) {
+        chosen_ = service;
+    }
+
+    void setAccounts(const std::vector<Item> &accounts) {
+        for (auto &row : rows_) {
+            const auto found = std::ranges::find(accounts, row.service, &Item::name);
+            if (found == accounts.end()) continue;
+            row.signedIn = found->enabled;
+            row.user = found->enabled ? found->subtitle : std::string{};
+            row.avatar = found->enabled ? found->cover : std::string{};
+        }
+    }
+
+    size_t numberOfSections(TableView &) override {
+        return 1;
+    }
+
+    size_t numberOfRowsInSection(TableView &, size_t) override {
+        return rows_.size();
+    }
+
+    std::string titleForFooterInSection(TableView &, size_t) override {
+        return tr("Services that are not signed in open their sign-in page when chosen.");
+    }
+
+    std::shared_ptr<TableViewCell> cellForRowAtIndexPath(TableView &table, const IndexPath &indexPath) override {
+        const auto cell = table.dequeueReusableCell("service", indexPath);
+        const auto &row = rows_[indexPath.item];
+        cell->setSelectionStyle(TableViewCellSelectionStyle::Default);
+        cell->setAccessoryType(row.service == chosen_ ? TableViewCellAccessoryType::Checkmark : TableViewCellAccessoryType::None);
+        auto content = ListContentConfiguration::subtitleCell();
+        content.text = row.service;
+        if (row.signedIn) {
+            content.secondaryText = row.user.empty() ? tr("Signed In") : row.user;
+        } else {
+            content.secondaryText = tr("Sign In");
+        }
+        content.imageToTextPadding = 12;
+        content.imageProperties.reservedLayoutSize = {36, 36};
+
+        const auto foundImage = images_.find(row.avatar);
+        if (row.signedIn && !row.avatar.empty() && foundImage != images_.end()) {
+            content.image = foundImage->second;
+            content.imageProperties.cornerRadius = 8;
+            content.imageProperties.maximumSize = {36, 36};
+        } else {
+            content.image = symbol(row.symbol, 24);
+            content.imageProperties.tintColor = row.color;
+            content.imageProperties.cornerRadius = 0;
+            content.imageProperties.maximumSize = {28, 28};
+            content.imageProperties.preferredSymbolConfiguration =
+                ImageSymbolConfiguration::withPointSize(24, ImageSymbolWeight::Semibold);
+            if (row.signedIn && !row.avatar.empty() && !loading_.count(row.avatar)) {
+                loadAvatar(row.avatar);
+            }
+        }
+        cell->setContentConfiguration(std::make_shared<ListContentConfiguration>(std::move(content)));
+        return cell;
+    }
+
+    void didSelectRowAtIndexPath(TableView &table, const IndexPath &indexPath) override {
+        table.deselectRowAtIndexPath(indexPath, true);
+        if (choose_) choose_(rows_[indexPath.item].service);
+    }
+
+    private:
+    void loadAvatar(const std::string &url) {
+        loading_.insert(url);
+        const auto self = self_;
+        Engine::shared().picture(url, [self, url](const std::shared_ptr<const Image> &image) {
+            const auto source = self.lock();
+            if (!source || !image) return;
+            source->images_[url] = image;
+            if (const auto table = source->table_.lock()) table->reloadData();
+        });
+    }
+
+    std::vector<Row> rows_;
+    std::string chosen_;
+    std::function<void(const std::string &)> choose_;
+    std::weak_ptr<TableView> table_;
+    std::weak_ptr<ServiceRows> self_;
+    std::unordered_map<std::string, std::shared_ptr<const Image>> images_;
+    std::unordered_set<std::string> loading_;
+};
+
+class ServiceListController final : public ViewController {
+    public:
+    ServiceListController() {
+        setTitle(tr("Service"));
+        table_ = std::make_shared<TableView>(TableViewStyle::InsetGrouped);
+    }
+
+    std::shared_ptr<morphglass::View> preferredFocusedView() override {
+        return table_;
+    }
+
+    protected:
+    void loadView() override {
+        setView(table_);
+    }
+
+    void viewDidLoad() override {
+        ViewController::viewDidLoad();
+        view()->setTintColor(accentColor());
+        navigationItem()->setLeftBarButtonItem(BarButtonItem::systemItem(BarButtonSystemItem::Close, [weak = std::weak_ptr(self())] {
+            if (const auto controller = weak.lock()) {
+                controller->dismiss(true);
+            }
+        }));
+        table_->registerCell("service", [] { return std::make_shared<TableViewCell>(); });
+        const auto weak = std::weak_ptr(self());
+        rows_ = std::make_shared<ServiceRows>([weak](const std::string &service) {
+            if (const auto controller = weak.lock()) controller->choose(service);
+        });
+        rows_->setTable(table_, rows_);
+        table_->setDataSource(rows_);
+        table_->setDelegate(rows_);
+        closeWithEscape(*this);
+        Engine::shared().observe(self(), [weak] {
+            if (const auto controller = weak.lock()) controller->update();
+        });
+        update();
+    }
+
+    private:
+    std::shared_ptr<ServiceListController> self() {
+        return std::static_pointer_cast<ServiceListController>(shared_from_this());
+    }
+
+    void choose(const std::string &service) {
+        wanted_ = service;
+        asked_ = false;
+        if (Engine::shared().state().service != service) {
+            Engine::shared().perform(MusicActionSetService, 0, service);
+        }
+        advance();
+    }
+
+    void update() {
+        const auto &state = Engine::shared().state();
+        const auto shown = state.service + '\n' + state.avatar + '\n' + (state.library ? "in" : "out");
+        if (std::exchange(shown_, shown) != shown) {
+            rows_->setChosen(state.service);
+            table_->reloadData();
+            Engine::shared().page("accounts", [weak = std::weak_ptr(self())](const Page &page) {
+                const auto controller = weak.lock();
+                if (controller && !page.sections.empty()) {
+                    controller->rows_->setAccounts(page.sections[0].items);
+                    controller->table_->reloadData();
+                }
+            });
+        }
+        advance();
+    }
+
+    void advance() {
+        const auto &state = Engine::shared().state();
+        if (wanted_.empty() || state.service != wanted_) {
+            return;
+        }
+        if (!state.library) {
+            if (!std::exchange(asked_, true)) {
+                Engine::shared().signIn();
+            }
+            return;
+        }
+        if (presentedViewController() || std::exchange(leaves_, true)) {
+            return;
+        }
+        view()->window()->eventDispatcher()->addTimer(Timer::create(0, false, [weak = std::weak_ptr(self())](Timer &) {
+            if (const auto controller = weak.lock()) {
+                controller->dismiss(true);
+            }
+        }));
+    }
+
+    std::shared_ptr<TableView> table_;
+    std::shared_ptr<ServiceRows> rows_;
+    std::string shown_;
+    std::string wanted_;
+    bool asked_ = false;
+    bool leaves_ = false;
+};
+} // namespace
+
 void showServices() {
-    shell().front()->present(std::make_shared<ServicesController>());
+    if (isOnTelevision()) {
+        shell().front()->present(std::make_shared<TilesController>());
+        return;
+    }
+    const auto root = std::make_shared<ServiceListController>();
+    const auto navigation = std::make_shared<NavigationController>();
+    navigation->pushViewController(root, false);
+    navigation->setModalPresentationStyle(PresentationStyle::FormSheet);
+    navigation->setPreferredContentSize({460, 520});
+    closeWithEscape(*navigation);
+    shell().front()->present(navigation);
 }
 
 } // namespace music

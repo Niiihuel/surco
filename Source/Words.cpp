@@ -259,6 +259,9 @@ const std::unordered_map<std::string_view, const char *> spanish{
 
     // The settings.
     {"Service", "Servicio"},
+    {"Signed In", "Sesión iniciada"},
+    {"Services that are not signed in open their sign-in page when chosen.",
+     "Al elegir un servicio sin sesión iniciada se abre su pantalla para iniciar sesión."},
     {"Who’s Listening?", "¿Quién va a escuchar?"},
     {"Settings", "Ajustes"},
     {"Settings…", "Ajustes…"},
