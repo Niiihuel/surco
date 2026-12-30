@@ -830,6 +830,13 @@ void PageController::updateFilm() {
         artwork_->setFilm({});
         return;
     }
+    // As in the player.
+    const auto size = view()->bounds().size;
+    const bool upright = !isOnDesktop() && size.height > size.width;
+    if (filmed_ && filmUpright_ != upright) {
+        filmed_ = false;
+        artwork_->setFilm({});
+    }
     const bool seen = appeared_ && !Engine::shared().isPlayerShown();
     // It stops as soon as the picture leaves its place to become a circle, or while it is out of sight.
     const bool leaves = artwork_->alpha() < 1 || (portrait_ && !portrait_->isHidden());
@@ -837,10 +844,11 @@ void PageController::updateFilm() {
     if (!seen || std::exchange(filmed_, true)) {
         return;
     }
-    const auto *film = isOnDesktop() || isOnTelevision() ? "canvas:" : "motion:";
-    Engine::shared().page(film + address_, [weak = std::weak_ptr(self())](const Page &page) {
+    filmUpright_ = upright;
+    const auto *film = upright ? "motion:" : "canvas:";
+    Engine::shared().page(film + address_, [weak = std::weak_ptr(self()), upright](const Page &page) {
         // Not every artist has one.
-        if (const auto controller = weak.lock(); controller && controller->filmed_) {
+        if (const auto controller = weak.lock(); controller && controller->filmed_ && controller->filmUpright_ == upright) {
             controller->artwork_->setFilm(page.detail, page.cover);
         }
     });

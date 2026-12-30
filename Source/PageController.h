@@ -222,6 +222,7 @@ class PageController final : public morphglass::ViewController,
     bool appeared_ = false;
     // The video was asked for.
     bool filmed_ = false;
+    bool filmUpright_ = false;
     std::shared_ptr<Portrait> portrait_;
     std::shared_ptr<morphglass::Label> name_;
     // Of the name, in the content of the page.

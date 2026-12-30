@@ -14,10 +14,18 @@ const WIDEST: u32 = 1080;
 impl AppleMusic {
     /// The video of a song's album, if it has one.
     pub(crate) async fn film(&self, track: &Track) -> Result<Option<String>> {
-        let album = match &track.album_uri {
-            Some(uri) => crate::parse::id(uri).to_owned(),
+        let album = match track.album_uri.as_deref().map(crate::parse::id).filter(|album| in_catalog(album)) {
+            Some(album) => album.to_owned(),
             None => {
-                let song = self.catalog_get(&format!("songs/{}", track.id), &[("include", "albums")]).await?;
+                let song = if in_catalog(&track.id) {
+                    track.id.clone()
+                } else {
+                    // One of the library has a number of its own, and none if the listener uploaded it.
+                    let page = self.library_get(&format!("library/songs/{}/catalog", track.id), &[]).await?;
+                    let Some(song) = text(&page["data"][0]["id"]) else { return Ok(None) };
+                    song
+                };
+                let song = self.catalog_get(&format!("songs/{song}"), &[("include", "albums")]).await?;
                 match text(&list(&song["data"][0]["relationships"]["albums"]["data"]).first().cloned().unwrap_or_default()["id"]) {
                     Some(album) => album,
                     None => return Ok(None),
@@ -28,10 +36,6 @@ impl AppleMusic {
     }
 
     async fn motion(&self, album: &str) -> Result<Option<String>> {
-        // One of the library has none of these.
-        if !album.bytes().all(|byte| byte.is_ascii_digit()) {
-            return Ok(None);
-        }
         let page = self.catalog_get(&format!("albums/{album}"), &[("extend", "editorialVideo")]).await?;
         Ok(text(&page["data"][0]["attributes"]["editorialVideo"]["motionDetailTall"]["video"]))
     }
@@ -45,6 +49,11 @@ impl AppleMusic {
         let answer = self.http.get(url).send().await?.error_for_status()?;
         Ok(answer.bytes().await?.to_vec())
     }
+}
+
+/// Those of the library begin with a letter and a dot.
+fn in_catalog(id: &str) -> bool {
+    !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// The list of the widest H.264 of a master list, which every device opens. The lightest of those as wide.
@@ -73,6 +82,12 @@ fn file(list: &str, body: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn knows_what_is_of_the_library() {
+        assert!(in_catalog("1838810949"));
+        assert!(["i.abc123", "l.abc123", ""].iter().all(|id| !in_catalog(id)));
+    }
 
     #[test]
     fn takes_the_widest_h264_and_its_file() {

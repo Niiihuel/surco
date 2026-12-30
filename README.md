@@ -36,7 +36,8 @@ in `Platform`.
 - **The quality of the sound**, chosen in the settings for each service. The player shows the one that really came.
 - **The video of a song behind its player**, where it has one: a stretch of the official one in YouTube, without its sound.
   The page of an artist opens with that of one of their songs, and takes its color. Where YouTube refuses it the picture
-  stays. Not on a television, and the settings can leave only the pictures.
+  stays. Not on a television, and the settings can leave only the pictures. A song of Apple Music on a phone held upright
+  has the moving cover of its album instead, if Apple made one.
 - **The music files of the device**, beside the service's or without any: no network or account.
 - **Playlists** to make, edit, fill with suggestions, share and delete, beside the queue and the library.
 - **The controls of each system**: the lock screen, the control panel, the Dynamic Island and the media keys.
