@@ -1,8 +1,14 @@
-# The app of iPhone and iPad for its testers, by hand: each run uploads another build of the version in CMakeLists.txt.
+# The app of iPhone and iPad for its testers, by hand: each run uploads another build of the version in CMakeLists.txt,
+# or only builds it with `upload` off.
 name: TestFlight
 
 on:
   workflow_dispatch:
+    inputs:
+      upload:
+        description: Send it to the testers
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -34,5 +40,6 @@ jobs:
       - name: Build
         run: Platform/Apple.sh --iphone --unsigned
       - name: Sign and upload
+        if: inputs.upload
         env: *keys
         run: python3 .github/testflight.py .build/iphone/Release-iphoneos/Surco.app "$BUILD"
