@@ -32,6 +32,8 @@ constexpr double wordsDepth = 0.82;
 
 // The seconds without a frame after which a video goes on from where it was seen.
 constexpr double mostFilmGap = 0.3;
+// The seconds with the same picture after which a video that plays is opened again.
+constexpr double mostFilmStuck = 2;
 // What a video becomes behind the words. White, at this light, still leaves them more than four times as bright.
 constexpr float glowLight = 0.38f;
 constexpr float glowSaturation = 1.5f;
@@ -528,6 +530,9 @@ void Artwork::setFilm(const std::string &file, const std::string &still) {
         return;
     }
     filmFile_ = file;
+    filmStill_ = still;
+    filmFrame_ = nullptr;
+    filmStuck_ = 0;
     if (const auto old = std::exchange(film_, nullptr)) {
         old->player()->pause();
         // All that the color of the video covered is there before it fades.
@@ -541,8 +546,7 @@ void Artwork::setFilm(const std::string &file, const std::string &still) {
             [&] {
                 old->setAlpha(0);
                 glow->setAlpha(0);
-                shade_->setAlpha(1);
-                sides_->setAlpha(1);
+                updateVeils();
                 if (filmChanged_) {
                     filmChanged_();
                 }
@@ -651,6 +655,47 @@ void Artwork::setNeedsWideFilm(bool needs) {
     }
 }
 
+void Artwork::setBare(bool bare) {
+    if (std::exchange(bare_, bare) == bare) {
+        return;
+    }
+    uncovered_ = true;
+    View::performWithoutAnimation([this] {
+        setNeedsLayout();
+        layoutIfNeeded();
+    });
+    const auto weak = std::weak_ptr(std::static_pointer_cast<Artwork>(shared_from_this()));
+    View::animate(0.45, [this] { updateVeils(); }, [weak](bool) {
+        if (const auto view = weak.lock(); view && !view->bare_) {
+            view->uncovered_ = false;
+            view->setNeedsLayout();
+        }
+    });
+}
+
+void Artwork::updateVeils() {
+    const bool melts = showsFilm_ && !keepsColor_;
+    if (glow_) {
+        glow_->setAlpha(melts && !bare_ ? 1 : 0);
+    }
+    for (const auto &view : {shade_, sides_}) {
+        view->setAlpha(melts || (showsFilm_ && bare_) ? 0 : 1);
+    }
+}
+
+// A phone can stop giving the pictures of a video, as when the app comes back or something else takes the sound.
+void Artwork::checkFilm(double timestamp) {
+    // Only what passes between frames: nothing is drawn while the app is out of sight.
+    const double passed = std::clamp(timestamp - std::exchange(filmSeen_, timestamp), 0.0, 0.1);
+    const auto *frame = film_->player()->frame().get();
+    if (std::exchange(filmFrame_, frame) != frame || !filmPlays_ || !showsFilm_) {
+        filmStuck_ = 0;
+    } else if ((filmStuck_ += passed) > mostFilmStuck) {
+        const auto file = std::exchange(filmFile_, {});
+        setFilm(file, std::string(filmStill_));
+    }
+}
+
 bool Artwork::advanceAnimations(double timestamp) {
     if (film_) {
         // Its time goes on while the window is not drawn, and the player would show all that was missed at once.
@@ -680,9 +725,7 @@ bool Artwork::advanceAnimations(double timestamp) {
             0.4,
             [this] {
                 film_->setAlpha(1);
-                glow_->setAlpha(keepsColor_ ? 0 : 1);
-                shade_->setAlpha(keepsColor_ ? 1 : 0);
-                sides_->setAlpha(keepsColor_ ? 1 : 0);
+                updateVeils();
                 if (filmShades_) {
                     setShades(*filmShades_);
                 }
@@ -705,6 +748,7 @@ bool Artwork::advanceAnimations(double timestamp) {
         player->seek(0);
         player->play();
     }
+    checkFilm(timestamp);
     return pending || filmPlays_;
 }
 
@@ -735,7 +779,7 @@ void Artwork::placeStage() {
     const auto size = bounds().size;
     const double left = filmCovers_ ? std::max(0.0, std::floor(left_ - usualBeyond)) : 0;
     const double right = filmCovers_ ? std::min(size.width, std::ceil(left_ + side_ + beyond())) : size.width;
-    const double height = filmCovers_ ? std::min(size.height, std::ceil(end() + beyond())) : size.height;
+    const double height = filmCovers_ && !uncovered_ ? std::min(size.height, std::ceil(end() + beyond())) : size.height;
     const lightmorph::Rect shown{left, 0, right - left, height};
     stage_->setBounds(shown);
     stage_->setCenter({(left + right) / 2, height / 2});
@@ -804,7 +848,7 @@ void Artwork::layoutSubviews() {
     const double begin = std::max(0.0, this->end() - blur) / size.height;
     const double end = std::min(1.0, this->end() / size.height);
     // What the color hides where it ends needs none.
-    const bool blurs = edge_.inside <= 0 || edge_.outside > 0;
+    const bool blurs = !(uncovered_ && showsFilm_) && (edge_.inside <= 0 || edge_.outside > 0);
     // It grows slowly at first, or there is a line where the smallest details are lost.
     const float some = blurs ? 0.125f : 0;
     const float more = blurs ? 0.42f : 0;

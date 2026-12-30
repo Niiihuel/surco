@@ -82,6 +82,8 @@ class Artwork final : public morphglass::View {
     void setFilmPlays(bool plays);
     // Whether only a video that is wide goes over the picture, and not one that would have to be cut for it.
     void setNeedsWideFilm(bool needs);
+    // Whether a video is seen as it is, without what makes room for words over it.
+    void setBare(bool bare);
     bool showsFilm() const {
         return showsFilm_;
     }
@@ -132,6 +134,8 @@ class Artwork final : public morphglass::View {
     void take(const std::shared_ptr<const morphglass::Image> &image);
     void setShades(const Shades &shades);
     void updateShade();
+    void updateVeils();
+    void checkFilm(double timestamp);
     double reach() const;
     double beyond() const;
     void placeStage();
@@ -152,6 +156,14 @@ class Artwork final : public morphglass::View {
     double filmBars_ = 0;
     double filmTime_ = 0;
     bool needsWideFilm_ = false;
+    bool bare_ = false;
+    // Whether the stage is whole and sharp: also while what was over it comes back.
+    bool uncovered_ = false;
+    std::string filmStill_;
+    // The last picture of the video, only to compare it, and for how long it is the same.
+    const morphglass::Image *filmFrame_ = nullptr;
+    double filmStuck_ = 0;
+    double filmSeen_ = 0;
     // Whether its still, if there is one, told what bars it has.
     bool filmKnown_ = false;
     std::function<void()> filmChanged_;
