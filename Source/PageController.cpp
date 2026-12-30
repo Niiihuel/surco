@@ -682,6 +682,16 @@ void PageController::updateItems(bool animated) {
         send->setImage(symbol("square.and.arrow.up", 18));
         items.push_back(std::move(send));
     }
+    if (playsFromBar() && !page_.sections.empty()) {
+        // From the right: the shuffle is before the play, as in a header.
+        for (const bool shuffled : {false, true}) {
+            items.push_back(std::make_shared<BarButtonItem>(shuffled ? tr("Shuffle") : tr("Play"), [address = address_, shuffled] {
+                Engine::shared().play(address, {}, shuffled);
+                shell().player();
+            }));
+            items.back()->setImage(symbol(shuffled ? "shuffle" : "play.fill", 18));
+        }
+    }
     setItems(std::move(items), animated);
 }
 
@@ -708,6 +718,10 @@ Item PageController::subject() const {
                 : is(":playlist:") ? MusicKindPlaylist
                                    : MusicKindAlbum;
     return item;
+}
+
+bool PageController::playsFromBar() const {
+    return isOnTelevision() && hasHeader(address_) && page_.cover.empty() && page_.title.empty();
 }
 
 bool PageController::hasPicture() const {
@@ -1345,7 +1359,7 @@ void PageController::rebuild() {
     if (leads()) {
         configureHeader(*lead_);
         placeLead();
-    } else if (hasHeader(address_) && (changes || !page_.sections.empty())) {
+    } else if (hasHeader(address_) && !playsFromBar() && (changes || !page_.sections.empty())) {
         sections_.push_back({{}, Look::Header, {Item{}}});
     }
     if (changes && !isOnDesktop()) {
@@ -2177,7 +2191,8 @@ PageController::layout(size_t index, const CollectionLayoutEnvironment &environm
         result->setInterGroupSpacing(scaled(spacing));
     }
     // Without a name over them, the first covers would come closer over the bar, or touch the line of the kinds.
-    const double top = section.look != Look::Grid || !section.title.empty() ? 0 : isOnTelevision() ? 24 : finds_ ? 12 : 0;
+    const bool begins = section.look == Look::Grid || (section.look == Look::Songs && playsFromBar());
+    const double top = !begins || !section.title.empty() ? 0 : isOnTelevision() ? 24 : finds_ ? 12 : 0;
     result->setContentInsets({scaled(top), scaled(margin), 0, scaled(margin)});
     std::vector<std::shared_ptr<CollectionLayoutBoundarySupplementaryItem>> around;
     const auto add = [&](double height, const std::string &kind, RectAlignment edge) {
