@@ -8,6 +8,7 @@
 #include "Morphglass/Controllers/TabBarController/TabBarController.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/Form/Form.h"
+#include "Notice.h"
 #include "PageController.h"
 #include "Services.h"
 #include "Updates.h"
@@ -214,6 +215,20 @@ class SettingsController final : public ViewController {
             settings.showsVideos = on;
             Engine::shared().setSettings(settings);
         })}, tr("Behind the songs and the artists that have one. Without them, only pictures.")});
+        if (Engine::shared().canPickWidevineDevice()) {
+            const auto pick = FormRow::button(tr("Import Widevine Device (.wvd)…"), [] {
+                importWidevineDevice([](bool saved) {
+                    if (saved) {
+                        showNotice({tr("Widevine Device Imported"), tr("Widevine Device (.wvd)"), {}, "checkmark.circle", nullptr});
+                    }
+                });
+            });
+            sections.push_back(
+                {tr("Downloads"),
+                 {pick},
+                 tr("Chosen once from your files. Needed for Apple Music offline downloads where the system has no Widevine module of its own.")}
+            );
+        }
         {
             std::vector<FormRow> localRows;
             if (Engine::shared().canPickLocalFiles()) {

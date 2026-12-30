@@ -401,7 +401,7 @@ fn key_for(track: &TrackEnc, keys: &dyn Fn(&Kid) -> Option<Key>) -> Result<Key> 
 }
 
 #[derive(Clone)]
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos", test))]
 pub struct CdmSampleInfo {
     pub data: Vec<u8>,
     pub key_id: [u8; 16],
@@ -418,8 +418,28 @@ struct SampleLoc {
     len: usize,
     entry: SencEntry,
     track: TrackEnc,
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    #[cfg_attr(not(any(target_os = "linux", target_os = "windows", target_os = "macos")), allow(dead_code))]
     desc_index: usize,
+    pts_ticks: i64,
+    timescale: u32,
+}
+
+fn timescale_of(trak: &Bx<'_>) -> u32 {
+    let Some(mdia) = Bx::child(trak.data, trak, "mdia") else { return 0 };
+    let Some(mdhd) = Bx::child(trak.data, &mdia, "mdhd") else { return 0 };
+    let body = mdhd.body();
+    let at = if body.first() == Some(&1) { 20 } else { 12 };
+    be32_at(body, at).unwrap_or(0)
+}
+
+fn tfdt_base(traf: &Bx<'_>) -> i64 {
+    let Some(tfdt) = Bx::child(traf.data, traf, "tfdt") else { return 0 };
+    let body = tfdt.body();
+    if body.first() == Some(&1) {
+        body.get(4..12).and_then(|b| <[u8; 8]>::try_from(b).ok()).map(u64::from_be_bytes).unwrap_or(0) as i64
+    } else {
+        be32_at(body, 4).unwrap_or(0) as i64
+    }
 }
 
 fn sample_locs(data: &[u8]) -> Result<(Vec<SampleLoc>, bool)> {
@@ -435,6 +455,7 @@ fn sample_locs(data: &[u8]) -> Result<(Vec<SampleLoc>, bool)> {
     if tracks.iter().all(|(_, entries)| entries.iter().all(Option::is_none)) {
         return Ok((Vec::new(), false));
     }
+    let timescales: Vec<(u32, u32)> = traks.iter().map(|(id, trak)| (*id, timescale_of(trak))).collect();
     let mut locs = Vec::new();
 
     for (track_id, entries_vec) in &tracks {
@@ -449,8 +470,9 @@ fn sample_locs(data: &[u8]) -> Result<(Vec<SampleLoc>, bool)> {
             if entries.len() != places.len() && !entries.is_empty() {
                 return Err(err_data("MP4 senc does not hold one entry per sample"));
             }
+            let ts = timescales.iter().find(|(id, _)| id == track_id).map(|(_, ts)| *ts).unwrap_or(0);
             for (place, entry) in places.into_iter().zip(entries) {
-                locs.push(SampleLoc { start: place.0, len: place.1, entry, track: first_enc.clone(), desc_index: 1 });
+                locs.push(SampleLoc { start: place.0, len: place.1, entry, track: first_enc.clone(), desc_index: 1, pts_ticks: 0, timescale: ts });
             }
         }
     }
@@ -483,8 +505,11 @@ fn sample_locs(data: &[u8]) -> Result<(Vec<SampleLoc>, bool)> {
                 (None, _) => Vec::new().into_iter(),
                 (Some(_), None) => return Err(err_data("MP4 fragment is protected but holds no senc")),
             };
+            let timescale = timescales.iter().find(|(id, _)| *id == track_id).map(|(_, ts)| *ts).unwrap_or(0);
+            let mut decode_ticks = tfdt_base(&traf);
             for trun in Bx::children(data, &traf, "trun") {
                 let body = trun.body();
+                let version = body.first().copied().unwrap_or(0);
                 let tflags = be24(body.get(1..4).ok_or_else(|| err_data("MP4 trun is short"))?).ok_or_else(|| err_data("MP4 trun is short"))?;
                 let count = be32_at(body, 4).ok_or_else(|| err_data("MP4 trun is short"))? as usize;
                 let mut at = 8;
@@ -502,13 +527,33 @@ fn sample_locs(data: &[u8]) -> Result<(Vec<SampleLoc>, bool)> {
                     + usize::from(tflags & 0x000400 != 0) + usize::from(tflags & 0x000800 != 0);
                 let mut sizes = Vec::with_capacity(count);
                 for _ in 0..count {
-                    let field = at + 4 * usize::from(tflags & 0x000100 != 0);
+                    let mut field = at;
+                    let duration = if tflags & 0x000100 != 0 {
+                        let d = be32_at(body, field).ok_or_else(|| err_data("MP4 trun duration runs past its samples"))? as i64;
+                        field += 4;
+                        d
+                    } else {
+                        1024
+                    };
                     let size = if tflags & 0x000200 != 0 {
-                        be32_at(body, field).ok_or_else(|| err_data("MP4 trun runs past its samples"))? as usize
+                        let s = be32_at(body, field).ok_or_else(|| err_data("MP4 trun runs past its samples"))? as usize;
+                        field += 4;
+                        s
                     } else {
                         return Err(err_data("MP4 trun holds no sample sizes"));
                     };
-                    sizes.push(size);
+                    if tflags & 0x000400 != 0 {
+                        field += 4;
+                    }
+                    let cts = if tflags & 0x000800 != 0 {
+                        let raw = be32_at(body, field).ok_or_else(|| err_data("MP4 trun offset runs past its samples"))?;
+                        if version == 1 { i64::from(raw as i32) } else { i64::from(raw) }
+                    } else {
+                        0
+                    };
+                    let pts_ticks = decode_ticks.saturating_add(cts);
+                    decode_ticks = decode_ticks.saturating_add(duration);
+                    sizes.push((size, pts_ticks));
                     at += 4 * stride.max(1);
                 }
                 let start = if let Some(offset) = data_offset {
@@ -524,13 +569,13 @@ fn sample_locs(data: &[u8]) -> Result<(Vec<SampleLoc>, bool)> {
                 };
                 let mut sample_at = start;
                 if let Some(enc) = &enc_opt {
-                    for size in sizes {
+                    for (size, pts_ticks) in sizes {
                         let entry = entries.next().ok_or_else(|| err_data("MP4 senc holds fewer entries than the fragment has samples"))?;
-                        locs.push(SampleLoc { start: sample_at, len: size, entry, track: (*enc).clone(), desc_index });
+                        locs.push(SampleLoc { start: sample_at, len: size, entry, track: (*enc).clone(), desc_index, pts_ticks, timescale });
                         sample_at += size;
                     }
                 } else {
-                    for size in sizes {
+                    for (size, _) in sizes {
                         sample_at += size;
                     }
                 }
@@ -555,7 +600,7 @@ pub fn decrypt_mp4(data: &[u8], keys: &dyn Fn(&Kid) -> Option<Key>) -> Result<Ve
 }
 
 /// Sample byte ranges and their decryption inputs for a protected MP4, or `None` if unprotected.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos", test))]
 pub(crate) fn cdm_sample_plan(data: &[u8]) -> Result<Option<(Vec<(usize, usize)>, Vec<CdmSampleInfo>)>> {
     let (locs, any_protected) = sample_locs(data)?;
     if !any_protected {
@@ -590,7 +635,7 @@ pub(crate) fn cdm_sample_plan(data: &[u8]) -> Result<Option<(Vec<(usize, usize)>
 }
 
 /// Decrypts all protected samples in one batch call to a Widevine CDM and returns a clean MP4.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos", test))]
 pub fn decrypt_mp4_cdm_batch<F>(data: &[u8], run_batch: F) -> Result<Vec<u8>>
 where
     F: FnOnce(Vec<CdmSampleInfo>) -> Result<Vec<Vec<u8>>>,
@@ -611,7 +656,157 @@ where
     clean_mp4(&out)
 }
 
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "android", test))]
+pub(crate) struct AacCdmSample {
+    pub(crate) start: usize,
+    pub(crate) len: usize,
+    pub(crate) iv: [u8; 16],
+    pub(crate) kid: [u8; 16],
+    pub(crate) clear: Vec<u32>,
+    pub(crate) enc: Vec<u32>,
+    pub(crate) pts_us: i64,
+    /// `MediaCodec.CryptoInfo` mode: 1 for AES-CTR (`cenc`/`cens`), 2 for AES-CBC (`cbcs`/`cbc1`).
+    pub(crate) crypto_mode: u32,
+    pub(crate) crypt_blocks: u32,
+    pub(crate) skip_blocks: u32,
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn aac_cdm_plan(data: &[u8]) -> Result<Option<(u32, u16, Vec<u8>, Vec<AacCdmSample>)>> {
+    let (locs, protected) = sample_locs(data)?;
+    if !protected {
+        return Ok(None);
+    }
+    let Some((sample_rate, channels, csd)) = aac_track_format(data)? else {
+        return Err(err_data("MP4 has no AAC audio track format"));
+    };
+    let mut out = Vec::with_capacity(locs.len());
+    for loc in locs {
+        let is_cbcs = &loc.track.scheme == b"cbcs";
+        let is_ctr = &loc.track.scheme == b"cenc" || &loc.track.scheme == b"cens";
+        if !is_cbcs && !is_ctr {
+            return Err(err_data("MP4 uses an encryption scheme other than cenc or cbcs"));
+        }
+        let iv = iv_block(&loc.entry, &loc.track)?;
+        let (clear, enc) = if loc.entry.stretches.is_empty() {
+            (vec![0u32], vec![loc.len as u32])
+        } else {
+            (
+                loc.entry.stretches.iter().map(|s| s.0 as u32).collect(),
+                loc.entry.stretches.iter().map(|s| s.1 as u32).collect(),
+            )
+        };
+        // For CBCS a (0,0) pattern would select cbc1 (different IV handling): (1,0) keeps cbcs decrypting all.
+        let (crypt_blocks, skip_blocks) = if is_cbcs {
+            if loc.track.pattern == (0, 0) { (1, 0) } else { (loc.track.pattern.0 as u32, loc.track.pattern.1 as u32) }
+        } else if loc.track.pattern != (0, 0) {
+            (loc.track.pattern.0 as u32, loc.track.pattern.1 as u32)
+        } else {
+            (0, 0)
+        };
+        let pts_us = if loc.timescale > 0 { loc.pts_ticks.saturating_mul(1_000_000) / i64::from(loc.timescale) } else { 0 };
+        out.push(AacCdmSample {
+            start: loc.start,
+            len: loc.len,
+            iv,
+            kid: loc.track.kid,
+            clear,
+            enc,
+            pts_us,
+            crypto_mode: if is_cbcs { 2 } else { 1 },
+            crypt_blocks,
+            skip_blocks,
+        });
+    }
+    Ok(Some((sample_rate, channels, csd, out)))
+}
+
+#[cfg(any(target_os = "android", test))]
+fn aac_track_format(data: &[u8]) -> Result<Option<(u32, u16, Vec<u8>)>> {
+    let Some(moov) = boxes(data, 0, data.len())?.into_iter().find(|b| b.is("moov")) else { return Ok(None) };
+    for trak in Bx::children(data, &moov, "trak") {
+        let Some(stsd) = Bx::child(data, &trak, "mdia")
+            .and_then(|mdia| Bx::child(data, &mdia, "minf"))
+            .and_then(|minf| Bx::child(data, &minf, "stbl"))
+            .and_then(|stbl| Bx::child(data, &stbl, "stsd")) else { continue };
+        for entry in boxes(data, stsd.body + 8, stsd.end)? {
+            if !entry.is("mp4a") || entry.body + 28 > entry.end {
+                continue;
+            }
+            let channels = u16::from_be_bytes([data[entry.body + 16], data[entry.body + 17]]);
+            let rate = u32::from_be_bytes(data[entry.body + 24..entry.body + 28].try_into().unwrap()) >> 16;
+            let version = u16::from_be_bytes([data[entry.body + 8], data[entry.body + 9]]);
+            let children_at = entry.body + if version == 1 { 44 } else { 28 };
+            if children_at > entry.end {
+                return Err(err_data("MP4 mp4a entry is short"));
+            }
+            let esds = boxes(data, children_at, entry.end)?.into_iter().find(|b| b.is("esds"));
+            let csd = esds.and_then(|esds| find_dsi(esds.data, esds.body + 4, esds.end, 0)).unwrap_or_default();
+            return Ok(Some((rate, channels, csd)));
+        }
+    }
+    Ok(None)
+}
+
+#[cfg(any(target_os = "android", test))]
+fn descriptor(data: &[u8], pos: usize, end: usize) -> Option<(u8, usize, usize, usize)> {
+    if pos >= end {
+        return None;
+    }
+    let tag = *data.get(pos)?;
+    let mut len = 0usize;
+    let mut at = pos + 1;
+    loop {
+        if at >= end {
+            return None;
+        }
+        let byte = *data.get(at)?;
+        at += 1;
+        len = (len << 7) | usize::from(byte & 0x7f);
+        if byte & 0x80 == 0 {
+            break;
+        }
+    }
+    let body_end = at.checked_add(len)?.min(end);
+    Some((tag, at, body_end, body_end))
+}
+
+#[cfg(any(target_os = "android", test))]
+fn find_dsi(data: &[u8], mut at: usize, end: usize, depth: usize) -> Option<Vec<u8>> {
+    if depth > 4 {
+        return None;
+    }
+    while let Some((tag, start, body_end, next)) = descriptor(data, at, end) {
+        match tag {
+            0x05 => return Some(data[start..body_end].to_vec()),
+            0x03 => {
+                if start + 3 > body_end {
+                    return None;
+                }
+                let flags = data[start + 2];
+                let mut children = start + 3;
+                if flags & 0x80 != 0 { children += 2; }
+                if flags & 0x40 != 0 {
+                    children += 1 + usize::from(*data.get(children)?);
+                }
+                if flags & 0x20 != 0 { children += 2; }
+                if let Some(found) = find_dsi(data, children, body_end, depth + 1) {
+                    return Some(found);
+                }
+            }
+            0x04 => {
+                if let Some(found) = find_dsi(data, start + 13, body_end, depth + 1) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+        at = next;
+    }
+    None
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos", test))]
 pub fn decrypt_cbcs_keyed(sample: &[u8], key: &[u8; 16], iv: &[u8]) -> Result<Vec<u8>> {
     let mut buf = sample.to_vec();
     let entry = SencEntry { iv: iv.to_vec(), stretches: Vec::new() };
@@ -886,6 +1081,117 @@ mod tests {
         assert_eq!(widevine_pssh(&file), Some(pssh));
         let plain = bx("moov", b"nothing here");
         assert_eq!(widevine_pssh(&plain), None);
+    }
+
+    #[test]
+    fn android_cdm_plan_reads_cbcs_iv_padding_subsamples_timing_and_csd() {
+        // Version-1 tenc: pattern byte (1,9) at body[5], protected at [6], iv_size=8 at [7], kid at [8..24].
+        let mut tb = vec![0u8, 0x19, 1u8, 8u8];
+        tb.extend_from_slice(&KID);
+        let sinf = sinf_full("cbcs", full("tenc", 1, 0, &tb));
+
+        // mp4a body: 28 AudioSampleEntry bytes + esds with DecoderSpecificInfo tag 0x05.
+        fn desc(tag: u8, body: Vec<u8>) -> Vec<u8> {
+            assert!(body.len() < 128);
+            let mut out = vec![tag, body.len() as u8];
+            out.extend(body);
+            out
+        }
+        let asc = vec![0x12u8, 0x10]; // AAC-LC 44100 Hz stereo AudioSpecificConfig
+        let mut dcc_body = vec![0x40u8, 0x15]; // objectType AAC LC, streamType audio
+        dcc_body.extend([0u8, 0, 0]); // bufferSizeDB
+        dcc_body.extend(256_000u32.to_be_bytes());
+        dcc_body.extend(256_000u32.to_be_bytes());
+        assert_eq!(dcc_body.len(), 13);
+        dcc_body.extend(desc(0x05, asc.clone()));
+        let mut es_body = vec![0u8, 1, 0]; // ES_ID, flags=0
+        es_body.extend(desc(0x04, dcc_body));
+        es_body.extend(desc(0x06, vec![2]));
+        let esds = full("esds", 0, 0, &desc(0x03, es_body));
+        let mut entry_body = vec![0u8; 28];
+        entry_body[16..18].copy_from_slice(&2u16.to_be_bytes());
+        entry_body[24..28].copy_from_slice(&(48000u32 << 16).to_be_bytes());
+        entry_body.extend(sinf);
+        entry_body.extend(esds);
+        let mp4a = bx("mp4a", &entry_body);
+
+        let mut mdhd_body = vec![0u8; 16];
+        mdhd_body[8..12].copy_from_slice(&48000u32.to_be_bytes());
+        let mdhd = full("mdhd", 0, 0, &mdhd_body);
+        let mut stsd_body = 1u32.to_be_bytes().to_vec();
+        stsd_body.extend(mp4a);
+        let stbl = bx("stbl", &full("stsd", 0, 0, &stsd_body));
+        let minf = bx("minf", &stbl);
+        let mdia = bx("mdia", &[mdhd, minf].concat());
+        let mut trak_body = tkhd(1);
+        trak_body.extend(mdia);
+        let trak = bx("trak", &trak_body);
+        let moov = bx("moov", &trak);
+
+        let iv1 = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        let iv2 = [9u8, 10, 11, 12, 13, 14, 15, 16];
+        let mut senc_body = 2u32.to_be_bytes().to_vec();
+        for (iv, (c, k)) in [(&iv1, (3u16, 16u32)), (&iv2, (1, 32))] {
+            senc_body.extend_from_slice(iv);
+            senc_body.extend_from_slice(&1u16.to_be_bytes());
+            senc_body.extend_from_slice(&c.to_be_bytes());
+            senc_body.extend_from_slice(&k.to_be_bytes());
+        }
+        let senc = full("senc", 0, 0x0002, &senc_body);
+        let len1 = 19u32;
+        let len2 = 33u32;
+        let build_moof = |data_offset: i32| {
+            let tfhd = full("tfhd", 0, 0x020000, &1u32.to_be_bytes());
+            let mut tfdt_body = 96000u64.to_be_bytes().to_vec();
+            let tfdt = full("tfdt", 1, 0, &tfdt_body);
+            tfdt_body.clear();
+            let mut trun_body = 2u32.to_be_bytes().to_vec();
+            trun_body.extend_from_slice(&data_offset.to_be_bytes());
+            trun_body.extend_from_slice(&1024u32.to_be_bytes());
+            trun_body.extend_from_slice(&len1.to_be_bytes());
+            trun_body.extend_from_slice(&0u32.to_be_bytes());
+            trun_body.extend_from_slice(&1024u32.to_be_bytes());
+            trun_body.extend_from_slice(&len2.to_be_bytes());
+            trun_body.extend_from_slice(&(-16i32).to_be_bytes());
+            let trun = full("trun", 1, 0x000b01, &trun_body);
+            bx("traf", &[tfhd, tfdt, trun, senc.clone()].concat())
+        };
+        let build_moof = |data_offset: i32| {
+            let mfhd = full("mfhd", 0, 0, &1u32.to_be_bytes());
+            bx("moof", &[mfhd, build_moof(data_offset)].concat())
+        };
+        let moof0 = build_moof(0);
+        let moof = build_moof((moof0.len() + 8) as i32);
+        assert_eq!(moof.len(), moof0.len());
+
+        let mut payload = vec![0xAAu8; len1 as usize];
+        payload.extend(vec![0xBBu8; len2 as usize]);
+        let mut file = bx("ftyp", b"isom\0\0\0\0isom");
+        file.extend(moov);
+        file.extend(moof);
+        file.extend(bx("mdat", &payload));
+
+        let (rate, channels, csd, samples) = aac_cdm_plan(&file).unwrap().expect("protected samples");
+        assert_eq!(rate, 48000);
+        assert_eq!(channels, 2);
+        assert_eq!(csd, asc.as_slice());
+        assert_eq!(samples.len(), 2);
+        assert_eq!(samples[0].start, file.len() - payload.len());
+        assert_eq!(samples[0].len, len1 as usize);
+        assert_eq!(samples[1].len, len2 as usize);
+        assert_eq!(&samples[0].iv[..8], &iv1);
+        assert_eq!(&samples[0].iv[8..], &[0u8; 8]);
+        assert_eq!(&samples[1].iv[..8], &iv2);
+        assert_eq!(samples[0].kid, KID);
+        assert_eq!(samples[0].clear, vec![3]);
+        assert_eq!(samples[0].enc, vec![16]);
+        assert_eq!(samples[1].clear, vec![1]);
+        assert_eq!(samples[1].enc, vec![32]);
+        assert_eq!(samples[0].crypto_mode, 2);
+        assert_eq!(samples[0].crypt_blocks, 1);
+        assert_eq!(samples[0].skip_blocks, 9);
+        assert_eq!(samples[0].pts_us, 2_000_000); // 96000 ticks at 48000 Hz
+        assert_eq!(samples[1].pts_us, 2_000_000 + (1024 - 16) * 1_000_000 / 48000);
     }
 
     fn sinf_full(scheme: &str, tenc: Vec<u8>) -> Vec<u8> {

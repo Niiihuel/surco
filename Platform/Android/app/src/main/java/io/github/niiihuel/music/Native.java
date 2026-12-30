@@ -62,6 +62,8 @@ final class Native {
     /** Newline-separated paths of audio files or folders copied for offline playback. */
     static native void importedLocal(byte[] paths);
 
+    static native void pickedWidevine(byte[] file);
+
     /** What somebody said, after {@code listen}. */
     static native void heard(byte[] text);
 
@@ -153,6 +155,11 @@ final class Native {
 
     private static void pickLocalFolder() {
         if (activity != null) activity.pickLocalFolder();
+    }
+
+    private static void pickWidevineDevice() {
+        if (activity != null) activity.pickWidevineDevice();
+        else pickedWidevine(utf8(""));
     }
 
     private static void listen() {

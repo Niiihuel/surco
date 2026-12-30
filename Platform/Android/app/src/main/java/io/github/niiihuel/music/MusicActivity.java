@@ -53,6 +53,7 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
     private static final int SPEECH = 2;
     private static final int AUDIO_FILES = 3;
     private static final int AUDIO_FOLDER = 4;
+    private static final int WIDEVINE = 5;
     /** As large as Deezer shows one. */
     private static final int SIDE = 2048;
 
@@ -329,6 +330,18 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
         }
     }
 
+    /** Lets the user choose a Widevine device (.wvd) file for offline downloads. */
+    @SuppressWarnings("deprecation")
+    void pickWidevineDevice() {
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        try {
+            startActivityForResult(pick, WIDEVINE);
+        } catch (ActivityNotFoundException error) {
+            Log.w("Surco", "no file picker", error);
+            Native.pickedWidevine(Native.utf8(""));
+        }
+    }
+
     /** The system's own way to hear somebody, which has the microphone of the remote. */
     @SuppressWarnings("deprecation")
     void listen() {
@@ -369,6 +382,33 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
         if (request == AUDIO_FOLDER && result == RESULT_OK && chosen != null && chosen.getData() != null) {
             Uri tree = chosen.getData();
             new Thread(() -> copyLocalTree(tree)).start();
+            return;
+        }
+        if (request == WIDEVINE) {
+            if (result != RESULT_OK || chosen == null || chosen.getData() == null) {
+                Native.pickedWidevine(Native.utf8(""));
+                return;
+            }
+            final Uri source = chosen.getData();
+            new Thread(() -> {
+                File file = new File(getCacheDir(), "picked-device.wvd");
+                boolean copied = false;
+                try (InputStream in = getContentResolver().openInputStream(source);
+                     OutputStream out = new FileOutputStream(file)) {
+                    if (in == null) throw new IOException("no stream");
+                    byte[] buffer = new byte[8192];
+                    int read;
+                    while ((read = in.read(buffer)) != -1) out.write(buffer, 0, read);
+                    copied = true;
+                } catch (IOException | RuntimeException error) {
+                    Log.w("Surco", "no widevine device", error);
+                }
+                final String path = copied ? file.getPath() : "";
+                Native.MAIN.post(() -> {
+                    Native.pickedWidevine(Native.utf8(path));
+                    draw();
+                });
+            }).start();
             return;
         }
         if (request != PICTURE || result != RESULT_OK || chosen == null || chosen.getData() == null) return;

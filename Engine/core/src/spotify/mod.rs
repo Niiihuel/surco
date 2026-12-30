@@ -1,6 +1,6 @@
 //! Spotify, asked as its web player asks: the catalog for anybody, and the library of whoever signed in.
 //!
-//! Native audio comes in two ways: Widevine AAC through the CDM (the system's module on Linux, no `.wvd`
+//! Native audio comes in two ways: Widevine AAC through the CDM (the system's module on desktop, no `.wvd`
 //! needed, also used for progressive native playback), or [`Spotify::download`] through [`libre`](self::libre)
 //! with the account's librespot session and its AES key (pure Rust on every platform). The web player's
 //! browser page in [`crate::deck`] remains only as a remote fallback where native playback is unavailable.
@@ -9,7 +9,7 @@ mod catalog;
 mod hashes;
 mod library;
 pub(crate) mod libre;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub(crate) mod native_cdm;
 pub(crate) mod mp4;
 pub(crate) mod widevine;
@@ -353,7 +353,7 @@ impl Spotify {
 
     /// A song the web player's way, in AAC: the file its manifest names, opened with a Widevine
     /// license obtained with the user's own device file. This is the way left when the desktop key
-    /// is refused by librespot. On Linux it uses the system's Widevine CDM without needing a `.wvd`;
+    /// is refused by librespot. On Linux, Windows and macOS it uses the system's Widevine CDM without needing a `.wvd`;
     /// elsewhere, or as fallback, a `.wvd` device file. The MP4 is cleaned of DRM boxes so it plays anywhere.
     pub(crate) fn download_aac<'a>(&'a self, song: String, most: Quality, numbers: (u32, u32, u32)) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<libre::Encrypted>> + Send + 'a>> {
         Box::pin(async move {
@@ -386,7 +386,7 @@ impl Spotify {
         let place = place.as_str();
 
         let plain = {
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
             {
                 let native = native_cdm::NativeCdm::shared().map_err(|error| error.to_string());
                 match native {
@@ -400,9 +400,9 @@ impl Spotify {
                     Err(reason) => Err(Error::Data(reason)),
                 }
             }
-            #[cfg(not(target_os = "linux"))]
+            #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
             {
-                Err(Error::Data("Spotify refused this song's download key. Downloads using the browser's Widevine module without a .wvd are currently available on Linux.".into()))
+                Err(Error::Data("Spotify refused this song's download key. Downloads using the browser's Widevine module without a .wvd are available on desktop (Linux, Windows and macOS).".into()))
             }
         };
 
@@ -465,8 +465,8 @@ impl Spotify {
     }
 
     /// Encrypted Widevine AAC MP4 plus the CDM instance holding its session keys, for playback
-    /// that decrypts samples progressively. Only Widevine CDM on Linux needs no `.wvd`.
-    #[cfg(target_os = "linux")]
+    /// that decrypts samples progressively. On desktop the system Widevine CDM needs no `.wvd`.
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     pub(crate) async fn widevine_aac_session(&self, track: &crate::models::Track, most: Quality) -> Result<(Vec<u8>, native_cdm::NativeCdm)> {
         let (placed, place, pssh_raw) = self.aac_source_plan(&track.id, most).await?;
         let cdm = tokio::task::spawn_blocking(native_cdm::NativeCdm::shared)
@@ -492,7 +492,7 @@ impl Spotify {
         Ok((encrypted, cdm))
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     async fn open_aac_with_system_cdm(&self, cdm: &native_cdm::NativeCdm, placed: &Value, place: &str, pssh_raw: &[u8]) -> Result<Vec<u8>> {
         let pssh_box = native_cdm::ensure_pssh_box(pssh_raw);
         let challenge = tokio::task::spawn_blocking({

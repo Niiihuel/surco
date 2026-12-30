@@ -179,6 +179,8 @@ class Engine {
         // Lets the user choose audio files or folders to import into the offline local library.
         std::function<void()> pickLocalFiles;
         std::function<void()> pickLocalFolder;
+        // Lets the user choose a Widevine device (.wvd) file for offline downloads.
+        std::function<void()> pickWidevineDevice;
         // Hears what somebody says, which goes to `heard`. Only a television shows a button for it.
         std::function<void()> listen;
         // Shows where it can sound, as the system does. False when it cannot: then the app shows its own.
@@ -232,6 +234,14 @@ class Engine {
     void pickLocalFolder() {
         if (options_.pickLocalFolder) {
             options_.pickLocalFolder();
+        }
+    }
+    bool canPickWidevineDevice() const {
+        return bool(options_.pickWidevineDevice);
+    }
+    void pickWidevineDevice() {
+        if (options_.pickWidevineDevice) {
+            options_.pickWidevineDevice();
         }
     }
     bool canListen() const {

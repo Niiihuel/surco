@@ -45,6 +45,7 @@ std::string start() {
     options.pickAvatar = [] { phonePickAvatar(front()); };
     options.pickLocalFiles = [] { phonePickLocalFiles(front()); };
     options.pickLocalFolder = [] { phonePickLocalFolder(front()); };
+    options.pickWidevineDevice = [] { phonePickWidevineDevice(front()); };
     options.routes = phoneRoutes;
     options.share = [](const std::string &, const std::string &url) {
         UIViewController *over = front();

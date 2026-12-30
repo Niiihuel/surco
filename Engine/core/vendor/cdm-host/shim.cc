@@ -3,7 +3,7 @@
 //
 // We implement cdm::Host_11 (the compiler enforces every pure-virtual, so the
 // vtable is correct-by-construction against the vendored Chromium header), load
-// the CDM with dlopen, and expose a tiny C API to Rust:
+// the CDM with dlopen (LoadLibraryExW on Windows), and expose a tiny C API to Rust:
 //
 //   ch_open(so_path)                       -> open + init the CDM
 //   ch_challenge(init_data,len,out,outlen) -> CreateSessionAndGenerateRequest
@@ -17,7 +17,14 @@
 
 #include "content_decryption_module.h"
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <dlfcn.h>
+#endif
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -224,6 +231,34 @@ bool pump_until(Pred pred, int timeout_ms) {
   }
 }
 
+void* load_lib(const char* path) {
+#ifdef _WIN32
+  int n = MultiByteToWideChar(CP_UTF8, 0, path, -1, nullptr, 0);
+  if (n <= 0) return nullptr;
+  std::vector<wchar_t> wide(static_cast<size_t>(n));
+  if (MultiByteToWideChar(CP_UTF8, 0, path, -1, wide.data(), n) == 0) return nullptr;
+  return reinterpret_cast<void*>(LoadLibraryExW(wide.data(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH));
+#else
+  return dlopen(path, RTLD_NOW | RTLD_GLOBAL);
+#endif
+}
+
+void* lib_sym(void* lib, const char* name) {
+#ifdef _WIN32
+  return reinterpret_cast<void*>(GetProcAddress(reinterpret_cast<HMODULE>(lib), name));
+#else
+  return dlsym(lib, name);
+#endif
+}
+
+void close_lib(void* lib) {
+#ifdef _WIN32
+  FreeLibrary(reinterpret_cast<HMODULE>(lib));
+#else
+  dlclose(lib);
+#endif
+}
+
 void close_cdm() {
   if (g_host) {
     if (g_host->cdm) g_host->cdm->Destroy();
@@ -233,10 +268,10 @@ void close_cdm() {
   }
   if (g_lib) {
     if (g_module_initialized) {
-      auto deinit = reinterpret_cast<void (*)()>(dlsym(g_lib, "DeinitializeCdmModule"));
+      auto deinit = reinterpret_cast<void (*)()>(lib_sym(g_lib, "DeinitializeCdmModule"));
       if (deinit) deinit();
     }
-    dlclose(g_lib);
+    close_lib(g_lib);
     g_lib = nullptr;
   }
   g_module_initialized = false;
@@ -250,11 +285,11 @@ extern "C" {
 // failure nothing is left open.
 int ch_open(const char* so_path) {
   close_cdm();
-  g_lib = dlopen(so_path, RTLD_NOW | RTLD_GLOBAL);
+  g_lib = load_lib(so_path);
   if (!g_lib) return 1;
-  auto init = reinterpret_cast<void (*)()>(dlsym(g_lib, "InitializeCdmModule_4"));
+  auto init = reinterpret_cast<void (*)()>(lib_sym(g_lib, "InitializeCdmModule_4"));
   auto create = reinterpret_cast<void* (*)(int, const char*, uint32_t, GetCdmHostFunc, void*)>(
-      dlsym(g_lib, "CreateCdmInstance"));
+      lib_sym(g_lib, "CreateCdmInstance"));
   if (!init || !create) { close_cdm(); return 2; }
   init();
   g_module_initialized = true;

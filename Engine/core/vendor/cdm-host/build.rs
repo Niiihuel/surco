@@ -10,6 +10,8 @@ fn main() {
     if target_os == "linux" {
         println!("cargo:rustc-link-lib=dylib=dl");
         println!("cargo:rustc-link-lib=dylib=stdc++");
+    } else if target_os == "macos" {
+        println!("cargo:rustc-link-lib=dylib=c++");
     }
     println!("cargo:rerun-if-changed=shim.cc");
     println!("cargo:rerun-if-changed=vendor/content_decryption_module.h");

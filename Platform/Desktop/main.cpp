@@ -76,6 +76,15 @@ void pickLocalFolder() {
     SDL_ShowOpenFolderDialog(picked, nullptr, SDL_GetKeyboardFocus(), SDL_GetUserFolder(SDL_FOLDER_MUSIC), true);
 }
 
+void pickWidevineDevice() {
+    static constexpr SDL_DialogFileFilter kinds[] = {{"Widevine Device", "wvd"}};
+    const auto picked = [](void *, const char *const *files, int) {
+        const std::string path = files && files[0] ? files[0] : "";
+        dispatch([path] { music::pickedWidevine(path); });
+    };
+    SDL_ShowOpenFileDialog(picked, nullptr, SDL_GetKeyboardFocus(), kinds, 1, SDL_GetUserFolder(SDL_FOLDER_MUSIC), false);
+}
+
 // Another program, that stays when this one ends.
 void open(const std::string &program) {
     const char *arguments[] = {program.c_str(), nullptr};
@@ -114,6 +123,7 @@ int main(int, char **) {
     options.pickAvatar = pickAvatar;
     options.pickLocalFiles = pickLocalFiles;
     options.pickLocalFolder = pickLocalFolder;
+    options.pickWidevineDevice = pickWidevineDevice;
     music::shell().showPointer = [](bool shows) { shows ? SDL_ShowCursor() : SDL_HideCursor(); };
     std::weak_ptr<morphglass::SDLHost> shown;
     std::string next;

@@ -90,6 +90,19 @@
           music::importLocal(paths);
         }];
     };
+    options.pickWidevineDevice = [self] {
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        panel.allowsMultipleSelection = NO;
+        panel.canChooseFiles = YES;
+        panel.canChooseDirectories = NO;
+        [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response) {
+          if (response != NSModalResponseOK || !panel.URL) {
+              music::pickedWidevine("");
+              return;
+          }
+          music::pickedWidevine(panel.URL.fileSystemRepresentation);
+        }];
+    };
     options.restart = [self](const std::string &program) {
         _next = @(program.c_str());
         [NSApp terminate:nil];

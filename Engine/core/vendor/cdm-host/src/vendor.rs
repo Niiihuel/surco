@@ -11,9 +11,11 @@ use std::path::{Path, PathBuf};
 use crate::{Error, Result};
 
 /// The CDM library's file name on this OS.
+#[cfg(target_os = "windows")]
+const SO_NAME: &str = "widevinecdm.dll";
 #[cfg(target_os = "macos")]
 const SO_NAME: &str = "libwidevinecdm.dylib";
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 const SO_NAME: &str = "libwidevinecdm.so";
 
 /// The `_platform_specific/<dir>` Chromium installs this OS/arch's CDM under,
@@ -26,6 +28,10 @@ const PLATFORM_DIR: Option<&str> = Some("linux_arm64");
 const PLATFORM_DIR: Option<&str> = Some("mac_x64");
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM_DIR: Option<&str> = Some("mac_arm64");
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+const PLATFORM_DIR: Option<&str> = Some("win_x64");
+#[cfg(all(target_os = "windows", target_arch = "x86"))]
+const PLATFORM_DIR: Option<&str> = Some("win_x86");
 #[cfg(not(any(
     all(
         target_os = "linux",
@@ -34,6 +40,10 @@ const PLATFORM_DIR: Option<&str> = Some("mac_arm64");
     all(
         target_os = "macos",
         any(target_arch = "x86_64", target_arch = "aarch64")
+    ),
+    all(
+        target_os = "windows",
+        any(target_arch = "x86_64", target_arch = "x86")
     ),
 )))]
 const PLATFORM_DIR: Option<&str> = None;
@@ -85,10 +95,10 @@ fn expand_tilde_with(path: &Path, home: Option<PathBuf>) -> PathBuf {
     }
 }
 
-/// Find an existing `libwidevinecdm.so` from a Chromium-family install. Honours
-/// `$WIDEVINE_CDM` (a direct path to the `.so` or a `WidevineCdm` root), then
-/// scans Brave/Chrome/Chromium and the Spotify/Discord caches; newest version
-/// wins.
+/// Find an existing CDM library from a Chromium-family install. Honours
+/// `$WIDEVINE_CDM` (a direct path to the library or a `WidevineCdm` root), then
+/// scans Brave/Chrome/Chromium/Edge component dirs and bundled app folders;
+/// newest version wins.
 pub fn locate_system_cdm() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("WIDEVINE_CDM") {
         let p = PathBuf::from(p);
@@ -99,38 +109,92 @@ pub fn locate_system_cdm() -> Option<PathBuf> {
             return Some(found);
         }
     }
-    let home = std::env::var("HOME").unwrap_or_default();
-    #[cfg(not(target_os = "macos"))]
-    let roots = [
-        format!("{home}/.config/BraveSoftware/Brave-Browser/WidevineCdm"),
-        format!("{home}/.config/google-chrome/WidevineCdm"),
-        format!("{home}/.config/chromium/WidevineCdm"),
-        format!("{home}/.cache/spotify/WidevineCdm"),
-        format!("{home}/.config/discord/WidevineCdm"),
-        "/opt/google/chrome/WidevineCdm".to_string(),
-    ];
-    #[cfg(target_os = "macos")]
-    let roots = [
-        format!("{home}/Library/Application Support/BraveSoftware/Brave-Browser/WidevineCdm"),
-        format!("{home}/Library/Application Support/Google/Chrome/WidevineCdm"),
-        format!("{home}/Library/Application Support/Chromium/WidevineCdm"),
-    ];
-    roots.iter().find_map(|r| newest_in_root(Path::new(r)))
+    roots().iter().find_map(|r| newest_in_root(r))
 }
 
-/// Within a `WidevineCdm` root (holding `<version>/_platform_specific/...`
-/// subdirs), return this platform's CDM from the highest version present.
+fn roots() -> Vec<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let home = std::env::var("HOME").unwrap_or_default();
+        [
+            format!("{home}/.config/BraveSoftware/Brave-Browser/WidevineCdm"),
+            format!("{home}/.config/google-chrome/WidevineCdm"),
+            format!("{home}/.config/chromium/WidevineCdm"),
+            format!("{home}/.cache/spotify/WidevineCdm"),
+            format!("{home}/.config/discord/WidevineCdm"),
+            "/opt/google/chrome/WidevineCdm".to_string(),
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect()
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let home = std::env::var("HOME").unwrap_or_default();
+        [
+            format!("{home}/Library/Application Support/BraveSoftware/Brave-Browser/WidevineCdm"),
+            format!("{home}/Library/Application Support/Google/Chrome/WidevineCdm"),
+            format!("{home}/Library/Application Support/Chromium/WidevineCdm"),
+            "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Libraries/WidevineCdm".to_string(),
+            "/Applications/Chromium.app/Contents/Frameworks/Chromium Framework.framework/Libraries/WidevineCdm".to_string(),
+            "/Applications/Brave Browser.app/Contents/Frameworks/Brave Browser Framework.framework/Libraries/WidevineCdm".to_string(),
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let mut out = Vec::new();
+        if let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) {
+            for rel in [
+                "Google/Chrome/User Data/WidevineCdm",
+                "Chromium/User Data/WidevineCdm",
+                "BraveSoftware/Brave-Browser/User Data/WidevineCdm",
+                "Microsoft/Edge/User Data/WidevineCdm",
+            ] {
+                out.push(local.join(rel));
+            }
+        }
+        for var in ["ProgramFiles", "ProgramFiles(x86)"] {
+            if let Some(prog) = std::env::var_os(var).map(PathBuf::from) {
+                for rel in [
+                    "Google/Chrome/Application",
+                    "Chromium/Application",
+                    "BraveSoftware/Brave-Browser/Application",
+                    "Microsoft/Edge/Application",
+                ] {
+                    out.push(prog.join(rel));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Within a `WidevineCdm` root, return this platform's CDM: either directly in
+/// `root/_platform_specific`, under `<version>/_platform_specific`, or under a
+/// browser `<version>/WidevineCdm/_platform_specific` folder.
 fn newest_in_root(root: &Path) -> Option<PathBuf> {
     let platform = PLATFORM_DIR?;
+    let direct = |dir: &Path| {
+        [
+            dir.join("_platform_specific").join(platform).join(SO_NAME),
+            dir.join("WidevineCdm").join("_platform_specific").join(platform).join(SO_NAME),
+        ]
+        .into_iter()
+        .find(|so| so.is_file())
+    };
+    if let Some(found) = direct(root) {
+        return Some(found);
+    }
     let mut versions: Vec<PathBuf> = std::fs::read_dir(root)
         .ok()?
         .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|path| path.is_dir())
         .collect();
     sort_versions(&mut versions);
-    versions.into_iter().rev().find_map(|v| {
-        let so = v.join("_platform_specific").join(platform).join(SO_NAME);
-        so.exists().then_some(so)
-    })
+    versions.into_iter().rev().find_map(|v| direct(&v))
 }
 
 /// Sort version directories ascending by their dotted numeric name, so
@@ -269,6 +333,35 @@ mod tests {
 
     fn home() -> Option<PathBuf> {
         Some(PathBuf::from("/home/u"))
+    }
+
+    #[test]
+    fn finds_direct_versioned_and_application_layouts() {
+        let Some(plat) = PLATFORM_DIR else { return };
+        let base = std::env::temp_dir().join(format!("cdm-vendor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+
+        let direct = base.join("direct");
+        std::fs::create_dir_all(direct.join("_platform_specific").join(plat)).unwrap();
+        std::fs::write(direct.join("_platform_specific").join(plat).join(SO_NAME), b"cdm").unwrap();
+        assert!(newest_in_root(&direct).is_some());
+
+        let comp = base.join("comp");
+        let v1 = comp.join("4.10.1.0").join("_platform_specific").join(plat);
+        std::fs::create_dir_all(&v1).unwrap();
+        std::fs::write(v1.join(SO_NAME), b"old").unwrap();
+        let v2 = comp.join("4.10.2.0").join("_platform_specific").join(plat);
+        std::fs::create_dir_all(&v2).unwrap();
+        std::fs::write(v2.join(SO_NAME), b"new").unwrap();
+        assert!(newest_in_root(&comp).unwrap().starts_with(comp.join("4.10.2.0")));
+
+        let app = base.join("app");
+        let bundled = app.join("131.0.0.0").join("WidevineCdm").join("_platform_specific").join(plat);
+        std::fs::create_dir_all(&bundled).unwrap();
+        std::fs::write(bundled.join(SO_NAME), b"app").unwrap();
+        assert!(newest_in_root(&app).is_some());
+
+        std::fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

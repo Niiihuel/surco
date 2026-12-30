@@ -242,7 +242,9 @@ typedef enum {
     // of a square of it in pixels, each in a line, which it gives back 1000 wide. Answers with the file it wrote.
     MusicActionPreparePicture,
     // Only with Deezer: the text is the address of a playlist and the file of its picture, each in a line.
-    MusicActionSetPlaylistPicture
+    MusicActionSetPlaylistPicture,
+    // The text is a Widevine device (.wvd) file. Keeps a validated copy in the app's data for downloads.
+    MusicActionSetWidevineDevice
 } MusicAction;
 
 #ifdef __ANDROID__

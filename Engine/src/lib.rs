@@ -535,6 +535,13 @@ impl Inner {
                 self.engine.set_playlist_picture(parts[0], &std::fs::read(parts[1]).unwrap_or_default()).await?;
                 lock(&self.pages).remove(parts[0]);
             }
+            38 => {
+                let data = self.data.clone();
+                let engine = self.engine.clone();
+                tokio::task::spawn_blocking(move || save_widevine_device(&data, &engine, text.trim()))
+                    .await
+                    .map_err(|error| Error::Data(error.to_string()))??;
+            }
             _ => {}
         }
         Ok(String::new())
@@ -891,9 +898,65 @@ pub unsafe extern "C" fn musicLoginUrl(music: *const Music, url: *mut c_char, ur
     }
 }
 
+fn save_widevine_device(data: &Path, engine: &Engine, source: &str) -> Result<()> {
+    let bytes = std::fs::read(source)
+        .map_err(|error| Error::Data(format!("the Widevine device file could not be read: {error}")))?;
+    let staged = data.join("device.wvd.part");
+    let target = data.join("device.wvd");
+    std::fs::write(&staged, &bytes)
+        .map_err(|error| Error::Data(format!("the Widevine device file could not be saved: {error}")))?;
+    if let Err(error) = engine.set_spotify_wvd(&staged.to_string_lossy()) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(error);
+    }
+    std::fs::rename(&staged, &target)
+        .map_err(|error| Error::Data(format!("the Widevine device file could not be saved: {error}")))?;
+    engine.set_spotify_wvd(&target.to_string_lossy())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const RSA_1024_DER_HEX: &str = "3082025b020100028181009ae21d279449601c959df65fa94f83f69baae412f8b5f3666e408b2ede15ee9776cdff09138cd3fbf797eb853e3a5c3c947cc66e49f32f3013efb94eeffade29be0c388eeacfeeb4ff21aded88cfdaaff8dd3617e17ed1981240b49275b90ac50cc3118567c3195134283dd43551358314a6e8b06ee6c907e35b9d44d5f612a902030100010281804ea2e2de8781419501b9b3af1a0d4f18d42c4da3fc36951fba7676b412f9dbab771c5b924624c834339f246b000f2d696c927544e5b2dc90726ed20cebf6d8f85a5b0c41192ad41b3981f9a5b1410e2e4fe912596fff54fb2d469e08a31aa894a2e83b7ff08a950bc5000529ee63559de360d29eec75f71bcd842dac0a624601024100c8b341935985d4a8aeaf391ed548c3ba1c9d418ed56d0664c4a4a3338fda46984270ac3d9fb354319a3f4ff528954f84f98ad8a5be053332bb1ccef326fc64c9024100c58f13d92a70d26f4de62139c672cc4e3eac1c7631e6b3979c905d0555a64c092054a789841f4c8f7f79d8aaf7853a1b264e6122a01a232307299fad9f6a8ee10240690725b1ee8f52925397eed46bd900544cd51e9198aecd41be8649c199ee283355d190d14ed9919dc3928e4d45479dad80c960469c022ca0c7ba73b25b1c89c1024013eaa3b69e07b7bf4edc27775aa15225853df6b497bd4957bc89f546c766b77da80bc0c42554be742d06cca817c20fa4930d0dcfded223beb14729f8e7fc6721024078e4edce4d9fb3eda23dbe232b6b23f326112e94ef9e008d87e920a42bdcf595824684540b67dd67be4abbcfab402ecc57bb8ac2847418b1b3191111e1113f53";
+
+    fn fixture_wvd() -> Vec<u8> {
+        let mut key_der = Vec::new();
+        for chunk in RSA_1024_DER_HEX.as_bytes().chunks(2) {
+            key_der.push(u8::from_str_radix(std::str::from_utf8(chunk).unwrap(), 16).unwrap());
+        }
+        let mut wvd = b"WVD\x02\x02\x03\x00".to_vec();
+        wvd.extend_from_slice(&(key_der.len() as u16).to_be_bytes());
+        wvd.extend_from_slice(&key_der);
+        wvd.extend_from_slice(&3u16.to_be_bytes());
+        wvd.extend_from_slice(b"cid");
+        wvd
+    }
+
+    #[test]
+    fn a_chosen_widevine_device_is_validated_kept_and_used() {
+        let folder = std::env::temp_dir().join(format!("surco-wvd-action-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let engine = Engine::new(Config { data_dir: folder.clone(), language: "en".into() }).unwrap();
+
+        let bad = folder.join("bad.bin");
+        std::fs::write(&bad, b"not a wvd").unwrap();
+        assert!(save_widevine_device(&folder, &engine, bad.to_str().unwrap()).is_err());
+        assert!(engine.spotify_wvd().is_empty());
+
+        let good = folder.join("picked.wvd");
+        std::fs::write(&good, fixture_wvd()).unwrap();
+        save_widevine_device(&folder, &engine, good.to_str().unwrap()).unwrap();
+        assert_eq!(engine.spotify_wvd(), folder.join("device.wvd").to_string_lossy());
+        assert!(engine.spotify_wvd().ends_with("device.wvd"));
+
+        // A later bad choice does not wipe out the device already saved.
+        assert!(save_widevine_device(&folder, &engine, bad.to_str().unwrap()).is_err());
+        assert_eq!(engine.spotify_wvd(), folder.join("device.wvd").to_string_lossy());
+
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 
     #[test]
     fn only_the_last_videos_stay_and_none_is_downloaded_twice() {

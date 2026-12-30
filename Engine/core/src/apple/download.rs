@@ -20,13 +20,21 @@ pub(crate) struct Fetched {
 
 impl AppleMusic {
     pub(crate) async fn download_track(&self, track: &Track, quality: Quality) -> Result<Fetched> {
-        // AAC first via Widevine (the system CDM on Linux needs no `.wvd`). Only Lossless tries a
+        // AAC first via Widevine (the system CDM on desktop needs no `.wvd`). Only Lossless tries a
         // running wrapper daemon for ALAC before falling back to AAC.
         let mut reasons = Vec::new();
         if quality == Quality::Lossless {
             match self.wrapper_download(track, quality).await {
                 Ok(fetched) => return Ok(fetched),
                 Err(error) => reasons.push(format!("wrapper ALAC: {error}")),
+            }
+        }
+        #[cfg(target_os = "android")]
+        match self.mediadrm_aac_fetched(track).await {
+            Ok(fetched) => return Ok(fetched),
+            Err(error) => {
+                log::warn!("Apple Music MediaDrm L3 download failed for {}: {error}", track.id);
+                reasons.push(format!("MediaDrm L3: {error}"));
             }
         }
         match self.widevine_aac_fetched(track).await {

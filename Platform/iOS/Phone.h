@@ -13,6 +13,8 @@ void phonePickAvatar(UIViewController *front);
 // Shows the system document picker over `front` to import offline audio files or folders.
 void phonePickLocalFiles(UIViewController *front);
 void phonePickLocalFolder(UIViewController *front);
+// Shows the system document picker over `front` to choose a Widevine device (.wvd) file.
+void phonePickWidevineDevice(UIViewController *front);
 // Prepares iOS audio session and lock-screen observation for offline local playback.
 void phonePrepareSound();
 // Shows the system's list of AirPlay, unless nothing was played yet.

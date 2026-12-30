@@ -454,7 +454,7 @@ bool canDownload(const Item &item) {
     return id.front() != '0' && id.find_first_not_of("0123456789") == id.npos;
 }
 
-void download(const Item &item) {
+static void requestDownload(const Item &item) {
     Item page;
     page.address = "downloads";
     page.name = tr("Downloads");
@@ -464,11 +464,39 @@ void download(const Item &item) {
     Notice downloading{tr("Downloading"), item.name, {}, {}, opening(page), 6.0, wheel, false};
     showNotice(downloading);
     // It answers when all are here, which can be long after.
-    perform(MusicActionDownload, 1, item.address, tr("Could Not Download"), [item, page](const std::string &count) {
-        if (count != "0") {
-            showNotice({tr(count + (count == "1" ? " Song Downloaded" : " Songs Downloaded")), item.name, {}, "arrow.down.circle", opening(page)});
+    Engine::shared().perform(
+        MusicActionDownload, 1, item.address, [item, page](const std::string &error, const std::string &count) {
+            if (!error.empty()) {
+                if (error.find(".wvd") != std::string::npos && Engine::shared().canPickWidevineDevice()) {
+                    const auto alert = AlertController::create(
+                        tr("Could Not Download"),
+                        tr("Apple Music downloads on this device need a Widevine device file (.wvd) once. Import yours and the download starts again.")
+                    );
+                    alert->addAction(AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel));
+                    const auto import = AlertAction::create(tr("Import .wvd…"), AlertAction::Style::Default, [item](AlertAction &) {
+                        importWidevineDevice([item](bool saved) {
+                            if (saved) {
+                                requestDownload(item);
+                            }
+                        });
+                    });
+                    alert->addAction(import);
+                    alert->setPreferredAction(import);
+                    shell().front()->present(alert);
+                } else {
+                    showProblem(tr("Could Not Download"), error);
+                }
+                return;
+            }
+            if (count != "0") {
+                showNotice({tr(count + (count == "1" ? " Song Downloaded" : " Songs Downloaded")), item.name, {}, "arrow.down.circle", opening(page)});
+            }
         }
-    });
+    );
+}
+
+void download(const Item &item) {
+    requestDownload(item);
 }
 
 void removeDownload(const Item &item) {
@@ -521,6 +549,35 @@ void saveLocalMusic(const Item &item) {
             title += " · " + reply.substr(first + 1, second - first - 1) + "/" + reply.substr(second + 1);
         }
         showNotice({title, item.name, {}, "folder", opening(page)});
+    });
+}
+
+namespace {
+std::function<void(bool)> widevinePicked;
+}
+
+void importWidevineDevice(std::function<void(bool)> then) {
+    if (!Engine::shared().canPickWidevineDevice()) {
+        if (then) then(false);
+        return;
+    }
+    widevinePicked = std::move(then);
+    Engine::shared().pickWidevineDevice();
+}
+
+void pickedWidevine(const std::string &file) {
+    auto then = std::exchange(widevinePicked, nullptr);
+    if (file.empty()) {
+        if (then) then(false);
+        return;
+    }
+    Engine::shared().perform(MusicActionSetWidevineDevice, 0, file, [then = std::move(then)](const std::string &error, const std::string &) {
+        if (!error.empty()) {
+            showProblem(tr("Could Not Import Widevine Device"), tr(error));
+            if (then) then(false);
+            return;
+        }
+        if (then) then(true);
     });
 }
 

@@ -48,9 +48,9 @@ impl Engine {
             Service::Spotify => self.spotify.signed_in(),
             Service::AppleMusic => {
                 let signed_in = self.apple.signed_in();
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
                 let can_open = true;
-                #[cfg(not(target_os = "linux"))]
+                #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
                 let can_open = !self.wvd_path().trim().is_empty();
                 signed_in && can_open
             }
@@ -84,7 +84,7 @@ impl Engine {
         if let Some(path) = self.cached_playback_file(track) {
             return crate::local_audio::open_source(&path).map_err(Error::Data);
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         {
             match track_service(track) {
                 Some(Service::Spotify) if self.spotify.signed_in() => {
@@ -117,7 +117,7 @@ impl Engine {
         crate::local_audio::open_source(&path).map_err(Error::Data)
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     fn open_spotify_progressive(
         &self,
         track: &Track,
@@ -152,7 +152,7 @@ impl Engine {
         Ok((source, duration))
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     fn open_apple_progressive(
         &self,
         track: &Track,
@@ -251,7 +251,7 @@ impl Engine {
     }
 
     async fn cache_spotify(&self, track: &Track, quality: Quality, dir: &Path, prefix: &str) -> Result<PathBuf> {
-        let widevine = cfg!(target_os = "linux") || !self.wvd_path().trim().is_empty();
+        let widevine = cfg!(any(target_os = "linux", target_os = "windows", target_os = "macos")) || !self.wvd_path().trim().is_empty();
         if widevine {
             match self.spotify.download_aac(track.id.clone(), quality, (0, 1, 0)).await {
                 Ok(got) => match got.body {
@@ -348,7 +348,7 @@ impl Engine {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 fn store_finished_mp4(dir: &Path, prefix: &str, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
@@ -438,7 +438,7 @@ mod tests {
         let other = Track { id: "x".into(), uri: "spotify:track:x".into(), ..Track::default() };
         assert!(!engine.can_play_natively(&other));
         assert!(engine.native_stream_active());
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
         {
             engine.change(Service::AppleMusic, |account| account.login = "token".into()).unwrap();
             let apple = Track { id: "9".into(), uri: "apple-music:track:9".into(), ..Track::default() };

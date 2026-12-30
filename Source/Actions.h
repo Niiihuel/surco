@@ -56,6 +56,10 @@ void importLocal(const std::vector<std::string> &paths);
 void removeLocal(const Item &item);
 // Re-scans all imported local folders.
 void rescanLocal();
+// Lets the user pick a Widevine device (.wvd); `then` says whether one was imported and saved.
+void importWidevineDevice(std::function<void(bool)> then = {});
+// Called by the system's picker with the file it chose, or an empty string when cancelled.
+void pickedWidevine(const std::string &file);
 
 // Says why something was not done, with a way to sign in where that is what it takes.
 void showProblem(const std::string &title, const std::string &reason);

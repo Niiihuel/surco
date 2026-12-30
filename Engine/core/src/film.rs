@@ -6,6 +6,7 @@ use std::time::Duration;
 use reqwest::{StatusCode, Url};
 use serde_json::{Value, json};
 
+mod audio;
 mod family;
 pub(crate) use family::Families;
 

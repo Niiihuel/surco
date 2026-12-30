@@ -9,6 +9,7 @@
 #include <jni.h>
 #include <array>
 #include <memory>
+#include <cstring>
 #include <string>
 
 // Every function here but `said` is for the UI thread. Texts are UTF-8 bytes: JNI's own spells emoji its way.
@@ -24,6 +25,13 @@ struct Phone {
     JavaVM *vm = nullptr;
     jobject app = nullptr;
     jclass native = nullptr;
+    jclass appleDrm = nullptr;
+    jmethodID drmOpen = nullptr;
+    jmethodID drmProvide = nullptr;
+    jmethodID drmBegin = nullptr;
+    jmethodID drmPush = nullptr;
+    jmethodID drmEnd = nullptr;
+    jmethodID drmAbort = nullptr;
     jmethodID run = nullptr;
     jmethodID page = nullptr;
     jmethodID script = nullptr;
@@ -32,6 +40,7 @@ struct Phone {
     jmethodID pickAvatar = nullptr;
     jmethodID pickLocalFiles = nullptr;
     jmethodID pickLocalFolder = nullptr;
+    jmethodID pickWidevineDevice = nullptr;
     jmethodID listen = nullptr;
     jmethodID routes = nullptr;
     jmethodID share = nullptr;
@@ -154,7 +163,8 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     };
     const auto graphics = global("io/github/niiihuel/morphglass/AndroidPlatformGraphics");
     phone.native = global("io/github/niiihuel/music/Native");
-    if (!graphics || !phone.native) {
+    phone.appleDrm = global("io/github/niiihuel/music/AppleMusicDrm");
+    if (!graphics || !phone.native || !phone.appleDrm) {
         return JNI_ERR;
     }
     phone.vm = vm;
@@ -167,14 +177,22 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     phone.pickAvatar = env->GetStaticMethodID(phone.native, "pickAvatar", "()V");
     phone.pickLocalFiles = env->GetStaticMethodID(phone.native, "pickLocalFiles", "()V");
     phone.pickLocalFolder = env->GetStaticMethodID(phone.native, "pickLocalFolder", "()V");
+    phone.pickWidevineDevice = env->GetStaticMethodID(phone.native, "pickWidevineDevice", "()V");
     phone.listen = env->GetStaticMethodID(phone.native, "listen", "()V");
     phone.routes = env->GetStaticMethodID(phone.native, "routes", "()Z");
     phone.share = env->GetStaticMethodID(phone.native, "share", "([B[B)V");
     phone.playerShown = env->GetStaticMethodID(phone.native, "playerShown", "(Z)V");
     phone.install = env->GetStaticMethodID(phone.native, "install", "([B)V");
+    phone.drmOpen = env->GetStaticMethodID(phone.appleDrm, "openSession", "([B)[B");
+    phone.drmProvide = env->GetStaticMethodID(phone.appleDrm, "provideLicense", "([B)V");
+    phone.drmBegin = env->GetStaticMethodID(phone.appleDrm, "beginTrack", "(Ljava/lang/String;II[B)V");
+    phone.drmPush = env->GetStaticMethodID(phone.appleDrm, "pushBatch", "([BIZ)V");
+    phone.drmEnd = env->GetStaticMethodID(phone.appleDrm, "endTrack", "()V");
+    phone.drmAbort = env->GetStaticMethodID(phone.appleDrm, "abortTrack", "()V");
     return phone.run && phone.page && phone.script && phone.state && phone.signIn && phone.pickAvatar &&
-                   phone.pickLocalFiles && phone.pickLocalFolder && phone.listen && phone.routes && phone.share &&
-                   phone.playerShown && phone.install
+                   phone.pickLocalFiles && phone.pickLocalFolder && phone.pickWidevineDevice && phone.listen &&
+                   phone.routes && phone.share && phone.playerShown && phone.install &&
+                   phone.drmOpen && phone.drmProvide && phone.drmBegin && phone.drmPush && phone.drmEnd && phone.drmAbort
                ? JNI_VERSION_1_6
                : JNI_ERR;
 }
@@ -217,6 +235,12 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jobject appContext, jbyteAr
     options.pickLocalFolder = [] {
         if (const auto env = currentJNIEnv()) {
             env->CallStaticVoidMethod(phone.native, phone.pickLocalFolder);
+            clearJNIException(env);
+        }
+    };
+    options.pickWidevineDevice = [] {
+        if (const auto env = currentJNIEnv()) {
+            env->CallStaticVoidMethod(phone.native, phone.pickWidevineDevice);
             clearJNIException(env);
         }
     };
@@ -300,6 +324,10 @@ MUSIC_NATIVE(void, importedLocal)(JNIEnv *env, jclass, jbyteArray joined) {
         start = end + 1;
     }
     music::importLocal(paths);
+}
+
+MUSIC_NATIVE(void, pickedWidevine)(JNIEnv *env, jclass, jbyteArray file) {
+    music::pickedWidevine(text(env, file));
 }
 
 MUSIC_NATIVE(void, heard)(JNIEnv *env, jclass, jbyteArray what) {
@@ -462,4 +490,138 @@ MUSIC_NATIVE(void, unmark)(JNIEnv *, jclass, jlong handle) {
 MUSIC_NATIVE(jboolean, back)(JNIEnv *, jclass, jlong handle) {
     const auto host = hostOf(handle);
     return host && host->handleBackPressed();
+}
+
+namespace {
+
+std::string drmLastError;
+
+JNIEnv *drmJni() {
+    if (phone.vm) {
+        JNIEnv *env = nullptr;
+        if (phone.vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) == JNI_OK && env) return env;
+        if (phone.vm->AttachCurrentThread(&env, nullptr) == JNI_OK && env) return env;
+    }
+    return currentJNIEnv();
+}
+
+jbyteArray drmByteArray(JNIEnv *env, const uint8_t *data, size_t len) {
+    const auto arr = env->NewByteArray(static_cast<jsize>(len));
+    if (arr && len > 0) {
+        env->SetByteArrayRegion(arr, 0, static_cast<jsize>(len), reinterpret_cast<const jbyte *>(data));
+    }
+    return arr;
+}
+
+bool drmFailed(JNIEnv *env) {
+    if (!env) {
+        drmLastError = "no JNIEnv available on this thread";
+        return true;
+    }
+    if (env->ExceptionCheck()) {
+        const auto ex = env->ExceptionOccurred();
+        env->ExceptionClear();
+        if (ex) {
+            if (const auto cls = env->GetObjectClass(ex)) {
+                if (const auto toString = env->GetMethodID(cls, "toString", "()Ljava/lang/String;")) {
+                    if (const auto text = static_cast<jstring>(env->CallObjectMethod(ex, toString))) {
+                        if (!env->ExceptionCheck()) {
+                            const char *chars = env->GetStringUTFChars(text, nullptr);
+                            if (chars) {
+                                drmLastError = chars;
+                                env->ReleaseStringUTFChars(text, chars);
+                            }
+                        }
+                    }
+                    if (env->ExceptionCheck()) env->ExceptionClear();
+                }
+            }
+            env->DeleteLocalRef(ex);
+        }
+        if (drmLastError.empty()) drmLastError = "Java exception in AppleMusicDrm";
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+extern "C" int64_t musicDrmOpen(const uint8_t *pssh, size_t psshLen, uint8_t *out, size_t outCap) {
+    JNIEnv *env = drmJni();
+    if (drmFailed(env)) return -1;
+    const auto arr = drmByteArray(env, pssh, psshLen);
+    const auto result = static_cast<jbyteArray>(env->CallStaticObjectMethod(phone.appleDrm, phone.drmOpen, arr));
+    if (arr) env->DeleteLocalRef(arr);
+    if (drmFailed(env)) {
+        if (result) env->DeleteLocalRef(result);
+        return -1;
+    }
+    if (!result) {
+        drmLastError = "MediaDrm openSession returned no challenge";
+        return -1;
+    }
+    const auto len = env->GetArrayLength(result);
+    if (len <= 0 || static_cast<size_t>(len) > outCap) {
+        env->DeleteLocalRef(result);
+        drmLastError = "MediaDrm challenge size does not fit output buffer";
+        return -1;
+    }
+    env->GetByteArrayRegion(result, 0, len, reinterpret_cast<jbyte *>(out));
+    env->DeleteLocalRef(result);
+    drmLastError.clear();
+    return static_cast<int64_t>(len);
+}
+
+extern "C" int64_t musicDrmProvideLicense(const uint8_t *license, size_t licenseLen) {
+    JNIEnv *env = drmJni();
+    if (drmFailed(env)) return -1;
+    const auto arr = drmByteArray(env, license, licenseLen);
+    env->CallStaticVoidMethod(phone.appleDrm, phone.drmProvide, arr);
+    if (arr) env->DeleteLocalRef(arr);
+    if (drmFailed(env)) return -1;
+    return 0;
+}
+
+extern "C" int64_t musicDrmBegin(const char *outPath, int sampleRate, int channels, const uint8_t *csd, size_t csdLen) {
+    JNIEnv *env = drmJni();
+    if (drmFailed(env)) return -1;
+    const auto path = env->NewStringUTF(outPath ? outPath : "");
+    const auto arr = drmByteArray(env, csd, csdLen);
+    env->CallStaticVoidMethod(phone.appleDrm, phone.drmBegin, path, static_cast<jint>(sampleRate), static_cast<jint>(channels), arr);
+    if (path) env->DeleteLocalRef(path);
+    if (arr) env->DeleteLocalRef(arr);
+    if (drmFailed(env)) return -1;
+    return 0;
+}
+
+extern "C" int64_t musicDrmPush(const uint8_t *packed, size_t packedLen, size_t count, int isLast) {
+    JNIEnv *env = drmJni();
+    if (drmFailed(env)) return -1;
+    const auto arr = drmByteArray(env, packed, packedLen);
+    env->CallStaticVoidMethod(phone.appleDrm, phone.drmPush, arr, static_cast<jint>(count), isLast != 0 ? JNI_TRUE : JNI_FALSE);
+    if (arr) env->DeleteLocalRef(arr);
+    if (drmFailed(env)) return -1;
+    return 0;
+}
+
+extern "C" int64_t musicDrmEnd() {
+    JNIEnv *env = drmJni();
+    if (drmFailed(env)) return -1;
+    env->CallStaticVoidMethod(phone.appleDrm, phone.drmEnd);
+    if (drmFailed(env)) return -1;
+    return 0;
+}
+
+extern "C" void musicDrmAbort() {
+    JNIEnv *env = drmJni();
+    if (!env) return;
+    env->CallStaticVoidMethod(phone.appleDrm, phone.drmAbort);
+    clearJNIException(env);
+}
+
+extern "C" int64_t musicDrmLastError(uint8_t *out, size_t outCap) {
+    if (!out || outCap == 0) return static_cast<int64_t>(drmLastError.size());
+    const size_t n = drmLastError.size() < outCap ? drmLastError.size() : outCap;
+    memcpy(out, drmLastError.data(), n);
+    return static_cast<int64_t>(n);
 }

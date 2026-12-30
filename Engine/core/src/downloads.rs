@@ -394,17 +394,7 @@ impl Engine {
                     lyrics: None,
                 })
             }
-            Service::AppleMusic => {
-                let got = self.apple.download_track(&track, quality).await?;
-                Ok(Source {
-                    answer: Body::Http(got.answer),
-                    expected: None,
-                    file: got.file,
-                    cipher: Cipher::Clear,
-                    details: got.details,
-                    lyrics: None,
-                })
-            }
+            Service::AppleMusic => self.apple_download_source(&track, quality).await,
             Service::Tidal => {
                 let (bytes, ext, (track_number, disc_number, year)) = self.tidal_api().download(&track).await?;
                 let expected = Some(bytes.len() as u64);
@@ -429,6 +419,63 @@ impl Engine {
                 })
             }
         }
+    }
+
+    async fn apple_download_source(&self, track: &Track, quality: Quality) -> Result<Source> {
+        #[cfg(target_os = "ios")]
+        {
+            let _ = quality;
+            return self.youtube_apple_source(track).await;
+        }
+
+        #[cfg(target_os = "android")]
+        {
+            match self.apple.download_track(track, quality).await {
+                Ok(got) => Ok(Source {
+                    answer: Body::Http(got.answer),
+                    expected: None,
+                    file: got.file,
+                    cipher: Cipher::Clear,
+                    details: got.details,
+                    lyrics: None,
+                }),
+                Err(error) => {
+                    log::warn!("Apple native download failed for {}; falling back to YouTube Music audio: {error}", track.id);
+                    self.youtube_apple_source(track).await
+                }
+            }
+        }
+
+        #[cfg(not(any(target_os = "ios", target_os = "android")))]
+        {
+            let got = self.apple.download_track(track, quality).await?;
+            Ok(Source {
+                answer: Body::Http(got.answer),
+                expected: None,
+                file: got.file,
+                cipher: Cipher::Clear,
+                details: got.details,
+                lyrics: None,
+            })
+        }
+    }
+
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    async fn youtube_apple_source(&self, track: &Track) -> Result<Source> {
+        let bytes = self.youtube_music_audio(track).await.map_err(|error| {
+            log::warn!("YouTube Music audio download failed for {}: {error}", track.id);
+            Error::Data("Could not download this song from YouTube Music. Check your internet connection and try again.".into())
+        })?;
+        let expected = bytes.len() as u64;
+        let details = self.apple.track_details(&track.id).await.unwrap_or(Details { track: 0, disc: 1, year: 0 });
+        Ok(Source {
+            answer: Body::Bytes(bytes),
+            expected: Some(expected),
+            file: "audio.m4a",
+            cipher: Cipher::Clear,
+            details,
+            lyrics: None,
+        })
     }
 
     /// Keeps playable songs from the chosen service, one at a time.
@@ -1233,3 +1280,5 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
     }
 }
+
+

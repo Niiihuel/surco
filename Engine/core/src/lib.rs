@@ -9,7 +9,7 @@
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod chromium;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 mod cdm_progress;
 pub mod deck;
 mod apple;

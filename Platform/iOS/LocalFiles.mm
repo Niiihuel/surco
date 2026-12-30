@@ -135,3 +135,45 @@ void phonePickLocalFolder(UIViewController *front) {
     picker.delegate = LocalMusicPicker.only;
     [front presentViewController:picker animated:YES completion:nil];
 }
+
+@interface WidevineDevicePicker : NSObject <UIDocumentPickerDelegate>
+@end
+
+@implementation WidevineDevicePicker
+
++ (WidevineDevicePicker *)only {
+    static WidevineDevicePicker *only;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ only = [WidevineDevicePicker new]; });
+    return only;
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    const BOOL scoped = [url startAccessingSecurityScopedResource];
+    NSString *temp = [NSTemporaryDirectory() stringByAppendingPathComponent:@"picked-device.wvd"];
+    [NSFileManager.defaultManager removeItemAtPath:temp error:nil];
+    NSError *error = nil;
+    [NSFileManager.defaultManager copyItemAtURL:url toURL:[NSURL fileURLWithPath:temp] error:&error];
+    if (scoped) [url stopAccessingSecurityScopedResource];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        music::pickedWidevine(error ? std::string() : std::string(temp.UTF8String));
+    });
+}
+
+- (void)documentPickerDidCancel:(UIDocumentPickerViewController *)controller {
+    music::pickedWidevine("");
+}
+
+@end
+
+void phonePickWidevineDevice(UIViewController *front) {
+    if (!front) return;
+    // .wvd has no registered UTI of its own: letting any file be picked beats greying it out in Files.
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[ UTTypeData ] asCopy:YES];
+    picker.allowsMultipleSelection = NO;
+    picker.delegate = WidevineDevicePicker.only;
+    [front presentViewController:picker animated:YES completion:nil];
+}

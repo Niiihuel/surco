@@ -59,7 +59,7 @@ impl AppleMusic {
     }
 
     async fn widevine_aac_bytes(&self, track: &Track) -> Result<Vec<u8>> {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
         match self.system_widevine_aac_bytes(track).await {
             Ok(bytes) => return Ok(bytes),
             Err(error) => {
@@ -170,7 +170,7 @@ impl AppleMusic {
         })
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     async fn system_widevine_aac_bytes(&self, track: &Track) -> Result<Vec<u8>> {
         let (assembled, cdm, usable) = self.widevine_aac_session(track).await?;
         tokio::task::spawn_blocking(move || decrypt_apple_widevine_mp4(&assembled, &cdm, &usable))
@@ -179,7 +179,7 @@ impl AppleMusic {
     }
 
     /// Assembled Widevine MP4 and the CDM instance holding its session, for progressive playback.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     pub(crate) async fn widevine_aac_session(
         &self,
         track: &Track,
@@ -269,7 +269,7 @@ impl AppleMusic {
         Ok((assembled, cdm, usable))
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos", target_os = "android"))]
     async fn resolve_widevine_playlist(&self, track: &Track, dev: &str, user: &str) -> Result<(WidevinePlaylist, Vec<u8>)> {
         // 1. Catalog enhancedHls media playlist.
         if let Ok(master) = self.enhanced_hls(&track.id).await {
@@ -422,13 +422,13 @@ pub(crate) fn byte_range(text: &str, next: u64) -> Option<(u64, u64)> {
     Some((offset, len.trim().parse().ok()?))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub(crate) fn decrypt_preview_sample(data: &[u8], iv: &[u8]) -> Result<Vec<u8>> {
     const PREVIEW_KEY: [u8; 16] = [0x32, 0xb8, 0xad, 0xe1, 0x76, 0x9e, 0x26, 0xb1, 0xff, 0xb8, 0x98, 0x63, 0x52, 0x79, 0x3f, 0xc6];
     crate::spotify::mp4::decrypt_cbcs_keyed(data, &PREVIEW_KEY, iv)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 pub(crate) fn apple_sample_cdm_jobs(
     items: &[crate::spotify::mp4::CdmSampleInfo],
     usable: &[[u8; 16]],
@@ -457,7 +457,7 @@ pub(crate) fn apple_sample_cdm_jobs(
     Ok(jobs)
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
 fn decrypt_apple_widevine_mp4(assembled: &[u8], cdm: &crate::spotify::native_cdm::NativeCdm, usable: &[[u8; 16]]) -> Result<Vec<u8>> {
     use crate::spotify::mp4::{CdmSampleInfo, decrypt_mp4_cdm_batch, decrypt_cbcs_keyed};
     const PREVIEW_KEY: [u8; 16] = [0x32, 0xb8, 0xad, 0xe1, 0x76, 0x9e, 0x26, 0xb1, 0xff, 0xb8, 0x98, 0x63, 0x52, 0x79, 0x3f, 0xc6];
@@ -562,6 +562,212 @@ fn parse_widevine_playlist(base: &str, text: &str) -> Result<WidevinePlaylist> {
         return Err(Error::Data("Apple Music's playlist has no segments".into()));
     }
     Ok(WidevinePlaylist { init, segments, uri })
+}
+
+#[cfg(target_os = "android")]
+mod android_l3 {
+    pub(crate) const PSSH_BOX_OVERHEAD: usize = 32;
+    pub(crate) const WIDEVINE_SYSTEM_ID: [u8; 16] = [
+        0xed, 0xef, 0x8b, 0xa9, 0x79, 0xd6, 0x4a, 0xce, 0xa3, 0xc8, 0x27, 0xdc, 0xd5, 0x1d, 0x21, 0xed,
+    ];
+
+    pub(crate) fn pssh_box(raw: &[u8]) -> Vec<u8> {
+        if raw.len() >= PSSH_BOX_OVERHEAD && raw.get(4..8) == Some(b"pssh") {
+            return raw.to_vec();
+        }
+        let mut payload = Vec::new();
+        if raw.len() == 16 && raw.first() != Some(&0x08) {
+            payload.extend_from_slice(&[0x08, 0x01, 0x12, 0x10]);
+            payload.extend_from_slice(raw);
+        } else {
+            payload.extend_from_slice(raw);
+        }
+        let size = (PSSH_BOX_OVERHEAD + payload.len()) as u32;
+        let mut out = Vec::with_capacity(size as usize);
+        out.extend_from_slice(&size.to_be_bytes());
+        out.extend_from_slice(b"pssh");
+        out.extend_from_slice(&0u32.to_be_bytes());
+        out.extend_from_slice(&WIDEVINE_SYSTEM_ID);
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        out.extend_from_slice(&payload);
+        out
+    }
+}
+
+#[cfg(target_os = "android")]
+unsafe extern "C" {
+    fn musicDrmOpen(pssh: *const u8, pssh_len: usize, out: *mut u8, out_cap: usize) -> i64;
+    fn musicDrmProvideLicense(license: *const u8, license_len: usize) -> i64;
+    fn musicDrmBegin(out_path: *const std::ffi::c_char, sample_rate: i32, channels: i32, csd: *const u8, csd_len: usize) -> i64;
+    fn musicDrmPush(packed: *const u8, packed_len: usize, count: usize, is_last: i32) -> i64;
+    fn musicDrmEnd() -> i64;
+    fn musicDrmAbort();
+    fn musicDrmLastError(out: *mut u8, out_cap: usize) -> i64;
+}
+
+#[cfg(target_os = "android")]
+fn drm_error() -> Error {
+    let mut buf = vec![0u8; 2048];
+    let n = unsafe { musicDrmLastError(buf.as_mut_ptr(), buf.len()) };
+    let text = if n > 0 { String::from_utf8_lossy(&buf[..(n as usize).min(buf.len())]).into_owned() } else { "unknown error".into() };
+    Error::Data(format!("Android Widevine L3: {text}"))
+}
+
+#[cfg(target_os = "android")]
+fn drm_open_session(pssh: &[u8]) -> Result<Vec<u8>> {
+    let mut challenge = vec![0u8; 65536];
+    let n = unsafe { musicDrmOpen(pssh.as_ptr(), pssh.len(), challenge.as_mut_ptr(), challenge.len()) };
+    if n < 0 {
+        return Err(drm_error());
+    }
+    challenge.truncate(n as usize);
+    Ok(challenge)
+}
+
+#[cfg(target_os = "android")]
+fn drm_provide_license(license: &[u8]) -> Result<()> {
+    if unsafe { musicDrmProvideLicense(license.as_ptr(), license.len()) } != 0 {
+        return Err(drm_error());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+fn run_mediadrm_transcode(
+    out_path: &std::path::Path,
+    assembled: Vec<u8>,
+    sample_rate: u32,
+    channels: u16,
+    csd: Vec<u8>,
+    samples: Vec<crate::spotify::mp4::AacCdmSample>,
+) -> Result<Vec<u8>> {
+    let result = (|| -> Result<Vec<u8>> {
+        let path_c = std::ffi::CString::new(out_path.to_string_lossy().as_bytes())
+            .map_err(|error| Error::Data(error.to_string()))?;
+        if unsafe { musicDrmBegin(path_c.as_ptr(), sample_rate as i32, channels as i32, csd.as_ptr(), csd.len()) } != 0 {
+            return Err(drm_error());
+        }
+        for (index, chunk) in samples.chunks(64).enumerate() {
+            let is_last = i32::from((index + 1) * 64 >= samples.len());
+            let mut packed = Vec::with_capacity(chunk.len() * 4096);
+            for sample in chunk {
+                let bytes = assembled
+                    .get(sample.start..sample.start + sample.len)
+                    .ok_or_else(|| Error::Data("MP4 sample runs past the buffer".into()))?;
+                packed.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                packed.extend_from_slice(&sample.iv);
+                packed.extend_from_slice(&sample.kid);
+                packed.extend_from_slice(&sample.pts_us.to_le_bytes());
+                packed.extend_from_slice(&sample.crypto_mode.to_le_bytes());
+                packed.extend_from_slice(&sample.crypt_blocks.to_le_bytes());
+                packed.extend_from_slice(&sample.skip_blocks.to_le_bytes());
+                packed.extend_from_slice(&(sample.clear.len() as u32).to_le_bytes());
+                for (&clear, &enc) in sample.clear.iter().zip(&sample.enc) {
+                    packed.extend_from_slice(&clear.to_le_bytes());
+                    packed.extend_from_slice(&enc.to_le_bytes());
+                }
+                packed.extend_from_slice(bytes);
+            }
+            if unsafe { musicDrmPush(packed.as_ptr(), packed.len(), chunk.len(), is_last) } != 0 {
+                return Err(drm_error());
+            }
+        }
+        if unsafe { musicDrmEnd() } != 0 {
+            return Err(drm_error());
+        }
+        std::fs::read(out_path).map_err(|error| Error::Data(format!("MediaDrm output could not be read: {error}")))
+    })();
+    if result.is_err() {
+        unsafe { musicDrmAbort() };
+    }
+    let _ = std::fs::remove_file(out_path);
+    result
+}
+
+#[cfg(target_os = "android")]
+impl AppleMusic {
+    pub(crate) async fn mediadrm_aac_fetched(&self, track: &Track) -> Result<Fetched> {
+        static DRM_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _turn = DRM_LOCK.lock().await;
+
+        let user = self.media_user_token();
+        if user.is_empty() {
+            return Err(Error::Auth("Sign in to Apple Music to download its songs".into()));
+        }
+        let mut dev = self.developer_token().await?;
+        let (playlist, init_bytes) = self.resolve_widevine_playlist(track, &dev, &user).await?;
+        let init_pssh = crate::spotify::mp4::widevine_pssh(&init_bytes);
+        let from_uri = playlist.uri.as_deref().and_then(|u| {
+            let encoded = u.strip_prefix("data:")?.split_once(',')?.1;
+            let raw = base64::engine::general_purpose::STANDARD.decode(encoded.trim()).ok()?;
+            Some(android_l3::pssh_box(&raw))
+        });
+        let pssh_box = from_uri.or_else(|| init_pssh.map(|raw| android_l3::pssh_box(&raw)))
+            .ok_or_else(|| Error::Data("Apple Music's playlist has no Widevine PSSH".into()))?;
+        let uri = playlist.uri.clone().filter(|u| u.starts_with("data:"))
+            .unwrap_or_else(|| format!("data:text/plain;base64,{}", base64::engine::general_purpose::STANDARD.encode(&pssh_box)));
+
+        let challenge = drm_open_session(&pssh_box)?;
+        let mut retried = false;
+        let license_raw = loop {
+            let answer = self.http.post(LICENSE_URL)
+                .header("Authorization", format!("Bearer {dev}"))
+                .header("Cookie", format!("media-user-token={user}"))
+                .header("Content-Type", "application/json")
+                .header("Origin", HOME)
+                .header("User-Agent", BROWSER)
+                .json(&json!({
+                    "challenge": base64::engine::general_purpose::STANDARD.encode(&challenge),
+                    "key-system": "com.widevine.alpha",
+                    "uri": uri,
+                    "adamId": track.id,
+                    "isLibrary": false,
+                    "user-initiated": true,
+                }))
+                .send().await?;
+            if answer.status().is_success() {
+                let value: Value = answer.json().await.map_err(|e| Error::Data(e.to_string()))?;
+                if value["errorCode"].as_i64().unwrap_or(0) != 0 {
+                    return Err(Error::Data(format!("Apple Music refused the Widevine license (errorCode {})", value["errorCode"])));
+                }
+                let b64 = value["license"].as_str().ok_or_else(|| Error::Data("Apple Music's license answer holds no license".into()))?;
+                break base64::engine::general_purpose::STANDARD.decode(b64).map_err(|_| Error::Data("Apple Music's license does not decode".into()))?;
+            }
+            let status = answer.status().as_u16();
+            let body = answer.text().await.unwrap_or_default();
+            if matches!(status, 401 | 403) && !retried {
+                retried = true;
+                *self.developer.lock().await = None;
+                dev = self.developer_token().await?;
+                continue;
+            }
+            return Err(Error::Http { status, body: body.chars().take(200).collect() });
+        };
+        drm_provide_license(&license_raw)?;
+
+        let segments = self.fetch_segments_all(&playlist.segments, &dev, &user).await?;
+        let mut assembled = init_bytes;
+        for chunk in segments {
+            assembled.extend(chunk);
+        }
+        let Some((sample_rate, channels, csd, samples)) = crate::spotify::mp4::aac_cdm_plan(&assembled)? else {
+            return Err(Error::Data("Apple Music MP4 holds no protected samples".into()));
+        };
+        if samples.is_empty() || csd.is_empty() {
+            return Err(Error::Data("Apple Music MP4 holds no AAC samples or audio config".into()));
+        }
+
+        let out_path = self.config.data_dir.join(format!("mediadrm-{:x}.m4a", fastrand::u64(..)));
+        let read_path = out_path.clone();
+        let bytes = tokio::task::spawn_blocking(move || {
+            run_mediadrm_transcode(&read_path, assembled, sample_rate, channels, csd, samples)
+        })
+        .await
+        .map_err(|error| Error::Data(error.to_string()))??;
+
+        let details = self.track_details(&track.id).await.unwrap_or(Details { track: 0, disc: 1, year: 0 });
+        Ok(Fetched { answer: bytes_response(bytes)?, file: "audio.m4a", details })
+    }
 }
 
 #[cfg(test)]

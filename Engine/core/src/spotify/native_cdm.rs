@@ -143,14 +143,19 @@ fn locate_library() -> Option<PathBuf> {
     if let Some(found) = cdm_host::vendor::locate_system_cdm() {
         return Some(found);
     }
-    [
-        "/usr/lib/chromium/libwidevinecdm.so",
-        "/usr/lib/chromium-browser/libwidevinecdm.so",
-        "/usr/lib64/chromium/libwidevinecdm.so",
-    ]
-    .into_iter()
-    .map(PathBuf::from)
-    .find(|path| path.is_file())
+    #[cfg(target_os = "linux")]
+    {
+        return [
+            "/usr/lib/chromium/libwidevinecdm.so",
+            "/usr/lib/chromium-browser/libwidevinecdm.so",
+            "/usr/lib64/chromium/libwidevinecdm.so",
+        ]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_file());
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
 }
 
 const WIDEVINE_SYSTEM_ID: [u8; 16] = [
