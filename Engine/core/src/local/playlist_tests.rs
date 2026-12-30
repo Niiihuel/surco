@@ -17,6 +17,9 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let (engine, dir) = temp_engine("lists");
+        // The library keeps real paths, and a Mac's temporary folder is behind a link.
+        #[cfg(unix)]
+        let dir = fs::canonicalize(dir).unwrap();
         Self { engine, dir }
     }
 
