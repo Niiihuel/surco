@@ -1221,6 +1221,8 @@ mod tests {
         reject_head: bool,
         log: &Mutex<Vec<String>>,
     ) {
+        // On a Mac it is as the listener is, and would not wait for what was not sent yet.
+        stream.set_nonblocking(false).unwrap();
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let Ok(mut reader) = stream.try_clone().map(BufReader::new) else { return };
         let mut request_line = String::new();
