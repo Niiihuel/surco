@@ -14,8 +14,8 @@ android {
         minSdk = 26
         targetSdk = 36
         // It takes the place of Surco 1.2.0, which was 10200.
-        versionCode = 10202
-        versionName = "0.0.2"
+        versionCode = 10203
+        versionName = "0.0.3"
     }
 
     sourceSets {

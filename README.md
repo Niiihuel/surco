@@ -9,7 +9,7 @@
 **Made with [Morphglass](https://github.com/Niiihuel/Morphglass)**
 
 [![Build](https://img.shields.io/github/actions/workflow/status/Niiihuel/surco/build.yml?branch=main&label=build)](https://github.com/Niiihuel/surco/actions/workflows/build.yml)
-[![Version](https://img.shields.io/badge/version-0.0.2-0088ff)](CMakeLists.txt)
+[![Version](https://img.shields.io/badge/version-0.0.3-0088ff)](CMakeLists.txt)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-0088ff?logo=cplusplus&logoColor=white)](CMakeLists.txt)
 [![Rust](https://img.shields.io/badge/engine-Rust-ff9500?logo=rust&logoColor=white)](Engine)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows%20%7C%20Android%20%7C%20iOS-6155f5)](#build)
