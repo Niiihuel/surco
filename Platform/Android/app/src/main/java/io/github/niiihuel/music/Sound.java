@@ -141,6 +141,7 @@ final class Sound {
         if (playing || buffering) awake.acquire();
         else awake.release();
         controls.show(app, address, title, artist, album, cover, position, duration, playing, buffering);
+        if (Native.activity != null) Native.activity.keepOn();
     }
 
     /** With 0 for its number, only closes the one that there is. */

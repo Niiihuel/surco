@@ -3,6 +3,7 @@
 #include "App.h"
 #include "Morphglass/Interactions/ToolTipInteraction/ToolTipInteraction.h"
 #include "Morphglass/Application/Window.h"
+#include "Morphglass/Controllers/AlertController/AlertController.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Notice.h"
 #include "PageController.h"
@@ -33,6 +34,11 @@ void setChosen(const std::shared_ptr<Button> &button, const char *name, bool cho
 
 // Measured on a recording of an iPhone: how long the controls stay over the words, and how far down they go.
 constexpr double patience = 4;
+// The seconds of music without the remote after which a television asks, those that it waits for an answer, and between
+// two looks.
+constexpr double companyTime = 3 * 60 * 60;
+constexpr double answerTime = 2 * 60;
+constexpr double companyStep = 30;
 constexpr double awayDistance = 70;
 
 // What leaves goes at once and a bit down, and what comes rises to its place after it.
@@ -307,6 +313,7 @@ void PlayerController::viewDidAppear(bool animated) {
         updateClock();
         updateFilm();
         updateRest();
+        watchCompany();
     }
 }
 
@@ -320,6 +327,7 @@ void PlayerController::viewWillDisappear(bool animated) {
         updateClock();
         updateFilm();
         updateRest();
+        watchCompany();
     }
 }
 
@@ -518,6 +526,43 @@ void PlayerController::updateRest() {
     window->eventDispatcher()->addTimer(rest_);
 }
 
+void PlayerController::watchCompany() {
+    if (company_) {
+        std::exchange(company_, nullptr)->invalidate();
+    }
+    unattended_ = 0;
+    const auto window = view()->window();
+    if (!appeared_ || !window || !isOnTelevision()) {
+        return;
+    }
+    company_ = Timer::create(companyStep, true, [this](Timer &) {
+        if (!Engine::shared().state().playing) {
+            // Without music the screen goes off by itself. Somebody paused it, or another device did.
+            unattended_ = 0;
+            return;
+        }
+        unattended_ += companyStep;
+        const auto question = question_.lock();
+        if (question && unattended_ >= companyTime + answerTime) {
+            unattended_ = 0;
+            question->dismiss();
+            Engine::shared().perform(MusicActionToggle);
+        } else if (!question && unattended_ >= companyTime) {
+            const auto weak = std::weak_ptr(std::static_pointer_cast<PlayerController>(shared_from_this()));
+            const auto alert = AlertController::create(tr("Are You Still There?"), tr("The music will pause in two minutes."));
+            // What the button to go back does too.
+            alert->addAction(AlertAction::create(tr("Keep Listening"), AlertAction::Style::Cancel, [weak](AlertAction &) {
+                if (const auto player = weak.lock()) {
+                    player->unattended_ = 0;
+                }
+            }));
+            question_ = alert;
+            shell().front()->present(alert);
+        }
+    });
+    window->eventDispatcher()->addTimer(company_);
+}
+
 void PlayerController::touched(LongPressGestureRecognizer &) {
     setAway(false);
     updateRest();
@@ -537,6 +582,7 @@ bool PlayerController::handleKeyEvent(const KeyEvent &event) {
         return ViewController::handleKeyEvent(event);
     }
     const bool away = away_;
+    unattended_ = 0;
     setAway(false);
     updateRest();
     const bool left = event.key == Key::Left;

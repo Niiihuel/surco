@@ -188,6 +188,14 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
     void setPlayerShown(boolean shown) {
         playerShown = shown;
         if (!shown) overLock(false);
+        keepOn();
+    }
+
+    /** The screen saver of a television does not cover the player while it plays. It asks by itself whether somebody is there. */
+    void keepOn() {
+        boolean on = playerShown && view.isTelevision() && Sound.of(getApplicationContext()).isPlaying();
+        if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     boolean isInFront() {

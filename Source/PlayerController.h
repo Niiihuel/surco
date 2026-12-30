@@ -74,6 +74,9 @@ class PlayerController final : public morphglass::ViewController {
     // Over the words of a phone, on a television, and over a picture alone, the controls leave some time after the last touch, and any other
     // brings them back.
     void updateRest();
+    // Every some hours of music without the remote of a television, whose screen the player keeps on, it asks whether
+    // somebody is there. Without an answer the music stops.
+    void watchCompany();
     void setAway(bool away);
     void touched(morphglass::LongPressGestureRecognizer &gesture);
     // A mouse brings them back without a click.
@@ -170,6 +173,10 @@ class PlayerController final : public morphglass::ViewController {
     lightmorph::Rect artistPlace_;
     bool away_ = false;
     std::shared_ptr<morphglass::Timer> rest_;
+    std::shared_ptr<morphglass::Timer> company_;
+    // The seconds of music since somebody used the remote, and what asks.
+    double unattended_ = 0;
+    std::weak_ptr<morphglass::ViewController> question_;
     // While it is in sight and a song plays.
     std::shared_ptr<morphglass::Timer> clock_;
     bool appeared_ = false;
