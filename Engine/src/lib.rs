@@ -271,7 +271,7 @@ impl Inner {
             return Ok(());
         }
         let known = lock(&self.pages).get(address).cloned();
-        let mut tracks = match known {
+        let tracks = match known {
             Some(tracks) => tracks,
             None => self.read(address).await?.tracks,
         };

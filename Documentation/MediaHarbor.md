@@ -33,17 +33,17 @@ skips tracks already downloaded from the same service at the same quality.
 
 | | MediaHarbor | Surco (this checkout) |
 | --- | --- | --- |
-| Spotify playback quality | AAC 256 kbps (Premium) | AAC 256 kbps (Premium), AAC 128 otherwise — the web player's own formats, opened by the browser's DRM (`Engine/stopify/src/spotify/mod.rs:49`, `Source/Settings.cpp:235`) |
-| Spotify downloads | AAC 256/128 file, needs `.wvd` | Ogg Vorbis 320 kbps (Premium) / 160 (free) file, needs no `.wvd`: librespot asks for the song and its key the way a player does (`Engine/stopify/src/spotify/libre.rs:27`) |
+| Spotify playback quality | AAC 256 kbps (Premium) | AAC 256 kbps (Premium), AAC 128 otherwise — the web player's own formats, opened by the browser's DRM (`Engine/core/src/spotify/mod.rs:52`, `Source/Settings.cpp:274`) |
+| Spotify downloads | AAC 256/128 file, needs `.wvd` | Ogg Vorbis 320 kbps (Premium) / 160 (free) file, needs no `.wvd`: librespot asks for the song and its key the way a player does (`Engine/core/src/spotify/libre.rs:28`) |
 | Download quality choice | Per service, native qualities only | Per service in Settings; counts for downloads from the next song |
-| Other services | Tidal, Qobuz, Deezer, YouTube, YouTube Music, radio, yt-dlp links | Deezer (MP3 320/128, FLAC), Apple Music in progress, local files |
+| Other services | Tidal, Qobuz, Deezer, YouTube, YouTube Music, radio, yt-dlp links | Deezer (MP3 320/128, FLAC), Apple Music, Tidal, Qobuz, local files |
 
 So the 256 kbps question was already answered for playback, and a Spotify download already existed —
 in a higher bitrate, but as Ogg Vorbis from the desktop client rather than AAC from the web
 playground. The one thing MediaHarbor has that Surco does not is the **AAC file** path: downloading
 the `file_ids_mp4` file and opening its samples with a Widevine license obtained with the user's
 own `.wvd`. That path matters when Spotify refuses the desktop audio key
-(`libre.rs:234`, "Spotify refused the key that opens this song for download"), which is exactly the
+(`libre.rs:194`, "Spotify refused the desktop audio key"), which is exactly the
 failure the AAC route exists to step around.
 
 ## What was integrated from this review
@@ -51,15 +51,15 @@ failure the AAC route exists to step around.
 Written here, from the specifications, with no MediaHarbor code read beyond its README, its
 quality lists and its file names:
 
-- `Engine/stopify/src/spotify/mp4.rs` — CENC sample decryption (ISO/IEC 23001-7): finds a track's
+- `Engine/core/src/spotify/mp4.rs` — CENC sample decryption (ISO/IEC 23001-7): finds a track's
   `tenc` (key id, scheme, IV size or constant IV), reads `senc` in the sample table or in each
   fragment, and opens the protected stretches of each sample in counter mode. `cbcs` is refused by
   name rather than decrypted wrongly. Also extracts a Widevine `pssh` box. Covered by synthetic
   unit tests (plain and fragmented layouts, wrong key, unprotected passthrough).
-- `Engine/stopify/src/spotify/widevine.rs` — the `.wvd` container parser (versions 1 and 2) and
+- `Engine/core/src/spotify/widevine.rs` — the `.wvd` container parser (versions 1 and 2) and
   protobuf field framing. The device key it carries is never logged.
-- `spotify_wvd` in the saved state (`Engine/stopify/src/store.rs`), with `spotify_wvd()` /
-  `set_spotify_wvd()` on the engine (`Engine/stopify/src/service.rs`), mirroring the existing
+- `spotify_wvd` in the saved state (`Engine/core/src/store.rs`), with `spotify_wvd()` /
+  `set_spotify_wvd()` on the engine (`Engine/core/src/service.rs`), mirroring the existing
   Apple wrapper setting. Empty by default; nothing is bundled.
 
 ## AAC downloads: implemented, awaiting a live device
@@ -168,14 +168,14 @@ HiFi for Deezer FLAC, an active subscription for Apple Music). Nothing here bypa
   to `Lossless`, `apple` to `Standard` AAC). Apple `music-user-token` is captured by webview on phones
   too (previously desktop-only), and phone `Sound` bridges set the right cookie per site and allow
   Widevine EME for `music.apple.com` on Android.
-- **Tidal** (`Engine/stopify/src/tidal/`): PKCE login (`web_login_url` + verifier in `Shared` for phone
+- **Tidal** (`Engine/core/src/tidal/`): PKCE login (`web_login_url` + verifier in `Shared` for phone
   webviews; Chromium session/history code scan + direct token exchange on desktop), auto-refresh with
   rotated refresh-token persistence via `session_snapshot`, v1 catalog/library/playlists, downloads
   from `playbackinfopostpaywall` with tier fallback: DASH FLAC remuxed to native `.flac` in pure Rust
   (`tidal/mp4.rs`, reading `dfLa` STREAMINFO + `mdat` samples — no ffmpeg dependency), legacy JSON
   AES-256-CBC key unwrap + AES-128-CTR (`Ctr64BE`) decryption, clear FLAC/MP3/AAC direct URLs. Lyrics
   from Tidal `/lyrics` (`subtitles` LRC or plain). Search also works signed out via client credentials.
-- **Qobuz** (`Engine/stopify/src/qobuz.rs`): webview capture of `{user_id, user_auth_token, app_id}`
+- **Qobuz** (`Engine/core/src/qobuz.rs`): webview capture of `{user_id, user_auth_token, app_id}`
   (iOS fetch/XHR hook via script message handler; Android XHR/fetch hook + `X-App-Id` capture from
   `shouldInterceptRequest` headers; desktop Chromium profile headless CDP `Network` capture). Secret
   extracted and verified from live `bundle.js` and cached in `Session.secret` inside `Account.login`.
@@ -204,7 +204,7 @@ HiFi for Deezer FLAC, an active subscription for Apple Music). Nothing here bypa
 
 ### Verification and what cannot be done from login alone
 
-- Rust unit tests: all pass (`cargo test --offline -p stopify-engine -p music-engine`), including new
+- Rust unit tests: all pass (`cargo test --offline -p surco-core -p music-engine`), including new
   tests for PKCE, Tidal crypto (NIST vectors + round-trips), MPD expansion, fMP4→FLAC extraction,
   Qobuz MD5 signature and bundle-bucket round-trip, TTML parsing, and HTTP Range/DASH streaming against
   local test servers (seek across segment boundaries and Range-ignored servers).
@@ -225,7 +225,7 @@ Live testing on Linux showed Spotify refusing librespot Ogg audio keys with `Aes
 MediaHarbor made the same migration in v3.0.0 (away from PlayPlay/Ogg to Widevine AAC).
 
 Instead of asking the user for a `.wvd`, Surco now hosts the system's own Widevine CDM library via
-`cdm-host` (MIT, vendored at `Engine/stopify/vendor/cdm-host` with its MIT `LICENSE` and a small shim
+`cdm-host` (MIT, vendored at `Engine/core/vendor/cdm-host` with its MIT `LICENSE` and a small shim
 patch closing each previous track's session). `spotify/native_cdm.rs` drives `CdmHost` on one worker
 thread (the CDM is process-global and `!Send`). `download_aac` tries that system CDM first on Linux,
 falls back to a `.wvd` file when one exists, and produces AAC with **zero `.wvd` required on Linux**.
