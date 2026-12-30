@@ -18,7 +18,45 @@ pub const OS: &str = std::env::consts::OS;
 // 'ios': 17
 /// See [sysinfo::System::os_version]
 pub fn os_version() -> String {
-    sysinfo::System::os_version().unwrap_or("0".into())
+    #[cfg(not(target_os = "ios"))]
+    let version = sysinfo::System::os_version();
+    #[cfg(target_os = "ios")]
+    let version = system_text(c"kern.osproductversion");
+    version.unwrap_or("0".into())
+}
+
+/// See [sysinfo::System::kernel_version]
+pub(crate) fn kernel_version() -> String {
+    #[cfg(not(target_os = "ios"))]
+    let version = sysinfo::System::kernel_version();
+    #[cfg(target_os = "ios")]
+    let version = system_text(c"kern.osrelease");
+    version.unwrap_or("0".into())
+}
+
+/// What sysinfo, which does not build for an iPhone, asks of the system.
+#[cfg(target_os = "ios")]
+fn system_text(name: &std::ffi::CStr) -> Option<String> {
+    let mut text = [0u8; 64];
+    let mut size = text.len();
+    // SAFETY: the name ends in zero, and `size` is how much fits in `text`.
+    let result = unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            text.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if result != 0 {
+        return None;
+    }
+    std::ffi::CStr::from_bytes_until_nul(&text)
+        .ok()?
+        .to_str()
+        .ok()
+        .map(str::to_owned)
 }
 
 #[derive(Clone, Debug)]

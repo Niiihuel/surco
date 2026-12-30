@@ -90,9 +90,10 @@ Surco is under the MIT License (`LICENSE`). It has or uses the work of others, e
 - **Upstream:** https://github.com/librespot-org/librespot
 - **License:** MIT License, Copyright (c) 2019 librespot Org (`Engine/core/vendor/librespot-core/src/lib.rs` says so,
   and `Engine/THIRD_PARTY_LICENSES.md` has the whole of it with the other crates)
-- **Changed:** `check_catalogue` does not end the process for an account without a subscription, whose songs of the web
-  player and whose downloads are both heard at 160 kbit/s; the build does not read a git repository; and the OAuth crate
-  asks for no provider of its own, for the flow that is never used here
+- **Changed:** `check_catalogue` does not end the process for an account without a subscription, whose songs of the
+  web player and whose downloads are both heard at 160 kbit/s; the build does not read a git repository; an iPhone is
+  asked for its version without `sysinfo`; and the OAuth crate asks for no provider of its own, for the flow that is
+  never used here
 
 ## deezer-downloader
 

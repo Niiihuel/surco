@@ -1647,6 +1647,7 @@ dependencies = [
  "hyper-proxy2",
  "hyper-rustls",
  "hyper-util",
+ "libc",
  "librespot-oauth",
  "librespot-protocol",
  "log",
