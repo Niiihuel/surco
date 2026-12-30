@@ -1,4 +1,5 @@
 #include "Artwork.h"
+#include "App.h"
 #include "Cells.h"
 #include "Scene/BlurFilter.h"
 #include "Scene/ColorMatrixFilter.h"
@@ -38,6 +39,8 @@ constexpr double mostFilmStuck = 2;
 constexpr float glowLight = 0.38f;
 constexpr float glowSaturation = 1.5f;
 constexpr double glowBlur = 48;
+// That of the picture where it ends.
+constexpr double usualBlur = 18;
 // That of BackgroundExtensionView.
 constexpr double mirrorsBlur = 10;
 // What is blurred of a video is drawn this many times smaller, and enlarged. It looks the same and costs far less.
@@ -451,7 +454,7 @@ std::shared_ptr<Artwork> Artwork::create() {
     view->sidesMask_->setEndPoint({1, 0.5});
     view->mask_->addSublayer(view->sidesMask_);
     view->stage_->layer()->addSublayer(view->mask_);
-    view->blur_->setRadius(18);
+    view->blur_->setRadius(usualBlur);
     view->blur_->setMask(view->mask_);
     view->blur_->setNormalizesEdges(true);
     view->stage_->layer()->setFilters({view->blur_});
@@ -616,7 +619,7 @@ void Artwork::setFilm(const std::string &file, const std::string &still) {
     glow_->setClipsToBounds(true);
     glow_->setAlpha(0);
     const auto blur = std::make_shared<lightmorph::BlurFilter>();
-    blur->setRadius(glowBlur / shrink);
+    blur->setRadius(glowBlur * part() / shrink);
     blur->setHardEdges(true);
     glow_->layer()->setFilters({blur, glowColors()});
     glowMask_ = std::make_shared<lightmorph::GradientLayer>();
@@ -766,12 +769,18 @@ void Artwork::setEdge(const Edge &edge) {
     setNeedsLayout();
 }
 
+// A television has fewer points than the screen of a computer: what melts a video takes the same part of both.
+double Artwork::part() const {
+    const double height = bounds().size.height;
+    return film_ && isOnTelevision() && height > 0 ? std::min(1.0, height / 1080) : 1;
+}
+
 double Artwork::reach() const {
-    return edge_.inside > 0 ? edge_.inside : reachOf(side_);
+    return edge_.inside > 0 ? edge_.inside : reachOf(side_) * part();
 }
 
 double Artwork::beyond() const {
-    return edge_.inside > 0 ? edge_.outside : usualBeyond;
+    return edge_.inside > 0 ? edge_.outside : usualBeyond * part();
 }
 
 // Once the video is there, only where its own color does not cover the stage whole: its blur costs by its size.
@@ -805,8 +814,12 @@ void Artwork::placeStage() {
         hidden, -bars, std::min(side_ - hidden, size.width), picture.size.height + 2 * bars
     };
     film_->setFrame(film);
-    mirrors_->setHidden(!filmCovers_);
-    if (filmCovers_) {
+    // Under a picture that reaches every edge nobody would see them.
+    const bool whole = picture.origin.x <= shown.origin.x && picture.origin.x + picture.size.width >= right &&
+                       picture.origin.y <= 0 && picture.origin.y + picture.size.height >= height;
+    const bool mirrored = filmCovers_ && !whole;
+    mirrors_->setHidden(!mirrored);
+    if (mirrored) {
         mirrors_->place(shown, picture, film);
     }
 }
@@ -843,12 +856,20 @@ void Artwork::layoutSubviews() {
         layer->setBounds({0, 0, size.width, size.height});
         layer->setPosition({size.width / 2, size.height / 2});
     }
+    blur_->setRadius(usualBlur * part());
     const double blur = reach() * blurPart;
     const double inside = edge_.inside > 0 ? edge_.left * blurPart : blur;
     const double begin = std::max(0.0, this->end() - blur) / size.height;
     const double end = std::min(1.0, this->end() / size.height);
     // What the color hides where it ends needs none.
     const bool blurs = !(uncovered_ && showsFilm_) && (edge_.inside <= 0 || edge_.outside > 0);
+    // Under the dark copy of a video it is hardly seen, and a television would take a sixth of each frame for it.
+    const bool filtered = !(showsFilm_ && isOnTelevision());
+    if (stage_->layer()->filters().empty() == filtered) {
+        stage_->layer()->setFilters(
+            filtered ? std::vector<std::shared_ptr<lightmorph::Filter>>{blur_} : std::vector<std::shared_ptr<lightmorph::Filter>>{}
+        );
+    }
     // It grows slowly at first, or there is a line where the smallest details are lost.
     const float some = blurs ? 0.125f : 0;
     const float more = blurs ? 0.42f : 0;
@@ -943,7 +964,7 @@ void Artwork::updateShade() {
     for (int i = 0; i <= steps; ++i) {
         const double t = double(i) / steps;
         if (words > 0) {
-            across.push_back({back_.withAlphaComponent(float(depth_ * wordsDepth * t * t * (3 - 2 * t))), std::clamp((words - wordsReach * (1 - t)) / size.width, 0.0, 1.0)});
+            across.push_back({back_.withAlphaComponent(float(depth_ * wordsDepth * t * t * (3 - 2 * t))), std::clamp((words - wordsReach * part() * (1 - t)) / size.width, 0.0, 1.0)});
         } else {
             add(right < size.width ? t : 0, right - reach + (reach + beyond) * t);
         }

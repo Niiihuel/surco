@@ -136,6 +136,7 @@ class Artwork final : public morphglass::View {
     void updateShade();
     void updateVeils();
     void checkFilm(double timestamp);
+    double part() const;
     double reach() const;
     double beyond() const;
     void placeStage();
