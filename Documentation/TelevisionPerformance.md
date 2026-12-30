@@ -21,17 +21,29 @@ The menus together (rows, pages, sidebar and a short list) are at **34** a secon
 
 ## What to look at, the most first
 
-1. **The video behind the player.** The GPU alone takes 115 ms, with only 8 draws: it is not what is drawn but how. 16 of
-   its 20 passes are of filters, and the player has the blurred copies of the video that melt its edges (`glow_` and
-   `Mirrors` in `Source/Artwork.cpp`). Until the video comes the middle frame takes the GPU 13 ms, so the rest of the
-   player fits. To know: how much of it is the blur and how much is reading the video. To try: the blur at a smaller size,
-   or once for each picture of the video and not for each frame. The CPU also takes 26 ms in the final encoding (`fin`)
-   there, and 1 to 3 in the rest.
+1. **The video behind the player.** What costs is each pass of a filter, about 4 ms, and not its size. See below what was
+   taken away. What is left is the dark copy of the video (`glow_` in `Source/Artwork.cpp`): 8 passes for half a megapixel,
+   30 ms. Without it the player goes at 24 a second, but the video ends in a line. To draw it 8, 12 or 16 times smaller, and
+   not 4, takes as many passes. To try in the engine: fewer passes for a blur of a small layer, and its colors in the last.
 2. **The sidebar.** The GPU takes 37 ms, twice what a page does.
 3. **Pages, up and down.** The GPU is near, 18 ms, but the CPU jumps: analysis from 7 to 22 ms and composition from 2 to 16,
    as new covers and words come in.
 
 The times of `pres` in the log (59 ms with the video) are most likely the wait for the GPU, and not work.
+
+## The video of the player, by parts
+
+The same song with its words, 8 seconds of each, 2026-12-30, on the same television.
+
+| What is drawn | Frames a second | GPU, middle | Passes |
+|---|---|---|---|
+| All, as in `a7d93b3` | 8.0 | 125 ms | 22 |
+| Without the mirror images that the video covers | 11.8 | 85 ms | 15 |
+| And without the blur of the whole stage | **14.0** | 71 ms | 14 |
+| And without the dark copy (it looks bad: not done) | 24.0 | 41 ms | 4 |
+| What was kept, with the edges of the size that a computer has | **13.4** | 75 ms | |
+
+A long name that moves in the bar of a page that is still: 60 a second, 12 ms of GPU.
 
 ## How it was measured
 
