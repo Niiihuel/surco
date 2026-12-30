@@ -6,8 +6,8 @@
 // What the engine asks of the web view where the songs play, from any thread.
 void phoneOpen(void *context, const MusicSite *site);
 void phoneRun(void *context, const char *code);
-// Shows the own page of Deezer or of Spotify over `front`.
-void phoneSignIn(UIViewController *front, bool spotify);
+// Shows the login page of `service` over `front`, opening `url` where the service gives one.
+void phoneSignIn(UIViewController *front, NSString *service, NSString *url);
 // Shows the photos over `front`, for the picture of the account.
 void phonePickAvatar(UIViewController *front);
 // Shows the system document picker over `front` to import offline audio files or folders.

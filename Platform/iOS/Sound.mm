@@ -211,10 +211,11 @@
         break;
     }
     NSURLRequest *request = [NSURLRequest requestWithURL:[NSURL URLWithString:address]];
+    BOOL apple = [address containsString:@"music.apple.com"];
     NSHTTPCookie *cookie = login.length == 0 ? nil : [NSHTTPCookie cookieWithProperties:@{
-        NSHTTPCookieName: @"arl",
+        NSHTTPCookieName: apple ? @"media-user-token" : @"arl",
         NSHTTPCookieValue: login,
-        NSHTTPCookieDomain: @".deezer.com",
+        NSHTTPCookieDomain: apple ? @".music.apple.com" : @".deezer.com",
         NSHTTPCookiePath: @"/",
         NSHTTPCookieSecure: @"TRUE",
     }];

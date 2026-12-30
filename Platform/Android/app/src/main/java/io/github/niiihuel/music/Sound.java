@@ -174,11 +174,12 @@ final class Sound {
             }
         }, "surcoHost");
         page.setWebChromeClient(new WebChromeClient() {
-            /** Spotify's songs are locked, and the module of the phone that opens them asks first. Nothing else is given. */
+            /** Spotify's and Apple Music's songs are locked, and the module of the phone that opens them asks first. */
             @Override
             public void onPermissionRequest(PermissionRequest request) {
                 String[] module = {PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID};
-                if ("open.spotify.com".equals(request.getOrigin().getHost()) && Arrays.equals(request.getResources(), module)) {
+                String host = request.getOrigin().getHost();
+                if (("open.spotify.com".equals(host) || "music.apple.com".equals(host)) && Arrays.equals(request.getResources(), module)) {
                     request.grant(module);
                 } else {
                     request.deny();
@@ -229,7 +230,12 @@ final class Sound {
         });
         cookies.removeAllCookies(old -> {
             if (web != page) return;
-            if (login.isEmpty()) page.loadUrl(address);
+            if (address.contains("music.apple.com") && !login.isEmpty()) {
+                cookies.setCookie("https://music.apple.com/", "media-user-token=" + login + "; Domain=.music.apple.com; Path=/; Secure",
+                        set -> {
+                            if (web == page) page.loadUrl(address);
+                        });
+            } else if (login.isEmpty()) page.loadUrl(address);
             else cookies.setCookie("https://www.deezer.com/", "arl=" + login + "; Domain=.deezer.com; Path=/; Secure; HttpOnly",
                     set -> {
                         if (web == page) page.loadUrl(address);

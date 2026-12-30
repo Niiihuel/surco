@@ -1,5 +1,6 @@
 package io.github.niiihuel.music;
 
+import android.app.Activity;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -15,6 +16,9 @@ import java.nio.file.Paths;
 
 /** Hands a later version of the app to the phone, which only takes it with the same key, and hears what came of it. */
 public final class Installer extends BroadcastReceiver {
+    /** What the phone asks before it installs, until the app is in front: from behind, Android opens nothing. */
+    private static Intent question;
+
     static void install(Context context, String file) {
         // Copying it takes longer than a frame.
         new Thread(() -> {
@@ -47,11 +51,21 @@ public final class Installer extends BroadcastReceiver {
     public void onReceive(Context context, Intent result) {
         int status = result.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
         if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-            Intent question = result.getParcelableExtra(Intent.EXTRA_INTENT);
-            if (question != null) context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-        } else if (status != PackageInstaller.STATUS_SUCCESS && status != PackageInstaller.STATUS_FAILURE_ABORTED) {
+            question = result.getParcelableExtra(Intent.EXTRA_INTENT);
+            if (Native.activity != null && Native.activity.isInFront()) ask(Native.activity);
+        } else if (status == PackageInstaller.STATUS_FAILURE_ABORTED) {
+            // Somebody said no, there or in Play Protect.
+            fail("");
+        } else if (status != PackageInstaller.STATUS_SUCCESS) {
             fail(String.valueOf(result.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)));
         }
+    }
+
+    static void ask(Activity activity) {
+        if (question == null) return;
+        Intent asked = question;
+        question = null;
+        activity.startActivity(asked);
     }
 
     private static void fail(String reason) {

@@ -11,7 +11,7 @@ bool isSupportedAsset(NSString *filename) {
     if (ext.length == 0) return NO;
     static NSSet<NSString *> *allowed = [NSSet setWithArray:@[
         @"flac", @"mp3", @"m4a", @"mp4", @"aac", @"ogg", @"oga", @"opus",
-        @"wav", @"aif", @"aiff", @"webm", @"mka", @"caf", @"lrc",
+        @"wav", @"aif", @"aiff", @"webm", @"mka", @"caf", @"lrc", @"m3u", @"m3u8",
         @"jpg", @"jpeg", @"png", @"webp",
     ]];
     return [allowed containsObject:ext];
@@ -116,7 +116,7 @@ void copyFolderContents(NSURL *sourceDir, NSURL *destDir) {
 void phonePickLocalFiles(UIViewController *front) {
     if (!front) return;
     NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObject:UTTypeAudio];
-    for (NSString *ext in @[ @"flac", @"opus", @"ogg", @"oga", @"mka", @"webm", @"caf" ]) {
+    for (NSString *ext in @[ @"flac", @"opus", @"ogg", @"oga", @"mka", @"webm", @"caf", @"m3u", @"m3u8" ]) {
         UTType *type = [UTType typeWithFilenameExtension:ext];
         if (type) [types addObject:type];
     }

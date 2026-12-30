@@ -39,7 +39,9 @@ std::string start() {
     };
     options.open = phoneOpen;
     options.run = phoneRun;
-    options.signIn = [](bool spotify) { phoneSignIn(front(), spotify); };
+    options.signIn = [](const std::string &service, const std::string &url) {
+        phoneSignIn(front(), @(service.c_str()), @(url.c_str()));
+    };
     options.pickAvatar = [] { phonePickAvatar(front()); };
     options.pickLocalFiles = [] { phonePickLocalFiles(front()); };
     options.pickLocalFolder = [] { phonePickLocalFolder(front()); };

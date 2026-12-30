@@ -1,10 +1,11 @@
-//! Stopify's engine behind `include/MusicEngine.h`, for the app's C++.
+//! Surco's engine behind `include/MusicEngine.h`, for the app's C++.
 //!
 //! Deezer and Spotify are the engine's business: this only turns its answers into pages and its player into calls.
 
 mod ffi;
 mod lyrics;
 mod page;
+mod picture;
 mod sound;
 #[cfg(not(target_os = "ios"))]
 mod update;
@@ -17,13 +18,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-use stopify_engine::chromium::{self, Chromium};
-use stopify_engine::deck::Deck;
-use stopify_engine::local;
-use stopify_engine::local_audio::{HybridOutput, LocalOutput};
-use stopify_engine::models::{Kind, LibraryEntry, Section, Track};
-use stopify_engine::player::Player;
-use stopify_engine::{Config, Engine, Error, Quality, Result, Service};
+use surco_core::chromium::{self, Chromium};
+use surco_core::deck::Deck;
+use surco_core::local;
+use surco_core::local_audio::{HybridOutput, LocalOutput};
+use surco_core::models::{Kind, LibraryEntry, Section, Track};
+use surco_core::player::Player;
+use surco_core::{Config, Engine, Error, Quality, Result, Service};
 use tokio::runtime::Runtime;
 use tokio::sync::{Notify, watch};
 
@@ -76,10 +77,13 @@ impl Inner {
         let mut page = self.read_page(address).await?;
         for row in page.parts.iter_mut().flat_map(|part| &mut part.rows).filter(|row| row.kind == page::What::Track) {
             row.favorite = self.engine.is_favorite(&row.address);
-            if !local::owns(&row.address) && row.enabled
+            if local::owns(&row.address) {
+                row.external_file = self.engine.external_file(&row.address);
+            } else if row.enabled
                 && let Some(file) = self.engine.matching_file(&row.name, &row.subtitle, &row.detail, row.milliseconds)
             {
                 row.offline = true;
+                row.external_file = self.engine.external_file(&file.uri);
                 row.cover = file.cover_url.or_else(|| row.cover.take());
                 // A shelf has no play queue of its own. Remember the matching cards as singles.
                 if page.tracks.is_empty() && let Some(track) = row.catalog_song() {
@@ -87,7 +91,7 @@ impl Inner {
                 }
             }
         }
-        if !page.tracks.is_empty() {
+        if !page.tracks.is_empty() || address == "liked" {
             lock(&self.pages).insert(address.to_owned(), page.tracks.clone());
         }
         Ok(page)
@@ -131,11 +135,15 @@ impl Inner {
                 Ok(Page::shelves(sections))
             }
             "local" => match rest {
-                "" => Ok(Page::local(engine.local_albums(), engine.local_artists(), engine.local_tracks())),
+                "" => Ok(Page::local(engine.local_playlists(), engine.local_albums(), engine.local_artists(), engine.local_tracks())),
+                "playlists" => Ok(Page::covers(engine.local_playlists())),
                 "albums" => Ok(Page::covers(engine.local_albums())),
                 "artists" => Ok(Page::covers(engine.local_artists())),
                 "songs" => Ok(Page::songs(engine.local_tracks())),
-                _ => Ok(Page::from(engine.local_sheet(address)?)),
+                _ => Ok(Page {
+                    saved: rest.starts_with("playlist:") && !engine.external_file(address),
+                    ..Page::from(engine.local_sheet(address)?)
+                }),
             },
             "downloads" => {
                 let engine = engine.clone();
@@ -213,6 +221,7 @@ impl Inner {
                 let profile = engine.profile().await?;
                 Ok(Page { title: profile.name, cover: profile.avatar_url, ..Page::default() })
             }
+            "accounts" => Ok(Page::accounts(engine.accounts())),
             "lyrics" | "translated" => {
                 let language = &self.translation;
                 let known = lock(&self.words).clone().filter(|(song, _)| song == rest);
@@ -229,10 +238,11 @@ impl Inner {
                 *lock(&self.words) = Some((rest.to_owned(), words.clone()));
                 Ok(Page::lyrics(words, language))
             }
-            "canvas" => {
+            // A phone held upright asks for "motion": Apple Music has a tall cover in motion for it.
+            "canvas" | "motion" => {
                 let mut none = Ok(Page::default());
                 for song in self.filmed(rest).await? {
-                    match self.film_of(&song).await {
+                    match self.film_of(&song, kind == "motion").await {
                         Ok(None) => {}
                         Ok(Some(page)) => return Ok(page),
                         // The next one can still have it.
@@ -265,12 +275,6 @@ impl Inner {
             Some(tracks) => tracks,
             None => self.read(address).await?.tracks,
         };
-        // Starting in the offline section should never queue tracks requiring the internet.
-        if address == "downloads" && tracks.iter().find(|track| song.as_ref().is_none_or(|uri| uri == &track.uri))
-            .is_some_and(|track| self.engine.local_copy(track).is_some())
-        {
-            tracks.retain(|track| self.engine.local_copy(track).is_some());
-        }
         let at = song.and_then(|song| tracks.iter().position(|track| track.uri == song));
         match at {
             Some(at) if address.starts_with(ALONE) => self.player.play_track(tracks[at].clone()),
@@ -293,12 +297,19 @@ impl Inner {
         tracks.into_iter().next().ok_or_else(|| Error::Data("no such song".into()))
     }
 
-    async fn film_of(&self, song: &Track) -> Result<Option<Page>> {
-        let Some(video) = self.engine.film(song).await? else { return Ok(None) };
+    async fn film_of(&self, song: &Track, upright: bool) -> Result<Option<Page>> {
+        // Local playback never sends the listener's file tags to a video search.
+        if local::owns(&song.uri) {
+            return Ok(None);
+        }
+        let found = if upright { self.engine.motion(song).await? } else { self.engine.film(song).await? };
+        let Some(video) = found else { return Ok(None) };
         let file = film(&self.films, &video, self.engine.clip(&video)).await?.to_string_lossy().into_owned();
         // The one of the middle of the video, small and with the same bars.
         let still = format!("https://i.ytimg.com/vi/{video}/mq2.jpg");
-        Ok(Some(Page { detail: file, cover: Some(still), ..Page::default() }))
+        // Apple's is the cover in motion.
+        let still = if video.starts_with("apple-") { song.cover_url.clone() } else { Some(still) };
+        Ok(Some(Page { detail: file, cover: still, ..Page::default() }))
     }
 
     /// Whose video goes behind an address: a song, or the first ones of an artist, which are the most heard.
@@ -363,6 +374,7 @@ impl Inner {
             6 => player.set_repeat(on),
             7 => {
                 self.engine.set_favorite(&text, on).await?;
+                lock(&self.pages).remove("liked");
                 self.publish();
             }
             8 => player.skip_to(number as usize),
@@ -424,7 +436,7 @@ impl Inner {
                 let release = lock(&self.release).clone();
                 let release = release.ok_or_else(|| Error::Data("There is no update".into()))?;
                 self.updated.send_replace(0.0);
-                let tell = |part| drop(self.updated.send_replace(part));
+                let tell = |part| { self.updated.send_replace(part); };
                 let app = update::install(self.engine.http(), &release, &self.data, tell).await?;
                 return Ok(app.to_string_lossy().into_owned());
             }
@@ -473,7 +485,6 @@ impl Inner {
                 if !self.engine.service().download_address(&text) {
                     return Err(Error::Data("Invalid download address".into()));
                 }
-                let local_only = number == 2.0;
                 let known = if text.contains(":track:") {
                     self.known_song(&text).map(|track| vec![track])
                 } else {
@@ -481,13 +492,12 @@ impl Inner {
                 };
                 let songs = match known {
                     Some(tracks) => tracks,
-                    None if local_only => return Err(Error::Data("No matching local file was found.".into())),
                     None => self.songs_of(&text).await?,
                 };
                 if session.has_changed().unwrap_or(true) {
                     return Ok("0".into());
                 }
-                return Ok(self.engine.save_downloads(songs, local_only).await?.to_string());
+                return Ok(self.engine.save_downloads(songs).await?.to_string());
             }
             33 => {
                 let engine = self.engine.clone();
@@ -498,6 +508,33 @@ impl Inner {
                 let quality = Quality::ALL.get(number as usize).ok_or_else(|| Error::Data("no such quality".into()))?;
                 self.engine.set_quality(*quality)?;
                 player.drop_preload();
+            }
+            35 => {
+                // Only work from the page the listener saw. This action never loads a
+                // catalog page or falls back to a stream to fill a missing entry.
+                let (address, name) = text.split_once('\n').ok_or_else(|| Error::Data("Invalid local playlist entry".into()))?;
+                let tracks = if address.contains(":track:") {
+                    self.known_song(address).or_else(|| self.engine.local_track(address)).map(|song| vec![song])
+                } else {
+                    lock(&self.pages).get(address).cloned()
+                }.ok_or_else(|| Error::Data("No matching local file was found.".into()))?;
+                let engine = self.engine.clone();
+                let (address, name) = (address.to_owned(), name.to_owned());
+                let saved = tokio::task::spawn_blocking(move || engine.save_local_music(&address, &name, &tracks))
+                    .await.map_err(|error| Error::Data(error.to_string()))??;
+                lock(&self.pages).retain(|address, _| !address.starts_with("local"));
+                return Ok(format!("{}\n{}\n{}", saved.uri, saved.available, saved.total));
+            }
+            36 => {
+                let data = self.data.clone();
+                return tokio::task::spawn_blocking(move || picture::prepare(&data, &text))
+                    .await
+                    .map_err(|error| Error::Data(error.to_string()))?;
+            }
+            37 => {
+                let parts = parts(2)?;
+                self.engine.set_playlist_picture(parts[0], &std::fs::read(parts[1]).unwrap_or_default()).await?;
+                lock(&self.pages).remove(parts[0]);
             }
             _ => {}
         }
@@ -558,6 +595,7 @@ impl Inner {
         let (mut states, mut failures, mut updated, mut moves, mut known) =
             (self.player.state(), self.failure.subscribe(), self.updated.subscribe(), self.engine.moves(), self.engine.known());
         let mut downloading = self.engine.downloading();
+        let mut progressed = self.engine.progressed();
         loop {
             self.publish();
             let changed = tokio::select! {
@@ -570,6 +608,7 @@ impl Inner {
                     self.downloads.fetch_add(1, Ordering::Relaxed);
                     changed
                 }
+                changed = progressed.changed() => changed,
                 changed = moves.changed() => {
                     // What anybody sees is not the account's.
                     lock(&self.pages).clear();
@@ -583,6 +622,7 @@ impl Inner {
             failures.mark_unchanged();
             updated.mark_unchanged();
             known.mark_unchanged();
+            progressed.mark_unchanged();
         }
     }
 
@@ -664,7 +704,7 @@ fn open(configuration: &Configuration) -> Result<Music> {
         }
     });
     // Refresh watched local folders in the background without delaying startup.
-    if engine.has_local() || engine.managed_local_dir().is_dir() {
+    if engine.needs_local_scan() {
         let scanner = engine.clone();
         tokio::task::spawn_blocking(move || {
             let _ = scanner.rescan_local();
@@ -721,6 +761,12 @@ pub unsafe extern "C" fn musicOpen(
     configuration: *const Configuration,
     failed: extern "C" fn(*mut c_void, *const c_char),
 ) -> *mut Music {
+    static LOGGED: std::sync::Once = std::sync::Once::new();
+    LOGGED.call_once(|| {
+        let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
+            .format_target(false)
+            .try_init();
+    });
     let configuration = unsafe { &*configuration };
     match open(configuration) {
         Ok(music) => Box::into_raw(Box::new(music)),
@@ -815,6 +861,37 @@ pub unsafe extern "C" fn musicPerform(
 pub unsafe extern "C" fn musicSaid(music: *const Music, page: i64, words: *const c_char) {
     let (music, words) = unsafe { (&*music, (!words.is_null()).then(|| text(words))) };
     lock(&music.inner.heard).said(page, words);
+}
+
+/// How far a song on its way is, from 0 to 1. Negative when it is not downloading.
+///
+/// # Safety
+///
+/// `music` came from [`musicOpen`], and the text is null or ends in a zero.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn musicDownloadProgress(music: *const Music, uri: *const c_char) -> f32 {
+    let (music, uri) = unsafe { (&*music, text(uri)) };
+    music.inner.engine.download_progress(&uri).unwrap_or(-1.0)
+}
+
+/// Writes the service's interactive web login URL into `url` if `url_size` > 0. Empty for services whose login is its own page.
+///
+/// # Safety
+///
+/// `music` came from [`musicOpen`]. If `url` is non-null and `url_size` > 0, writes a NUL-terminated URL.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn musicLoginUrl(music: *const Music, url: *mut c_char, url_size: usize) {
+    let music = unsafe { &*music };
+    if url.is_null() || url_size == 0 {
+        return;
+    }
+    let login = music.inner.engine.web_login_url();
+    let bytes = login.as_bytes();
+    let copy = bytes.len().min(url_size.saturating_sub(1));
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), url.cast(), copy);
+        *url.add(copy) = 0;
+    }
 }
 
 #[cfg(test)]

@@ -1,4 +1,5 @@
 #include "Cells.h"
+#include "Morphglass/Views/ActivityIndicatorView/ActivityIndicatorView.h"
 #include "Actions.h"
 #include "App.h"
 #include "Morphglass/Interactions/ToolTipInteraction/ToolTipInteraction.h"
@@ -433,11 +434,9 @@ std::shared_ptr<Action> shareAction(const Item &item, std::weak_ptr<View> source
 std::shared_ptr<MenuElement> downloadAction(const Item &item) {
     const auto now = Engine::shared().downloadOf(item.address);
     if (now == Engine::Download::None) {
-        return Action::create(downloadTitle(item), symbol("arrow.down.circle"), {}, [item](Action &) { download(item); });
+        return Action::create(tr("Download"), symbol("arrow.down.circle"), {}, [item](Action &) { download(item); });
     }
-    const auto name = now == Engine::Download::Coming ? tr("Cancel Download")
-                      : item.offline                  ? tr("Remove from Downloads")
-                                                      : tr("Remove Download");
+    const auto name = now == Engine::Download::Coming ? tr("Cancel Download") : tr("Remove Download");
     auto remove = Action::create(name, symbol("trash"), {}, [item](Action &) { removeDownload(item); });
     remove->setAttributes(MenuElementAttributes::Destructive);
     return remove;
@@ -511,6 +510,11 @@ std::shared_ptr<Menu> songMenu(
 
     if (canAddToPlaylist(item)) {
         groups.push_back(group({addToPlaylistElement(item)}));
+    }
+    if (!upcoming && canSaveLocalMusic(item)) {
+        groups.push_back(group({Action::create(tr("Copy to This Device"), symbol("folder"), {}, [item](Action &) {
+            saveLocalMusic(item);
+        })}));
     }
 
     // What is here can be removed also without an account.
@@ -592,7 +596,6 @@ void PlayingMenu::update(const std::shared_ptr<Button> &button, const std::funct
     said += Engine::shared().isFavorite(song) ? '1' : '0';
     said += char('0' + int(Engine::shared().downloadOf(song.address)));
     said += canDownload(song) ? '1' : '0';
-    said += song.offline ? '1' : '0';
     for (const auto &playlist : Engine::shared().playlists()) {
         said += playlist.enabled ? playlist.address + '\n' + playlist.name + '\n' : "";
     }
@@ -613,6 +616,17 @@ pageMenu(const Item &item, std::weak_ptr<View> source, std::weak_ptr<BarButtonIt
         first.push_back(shareAction(item, source));
     }
     std::vector<std::shared_ptr<MenuElement>> groups{group(std::move(first), true)};
+    if (canSaveLocalMusic(item)) {
+        const bool copy = isLocal(item.address);
+        auto save = Action::create(tr(copy ? "Copy to This Device" : "Save Local Playlist"),
+                                  symbol(copy ? "folder" : "music.note.list"), {}, [item](Action &) {
+            saveLocalMusic(item);
+        });
+        if (!copy) {
+            save->setSubtitle(tr("Only songs from your imported files"));
+        }
+        groups.push_back(group({std::move(save)}));
+    }
     if (isLocal(item.address)) {
         auto remove = Action::create(tr("Remove from Local Library"), symbol("trash"), {}, [item](Action &) {
             removeLocal(item);
@@ -1107,6 +1121,15 @@ void KindBar::layoutSubviews() {
 void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> menu) {
     if (!cover_) {
         cover_ = makeCover(6);
+        shade_ = std::make_shared<View>();
+        shade_->setBackgroundColor(Color::black().withAlphaComponent(0.45f));
+        shade_->setUserInteractionEnabled(false);
+        percent_ = makeLabel(11, FontWeight::Semibold, Color::white());
+        percent_->setTextAlignment(TextAlignment::Center);
+        percent_->setUserInteractionEnabled(false);
+        downloadSpinner_ = std::make_shared<ActivityIndicatorView>(ActivityIndicatorViewStyle::Medium);
+        downloadSpinner_->setUserInteractionEnabled(false);
+        downloadSpinner_->setHidden(true);
         number_ = makeLabel(16, FontWeight::Regular, Color::secondaryLabel());
         number_->setTextAlignment(TextAlignment::Center);
         title_ = makeLabel(16, FontWeight::Regular);
@@ -1151,7 +1174,7 @@ void SongCell::configure(const Item &item, size_t number, std::shared_ptr<Menu> 
         separator_ = std::make_shared<View>();
         separator_->setBackgroundColor(Color::separator());
         const std::vector<std::shared_ptr<View>> views{
-            cover_, number_, title_, explicit_, subtitle_, playing_, more_, arrow_, handle_, separator_, star_
+            cover_, shade_, percent_, downloadSpinner_, number_, title_, explicit_, subtitle_, playing_, more_, arrow_, handle_, separator_, star_
         };
         for (const auto &view : views) {
             contentView()->addSubview(view);
@@ -1219,6 +1242,26 @@ void SongCell::updateState() {
     title_->setTextColor(playing ? accentColor() : Color::label());
     playing_->setHidden(!playing || !numbered_);
     number_->setHidden(playing || !numbered_);
+    const float progress = Engine::shared().downloadProgress(item_.address);
+    const bool coming = progress >= 0;
+    shade_->setHidden(!coming || numbered_);
+    downloadSpinner_->setHidden(!coming);
+    downloadSpinner_->setColor(numbered_ ? std::optional<Color>{} : std::optional<Color>{Color::white()});
+    if (coming) {
+        if (!downloadSpinner_->isAnimating()) {
+            downloadSpinner_->startAnimating();
+        }
+    } else if (downloadSpinner_->isAnimating()) {
+        downloadSpinner_->stopAnimating();
+    }
+    percent_->setHidden(!coming || numbered_);
+    if (coming) {
+        percent_->setText(std::to_string(int(progress * 100 + 0.5f)) + "%");
+        if (numbered_) {
+            number_->setHidden(true);
+            playing_->setHidden(true);
+        }
+    }
 }
 
 void SongCell::layoutSubviews() {
@@ -1238,6 +1281,11 @@ void SongCell::layoutSubviews() {
     const double middle = (size.height - picture) / 2;
     cover_->setFrame({0, middle, picture, picture});
     cover_->layer()->setCornerRadius(round_ ? picture / 2 : 6);
+    shade_->setFrame(cover_->frame());
+    shade_->layer()->setCornerRadius(cover_->layer()->cornerRadius());
+    percent_->setFrame(numbered_ ? lightmorph::Rect{-4, middle, 30, picture} : lightmorph::Rect{0, middle + picture - 20, picture, 18});
+    downloadSpinner_->setFrame(numbered_ ? lightmorph::Rect{0, middle + (picture - 20) / 2, 20, 20}
+                                        : lightmorph::Rect{(picture - 22) / 2, middle + (picture - 22) / 2 - 8, 22, 22});
     number_->setFrame({-4, middle, 30, picture});
     playing_->setFrame({-4, middle, 30, picture});
     const double width = std::max(0.0, size.width - text - 40);

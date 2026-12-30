@@ -3,8 +3,8 @@
 use std::ffi::{c_char, c_void};
 use std::sync::{Arc, Mutex};
 
-use stopify_engine::deck::Browser;
-use stopify_engine::{self as engine, Result};
+use surco_core::deck::Browser;
+use surco_core::{self as engine, Result};
 use tokio::sync::mpsc;
 
 use crate::ffi::{Site, Texts};
@@ -48,7 +48,7 @@ impl Browser for Phone {
             heard.page
         };
         let mut texts = Texts::default();
-        let site = Site { page, address: texts.keep(site.address), script: texts.keep(site.script), login: texts.keep(&site.login) };
+        let site = Site { page, address: texts.keep(&site.address), script: texts.keep(site.script), login: texts.keep(&site.login) };
         (self.open)(self.context, &raw const site);
         Ok(said)
     }
@@ -83,7 +83,7 @@ mod tests {
 
     #[tokio::test]
     async fn what_an_old_page_says_does_not_matter() {
-        let site = engine::Site { service: engine::Service::Spotify, address: "", script: "", login: String::new() };
+        let site = engine::Site { service: engine::Service::Spotify, address: String::new(), script: "", login: String::new() };
         let heard = Arc::<Mutex<Heard>>::default();
         let mut emptied = 0_u32;
         let mut phone = Phone { context: (&raw mut emptied).cast(), open, run, heard: heard.clone() };

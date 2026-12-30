@@ -8,9 +8,11 @@ use std::{fs, io};
 use aws_lc_rs::digest;
 use reqwest::Client;
 use serde_json::Value;
-use stopify_engine::{Error, Result};
+use surco_core::{Error, Result};
 
-const LATEST: &str = "https://api.github.com/repos/Niiihuel/surco/releases/latest";
+/// What GitHub's API says of the latest release, which release.yml leaves in it. The API itself answers only 60 times
+/// an hour to everyone behind one address, and then 403.
+const LATEST: &str = "https://github.com/Niiihuel/surco/releases/latest/download/latest.json";
 
 /// What each system downloads. The Surco before this one named its files otherwise, so none of its versions is taken
 /// for a later one of this.
@@ -57,7 +59,6 @@ pub async fn check(http: &Client, own: &str) -> Result<Option<Release>> {
     }
     // MUSIC_UPDATES asks somewhere else, to try it.
     let address = std::env::var("MUSIC_UPDATES").unwrap_or_else(|_| LATEST.into());
-    // GitHub answers nobody who does not say who they are.
     let answer = http.get(address).header("User-Agent", "Surco").send().await?;
     // None is published.
     if answer.status() == reqwest::StatusCode::NOT_FOUND {
@@ -103,7 +104,7 @@ pub async fn install(http: &Client, release: &Release, data: &Path, progress: im
     fs::create_dir(&fresh).map_err(refused)?;
     let result = async {
         let bytes = download(http, release, progress).await?;
-        let (root, fresh) = (root.clone(), fresh.clone());
+        let (root, fresh) = (root, fresh.clone());
         let placed = tokio::task::spawn_blocking(move || place(&bytes, &fresh, &root)).await;
         placed.map_err(|error| Error::Data(error.to_string()))?.map_err(refused)
     }

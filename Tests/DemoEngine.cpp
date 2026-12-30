@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iterator>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -84,11 +85,12 @@ struct Music {
     bool autoplay = true;
     std::vector<bool> favorites = std::vector<bool>(std::size(names));
     // MUSIC_SIGNED_OUT begins without an account, and the first time nobody signs in.
-    bool signedIn = !std::getenv("MUSIC_SIGNED_OUT");
+    std::set<std::string> accounts =
+        std::getenv("MUSIC_SIGNED_OUT") ? std::set<std::string>{} : std::set<std::string>{"Deezer", "Spotify"};
     std::string avatar = "demo:cover:2";
     std::string service = "Deezer";
     uint32_t qualities[2]{MusicQualityHigh, MusicQualityHigh};
-    bool refuses = !signedIn;
+    bool refuses = accounts.empty();
     float updated = 0;
     std::jthread updating;
     // Whoever signs in takes a while.
@@ -128,7 +130,7 @@ struct Music {
                 finish(request, "the window closed before anybody signed in", "");
                 return;
             }
-            signedIn = true;
+            accounts.insert(service);
             publish();
             finish(request, "", "Mira");
         });
@@ -171,6 +173,7 @@ struct Music {
         static const Song none{};
         const auto &song = now < songs().size() ? songs()[now] : none;
         const bool any = now < songs().size();
+        const bool signedIn = accounts.contains(service);
         const MusicState state{
             song.address.c_str(), song.name.c_str(), song.artist.c_str(), song.cover.c_str(), error.c_str(),
             at(), song.length, queue(), "Paper Lanterns", "deezer:album:2", "deezer:artist:0", volume, playing,
@@ -421,6 +424,16 @@ void musicPage(Music *music, uint64_t request, const char *text) {
     } else if (address == "account") {
         title = "Mira Vale";
         cover = "demo:cover:2";
+    } else if (address == "accounts") {
+        auto &rows = page.items.emplace_back();
+        for (const char *service : {"Deezer", "Spotify", "Apple Music", "Tidal", "Qobuz"}) {
+            const bool inside = music->accounts.contains(service);
+            rows.push_back(
+                {"", service, inside ? "Mira Vale" : "", inside ? page.keep(music->avatar) : "", "", "", "",
+                 MusicKindCategory, 0, 0, inside, false}
+            );
+        }
+        page.sections.push_back({"", MusicLookGrid, rows.data(), rows.size()});
     } else if (address == "lyrics:demo:track:1") {
         error = "Not found";
     } else if (address.starts_with("lyrics:") || address.starts_with("translated:")) {
@@ -467,7 +480,7 @@ void musicPage(Music *music, uint64_t request, const char *text) {
         subtitle = "Mira Vale, Ola June";
         detail = "synced";
         page.sections.push_back({"", MusicLookSongs, list.data(), list.size()});
-    } else if (address.starts_with("canvas:")) {
+    } else if (address.starts_with("canvas:") || address.starts_with("motion:")) {
         // MUSIC_FILM=<video> goes behind every other song.
         const char *film = std::getenv("MUSIC_FILM");
         detail = film && (address.back() - '0') % 2 == 0 ? film : "";
@@ -632,7 +645,7 @@ void musicPerform(Music *music, uint64_t request, uint32_t action, double number
                 music->finish(request, "", "/bin/true");
             });
             return;
-        case MusicActionSignOut: music->signedIn = false; break;
+        case MusicActionSignOut: music->accounts.erase(music->service); break;
         case MusicActionSetService:
             music->service = text;
             music->now = SIZE_MAX;
@@ -641,6 +654,7 @@ void musicPerform(Music *music, uint64_t request, uint32_t action, double number
             break;
         case MusicActionSetQuality: music->qualities[music->service == "Spotify"] = uint32_t(number); break;
         case MusicActionSetAvatar: music->avatar = "demo:cover:5"; break;
+        case MusicActionPreparePicture: answer = std::string(text).substr(0, std::string(text).find('\n')); break;
         case MusicActionImportLocal: {
             size_t count = 0;
             for (const auto &line : lines(text, 64)) {
@@ -660,6 +674,16 @@ void musicPerform(Music *music, uint64_t request, uint32_t action, double number
 }
 
 void musicSaid(Music *, int64_t, const char *) {}
+
+float musicDownloadProgress(Music *, const char *) {
+    return -1;
+}
+
+void musicLoginUrl(Music *, char *url, size_t size) {
+    if (size > 0) {
+        url[0] = '\0';
+    }
+}
 
 #ifdef __ANDROID__
 void musicAndroidContext(void *, void *) {}

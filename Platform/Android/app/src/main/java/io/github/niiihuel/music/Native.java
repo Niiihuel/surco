@@ -65,7 +65,7 @@ final class Native {
     /** What somebody said, after {@code listen}. */
     static native void heard(byte[] text);
 
-    /** Why the phone did not take the later version. */
+    /** Why the phone did not take the later version, or nothing if somebody said no. */
     static native void notInstalled(byte[] reason);
 
     static native long open(MorphglassHostView view, byte[] cache);
@@ -137,9 +137,9 @@ final class Native {
         Installer.install(app, text(file));
     }
 
-    private static void signIn(boolean spotify) {
+    private static void signIn(String service, String url) {
         MAIN.post(() -> {
-            if (activity != null) activity.signIn(spotify);
+            if (activity != null) activity.signIn(service, url);
         });
     }
 

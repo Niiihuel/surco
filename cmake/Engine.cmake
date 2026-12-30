@@ -10,9 +10,11 @@ if(ANDROID)
     endif()
     set(musicTools "${ANDROID_TOOLCHAIN_ROOT}/bin")
     string(REPLACE "-" "_" musicSuffix ${MUSIC_ENGINE_TARGET})
+    string(TOUPPER "${musicSuffix}" musicLinker)
     set(musicAndroidEnv
         "CC_${musicSuffix}=${musicTools}/${musicCompiler}${ANDROID_PLATFORM_LEVEL}-clang"
         "CXX_${musicSuffix}=${musicTools}/${musicCompiler}${ANDROID_PLATFORM_LEVEL}-clang++"
+        "CARGO_TARGET_${musicLinker}_LINKER=${musicTools}/${musicCompiler}${ANDROID_PLATFORM_LEVEL}-clang"
         "AR_${musicSuffix}=${musicTools}/llvm-ar"
         "ANDROID_PLATFORM=android-${ANDROID_PLATFORM_LEVEL}"
         "ANDROID_STL=${ANDROID_STL}")

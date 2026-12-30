@@ -53,7 +53,7 @@
         NSOpenPanel *panel = [NSOpenPanel openPanel];
         panel.allowedContentTypes = @[ UTTypeJPEG, UTTypePNG ];
         [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse response) {
-          if (response == NSModalResponseOK) music::setAvatar(panel.URL.fileSystemRepresentation);
+          if (response == NSModalResponseOK) music::pickedPicture(panel.URL.fileSystemRepresentation);
         }];
     };
     options.pickLocalFiles = [self] {
@@ -62,7 +62,7 @@
         panel.canChooseFiles = YES;
         panel.canChooseDirectories = NO;
         NSMutableArray<UTType *> *types = [NSMutableArray arrayWithObject:UTTypeAudio];
-        for (NSString *ext in @[ @"flac", @"opus", @"ogg", @"oga", @"mka", @"webm", @"caf" ]) {
+        for (NSString *ext in @[ @"flac", @"opus", @"ogg", @"oga", @"mka", @"webm", @"caf", @"m3u", @"m3u8" ]) {
             UTType *type = [UTType typeWithFilenameExtension:ext];
             if (type) [types addObject:type];
         }

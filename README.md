@@ -30,9 +30,9 @@ in `Platform`.
   translation is turned on.
 - **A player that grows from its capsule**: only the cover flies, nothing is scaled, and a drag takes it back.
 - **One search for everything**: artists, albums, songs and playlists together, or only one of them.
-- **The music of Deezer or of Spotify**, with an account: their pages, their search and your library. The settings choose,
-  and each keeps its own session.
-- **Downloads** of songs, albums, playlists and liked songs, where the service allows them. They play without a connection.
+- **The music of Deezer, Spotify, Apple Music, Tidal or Qobuz**, with an account: their pages, their search and your
+  library. Sign in once on each service's own page — no cookies files, no ARL strings, no wrapper setup in Settings. Each
+  keeps its own session and its own audio quality choice.
 - **The quality of the sound**, chosen in the settings for each service. The player shows the one that really came.
 - **The video of a song behind its player**, where it has one: a stretch of the official one in YouTube, without its sound.
   The page of an artist opens with that of one of their songs, and takes its color. Where YouTube refuses it the picture
@@ -73,8 +73,10 @@ Morphglass comes from a checkout beside this one (`../UIKit-components`, or wher
 GitHub. It takes CMake, Ninja, Python and a C++20 compiler. On Linux it also takes SDL 3.4 and FFmpeg 7.1 or later,
 which the built app needs too, of the same major version.
 
-The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github.com/myself-tsuki/Stopify)'s that is in
-`Engine/stopify`. The demo does without it, with songs, covers and words that are made up: no network, account or sound.
+The engine in `Engine` is written in Rust (`surco-core` in `Engine/core`, originally derived from
+[Stopify](https://github.com/myself-tsuki/Stopify)). Playback of local files, downloads and native service audio runs on the
+engine's own audio output without a permanent browser; a browser is opened for sign-in and where native playback is not
+available. The demo does without it, with songs, covers and words that are made up: no network, account or sound.
 
 | System | Demo | With the engine |
 |---|---|---|
@@ -87,12 +89,12 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
 ## Before using it
 
 - It is an experiment to learn from and to try Morphglass, **not an official app**. It is not affiliated with Deezer,
-  Spotify, YouTube, Google or Apple, nor endorsed by them, and all trademarks belong to their owners.
-- It takes your own account of Deezer or of Spotify. It signs in on the service's own page, and the session stays on your
-  device. On a computer that page opens in a browser of the app's own, which remembers you for the next time, Google account included,
-  until you sign out in the app. On a phone Deezer's opens in the phone's browser, with the accounts it already has. That one
-  still knows you after you sign out in the app: to use another account, sign out at deezer.com too. Spotify's opens
-  inside the app there, only for an email and a password: Google and the others refuse to sign in like that.
+  Spotify, Tidal, Qobuz, YouTube, Google or Apple, nor endorsed by them, and all trademarks belong to their owners.
+- It takes your own account of one of the five services, with whatever subscription that account has — nothing bypasses a
+  service's subscription or download entitlement. Signing in is the only step. On a computer that page opens in a browser
+  window and closes by itself once the login is read (Tidal uses OAuth PKCE; Qobuz's session token and app id are read from
+  its web session). On a phone Deezer opens in the phone's browser, and the other four in an in-app web view. Tidal and Qobuz
+  play FLAC natively in the app; Deezer, Spotify and Apple Music play in their web players (Apple Music also on phones).
 - Songs of Deezer play in Deezer's web player, in a hidden Chromium, Chrome or Edge window on a computer and in the system's web
   view on a phone. Your account determines how much of each song plays. Without one, previews last thirty seconds.
   The settings ask for up to MP3 at 128 or 320 kbit/s, which is the first choice, or for the best there is, up to FLAC.
@@ -104,26 +106,26 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
   played, nor shows among its devices. A free account would hear no ads, which Spotify may take badly.
 - Surco filters audio ads in Deezer's player. If a break was already queued, Surco tries to mute it and return to the song.
   The filter depends on Deezer's web player and may stop working if it changes.
-- Choose **Download** from a song or collection and find it under **Library → Downloads**. What lands on the disk is the
-  audio as the service itself keeps it, opened while it arrives, with its title, artist, album, place in the album, year,
-  cover and lyrics written into the file. Deezer keeps MP3 at 320 or 128 kbit/s, or FLAC with Premium, and only when the
-  web session allows downloads; Spotify keeps Ogg Vorbis at 320 kbit/s with Premium and 160 without it (lossless is asked
-  for and not given yet). Each account has its own downloads. They come in the quality of the settings; after a
-  change, the ones you have stay until you download them again, and the one that plays is the one that is here.
-  Deezer's come the way [deezer-downloader](https://github.com/kmille/deezer-downloader) asks, Spotify's the way
-  [zotify](https://github.com/Googolplexed0/zotify) asks librespot. They play with the player of the app itself, so a
-  download needs no browser, no account and no connection, on a television or an iPhone as well.
-  [Spotify's rules for developers](https://developer.spotify.com/policy) do not allow downloads of its content at all.
 - What works without a connection:
 
   | | Without a connection |
   | --- | --- |
   | Your own files, in **Local Music** | Yes, without an account too |
-  | A song of Deezer or Spotify that matches one of your files | Yes, from **Available Offline** in Downloads. It says **Local File** |
-  | A download of Deezer or Spotify, from **Available Offline** | Yes |
+  | A song of Deezer or Spotify that matches one of your files | Yes, from your own file, marked **Local File** |
   | Search, and the pages of albums, artists and playlists of the service | No |
 
   A match needs the same title, artist and album, almost the same length, and a file that has not changed since it was added.
+
+  In **Local Music**, use **Import Files…** or **Add Folder…** to add your recordings. To import a UTF-8
+  `.m3u` or `.m3u8` playlist, add the folder with its audio files or select them together. Surco keeps the order and
+  repeated songs. It skips links, streams and paths outside the files you imported.
+
+  Before unplugging a removable drive, choose **Copy to This Device** from the menu of a local song, album or playlist.
+  On a catalog album, playlist or the **Songs** page with local matches, choose **… → Save Local Playlist**.
+  The notice shows how many entries had a matching file. Open **Local Music → Playlists** to play the saved list
+  offline. Saving again updates it and reuses the copies. Removing a playlist leaves its songs in the library.
+  Surco leaves the original files on your drive untouched.
+
 - It uses interfaces of Deezer, of Spotify and of YouTube that are not public, so it can stop working at any time, and using
   it may go against [Deezer's terms](https://www.deezer.com/legal/cgu),
   [Spotify's](https://www.spotify.com/legal/end-user-agreement/) or [YouTube's](https://www.youtube.com/t/terms), and cost
@@ -133,7 +135,7 @@ The engine in `Engine` is written in Rust, on a copy of [Stopify](https://github
 
 `ninja -C .build/linux MusicTests && .build/linux/MusicTests` checks the colors taken from the covers, the picture of
 the lock screen, the favorites, the playlists, the links and the settings. In `Engine`, run `cargo test --workspace --locked`
-for the engine and `node --test stopify/tests/*.test.mjs` for what runs in the hidden page. The latter uses Node.js with no
+for the engine and `node --test Engine/core/tests/*.test.mjs` for what runs in the hidden page. The latter uses Node.js with no
 extra packages, account or network connection.
 
 ## Support

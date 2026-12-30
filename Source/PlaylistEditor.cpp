@@ -16,11 +16,12 @@ constexpr double row = 48;
 constexpr double buttonHeight = 36;
 } // namespace
 
-std::shared_ptr<PlaylistEditor> PlaylistEditor::create(Words words, const std::string &cover, Save save) {
+std::shared_ptr<PlaylistEditor> PlaylistEditor::create(Words words, const std::string &cover, Save save, std::string photoOf) {
     auto controller = std::make_shared<PlaylistEditor>();
     controller->words_ = std::move(words);
     controller->url_ = cover;
     controller->save_ = std::move(save);
+    controller->photoOf_ = std::move(photoOf);
     return controller;
 }
 
@@ -77,6 +78,27 @@ void PlaylistEditor::viewDidLoad() {
     cover_ = makeCover(10);
     cover_->setURL(url_);
     view()->addSubview(cover_);
+    if (!photoOf_.empty()) {
+        picture_ = std::make_shared<ImageView>();
+        picture_->setClipsToBounds(true);
+        picture_->layer()->setCornerRadius(10);
+        view()->addSubview(picture_);
+        photo_ = std::make_shared<Button>();
+        auto configuration = ButtonConfiguration::glass(ButtonConfiguration::Style::Glass);
+        configuration.title = tr("Change Photo…");
+        configuration.titleFont = Font::systemFont(14, FontWeight::Medium);
+        photo_->setConfiguration(configuration);
+        photo_->setAction([weak](const std::shared_ptr<Control> &) {
+            if (const auto controller = weak.lock()) {
+                changePhoto(controller->photoOf_, [weak](const std::string &file) {
+                    if (const auto editor = weak.lock()) {
+                        editor->picture_->setImage(Image::fromFile(file));
+                    }
+                });
+            }
+        });
+        view()->addSubview(photo_);
+    }
     const auto field = [&](const char *placeholder, const std::string &text, double size, FontWeight weight) {
         auto made = std::make_shared<TextField>();
         made->setBorderStyle(TextFieldBorderStyle::None);
@@ -219,7 +241,14 @@ void PlaylistEditor::viewDidLayoutSubviews() {
     doneButton_->setFrame({size.width - margin - button, bottom, button, buttonHeight});
     cancelButton_->setFrame({size.width - margin - 2 * button - 10, bottom, button, buttonHeight});
     cover_->setFrame({(size.width - side) / 2, top, side, side});
-    top += side + 24;
+    if (photo_) {
+        picture_->setFrame(cover_->frame());
+        top += side + 8;
+        photo_->setFrame({(size.width - 160) / 2, top, 160, buttonHeight});
+        top += buttonHeight + 8;
+    } else {
+        top += side + 24;
+    }
     name_->setFrame({margin, top, width, row});
     top += row;
     const double thin = 1 / std::max(1.0, traitCollection().displayScale);

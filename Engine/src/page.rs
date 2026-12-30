@@ -2,7 +2,8 @@
 
 use std::collections::HashSet;
 
-use stopify_engine::models::{Category, Found, Item, Kind, LibraryEntry, Section, Sheet, Track};
+use surco_core::Service;
+use surco_core::models::{Category, Found, Item, Kind, LibraryEntry, Profile, Section, Sheet, Track};
 
 use crate::lyrics::Words;
 
@@ -52,6 +53,7 @@ pub struct Row {
     pub favorite: bool,
     pub explicit: bool,
     pub offline: bool,
+    pub external_file: bool,
 }
 
 #[derive(Debug)]
@@ -133,15 +135,26 @@ impl Page {
         ])
     }
 
+    /// The services, with who is in each one.
+    pub fn accounts(accounts: Vec<(Service, bool, Option<Profile>)>) -> Self {
+        let rows = accounts.into_iter().map(|(service, inside, profile)| {
+            let (who, picture) = profile.filter(|_| inside).map(|who| (who.name, who.avatar_url)).unwrap_or_default();
+            let row = Row::new(String::new(), service.name().into(), who, picture, What::Category);
+            Row { enabled: inside, ..row }
+        });
+        Self::of(vec![Part { title: String::new(), shape: Shape::Grid, rows: rows.collect() }])
+    }
+
     pub fn covers(items: Vec<Item>) -> Self {
         Self::of(vec![Part { title: String::new(), shape: Shape::Grid, rows: items.into_iter().map(Row::from).collect() }])
     }
 
-    /// The offline local music page: albums, artists and songs, with songs ready to play in order.
-    pub fn local(albums: Vec<Item>, artists: Vec<Item>, tracks: Vec<Track>) -> Self {
+    /// A local playlist opens its own queue. The page's Play button plays all songs.
+    pub fn local(playlists: Vec<Item>, albums: Vec<Item>, artists: Vec<Item>, tracks: Vec<Track>) -> Self {
         Self {
             tracks: tracks.clone(),
             ..Self::of(vec![
+                Part::shelf("Playlists", playlists),
                 Part::shelf("Albums", albums),
                 Part::shelf("Artists", artists),
                 Part::songs("Songs", &tracks),
@@ -318,6 +331,7 @@ impl Row {
             favorite: false,
             explicit: false,
             offline: false,
+            external_file: false,
         }
     }
 }
@@ -444,13 +458,16 @@ mod tests {
     }
 
     #[test]
-    fn local_page_groups_albums_artists_and_playable_songs() {
+    fn local_page_groups_playlists_albums_artists_and_playable_songs() {
+        let playlist = item("local:playlist:1", Kind::Playlist);
         let album = item("local:album:1", Kind::Album);
         let artist = item("local:artist:1", Kind::Artist);
         let track = Track { uri: "local:track:1".into(), name: "Dawn".into(), playable: true, ..Track::default() };
-        let page = Page::local(vec![album], vec![artist], vec![track]);
+        let page = Page::local(vec![playlist], vec![album], vec![artist], vec![track]);
         let titles: Vec<_> = page.parts.iter().map(|part| part.title.as_str()).collect();
-        assert_eq!(titles, ["Albums", "Artists", "Songs"]);
+        assert_eq!(titles, ["Playlists", "Albums", "Artists", "Songs"]);
+        assert_eq!(page.parts[0].rows[0].kind, What::Playlist);
+        assert_eq!(page.parts[0].rows[0].address, "local:playlist:1");
         assert_eq!(page.tracks.len(), 1);
         assert_eq!(page.tracks[0].uri, "local:track:1");
     }

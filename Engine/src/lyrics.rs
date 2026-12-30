@@ -5,8 +5,8 @@
 use std::time::Duration;
 
 use serde_json::Value;
-use stopify_engine::{Engine, Error, Result};
-use stopify_engine::models::{Lyrics, Track};
+use surco_core::{Engine, Error, Result};
+use surco_core::models::{Lyrics, Track};
 
 const MIRRORS: [&str; 2] = ["https://lyricsplus.binimum.org", "https://lyricsplus.prjktla.my.id"];
 const PATIENCE: Duration = Duration::from_secs(8);
@@ -71,13 +71,10 @@ impl From<&Lyrics> for Words {
 
 /// The words of a song: those timed one by one before any other.
 pub async fn find(engine: &Engine, track: &Track) -> Option<Words> {
-    if stopify_engine::local::owns(&track.uri)
-        && let Ok(local) = engine.lyrics(track).await
-    {
+    if surco_core::local::owns(&track.uri) {
+        let local = engine.lyrics(track).await.ok()?;
         let words = Words::from(&*local);
-        if words.synced && !words.lines.is_empty() {
-            return Some(words);
-        }
+        return (!words.lines.is_empty()).then_some(words);
     }
     let (plus, own) = tokio::join!(plus(engine, track), engine.lyrics(track));
     let own = own.ok().map(|lyrics| Words::from(&*lyrics)).filter(|words| !words.lines.is_empty());

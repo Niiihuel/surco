@@ -14,10 +14,10 @@
 #include "Morphglass/Views/CollectionViewDiffableDataSource/CollectionViewDiffableDataSource.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Morphglass/Views/SearchTextField/SearchTextField.h"
-#include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Scene/ColorMatrixFilter.h"
 #include "Scene/GradientLayer.h"
+#include "Services.h"
 #include "Words.h"
 #include <algorithm>
 #include <map>
@@ -807,19 +807,13 @@ class AccountPage final : public Stage {
     void viewDidLoad() override {
         Stage::viewDidLoad();
         const auto weak = std::weak_ptr(self());
-        icon_ = std::make_shared<ImageView>();
-        icon_->setContentGravity(lightmorph::ContentGravity::Center);
-        service_ = std::make_shared<SegmentedControl>();
-        service_->setSegments({{"Deezer"}, {"Spotify"}});
-        service_->setAccessibilityLabel(tr("Service"));
-        service_->addAction([](const std::shared_ptr<Control> &control) {
-            const auto chosen = std::static_pointer_cast<SegmentedControl>(control)->selectedSegmentIndex();
-            Engine::shared().perform(MusicActionSetService, 0, chosen == 1 ? "Spotify" : "Deezer");
-        }, ControlEvent::ValueChanged);
+        services_ = ServiceTiles::create([](const std::string &service) {
+            Engine::shared().perform(MusicActionSetService, 0, service);
+        });
         first_->setConfiguration(buttonNamed(tr("Sign In"), true));
         first_->setAction([](const std::shared_ptr<Control> &) { Engine::shared().signIn(); });
         wheel_ = std::make_shared<ActivityIndicatorView>(ActivityIndicatorViewStyle::Large);
-        const std::vector<std::shared_ptr<View>> views{icon_, title_, text_, service_, first_, second_, wheel_};
+        const std::vector<std::shared_ptr<View>> views{title_, text_, services_, first_, second_, wheel_};
         for (const auto &item : views) {
             view()->addSubview(item);
         }
@@ -839,21 +833,18 @@ class AccountPage final : public Stage {
         const double left = (size.width - width) / 2;
         const double titleHeight = title_->sizeThatFits({width, 100}).height;
         const double textHeight = text_->sizeThatFits({width, 100}).height;
-        const auto service = service_->sizeThatFits({serviceWidth, 100});
-        double y = std::round((foot - iconSide - 28 - titleHeight - 10 - textHeight - 28 - service.height) / 2);
-        icon_->setFrame({(size.width - iconSide) / 2, y, iconSide, iconSide});
-        y += iconSide + 28;
+        // The one that has the remote is larger.
+        const double above = 28 * pageScale();
+        const auto services = services_->sizeThatFits({size.width - 2 * margin, foot});
+        double y = std::round((foot - titleHeight - 10 - textHeight - above - services.height) / 2);
         title_->setFrame({left, y, width, titleHeight});
         text_->setFrame({left, y + titleHeight + 10, width, textHeight});
-        y += titleHeight + 10 + textHeight + 28;
-        service_->setFrame({(size.width - serviceWidth) / 2, y, serviceWidth, service.height});
+        y += titleHeight + 10 + textHeight + above;
+        services_->setFrame({(size.width - services.width) / 2, y, services.width, services.height});
         wheel_->setCenter({size.width / 2, size.height / 2});
     }
 
     private:
-    static constexpr double iconSide = 96;
-    static constexpr double serviceWidth = 260;
-
     std::shared_ptr<AccountPage> self() {
         return std::static_pointer_cast<AccountPage>(shared_from_this());
     }
@@ -862,10 +853,7 @@ class AccountPage final : public Stage {
         const bool library = Engine::shared().state().library;
         title_->setText(Engine::shared().named("Sign In to Deezer"));
         text_->setText(Engine::shared().named("Your library, your playlists and full songs need a Deezer account."));
-        const bool spotify = Engine::shared().state().isSpotify();
-        service_->setSelectedSegmentIndex(spotify, true);
-        icon_->setImage(symbol(spotify ? "spotify" : "deezer", iconSide));
-        icon_->setTintColor(spotify ? Color(0.12f, 0.84f, 0.38f) : Color(0.64f, 0.22f, 1));
+        services_->setChosen(Engine::shared().state().service);
         // It comes once the greeting is gone, and not for whoever is in already.
         View::animate(fading, [&] {
             for (const auto &item : view()->subviews()) {
@@ -880,7 +868,7 @@ class AccountPage final : public Stage {
         view()->window()->eventDispatcher()->addTimer(Timer::create(0, false, [weak = std::weak_ptr(self())](Timer &) {
             if (const auto page = weak.lock()) {
                 // Spotify asks for them by itself.
-                Engine::shared().state().isSpotify() ? page->finish() : page->askForArtists();
+                Engine::shared().state().service == "Deezer" ? page->askForArtists() : page->finish();
             }
         }));
     }
@@ -905,8 +893,7 @@ class AccountPage final : public Stage {
         });
     }
 
-    std::shared_ptr<ImageView> icon_;
-    std::shared_ptr<SegmentedControl> service_;
+    std::shared_ptr<ServiceTiles> services_;
     std::shared_ptr<ActivityIndicatorView> wheel_;
     bool begun_ = false;
     bool chooses_ = false;

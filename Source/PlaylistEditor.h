@@ -4,6 +4,7 @@
 #include "Morphglass/Views/AsyncImageView/AsyncImageView.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/Button/Button.h"
+#include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/Switch/Switch.h"
 #include "Morphglass/Views/TextField/TextField.h"
@@ -25,8 +26,8 @@ class PlaylistEditor final : public morphglass::ViewController {
     using Answer = std::function<void(const std::string &error)>;
     using Save = std::function<void(const Words &words, const Answer &answer)>;
 
-    // For a navigation controller of its own.
-    static std::shared_ptr<PlaylistEditor> create(Words words, const std::string &cover, Save save);
+    // For a navigation controller of its own. With the address of the playlist in `photoOf` its picture can be changed.
+    static std::shared_ptr<PlaylistEditor> create(Words words, const std::string &cover, Save save, std::string photoOf = {});
 
     protected:
     void viewDidLoad() override;
@@ -47,6 +48,10 @@ class PlaylistEditor final : public morphglass::ViewController {
 
     Words words_;
     std::string url_;
+    std::string photoOf_;
+    std::shared_ptr<morphglass::Button> photo_;
+    // The one that was just uploaded, over the cover that there was.
+    std::shared_ptr<morphglass::ImageView> picture_;
     Save save_;
     std::shared_ptr<morphglass::BarButtonItem> close_;
     std::shared_ptr<morphglass::BarButtonItem> done_;

@@ -433,7 +433,9 @@ void PlayerController::updateFilm() {
     const bool seen = appeared_ && (isWhole() || isFramed());
     artwork_->setFilmPlays(seen && state.playing && !state.buffering);
     const bool shows = Engine::shared().settings().showsVideos;
-    if (filmAddress_ != state.address || !shows) {
+    // Only a picture that fills an upright window fits what Apple has for it. One that changes its shape asks again.
+    const bool upright = !isFramed();
+    if (filmAddress_ != state.address || filmUpright_ != upright || !shows) {
         filmAddress_.clear();
         artwork_->setFilm({});
     }
@@ -441,8 +443,10 @@ void PlayerController::updateFilm() {
         return;
     }
     filmAddress_ = state.address;
+    filmUpright_ = upright;
     const auto weak = std::weak_ptr(std::static_pointer_cast<PlayerController>(shared_from_this()));
-    Engine::shared().page("canvas:" + state.address, [weak, address = state.address](const Page &page) {
+    const auto *film = upright ? "motion:" : "canvas:";
+    Engine::shared().page(film + state.address, [weak, address = state.address](const Page &page) {
         // Not every song has one.
         if (const auto controller = weak.lock(); controller && controller->filmAddress_ == address) {
             controller->artwork_->setFilm(page.detail, page.cover);

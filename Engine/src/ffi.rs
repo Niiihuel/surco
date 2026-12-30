@@ -42,6 +42,7 @@ pub struct FfiItem {
     favorite: bool,
     explicit: bool,
     offline: bool,
+    external_file: bool,
 }
 
 #[repr(C)]
@@ -163,6 +164,7 @@ impl Host {
                         favorite: row.favorite,
                         explicit: row.explicit,
                         offline: row.offline,
+                        external_file: row.external_file,
                     })
                     .collect::<Vec<_>>(),
             );

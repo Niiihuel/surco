@@ -33,15 +33,28 @@ struct Item {
     bool favorite = false;
     bool isExplicit = false;
     bool offline = false;
+    bool externalFile = false;
+    // A collection page with songs from the listener's imported files.
+    bool hasLocalSongs = false;
 
     bool isSong() const {
         return kind == MusicKindTrack;
     }
 };
 
-// Whether an address is of Deezer or of Spotify, and not of a page that only this app has.
+// Whether an address is of one of the services, and not of a page that only this app has.
 inline bool isCatalog(const std::string &address) {
-    return address.starts_with("deezer:") || address.starts_with("spotify:");
+    return address.starts_with("deezer:") || address.starts_with("spotify:") || address.starts_with("apple-music:") ||
+           address.starts_with("tidal:") || address.starts_with("qobuz:");
+}
+
+// The URI scheme prefix ("deezer:", "tidal:"…) of the service with this display name.
+inline std::string servicePrefix(const std::string &service) {
+    if (service == "Spotify") return "spotify:";
+    if (service == "Apple Music") return "apple-music:";
+    if (service == "Tidal") return "tidal:";
+    if (service == "Qobuz") return "qobuz:";
+    return "deezer:";
 }
 
 // Whether an address belongs to the offline local music library.
@@ -110,6 +123,18 @@ struct State {
         return service == "Spotify";
     }
 
+    bool isAppleMusic() const {
+        return service == "Apple Music";
+    }
+
+    bool isTidal() const {
+        return service == "Tidal";
+    }
+
+    bool isQobuz() const {
+        return service == "Qobuz";
+    }
+
     // What plays, as a page would have it.
     Item song() const;
     // The song title or the label for an empty player.
@@ -147,9 +172,9 @@ class Engine {
         // The web view of a phone where the songs play. Without it the engine opens a Chromium.
         void (*open)(void *context, const MusicSite *site) = nullptr;
         void (*run)(void *context, const char *code) = nullptr;
-        // Shows the page of Deezer or of Spotify, whose login goes to MusicActionSignIn. Without it the engine opens a browser.
-        std::function<void(bool spotify)> signIn;
-        // Lets the user choose a picture for the account, whose file goes to `setAvatar` of the actions.
+        // Shows the login page of a service (service name and web login URL with PKCE where needed). Without it the engine opens a browser.
+        std::function<void(const std::string &service, const std::string &url)> signIn;
+        // Lets the user choose a picture for the account, whose file goes to `pickedPicture` of the actions.
         std::function<void()> pickAvatar;
         // Lets the user choose audio files or folders to import into the offline local library.
         std::function<void()> pickLocalFiles;
@@ -264,6 +289,8 @@ class Engine {
     // A song on the disk, or on its way there.
     enum class Download { None, Coming, Here };
     Download downloadOf(const std::string &song) const;
+    // How far a song on its way is, from 0 to 1. Negative when it is not downloading.
+    float downloadProgress(const std::string &song) const;
     // Something of the library is not as it was read. What is gone has no page any more.
     struct Change {
         unsigned count = 0;

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes the symbols that Morphglass lacks, from Phosphor's icons (MIT License), as its own are made. And the marks of the
-services, from Simple Icons (CC0) and svgl (MIT License), which does not have Deezer's.
+services, from Simple Icons (CC0) and svgl (MIT License), which has neither Deezer's nor Qobuz's.
 
     symbols.py <checkout of Morphglass> <checkout of https://github.com/phosphor-icons/core>
                <checkout of https://github.com/simple-icons/simple-icons> <checkout of https://github.com/pheralb/svgl>
@@ -44,6 +44,9 @@ images = json.loads((HERE / "System.json").read_text())["images"]
 services = {
     "deezer": (pathlib.Path(sys.argv[3]) / "icons/deezer.svg", 24, "Simple Icons"),
     "spotify": (pathlib.Path(sys.argv[4]) / "static/library/spotify.svg", 256, "svgl"),
+    "apple-music": (pathlib.Path(sys.argv[4]) / "static/library/apple-music-icon.svg", 361, "svgl"),
+    "tidal": (pathlib.Path(sys.argv[4]) / "static/library/tidal_dark.svg", 10010, "svgl"),
+    "qobuz": (None, 160, "Drawn after dashboard-icons"),
 }
 sys.argv = [sys.argv[0], sys.argv[2], "--output", str(HERE / "Symbols")]
 import_phosphor.main()
@@ -84,11 +87,27 @@ quotes_file.unlink()
 catalog = json.loads((HERE / "System.json").read_text())
 catalog["symbols"].remove("quotes")
 
+
+
+def record():
+    """Qobuz's: a record of three rings, whose tail is the one of its Q. The other icon only has the lines of it."""
+    circle = lambda r, turn: f"M{80 - r} 80A{r} {r} 0 0 {turn} {80 + r} 80A{r} {r} 0 0 {turn} {80 - r} 80Z"  # noqa: E731
+    rings = "".join(circle(r + 4, 1) + circle(r - 4, 0) for r in (76, 54, 21))
+    return rings + circle(5, 1) + "M109.4 101L151.4 142.6L142.8 151.2L101 109.4Z"
+
+
 # Each fills its square, and Phosphor's circles one of 208 with its middle at 128.
 for name, (file, side, source) in services.items():
-    outline = re.search(r'<path d="([^"]+)"', file.read_text()).group(1)
+    # Apple Music's is a square and a note, which is cut out of it.
+    outline = " ".join(re.findall(r'<path d="([^"]+)"', file.read_text())) if file else record()
     path = [(command, tuple(value * 208 / side + 24 for value in values)) for command, values in import_phosphor.parse(outline)]
+    if name == "tidal":
+        # Its picture is upside down, and not as tall as it is wide.
+        middle = 3335 * 208 / side + 24
+        path = [(c, tuple(128 + middle - v if at % 2 else v for at, v in enumerate(values))) for c, values in path]
     variants = [import_phosphor.variant([path], "regular", scale, 1, import_phosphor.ROOM) for scale in import_phosphor.SCALES]
+    for variant in variants:
+        variant["layers"][0]["fillRule"] = "evenOdd" if name == "apple-music" else "nonZero"
     mark = {"name": name, "source": f"{source}, {name}", "variants": variants}
     (HERE / f"Symbols/{name}.json").write_text(json.dumps(mark, separators=(",", ":")) + "\n")
     catalog["symbols"] = sorted([*catalog["symbols"], name])

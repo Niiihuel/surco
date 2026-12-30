@@ -1,10 +1,23 @@
 {
   "images": [
-    {"name": "lens", "path": "lens.png", "scale": 1},
-    {"name": "record-black", "path": "record-black.jpg", "scale": 1},
-    {"name": "record-pearl", "path": "record-pearl.jpg", "scale": 1}
+    {
+      "name": "lens",
+      "path": "lens.png",
+      "scale": 1
+    },
+    {
+      "name": "record-black",
+      "path": "record-black.jpg",
+      "scale": 1
+    },
+    {
+      "name": "record-pearl",
+      "path": "record-pearl.jpg",
+      "scale": 1
+    }
   ],
   "symbols": [
+    "apple-music",
     "arrow.down.circle",
     "deezer",
     "facebook",
@@ -14,6 +27,7 @@
     "music.note",
     "person.crop.circle.badge.plus",
     "plus.circle",
+    "qobuz",
     "quote.bubble",
     "repeat",
     "repeat.1",
@@ -23,6 +37,7 @@
     "text.badge.plus",
     "text.line.first.and.arrowtriangle.forward",
     "text.line.last.and.arrowtriangle.forward",
+    "tidal",
     "translate",
     "whatsapp",
     "x.logo"

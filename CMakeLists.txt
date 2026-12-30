@@ -60,8 +60,10 @@ add_library(MusicApp OBJECT
     Source/Notice.cpp
     Source/Offer.cpp
     Source/Actions.cpp
+    Source/Cropper.cpp
     Source/PlaylistEditor.cpp
     Source/Record.cpp
+    Source/Services.cpp
     Source/Settings.cpp
     Source/Sidebar.cpp
     Source/SignInController.cpp

@@ -163,7 +163,11 @@ Offer offerOf(const Update &now) {
             offer.text = now.error;
             offer.go = tr("Try Again");
             offer.leave = tr("Close");
-            offer.act = [] { update().version.empty() ? look(true) : install(); };
+            offer.act = [] {
+                auto &now = update();
+                // What is already here does not come again.
+                now.version.empty() ? look(true) : now.program.empty() ? install() : Engine::shared().restart(now.program);
+            };
             break;
     }
     return offer;
@@ -217,7 +221,12 @@ void install() {
     Engine::shared().perform(MusicActionUpdate, 0, {}, [](const std::string &error, const std::string &program) {
         update().error = sentence(error);
         update().program = program;
-        error.empty() ? arrive(Step::Ready, tr("Restart to Update")) : arrive(Step::Failed, tr("Could Not Update"));
+#ifdef __ANDROID__
+        const auto ready = tr("Ready to Install");
+#else
+        const auto ready = tr("Restart to Update");
+#endif
+        error.empty() ? arrive(Step::Ready, ready) : arrive(Step::Failed, tr("Could Not Update"));
     });
 }
 } // namespace
@@ -249,7 +258,7 @@ void showUpdate() {
 }
 
 void failUpdate(const std::string &reason) {
-    update().error = reason;
+    update().error = reason.empty() ? tr("The installation was canceled.") : reason;
     arrive(Step::Failed, tr("Could Not Update"));
 }
 

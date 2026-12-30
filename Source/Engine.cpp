@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "Actions.h"
 #include "Words.h"
 #include <algorithm>
 #include <array>
@@ -39,12 +40,15 @@ Page copy(const MusicPage &page) {
                  item.enabled,
                  item.favorite,
                  item.isExplicit,
-                 item.offline}
+                 item.offline,
+                 item.externalFile}
             );
             // Those that the engine makes are named in English.
             constexpr std::string_view radio = " Radio";
             if (auto &made = section.items.back(); made.address.starts_with("radio:") && made.name.ends_with(radio)) {
                 made.name = radioOf(made.name.substr(0, made.name.size() - radio.size()));
+                made.subtitle = tr(made.subtitle);
+            } else if (made.address.starts_with("local:playlist:")) {
                 made.subtitle = tr(made.subtitle);
             }
         }
@@ -80,7 +84,7 @@ Item State::song() const {
     item.kind = MusicKindTrack;
     item.milliseconds = duration;
     item.favorite = favorite;
-    item.offline = format == localFile;
+    item.offline = isLocal(address);
     return item;
 }
 
@@ -228,7 +232,15 @@ void Engine::perform(MusicAction action, double number, const std::string &text,
 }
 
 void Engine::signIn(const std::string &login) {
-    login.empty() && options_.signIn ? options_.signIn(state_.isSpotify()) : signingIn_(login);
+    if (login.empty() && options_.signIn) {
+        char url[2048]{};
+        if (music_) {
+            musicLoginUrl(music_, url, sizeof(url));
+        }
+        options_.signIn(state_.service, url);
+        return;
+    }
+    signingIn_(login);
 }
 
 std::string Engine::named(const char *english) const {
@@ -266,6 +278,10 @@ bool Engine::isOwn(const std::string &playlist) const {
 Engine::Download Engine::downloadOf(const std::string &song) const {
     const auto found = downloads_.find(song);
     return found == downloads_.end() ? Download::None : found->second;
+}
+
+float Engine::downloadProgress(const std::string &song) const {
+    return music_ ? musicDownloadProgress(music_, song.c_str()) : -1;
 }
 
 void Engine::readDownloads() {
@@ -306,7 +322,11 @@ static constexpr std::array searchParts{&Item::address, &Item::name,         &It
 
 // Its address says nothing to the service that was chosen.
 static bool isOfTheOther(const Item &item) {
-    return isCatalog(item.address) && item.address.starts_with("spotify:") != Engine::shared().state().isSpotify();
+    if (!isCatalog(item.address)) {
+        return false;
+    }
+    const auto &service = Engine::shared().state().service;
+    return !item.address.starts_with(servicePrefix(service));
 }
 
 std::vector<Item> Engine::searches() const {

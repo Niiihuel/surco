@@ -2,6 +2,7 @@
 #include "App.h"
 #include "Engine.h"
 #include "MorphglassSDLHost.h"
+#include "Morphglass/Menus/Menu/Menu.h"
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 #include <cstdio>
@@ -40,7 +41,7 @@ void pickAvatar() {
     // On any thread.
     const auto picked = [](void *, const char *const *files, int) {
         if (files && files[0]) {
-            dispatch([file = std::string(files[0])] { music::setAvatar(file); });
+            dispatch([file = std::string(files[0])] { music::pickedPicture(file); });
         } else if (!files) {
             std::fprintf(stderr, "Surco cannot show the files: %s\n", SDL_GetError());
         }
@@ -64,7 +65,7 @@ void dispatchLocalPaths(const char *const *files) {
 
 void pickLocalFiles() {
     static constexpr SDL_DialogFileFilter kinds[] = {
-        {"Audio", "flac;mp3;m4a;mp4;aac;ogg;oga;opus;wav;aiff;aif;webm;mka;caf"}
+        {"Audio, M3U, M3U8", "flac;mp3;m4a;mp4;aac;ogg;oga;opus;wav;aiff;aif;webm;mka;caf;m3u;m3u8"}
     };
     const auto picked = [](void *, const char *const *files, int) { dispatchLocalPaths(files); };
     SDL_ShowOpenFileDialog(picked, nullptr, SDL_GetKeyboardFocus(), kinds, 1, SDL_GetUserFolder(SDL_FOLDER_MUSIC), true);
@@ -93,6 +94,7 @@ void open(const std::string &program) {
 
 // With the arguments, or Windows does not find it.
 int main(int, char **) {
+    morphglass::Menu::tabletSizeOnComputers = true;
     music::Engine::Options options;
     // MUSIC_DATA keeps the session somewhere else.
     if (const char *data = std::getenv("MUSIC_DATA")) {

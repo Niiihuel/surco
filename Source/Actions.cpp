@@ -1,4 +1,5 @@
 #include "Actions.h"
+#include "Morphglass/Views/ActivityIndicatorView/ActivityIndicatorView.h"
 #include "App.h"
 #include "Cells.h"
 #include "Morphglass/Application/Application.h"
@@ -9,6 +10,7 @@
 #include "Morphglass/Controllers/Presentation/PopoverPresentationController.h"
 #include "Notice.h"
 #include "PageController.h"
+#include "Cropper.h"
 #include "PlaylistEditor.h"
 #include "Words.h"
 #include <algorithm>
@@ -144,11 +146,53 @@ void showProblem(const std::string &title, const std::string &reason) {
     shell().front()->present(alert);
 }
 
-void setAvatar(const std::string &file) {
-    Engine::shared().perform(MusicActionSetAvatar, 0, file, [](const std::string &error, const std::string &) {
-        if (!error.empty()) {
+namespace {
+// What the picture that is being chosen is for.
+struct Photo {
+    std::string playlist;
+    std::function<void(const std::string &file)> changed;
+} pictureFor;
+} // namespace
+
+void changePhoto(const std::string &playlist, std::function<void(const std::string &file)> changed) {
+    pictureFor = {playlist, std::move(changed)};
+    Engine::shared().pickAvatar();
+}
+
+void pickedPicture(const std::string &file) {
+    Engine::shared().perform(MusicActionPreparePicture, 0, file, [target = pictureFor](const std::string &error, const std::string &shown) {
+        const auto image = error.empty() ? Image::fromFile(shown) : nullptr;
+        if (!image) {
             showProblem(tr("Could Not Change the Photo"), sentence(error));
+            return;
         }
+        const auto use = [target, shown](int x, int y, int side, const Cropper::Answer &answer) {
+            const auto square = shown + "\n" + std::to_string(x) + "\n" + std::to_string(y) + "\n" + std::to_string(side);
+            Engine::shared().perform(MusicActionPreparePicture, 0, square, [target, answer](const std::string &error, const std::string &cut) {
+                if (!error.empty()) {
+                    answer(error);
+                    return;
+                }
+                const bool account = target.playlist.empty();
+                Engine::shared().perform(
+                    account ? MusicActionSetAvatar : MusicActionSetPlaylistPicture, 0,
+                    account ? cut : target.playlist + "\n" + cut,
+                    [target, answer, cut](const std::string &error, const std::string &) {
+                        answer(error);
+                        if (!error.empty()) {
+                            return;
+                        }
+                        if (!target.playlist.empty()) {
+                            Engine::shared().changed(target.playlist);
+                        }
+                        if (target.changed) {
+                            target.changed(cut);
+                        }
+                    }
+                );
+            });
+        };
+        shell().front()->present(makeSheet(Cropper::create(image, target.playlist.empty(), use), 560));
     });
 }
 
@@ -301,7 +345,10 @@ void editPlaylist(const Item &playlist) {
             );
         };
         const PlaylistEditor::Words words{page.title, page.description, true};
-        shell().front()->present(makeSheet(PlaylistEditor::create(words, page.cover, save), 376));
+        // Only Deezer keeps a picture of one's own, and a television has no photos.
+        const bool photo = !isOnTelevision() && playlist.address.starts_with("deezer:playlist:");
+        const auto editor = PlaylistEditor::create(words, page.cover, save, photo ? playlist.address : std::string());
+        shell().front()->present(makeSheet(editor, photo ? 420 : 376));
     });
 }
 
@@ -339,6 +386,22 @@ std::string linkOf(const std::string &address) {
     if (!isCatalog(address) || isPassing(address) || !name) {
         return {};
     }
+    const auto what = address.substr(kind, name - kind - 1);
+    if (address.starts_with("apple-music:")) {
+        // What is only in one's library ("l.", "p.", "i.") has no page to open, and a genre is not shared.
+        const bool shown = what == "track" || what == "album" || what == "artist" || what == "playlist";
+        if (!shown || (address.size() > name + 1 && address[name + 1] == '.')) {
+            return {};
+        }
+        return "https://music.apple.com/" + (what == "track" ? "song" : what) + "/" + address.substr(name);
+    }
+    if (address.starts_with("tidal:") || address.starts_with("qobuz:")) {
+        if (what != "track" && what != "album" && what != "artist" && what != "playlist") {
+            return {};
+        }
+        const std::string base = address.starts_with("tidal:") ? "https://tidal.com/browse/" : "https://play.qobuz.com/";
+        return base + what + "/" + address.substr(name);
+    }
     return (address.starts_with("spotify:") ? "https://open.spotify.com/" : "https://www.deezer.com/") + address.substr(kind, name - kind - 1) + "/" + address.substr(name);
 }
 
@@ -356,14 +419,14 @@ void share(const Item &item, std::weak_ptr<View> source) {
 
 bool canDownload(const Item &item) {
     const auto &state = Engine::shared().state();
-    if (!item.offline && (!state.library || !state.canDownload)) {
+    if (!state.library || !state.canDownload) {
         return false;
     }
     if (item.address == "liked") {
         return item.kind == MusicKindAlbum || item.kind == MusicKindPlaylist;
     }
     std::string_view address = item.address;
-    const std::string_view service = state.isSpotify() ? "spotify:" : "deezer:";
+    const std::string service = servicePrefix(state.service);
     if (!address.starts_with(service)) {
         return false;
     }
@@ -382,14 +445,13 @@ bool canDownload(const Item &item) {
     if (state.isSpotify()) {
         return id.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ") == id.npos;
     }
-    return id.front() != '0' && id.find_first_not_of("0123456789") == id.npos;
-}
-
-const char *downloadTitle(const Item &item) {
-    if (item.offline && item.isSong()) {
-        return tr("Keep Offline");
+    if (state.isTidal() || state.isQobuz()) {
+        return id.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_") == id.npos;
     }
-    return Engine::shared().state().canDownload ? tr("Download") : tr("Keep Local Matches");
+    if (state.isAppleMusic()) {
+        return id.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-_") == id.npos;
+    }
+    return id.front() != '0' && id.find_first_not_of("0123456789") == id.npos;
 }
 
 void download(const Item &item) {
@@ -397,15 +459,13 @@ void download(const Item &item) {
     page.address = "downloads";
     page.name = tr("Downloads");
     page.kind = MusicKindPlaylist;
-    const bool local = item.offline && (item.isSong() || !Engine::shared().state().canDownload);
-    if (!local) {
-        showNotice({tr("Downloading"), item.name, {}, "arrow.down.circle", opening(page)});
-    }
+    const auto wheel = std::make_shared<ActivityIndicatorView>(ActivityIndicatorViewStyle::Medium);
+    wheel->startAnimating();
+    Notice downloading{tr("Downloading"), item.name, {}, {}, opening(page), 6.0, wheel, false};
+    showNotice(downloading);
     // It answers when all are here, which can be long after.
-    perform(MusicActionDownload, local ? 2 : 1, item.address, tr("Could Not Download"), [item, page, local](const std::string &count) {
-        if (local && count != "0") {
-            showNotice({tr(count + (count == "1" ? " Song Available Offline" : " Songs Available Offline")), item.name, {}, "arrow.down.circle", opening(page)});
-        } else if (count != "0") {
+    perform(MusicActionDownload, 1, item.address, tr("Could Not Download"), [item, page](const std::string &count) {
+        if (count != "0") {
             showNotice({tr(count + (count == "1" ? " Song Downloaded" : " Songs Downloaded")), item.name, {}, "arrow.down.circle", opening(page)});
         }
     });
@@ -413,6 +473,55 @@ void download(const Item &item) {
 
 void removeDownload(const Item &item) {
     perform(MusicActionDownload, 0, item.address, tr("Could Not Remove the Download"), [](const auto &) {});
+}
+
+bool canSaveLocalMusic(const Item &item) {
+    if (item.isSong()) {
+        return item.enabled && item.externalFile;
+    }
+    const bool collection = item.address.find(":album:") != std::string::npos ||
+                            item.address.find(":playlist:") != std::string::npos;
+    if (isLocal(item.address)) {
+        return item.externalFile && collection;
+    }
+    return item.hasLocalSongs && (item.address == "liked" || (isCatalog(item.address) && collection));
+}
+
+// Problems with a file do not require the listener to sign in.
+static void performLocal(
+    MusicAction action, const std::string &text, const char *problem, std::function<void(const std::string &)> then
+) {
+    Engine::shared().perform(action, 0, text, [problem, then = std::move(then)](const auto &error, const auto &answer) {
+        if (!error.empty()) {
+            auto alert = AlertController::create(problem, error);
+            alert->addAction(AlertAction::create("OK", AlertAction::Style::Default));
+            shell().front()->present(alert);
+            return;
+        }
+        then(answer);
+    });
+}
+
+void saveLocalMusic(const Item &item) {
+    showNotice({tr("Saving to Local Music"), item.name, {}, "folder", nullptr});
+    performLocal(MusicActionSaveLocalMusic, item.address + "\n" + item.name, tr("Could Not Save Local Music"),
+                 [item](const std::string &reply) {
+        const auto first = reply.find('\n');
+        const auto second = reply.rfind('\n');
+        if (first == std::string::npos || first == second) {
+            return;
+        }
+        Engine::shared().changed("local");
+        Item page;
+        page.address = item.isSong() ? "local" : reply.substr(0, first);
+        page.name = item.isSong() ? tr("Local Music") : item.name;
+        page.kind = page.address.starts_with("local:album:") ? MusicKindAlbum : MusicKindPlaylist;
+        std::string title = tr("Saved to Local Music");
+        if (!item.isSong()) {
+            title += " · " + reply.substr(first + 1, second - first - 1) + "/" + reply.substr(second + 1);
+        }
+        showNotice({title, item.name, {}, "folder", opening(page)});
+    });
 }
 
 void importLocal(const std::vector<std::string> &paths) {
@@ -428,7 +537,7 @@ void importLocal(const std::vector<std::string> &paths) {
     if (joined.empty()) {
         return;
     }
-    perform(MusicActionImportLocal, 0, joined, tr("Could Not Import Music"), [](const std::string &count) {
+    performLocal(MusicActionImportLocal, joined, tr("Could Not Import Music"), [](const std::string &count) {
         Engine::shared().changed("local");
         const auto text = count == "0" ? std::string(tr("Local Library Updated"))
                                        : tr(count + (count == "1" ? " Song Imported" : " Songs Imported"));
@@ -437,7 +546,7 @@ void importLocal(const std::vector<std::string> &paths) {
 }
 
 void removeLocal(const Item &item) {
-    perform(MusicActionRemoveLocal, 0, item.address, tr("Could Not Remove the Song"), [item](const auto &) {
+    performLocal(MusicActionRemoveLocal, item.address, tr("Could Not Remove Local Music"), [item](const auto &) {
         Engine::shared().changed("local");
         if (!item.isSong()) {
             Engine::shared().changed(item.address, true);
@@ -447,7 +556,7 @@ void removeLocal(const Item &item) {
 }
 
 void rescanLocal() {
-    perform(MusicActionRescanLocal, 0, {}, tr("Could Not Import Music"), [](const std::string &count) {
+    performLocal(MusicActionRescanLocal, {}, tr("Could Not Import Music"), [](const std::string &count) {
         Engine::shared().changed("local");
         const auto detail = tr(count + (count == "1" ? " song" : " songs"));
         showNotice({tr("Local Library Updated"), detail, {}, "arrow.clockwise", nullptr});

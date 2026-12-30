@@ -10,7 +10,11 @@ namespace music {
 
 void setFavorite(const Item &song, bool favorite);
 // Puts the picture of a file in the account.
-void setAvatar(const std::string &file);
+// Lets the user choose a picture for a playlist, or without one for the account, and the square of it that is used.
+// `changed` gets the file of what was uploaded.
+void changePhoto(const std::string &playlist = {}, std::function<void(const std::string &file)> changed = {});
+// The file that was chosen, which each system's picker gives.
+void pickedPicture(const std::string &file);
 void playNext(const Item &song);
 void enqueue(const Item &song);
 // Puts an album, a playlist or an artist in the library, or takes it out.
@@ -39,14 +43,16 @@ void share(const Item &item, std::weak_ptr<morphglass::View> source);
 
 // Whether it can be kept on the disk: a song of Spotify, or something with many.
 bool canDownload(const Item &item);
-const char *downloadTitle(const Item &item);
 void download(const Item &item);
 // Of a song, or of all of them with the address downloads. What is on its way stops.
 void removeDownload(const Item &item);
 
-// Imports audio files or folders into the offline local music library.
+// Keeps only the songs that have an imported source, without querying the service.
+bool canSaveLocalMusic(const Item &item);
+void saveLocalMusic(const Item &item);
+// Imports audio files, local playlists or folders into the offline music library.
 void importLocal(const std::vector<std::string> &paths);
-// Removes a local track, album or artist from the offline local library.
+// Removes a local track, album, artist or playlist from the offline local library.
 void removeLocal(const Item &item);
 // Re-scans all imported local folders.
 void rescanLocal();

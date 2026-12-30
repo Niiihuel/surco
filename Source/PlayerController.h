@@ -153,6 +153,7 @@ class PlayerController final : public morphglass::ViewController {
     // Whether the last song that was asked for has no lyrics.
     bool wordless_ = false;
     std::string filmAddress_;
+    bool filmUpright_ = false;
     // What was last shown.
     bool lyricsShown_ = false;
     bool queueShown_ = false;

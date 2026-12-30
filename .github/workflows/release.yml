@@ -129,3 +129,6 @@ jobs:
           git fetch -f origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > notes.md
           gh release create "$GITHUB_REF_NAME" packages/* --verify-tag --title "Surco ${GITHUB_REF_NAME#v}" --notes-file notes.md --latest
+          # What the app asks for (LATEST in Engine/src/update.rs): the API has the sums once the packages are there.
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" > latest.json
+          gh release upload "$GITHUB_REF_NAME" latest.json

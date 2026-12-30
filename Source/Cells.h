@@ -1,4 +1,5 @@
 #pragma once
+#include "Morphglass/Views/ActivityIndicatorView/ActivityIndicatorView.h"
 
 #include "Artwork.h"
 #include "Engine.h"
@@ -314,6 +315,9 @@ class SongCell final : public PageCell {
     std::shared_ptr<morphglass::ImageView> star_;
     bool numbered_ = false;
     std::shared_ptr<morphglass::AsyncImageView> cover_;
+    std::shared_ptr<morphglass::View> shade_;
+    std::shared_ptr<morphglass::Label> percent_;
+    std::shared_ptr<morphglass::ActivityIndicatorView> downloadSpinner_;
     std::shared_ptr<morphglass::Label> number_;
     std::shared_ptr<morphglass::Label> title_;
     std::shared_ptr<morphglass::Label> explicit_;

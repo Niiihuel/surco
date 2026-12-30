@@ -1,0 +1,20 @@
+[package]
+name = "cdm-host"
+version = "0.1.0"
+edition = "2021"
+description = "Native host for the system Widevine CDM via its official cdm::ContentDecryptionModule interface"
+license = "MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+default = []
+download = []
+
+[dependencies]
+thiserror = "2"
+
+[build-dependencies]
+cc = "1"

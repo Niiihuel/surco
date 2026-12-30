@@ -15,6 +15,7 @@
 #include "PlayerController.h"
 #include "Settings.h"
 #include "Sidebar.h"
+#include "Services.h"
 #include "SignInController.h"
 #include "Transport.h"
 #include "Updates.h"
@@ -44,7 +45,6 @@ constexpr Place songs{"liked", "Songs", "music.note", nullptr};
 constexpr Place playlists{"library:playlists", "Playlists", "music.note.list", nullptr};
 constexpr Place history{"recent", "Recently Played", "clock", nullptr};
 constexpr Place downloads{"downloads", "Downloads", "arrow.down.circle", nullptr};
-constexpr Place localMusic{"local", "Local Music", "folder", nullptr};
 
 class App final : public TabBarController, public TabBarControllerDelegate {
     protected:
@@ -59,7 +59,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         radio_ = tab(radio);
         recent_ = std::make_shared<Tab>(tr(recent.name), symbol(recent.symbol), recent.address, [](Tab &) {
             std::vector<Item> links;
-            for (const auto &place : {playlists, artists, albums, songs, history, downloads, localMusic}) {
+            for (const auto &place : {playlists, artists, albums, songs, history, downloads}) {
                 Item link;
                 link.address = place.address;
                 link.name = tr(place.name);
@@ -73,7 +73,7 @@ class App final : public TabBarController, public TabBarControllerDelegate {
             tr("Library"),
             symbol("rectangle.stack.fill"),
             "group:library",
-            std::vector{recent_, tab(artists), tab(albums), tab(songs), tab(history), tab(downloads), tab(localMusic)}
+            std::vector{recent_, tab(artists), tab(albums), tab(songs), tab(history), tab(downloads)}
         );
         search_ = std::make_shared<SearchTab>([](Tab &) { return makeNavigation(PageController::createSearch()); });
         search_->setTitle(tr("Search"));
@@ -175,7 +175,19 @@ class App final : public TabBarController, public TabBarControllerDelegate {
                     watchForNews(*window);
                 }
             };
-            Engine::shared().settings().welcomed ? watch() : welcome(app, watch);
+            if (!Engine::shared().settings().welcomed) {
+                welcome(app, watch);
+                return;
+            }
+            watch();
+            if (isOnTelevision()) {
+                // Who it is for, where there is more than one to choose from.
+                Engine::shared().page("accounts", [](const Page &page) {
+                    if (!page.sections.empty() && std::ranges::count_if(page.sections[0].items, &Item::enabled) > 1) {
+                        showServices();
+                    }
+                });
+            }
         }));
     }
 
@@ -364,7 +376,8 @@ class App final : public TabBarController, public TabBarControllerDelegate {
         }
         if (const auto &change = Engine::shared().change(); change.count != change_) {
             change_ = change.count;
-            if (change.address != "liked") {
+            if (hasLibrary_ && change.address != "liked" && change.address != "local" &&
+                change.address != "downloads" && !isLocal(change.address)) {
                 setPlaylists(Engine::shared().playlists());
                 readPlaylists();
             }

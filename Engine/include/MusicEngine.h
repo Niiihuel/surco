@@ -57,6 +57,8 @@ typedef struct {
     bool isExplicit;
     // A personal file can play this catalog song without a network.
     bool offline;
+    // This song has an imported file outside the app's storage.
+    bool externalFile;
 } MusicItem;
 
 typedef struct {
@@ -219,9 +221,9 @@ typedef enum {
     MusicActionPrepare,
     // Has the music come from the service with the name of the text. What plays stops, and each one keeps its account.
     MusicActionSetService,
-    // The text has one or more audio file or folder paths, each on its own line. Answers with how many new songs were imported.
+    // The text has audio files, M3U/M3U8 playlists or folders, one path per line. Answers with the new song count.
     MusicActionImportLocal,
-    // The text is a `local:` track, album or artist address to remove from the local library.
+    // The text is a local track, album, artist or playlist. Removing a playlist leaves its audio files in place.
     MusicActionRemoveLocal,
     // Re-scans all imported local folders and answers with how many local songs are indexed.
     MusicActionRescanLocal,
@@ -232,7 +234,15 @@ typedef enum {
     // in. It plays without the service, without an account and without a network.
     MusicActionDownload,
     // The number is a MusicQuality, for the service that is chosen. It counts from the next song and the next download.
-    MusicActionSetQuality
+    MusicActionSetQuality,
+    // The text is the address and title of an open page or song, separated by a newline.
+    // Uses imported files only. Replies with local address, saved count and total, one per line.
+    MusicActionSaveLocalMusic,
+    // The text is a file of a picture, which it gives back upright as a JPEG of its own, or that and the x, y and side
+    // of a square of it in pixels, each in a line, which it gives back 1000 wide. Answers with the file it wrote.
+    MusicActionPreparePicture,
+    // Only with Deezer: the text is the address of a playlist and the file of its picture, each in a line.
+    MusicActionSetPlaylistPicture
 } MusicAction;
 
 #ifdef __ANDROID__
@@ -244,7 +254,8 @@ void musicAndroidContext(void *vm, void *context);
 Music *musicOpen(const MusicConfiguration *configuration, void (*failed)(void *context, const char *reason));
 void musicClose(Music *music);
 // The page at an address: home, new, browse, radio, library, library:albums, liked, recent, queue, account,
-// downloads, whose songs that are here play on their own,
+// accounts, which has every service, enabled where somebody is in, with their name and their picture,
+// local, local:playlists, local:playlist:id, downloads, whose songs that are here play on their own,
 // search:words, which begins with what else those could be and with the best of what they find, find:words in the library, lyrics:song, translated:song with what its lyrics mean, suggested:playlist, or
 // one that an item has. Only with Deezer, for whoever signed in to choose from: artists, with their genres last, artists:genre, and
 // similar:artist,artist… with those like the first one but the others, by the numbers of their addresses. Of
@@ -258,6 +269,10 @@ void musicPlay(Music *music, const char *address, const char *song, bool shuffle
 void musicPerform(Music *music, uint64_t request, uint32_t action, double number, const char *text);
 // What the script says in the page with this number, or null when that is gone.
 void musicSaid(Music *music, int64_t page, const char *text);
+// How far a song on its way is, from 0 to 1. Negative when it is not downloading.
+float musicDownloadProgress(Music *music, const char *uri);
+// Writes the service's interactive web login URL (with PKCE for Tidal) into `url` if `url_size` > 0.
+void musicLoginUrl(Music *music, char *url, size_t url_size);
 
 #ifdef __cplusplus
 }

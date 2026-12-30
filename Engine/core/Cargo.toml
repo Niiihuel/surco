@@ -1,0 +1,54 @@
+[package]
+name = "surco-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+description = "Surco's engine: sessions, catalogs, libraries, native playback, downloads and lyrics. No UI."
+
+[dependencies]
+aes = "0.8"
+base64 = "0.23"
+blowfish = "0.10"
+cbc = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+ctr = "0.9"
+fastrand = "2"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+http = "1"
+librespot-audio = { version = "0.8.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-core = { version = "0.8.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
+librespot-metadata = { version = "0.8.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+log = "0.4"
+lofty = "0.26"
+md-5 = "0.10"
+opus = "0.4.0"
+quick-xml = { version = "0.38", default-features = false }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip", "brotli", "json", "query", "blocking"] }
+rodio = { version = "0.23.0", default-features = false, features = ["playback", "symphonia-all"] }
+rsa = { version = "0.10", features = ["sha1"] }
+# The SHA-1 rsa 0.10 speaks (digest 0.11), beside the crate's own sha1 0.10.
+sha1r = { package = "sha1", version = "0.11" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha1 = "0.10"
+sha2 = "0.10"
+symphonia = { version = "0.5", default-features = false, features = ["all"] }
+temari = "0.3.1"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+cdm-host = { path = "vendor/cdm-host", default-features = false }
+
+[target.'cfg(target_os = "android")'.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
+
+# The window that signs in on a computer.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "test-util"] }

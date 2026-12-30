@@ -46,7 +46,8 @@ constexpr const char *card = "card";
 constexpr double typingDelay = 0.3;
 
 bool needsAccount(const std::string &address) {
-    return address.starts_with("library") || address == "liked" || address == "recent";
+    // Favorites can include imported recordings without an account.
+    return address.starts_with("library") || address == "recent";
 }
 
 bool contains(std::string text, std::string words) {
@@ -665,7 +666,7 @@ void PageController::updateItems(bool animated) {
         items.back()->setImage(symbol("line.3.horizontal.decrease", 18));
     }
     if (const auto item = subject(); canDownload(item)) {
-        items.push_back(std::make_shared<BarButtonItem>(downloadTitle(item), [item] { download(item); }));
+        items.push_back(std::make_shared<BarButtonItem>(tr("Download"), [item] { download(item); }));
         items.back()->setImage(symbol("arrow.down.circle", 18));
     }
     // There is nobody to send it to from a television.
@@ -693,6 +694,15 @@ Item PageController::subject() const {
     item.offline = std::ranges::any_of(page_.sections, [](const auto &section) {
         return std::ranges::any_of(section.items, [](const Item &row) { return row.offline; });
     });
+    item.hasLocalSongs = item.offline || (address_ == "liked" && std::ranges::any_of(page_.sections, [](const auto &section) {
+        return std::ranges::any_of(section.items, [](const Item &row) { return row.isSong() && isLocal(row.address); });
+    }));
+    if (isLocal(address_)) {
+        item.externalFile = (address_.starts_with("local:playlist:") && !page_.saved) ||
+                            std::ranges::any_of(page_.sections, [](const auto &section) {
+                                return std::ranges::any_of(section.items, &Item::externalFile);
+                            });
+    }
     const auto is = [&](const char *kind) { return address_.find(kind) != std::string::npos; };
     item.kind = is(":artist:")     ? MusicKindArtist
                 : is(":playlist:") ? MusicKindPlaylist
@@ -827,7 +837,8 @@ void PageController::updateFilm() {
     if (!seen || std::exchange(filmed_, true)) {
         return;
     }
-    Engine::shared().page("canvas:" + address_, [weak = std::weak_ptr(self())](const Page &page) {
+    const auto *film = isOnDesktop() || isOnTelevision() ? "canvas:" : "motion:";
+    Engine::shared().page(film + address_, [weak = std::weak_ptr(self())](const Page &page) {
         // Not every artist has one.
         if (const auto controller = weak.lock(); controller && controller->filmed_) {
             controller->artwork_->setFilm(page.detail, page.cover);
@@ -1307,7 +1318,7 @@ void PageController::rebuild() {
         } else {
             std::vector<Item> offline;
             std::ranges::copy_if(links_, std::back_inserter(offline), [](const Item &item) {
-                return item.address == "local" || item.address == "downloads";
+                return item.address == "liked" || item.address == "downloads";
             });
             if (!offline.empty()) {
                 sections_.push_back({{}, Look::Links, std::move(offline)});
@@ -1377,7 +1388,7 @@ void PageController::rebuild() {
         if (address_ == "local") {
             empty.image = symbol("folder", 48);
             empty.text = tr("Local Music");
-            empty.secondaryText = tr("Import MP3, FLAC, M4A, Opus or WAV files to listen offline.");
+            empty.secondaryText = tr("Import audio files or a folder with your music and M3U playlists to listen offline.");
             if (Engine::shared().canPickLocalFiles() || Engine::shared().canPickLocalFolder()) {
                 empty.button.configuration = ButtonConfiguration::glass(ButtonConfiguration::Style::ProminentGlass);
                 empty.button.configuration.title = tr("Import Music…");
@@ -1396,7 +1407,6 @@ void PageController::rebuild() {
             } else {
                 empty.secondaryText = tr("Download songs, albums and playlists to listen without a connection.");
             }
-            *empty.secondaryText += std::string(" ") + tr("Import your own files to listen to matching songs offline.");
         } else {
             empty.text = address_ == "queue" ? tr("The Queue Is Empty") : tr("Nothing Here Yet");
         }

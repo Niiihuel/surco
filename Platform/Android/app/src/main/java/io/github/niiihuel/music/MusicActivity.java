@@ -16,7 +16,6 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.media.AudioManager;
 import android.media.MediaRouter2;
-import android.media.ThumbnailUtils;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -55,20 +54,21 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
     private static final int AUDIO_FILES = 3;
     private static final int AUDIO_FOLDER = 4;
     /** As large as Deezer shows one. */
-    private static final int SIDE = 1000;
+    private static final int SIDE = 2048;
 
     private FrameLayout all;
     private MorphglassHostView view;
     private long handle;
     /** What the window opened with, over the view until that has something to show. */
     private View opening;
-    /** The page of a service over all of it: Spotify's, or Deezer's on a television. */
+    /** The page of a service over all of it, in place of the browser. */
     private SignIn page;
     /** The browser is asked for a login. */
     private boolean signingIn;
     /** Morphglass's: the system's, light words or dark ones. */
     private int barStyle;
     private boolean playerShown;
+    private boolean inFront;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -189,9 +189,21 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
         if (!shown) overLock(false);
     }
 
+    boolean isInFront() {
+        return inFront;
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        inFront = true;
+        Installer.ask(this);
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
+        inFront = false;
         overLock(playerShown && Sound.of(getApplicationContext()).isPlaying());
     }
 
@@ -207,14 +219,14 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
     }
 
     /**
-     * Deezer's own page in the phone's browser, which knows the accounts and the passwords of its owner. Google only signs in
-     * there: it refuses a web view. Spotify's is in one all the same, as it hands its login to no app.
+     * Deezer's own page on a phone is in its browser, which knows the accounts and the passwords of its owner. Google only signs
+     * in there: it refuses a web view. The others sign in a web view of the app, as Deezer does on a television.
      */
-    void signIn(boolean spotify) {
-        // A television has no browser, only something that says so.
-        if (spotify || getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK)) {
+    void signIn(String service, String url) {
+        boolean television = getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+        if (!"Deezer".equals(service) || television) {
             if (page != null) return;
-            page = new SignIn(this, spotify, this::closePage);
+            page = new SignIn(this, service, url, this::closePage);
             all.addView(page, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             all.requestApplyInsets();
             page.requestFocus();
@@ -297,7 +309,9 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
                 .addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("*/*")
                 .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"audio/*", "application/ogg", "video/webm"});
+                .putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                        "audio/*", "application/ogg", "video/webm", "application/vnd.apple.mpegurl", "application/x-mpegurl"
+                });
         try {
             startActivityForResult(pick, AUDIO_FILES);
         } catch (ActivityNotFoundException error) {
@@ -362,8 +376,8 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
             File file = new File(getCacheDir(), "avatar.jpg");
             file.delete();
             try (OutputStream out = new FileOutputStream(file)) {
-                // The middle of it, and a JPEG whatever it was. Where it was taken stays here.
-                ThumbnailUtils.extractThumbnail(read(chosen.getData()), SIDE, SIDE).compress(Bitmap.CompressFormat.JPEG, 90, out);
+                // All of it, and a JPEG whatever it was. Where it was taken stays here.
+                read(chosen.getData()).compress(Bitmap.CompressFormat.JPEG, 90, out);
             } catch (IOException | RuntimeException error) {
                 Log.w("Surco", "no picture", error);
             }
@@ -378,7 +392,7 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
         if (Build.VERSION.SDK_INT >= 28) {
             return ImageDecoder.decodeBitmap(ImageDecoder.createSource(getContentResolver(), picture), (decoder, info, source) -> {
                 decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                int side = Math.min(info.getSize().getWidth(), info.getSize().getHeight());
+                int side = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
                 decoder.setTargetSampleSize(Math.max(1, side / SIDE));
             });
         }
@@ -424,6 +438,7 @@ public final class MusicActivity extends Activity implements MorphglassHostView.
             case "flac": case "mp3": case "m4a": case "mp4": case "aac":
             case "ogg": case "oga": case "opus": case "wav": case "aif": case "aiff":
             case "webm": case "mka": case "caf": case "lrc":
+            case "m3u": case "m3u8":
             case "jpg": case "jpeg": case "png": case "webp":
                 return true;
             default:

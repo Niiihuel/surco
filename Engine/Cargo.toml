@@ -5,17 +5,19 @@ edition = "2024"
 rust-version = "1.95"
 publish = false
 license = "MIT"
-description = "Stopify's engine for the app's C++, through include/MusicEngine.h"
+description = "Surco's engine for the app's C++, through include/MusicEngine.h"
 
 [lib]
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-stopify-engine = { path = "stopify" }
+surco-core = { path = "core" }
+env_logger = "0.11"
 serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
-# What Stopify's engine already has: an iPhone gets its versions from its store.
+# What Surco's engine already has: an iPhone gets its versions from its store.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
 reqwest = { version = "0.13", default-features = false, features = ["json"] }
@@ -31,6 +33,6 @@ panic = "abort"
 
 # The copy of librespot whose accounts without a subscription do not end the app.
 [patch.crates-io]
-librespot-core = { path = "stopify/vendor/librespot-core" }
-librespot-oauth = { path = "stopify/vendor/librespot-oauth" }
-hyper-proxy2 = { path = "stopify/vendor/hyper-proxy2" }
+librespot-core = { path = "core/vendor/librespot-core" }
+librespot-oauth = { path = "core/vendor/librespot-oauth" }
+hyper-proxy2 = { path = "core/vendor/hyper-proxy2" }

@@ -163,7 +163,7 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM *vm, void *) {
     phone.page = env->GetStaticMethodID(phone.native, "page", "(J[B[B[B)V");
     phone.script = env->GetStaticMethodID(phone.native, "script", "(J[B)V");
     phone.state = env->GetStaticMethodID(phone.native, "state", "([B[B[B[B[BJJZZ)V");
-    phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "(Z)V");
+    phone.signIn = env->GetStaticMethodID(phone.native, "signIn", "(Ljava/lang/String;Ljava/lang/String;)V");
     phone.pickAvatar = env->GetStaticMethodID(phone.native, "pickAvatar", "()V");
     phone.pickLocalFiles = env->GetStaticMethodID(phone.native, "pickLocalFiles", "()V");
     phone.pickLocalFolder = env->GetStaticMethodID(phone.native, "pickLocalFolder", "()V");
@@ -192,10 +192,14 @@ MUSIC_NATIVE(jbyteArray, start)(JNIEnv *env, jclass, jobject appContext, jbyteAr
     options.dispatch = dispatch;
     options.open = open;
     options.run = run;
-    options.signIn = [](bool spotify) {
+    options.signIn = [](const std::string &service, const std::string &url) {
         if (const auto env = currentJNIEnv()) {
-            env->CallStaticVoidMethod(phone.native, phone.signIn, jboolean(spotify));
+            const auto name = env->NewStringUTF(service.c_str());
+            const auto link = env->NewStringUTF(url.c_str());
+            env->CallStaticVoidMethod(phone.native, phone.signIn, name, link);
             clearJNIException(env);
+            if (name) env->DeleteLocalRef(name);
+            if (link) env->DeleteLocalRef(link);
         }
     };
     options.pickAvatar = [] {
@@ -277,7 +281,7 @@ MUSIC_NATIVE(void, signedIn)(JNIEnv *env, jclass, jbyteArray login) {
 }
 
 MUSIC_NATIVE(void, picked)(JNIEnv *env, jclass, jbyteArray file) {
-    music::setAvatar(text(env, file));
+    music::pickedPicture(text(env, file));
 }
 
 MUSIC_NATIVE(void, importedLocal)(JNIEnv *env, jclass, jbyteArray joined) {
