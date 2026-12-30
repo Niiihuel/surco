@@ -50,7 +50,6 @@ struct Inner {
     translation: String,
     /// The last lyrics that were read, and of what song.
     words: Mutex<Option<(String, lyrics::Words)>>,
-    #[cfg(not(target_os = "ios"))]
     data: PathBuf,
     /// The videos of the last songs.
     films: PathBuf,
@@ -681,7 +680,6 @@ fn open(configuration: &Configuration) -> Result<Music> {
     // It is this app by now, or it was not wanted.
     #[cfg(target_os = "android")]
     let _ = std::fs::remove_file(data_dir.join(update::PACKAGE));
-    #[cfg(not(target_os = "ios"))]
     let data = data_dir.clone();
     let films = data_dir.join("canvas");
     let engine = Engine::new(Config { data_dir, language })?;
@@ -724,7 +722,6 @@ fn open(configuration: &Configuration) -> Result<Music> {
         heard,
         translation,
         words: Mutex::default(),
-        #[cfg(not(target_os = "ios"))]
         data,
         films,
         pages: Mutex::default(),
