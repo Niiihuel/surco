@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(Music VERSION 0.0.4 LANGUAGES CXX)
+project(Music VERSION 0.0.5 LANGUAGES CXX)
 
 # Morphglass from GitHub, or from a checkout of it to try a change.
 set(MUSIC_MORPHGLASS "" CACHE PATH "Checkout of Morphglass, in place of GitHub's")
