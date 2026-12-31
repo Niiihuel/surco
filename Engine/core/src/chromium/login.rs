@@ -86,7 +86,17 @@ const KEEP: &str = "--restore-last-session";
 
 type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-struct Browser(Child);
+/// How long a browser of Windows takes at most to open again by itself.
+#[cfg(windows)]
+const AGAIN: Duration = Duration::from_secs(10);
+
+struct Browser {
+    child: Child,
+    #[cfg(windows)]
+    profile: std::path::PathBuf,
+    #[cfg(windows)]
+    opened: Instant,
+}
 
 impl Browser {
     fn open(profile: &Path, args: &[&str]) -> Result<Self> {
@@ -95,22 +105,45 @@ impl Browser {
         folder.push(profile);
         let mut command = Command::new(program);
         command.arg(folder).args(["--no-first-run", "--no-default-browser-check", "--password-store=basic"]).args(args);
-        Ok(Self(command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?))
+        Ok(Self {
+            child: command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?,
+            #[cfg(windows)]
+            profile: std::path::absolute(profile)?,
+            #[cfg(windows)]
+            opened: Instant::now(),
+        })
+    }
+
+    /// Whether it is still there. In Windows the one that was started can end at once and leave another in its place: as an
+    /// administrator, with an update that waited for it, or with one that already had this profile.
+    fn runs(&mut self) -> Result<bool> {
+        let child = self.child.try_wait()?.is_none();
+        #[cfg(windows)]
+        let child = child || owner(&self.profile).is_some();
+        Ok(child)
+    }
+
+    /// The same for the window of the user, who takes longer than the browser to open again.
+    fn stays(&mut self) -> Result<bool> {
+        let runs = self.runs()?;
+        #[cfg(windows)]
+        let runs = runs || self.opened.elapsed() < AGAIN;
+        Ok(runs)
     }
 
     /// Asks it to close as the user would, so it saves its cookies. Another signal ends it before it does.
     async fn close(&mut self) -> Result<()> {
         #[cfg(unix)]
-        Command::new("kill").args(["-INT", &self.0.id().to_string()]).output()?;
+        Command::new("kill").args(["-INT", &self.child.id().to_string()]).output()?;
         #[cfg(windows)]
-        end(self.0.id());
+        end(owner(&self.profile).unwrap_or(self.child.id()));
         self.gone().await
     }
 
     /// Waits for it, but not for long.
     async fn gone(&mut self) -> Result<()> {
         for _ in 0..100 {
-            if self.0.try_wait()?.is_some() {
+            if !self.runs()? {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -121,9 +154,37 @@ impl Browser {
 
 impl Drop for Browser {
     fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        #[cfg(windows)]
+        if let Some(process) = owner(&self.profile) {
+            let _ = Command::new("taskkill").args(["/F", "/T", "/PID", &process.to_string()]).output();
+        }
     }
+}
+
+/// The process of the browser that has this profile, found as another browser with it would: by a window that is only for
+/// messages, whose name is the folder.
+#[cfg(windows)]
+fn owner(profile: &Path) -> Option<u32> {
+    use std::os::windows::{ffi::OsStrExt as _, io::RawHandle};
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowExW(parent: isize, after: RawHandle, class: *const u16, name: *const u16) -> RawHandle;
+        fn GetWindowThreadProcessId(window: RawHandle, process: *mut u32) -> u32;
+    }
+    const ONLY_MESSAGES: isize = -3;
+    let class: Vec<u16> = "Chrome_MessageWindow\0".encode_utf16().collect();
+    let name: Vec<u16> = profile.as_os_str().encode_wide().chain([0]).collect();
+    let mut process = 0;
+    // SAFETY: both texts end in 0 and outlive the calls, as the place of the number does.
+    unsafe {
+        let window = FindWindowExW(ONLY_MESSAGES, std::ptr::null_mut(), class.as_ptr(), name.as_ptr());
+        if !window.is_null() {
+            GetWindowThreadProcessId(window, &mut process);
+        }
+    }
+    (process != 0).then_some(process)
 }
 
 /// Asks the windows of a process to end, as Windows does for whoever installs something. Closed by its button, a browser there
@@ -288,14 +349,14 @@ async fn tidal_login(engine: &Engine) -> Result<()> {
     let mut window = Browser::open(&profile, &["--window-size=1000,800", "--accept-lang=en-US,en", &url])?;
     let deadline = Instant::now() + Duration::from_secs(300);
     let mut code = None;
-    while window.0.try_wait()?.is_none() && Instant::now() < deadline {
+    while window.stays()? && Instant::now() < deadline {
         code = visited_blobs(&profile).iter().find_map(|blob| find_code_in_bytes(blob));
         if code.is_some() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
-    if window.0.try_wait()?.is_none() {
+    if window.runs()? {
         window.close().await?;
     }
     drop(window);
@@ -513,12 +574,12 @@ async fn qobuz_login(engine: &Engine) -> Result<()> {
         if visited_blobs(&profile).iter().any(|blob| has_signed_in_url(blob)) {
             break;
         }
-        if window.0.try_wait()?.is_some() {
+        if !window.stays()? {
             break;
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
-    if window.0.try_wait()?.is_none() {
+    if window.runs()? {
         window.close().await?;
     }
     drop(window);
@@ -645,7 +706,7 @@ async fn visit(engine: &Engine, door: &Door, args: &[&str]) -> Result<Option<Str
     let visited = profile.join(VISITED);
     let _ = if cfg!(windows) { std::fs::remove_file(visited) } else { std::fs::remove_dir_all(visited) };
     let mut window = Browser::open(&profile, args)?;
-    while window.0.try_wait()?.is_none() {
+    while window.stays()? {
         if sent_back(&profile, door) || signed(&profile, door).await {
             window.close().await?;
             break;
@@ -783,6 +844,33 @@ mod tests {
         let saved = SAVED.iter().find_map(|file| std::fs::read(profile.join(file)).ok()).unwrap();
         assert!(saved.windows(11).any(|host| host == b".google.com"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// As one that is started as an administrator, which ends at once and leaves another in its place.
+    #[cfg(windows)]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs Chromium"]
+    async fn a_browser_that_leaves_another_in_its_place_is_waited_for() {
+        let (engine, dir) = engine("again");
+        let profile = dir.join("sign-in");
+        super::super::private(&profile).unwrap();
+        let mut folder = std::ffi::OsString::from("--user-data-dir=");
+        folder.push(&profile);
+        let mut other = Command::new(super::super::find().unwrap());
+        let mut other = other.arg(folder).args(["--headless=new", "--remote-debugging-port=0", "--no-first-run", "about:blank"]).spawn().unwrap();
+        let mut page = connect(&profile).await.unwrap();
+        let visiting = tokio::spawn(async move { visit(&engine, &DEEZER, &["--headless=new", "about:blank"]).await });
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        assert!(!visiting.is_finished());
+        ask(&mut page, "Target.createTarget", json!({ "url": "https://www.deezer.com/?from=sign-in" })).await.unwrap();
+        // Deezer takes away a login that it does not know, if it gets it.
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let login = json!({ "name": "arl", "value": "v", "domain": ".deezer.com", "path": "/", "secure": true, "httpOnly": true });
+        ask(&mut page, "Storage.setCookies", json!({ "cookies": [login] })).await.unwrap();
+        let login = tokio::time::timeout(Duration::from_secs(60), visiting).await.unwrap().unwrap();
+        let _ = other.kill();
+        assert_eq!(login.unwrap().as_deref(), Some("arl=v"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
