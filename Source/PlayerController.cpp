@@ -42,7 +42,7 @@ constexpr double companyStep = 30;
 constexpr double awayDistance = 70;
 
 // What leaves goes at once and a bit down, and what comes rises to its place after it.
-void turn(const std::shared_ptr<View> &view, bool shows, bool animated) {
+void turn(const std::shared_ptr<View> &view, bool shows, bool animated, std::function<void(bool)> done = {}) {
     view->setUserInteractionEnabled(shows);
     const auto below = lightmorph::Transform3D::translation(0, 14, 0);
     const auto changes = [&] {
@@ -51,12 +51,15 @@ void turn(const std::shared_ptr<View> &view, bool shows, bool animated) {
     };
     if (!animated) {
         changes();
+        if (done) {
+            done(true);
+        }
         return;
     }
     if (shows) {
         View::performWithoutAnimation([&] { view->setTransform(below); });
     }
-    View::animate(shows ? 0.3 : 0.15, shows ? 0.15 : 0, {}, changes);
+    View::animate(shows ? 0.3 : 0.15, shows ? 0.15 : 0, {}, changes, std::move(done));
 }
 
 // How far each press of a remote goes along the song, in milliseconds.
@@ -168,11 +171,11 @@ void PlayerController::viewDidLoad() {
     queue_ = PageController::create("queue", tr("Playing Next"));
     queue_->setOpener(open_);
     addChild(queue_);
-    // Its cells are already larger.
-    view()->addSubview(queue_->view());
+    // Its cells are already larger. It is in the page only while it shows: all that is there is gone through in each
+    // frame, and the words ask for many.
+    queueIndex_ = view()->subviews().size();
     queue_->view()->setBackgroundColor(Color::clear());
     queue_->view()->setAlpha(0);
-    queue_->view()->setHidden(isOnTelevision());
     queue_->view()->setUserInteractionEnabled(false);
     queue_->didMoveToParent(std::static_pointer_cast<ViewController>(shared_from_this()));
 
@@ -359,12 +362,23 @@ void PlayerController::setMode(PlayerMode mode, bool animated) {
         turn(lyricsFrame_, lyrics, animated);
     }
     if (std::exchange(queueShown_, queue) != queue) {
-        for (const auto &view :
-             std::initializer_list<std::shared_ptr<View>>{queue_->view(), shuffle_, repeat_, autoplay_}) {
+        for (const auto &view : std::initializer_list<std::shared_ptr<View>>{shuffle_, repeat_, autoplay_}) {
             turn(view, queue, animated);
         }
-        // A remote only goes to the page in front, which one that cannot be seen would still be.
-        queue_->view()->setHidden(isOnTelevision() && !queue);
+        if (queue && !queue_->view()->superview()) {
+            // Its rows are in their places before it fades in.
+            View::performWithoutAnimation([this] {
+                view()->insertSubview(queue_->view(), queueIndex_);
+                queue_->view()->layoutIfNeeded();
+            });
+        }
+        // A remote only goes to the page in front, which one on its way out would still be.
+        turn(queue_->view(), queue, animated && (queue || !isOnTelevision()),
+            [weak = std::weak_ptr(std::static_pointer_cast<PlayerController>(shared_from_this()))](bool) {
+                if (const auto player = weak.lock(); player && !player->queueShown_) {
+                    player->queue_->view()->removeFromSuperview();
+                }
+            });
     }
     const bool large = isLarge();
     if (std::exchange(large_, large) != large) {

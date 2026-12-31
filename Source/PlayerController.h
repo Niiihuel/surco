@@ -223,6 +223,8 @@ class PlayerController final : public morphglass::ViewController {
     std::shared_ptr<LyricsView> lyrics_;
     std::shared_ptr<morphglass::Button> translate_;
     std::shared_ptr<PageController> queue_;
+    // Among what the page has.
+    size_t queueIndex_ = 0;
 };
 
 } // namespace music

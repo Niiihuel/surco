@@ -187,17 +187,7 @@ class LyricLine final : public View {
             translation_->setFrame({0, height_ + translationSpacing, width, height});
             translationHeight_ = translationSpacing + height;
         }
-        for (auto &word : words_) {
-            for (const auto &part : word.parts) {
-                part.view->removeFromSuperview();
-            }
-            if (word.glow) {
-                word.glow->removeFromSuperview();
-            }
-            word.parts.clear();
-            word.glow = nullptr;
-            word.shown = -1;
-        }
+        dropWords();
         if (current_) {
             makeWords();
         }
@@ -226,13 +216,23 @@ class LyricLine final : public View {
         if (current && !isRest()) {
             makeWords();
         }
-        View::animate(0.35, [&] {
-            group_->setAlpha(current && parts ? 1 : 0);
-            if (whole_) {
-                whole_->setAlpha(!current ? alpha_ : parts ? 0 : 1);
+        const auto weak = std::weak_ptr(std::static_pointer_cast<LyricLine>(shared_from_this()));
+        View::animate(
+            0.35,
+            [&] {
+                group_->setAlpha(current && parts ? 1 : 0);
+                if (whole_) {
+                    whole_->setAlpha(!current ? alpha_ : parts ? 0 : 1);
+                }
+                updateTranslation();
+            },
+            [weak](bool) {
+                // Every layer of the window is gone through in each frame, also those that nobody sees.
+                if (const auto line = weak.lock(); line && !line->current_) {
+                    line->dropWords();
+                }
             }
-            updateTranslation();
-        });
+        );
     }
 
     void sing(uint64_t position) {
@@ -265,10 +265,10 @@ class LyricLine final : public View {
                     lightmorph::Transform3D::translation(0, -(rise + heldRise * held) * risen * (2 - risen), 0);
                 const lightmorph::Point center{reached - (word.width + edge) / 2 - part.left, size.height / 2};
                 part.view->setTransform(moved);
-                part.light->setCenter(center);
+                part.lit.reach(risen, center);
                 if (part.shine) {
                     part.shine->setTransform(moved);
-                    part.shineLight->setCenter(center);
+                    part.shineLit.reach(risen, center);
                 }
             }
             if (word.glow) {
@@ -289,16 +289,33 @@ class LyricLine final : public View {
     }
 
     private:
+    // The bright copy of a text, which shows as far as its light.
+    struct Lit {
+        std::shared_ptr<View> bright = nullptr;
+        std::shared_ptr<View> light = nullptr;
+
+        // A mask takes passes of its own, so it has one only while the light goes through it.
+        void reach(double part, lightmorph::Point center) const {
+            const bool passes = part > 0 && part < 1;
+            bright->setHidden(part <= 0);
+            if (passes) {
+                light->setCenter(center);
+            }
+            if (passes != (bright->mask() != nullptr)) {
+                bright->setMask(passes ? light : nullptr);
+            }
+        }
+    };
+
     // A word, or a letter of one that is held.
     struct Part {
         std::shared_ptr<View> view;
-        // What shows of the bright copy.
-        std::shared_ptr<View> light;
+        Lit lit;
         // From the left of the word.
         double left = 0;
         // Its copy in the glow, if the word has one.
         std::shared_ptr<View> shine = nullptr;
-        std::shared_ptr<View> shineLight = nullptr;
+        Lit shineLit = {};
     };
 
     struct Word : SungWord {
@@ -358,7 +375,7 @@ class LyricLine final : public View {
     }
 
     // A text whose bright copy shows as far as its light, which goes through a word of that width.
-    std::pair<std::shared_ptr<View>, std::shared_ptr<View>>
+    std::pair<std::shared_ptr<View>, Lit>
     makeLit(const std::string &text, lightmorph::Point origin, double wordWidth, bool dark) const {
         const auto bright = makeLabel();
         bright->setText(text);
@@ -379,9 +396,23 @@ class LyricLine final : public View {
         ));
         light->setFrame({-width, -4, width, size.height + 8});
         bright->setFrame(whole);
-        bright->setMask(light);
+        bright->setHidden(true);
         view->addSubview(bright);
-        return {view, light};
+        return {view, {bright, light}};
+    }
+
+    void dropWords() {
+        for (auto &word : words_) {
+            for (const auto &part : word.parts) {
+                part.view->removeFromSuperview();
+            }
+            if (word.glow) {
+                word.glow->removeFromSuperview();
+            }
+            word.parts.clear();
+            word.glow = nullptr;
+            word.shown = -1;
+        }
     }
 
     // Only of the line that is sung: the others are whole.
@@ -416,8 +447,8 @@ class LyricLine final : public View {
             }
             const auto letters = lettersOf(word.text);
             if (!word.isHeld(letters.size())) {
-                const auto [view, light] = makeLit(word.text, {left, top}, word.width, true);
-                word.parts.push_back({view, light});
+                const auto [view, lit] = makeLit(word.text, {left, top}, word.width, true);
+                word.parts.push_back({view, lit});
                 group_->addSubview(view);
                 continue;
             }
@@ -431,9 +462,9 @@ class LyricLine final : public View {
             offset = 0;
             for (const auto &letter : letters) {
                 const double from = caret(offset, left) - left;
-                const auto [view, light] = makeLit(letter, {left + from, top}, word.width, true);
-                const auto [shine, shineLight] = makeLit(letter, {from, 0}, word.width, false);
-                word.parts.push_back({view, light, from, shine, shineLight});
+                const auto [view, lit] = makeLit(letter, {left + from, top}, word.width, true);
+                const auto [shine, shineLit] = makeLit(letter, {from, 0}, word.width, false);
+                word.parts.push_back({view, lit, from, shine, shineLit});
                 group_->addSubview(view);
                 word.glow->addSubview(shine);
                 offset += utf16Length(letter);
