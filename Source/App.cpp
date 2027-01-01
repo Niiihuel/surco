@@ -205,6 +205,9 @@ class App final : public TabBarController, public TabBarControllerDelegate {
 
     void traitCollectionDidChange(const TraitCollection &previous) override {
         TabBarController::traitCollectionDidChange(previous);
+        if (previous.userInterfaceStyle != traitCollection().userInterfaceStyle) {
+            setNeedsStatusBarAppearanceUpdate();
+        }
         if (home_ && (previous.horizontalSizeClass != traitCollection().horizontalSizeClass ||
                       previous.verticalSizeClass != traitCollection().verticalSizeClass)) {
             adapt();

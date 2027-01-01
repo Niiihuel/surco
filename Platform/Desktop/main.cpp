@@ -9,6 +9,10 @@
 #include <cstdlib>
 #include <memory>
 #include <string_view>
+#ifdef _WIN32
+#include "TitleBar.h"
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -103,6 +107,10 @@ void open(const std::string &program) {
 
 // With the arguments, or Windows does not find it.
 int main(int, char **) {
+#ifdef _WIN32
+    // Until it ends: with it, what installs and uninstalls Surco knows that it is open (Surco.iss).
+    CreateMutexW(nullptr, FALSE, L"io.github.niiihuel.surco");
+#endif
     morphglass::Menu::tabletSizeOnComputers = true;
     music::Engine::Options options;
     // MUSIC_DATA keeps the session somewhere else.
@@ -140,6 +148,9 @@ int main(int, char **) {
     window.size = windowSize();
     // The buttons at the top touch neither the title bar nor the edge of the sidebar, which begins at 10.
     window.safeAreaInsets = {20, 0, 0, 0};
+#ifdef _WIN32
+    window.safeAreaInsets.top = music::titleBarHeight + 8;
+#endif
     // MUSIC_CAMERA=126x37 has the hole of a phone's camera as large as that, and the space that it takes.
     if (const char *text = std::getenv("MUSIC_CAMERA")) {
         double width = 0;
@@ -158,6 +169,13 @@ int main(int, char **) {
     }
     std::string failure;
     const auto host = morphglass::SDLHost::create(window, [&] {
+#ifdef _WIN32
+        // The only one, which does not show yet.
+        if (SDL_Window **windows = SDL_GetWindows(nullptr)) {
+            music::extendIntoTitleBar(windows[0]);
+            SDL_free(windows);
+        }
+#endif
         failure = music::Engine::shared().start(options);
         return failure.empty() ? music::makeApp() : std::make_shared<morphglass::ViewController>();
     });
@@ -171,9 +189,14 @@ int main(int, char **) {
         return 1;
     }
     shown = host;
+#ifdef _WIN32
+    music::addTitleBarButtons(*host);
+#endif
     host->run();
     music::Engine::shared().stop();
     if (!next.empty()) {
         open(next);
     }
+    // In Windows this is not `main`, which would return it by itself.
+    return 0;
 }
