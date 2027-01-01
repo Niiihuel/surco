@@ -558,7 +558,8 @@ class ServiceListController final : public ViewController {
             }
             return;
         }
-        if (presentedViewController() || std::exchange(leaves_, true)) {
+        // The sheet that says who came in goes first, as in the tiles, and it is over what this is in.
+        if (navigationController()->presentedViewController() || std::exchange(leaves_, true)) {
             return;
         }
         view()->window()->eventDispatcher()->addTimer(Timer::create(0, false, [weak = std::weak_ptr(self())](Timer &) {

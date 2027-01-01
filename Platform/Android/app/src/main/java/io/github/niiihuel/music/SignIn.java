@@ -179,7 +179,17 @@ final class SignIn extends LinearLayout {
             }
         });
         addView(web, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
-        CookieManager.getInstance().removeAllCookies(gone -> web.loadUrl(url != null && !url.isEmpty() ? url : defaultUrl(service)));
+        CookieManager.getInstance().removeAllCookies(gone -> {
+            web.loadUrl(url != null && !url.isEmpty() ? url : defaultUrl(service));
+            watch();
+        });
+    }
+
+    /** Android does not tell of a new cookie, and a page can save its login without going to another: Apple Music's does. */
+    private void watch() {
+        if (answered) return;
+        look();
+        postDelayed(this::watch, 500);
     }
 
     private static String defaultUrl(String service) {
