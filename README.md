@@ -62,8 +62,9 @@ another app, and its library does not come over to this one.
 - **Linux** (x86-64): unpack it and open `surco`. It takes a system as new as Arch, with SDL 3.4 and FFmpeg 9.
 - **macOS** (Apple silicon): Apple has not notarized it, so the first time it is allowed in System Settings, Privacy &
   Security.
-- **Windows** 10 or 11 (x86-64): unpack it and open `surco.exe`. Nobody signed it, so the first time Windows warns: More
-  info, Run anyway. It takes a graphics card with Vulkan, and Chrome or Edge for the songs.
+- **Windows** 10 or 11 (x86-64): open `Surco-Setup.exe`, which installs it for you alone. Nobody signed it, so the first
+  time Windows warns: More info, Run anyway. It takes a graphics card with Vulkan, and Chrome or Edge for the songs. The
+  `.zip` is what the app updates itself from, and also opens without being installed.
 - **Android** 8 or later: open the APK on the phone and allow it to be installed. The one of `arm64` is for phones, and that of
   `arm32` for the televisions that only run 32 bits.
 - **iPhone and iPad**: in TestFlight, for its testers only for now.

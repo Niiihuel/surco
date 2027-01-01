@@ -1,6 +1,6 @@
 # Builds and packs the app for Windows. It takes from Morphglass's own build what to install, and where from.
 name: Windows
-description: Builds Surco for Windows and packs it in Surco-windows-x86_64.zip
+description: Builds Surco for Windows and packs it in Surco-Setup.exe, for people, and Surco-windows-x86_64.zip, for its updates
 
 runs:
   using: composite
@@ -22,10 +22,13 @@ runs:
             https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/vulkansdk-windows-X64-1.4.370.0.exe
         fetch ffmpeg.zip 6a8af335105d39a89a4314b03d913e5e2d37a54301ba3c88e9d4a02b04fdced7 \
             "$ffmpeg/ffmpeg-n9.1-7-gb19b76de55-win64-lgpl-shared-9.1.zip"
+        fetch inno.exe 8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0 \
+            https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe
         7z x sdl.zip > /dev/null
         7z x ffmpeg.zip > /dev/null
         mv ffmpeg-n9.1-* ffmpeg
         ./vulkan.exe --root "$RUNNER_TEMP\vulkan" --accept-licenses --default-answer --confirm-command install
+        ./inno.exe /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER "/DIR=$RUNNER_TEMP\inno"
         choco install pkgconfiglite -y --no-progress > /dev/null
         rustup update stable && rustup default stable
         echo "VULKAN_SDK=$RUNNER_TEMP\vulkan" >> "$GITHUB_ENV"
@@ -52,6 +55,8 @@ runs:
         cmake --build .build/windows --target Music MusicTests
     - name: Pack
       shell: bash
+      env:
+        MSYS_NO_PATHCONV: 1
       run: |
         mkdir package
         cp .build/windows/{surco.exe,*.dll,Morphglass.resources} LICENSE THIRD_PARTY_NOTICES.md Engine/THIRD_PARTY_LICENSES.md package
@@ -59,4 +64,13 @@ runs:
         cp "$RUNNER_TEMP/ffmpeg/LICENSE.txt" package/FFmpeg-LICENSE.txt
         # What Visual C++ needs, for whoever does not have it.
         cp "$(cygpath "$VCToolsRedistDir")"/x64/Microsoft.VC*.CRT/{msvcp140,vcruntime140,vcruntime140_1}.dll package
-        cd package && 7z a ../Surco-windows-x86_64.zip . > /dev/null && ls -la . ../Surco-windows-x86_64.zip
+        (cd package && 7z a ../Surco-windows-x86_64.zip . > /dev/null)
+        version=$(sed -n 's/^project(Music VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+        "$RUNNER_TEMP/inno/ISCC.exe" --quiet "-DVersion=$version" '-DPackage=..\..\package' 'Platform\Windows\Surco.iss'
+        ls -la package Surco-*
+        # It installs the app, and takes it away again.
+        installed="$LOCALAPPDATA\Programs\Surco"
+        ./Surco-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES
+        test -f "$installed\surco.exe"
+        "$installed\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES
+        test ! -f "$installed\surco.exe"

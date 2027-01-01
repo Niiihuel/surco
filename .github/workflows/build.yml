@@ -64,7 +64,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: Surco-windows-x86_64.zip
+          path: |
+            Surco-Setup.exe
+            Surco-windows-x86_64.zip
           if-no-files-found: error
 
   macos:
